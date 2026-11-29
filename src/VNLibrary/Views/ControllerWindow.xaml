@@ -242,7 +242,15 @@
             </ScrollViewer>
         </Grid>
 
-        <Border Grid.Row="3" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
+        <Border Grid.Row="3" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,12,28,14">
+          <StackPanel>
+            <!-- Screenshots (all modes): VN Library capture for this edition -->
+            <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <CheckBox x:Name="CaptureCheck" VerticalAlignment="Top" Margin="0,1,14,0" Content="VN Library screenshots for this edition"
+                          AutomationProperties.Name="VN Library screenshots for this edition" Checked="Capture_Changed" Unchecked="Capture_Changed" />
+                <TextBlock x:Name="CaptureHint" Grid.Column="1" Style="{StaticResource Hint}" Margin="0,1,0,0" TextWrapping="Wrap" />
+            </Grid>
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
@@ -259,6 +267,7 @@
                     <Button x:Name="SaveButton" Style="{StaticResource AccentButton}" Content="Save" Click="Save_Click" MinWidth="110" />
                 </StackPanel>
             </Grid>
+          </StackPanel>
         </Border>
     </Grid>
 </Window>

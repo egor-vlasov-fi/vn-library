@@ -10,9 +10,9 @@
             <TextBlock Text="Appearance" Style="{StaticResource SectionLabel}" Margin="0,20,0,6" />
             <CheckBox x:Name="TiltCheck" Content="Tilt covers toward the cursor (3D hover animation)" Checked="Tilt_Changed" Unchecked="Tilt_Changed" />
             <CheckBox x:Name="BackgroundCheck" Content="Soft glow of the selected novel's artwork behind the shelf" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed" />
+            <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="A soft, blurred tint of the selected novel's artwork behind the shelf. The featured artwork itself is always shown." />
             <CheckBox x:Name="ContinueBannerCheck" Content="Show Continue Playing banner" Margin="0,10,0,0" Checked="ContinueBanner_Changed" Unchecked="ContinueBanner_Changed"
                       AutomationProperties.Name="Show Continue Playing banner (settings)" />
-            <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Uses the background chosen in Edit, or a landscape banner of at least 1280×720, dimmed. Smaller artwork (banner or cover) becomes a soft blurred wash. The dark gradient stays when a novel has no artwork." />
 
             <Grid Margin="0,16,0,0">
                 <Grid.ColumnDefinitions>
@@ -29,6 +29,14 @@
             <TextBlock x:Name="TransparencyHint" Style="{StaticResource Hint}" Text="0% is solid. Higher values let the desktop and windows behind VN Library show through its background and panels. Text, buttons and covers stay fully opaque." />
             <CheckBox x:Name="AcrylicCheck" Content="Blur what shows through (Windows 11 acrylic)" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed" />
             <TextBlock x:Name="AcrylicHint" Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Softens busy windows behind VN Library. Applies when transparency is above 0%." />
+
+            <TextBlock Text="Screenshots" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Screenshot shortcut" VerticalAlignment="Center" Margin="0,0,14,0" />
+                <ComboBox x:Name="ShotKeyBox" MinWidth="150" SelectionChanged="ShotKey_Changed" AutomationProperties.Name="Screenshot shortcut" />
+            </StackPanel>
+            <TextBlock x:Name="ShotKeyHint" Style="{StaticResource Hint}" Margin="0,4,0,0"
+                       Text="Captures the game's picture (no window frame or other windows) while a standalone edition, or a Steam edition with VN Library screenshots turned on, is in front. Elsewhere the key works as usual. A controller button can also be set to Take screenshot under Controller." />
 
             <TextBlock Text="Steam" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
             <TextBlock x:Name="SteamText" TextWrapping="Wrap" FontSize="13" />

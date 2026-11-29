@@ -9,6 +9,8 @@ public sealed class AppPaths
     public string ProfilesDir => Path.Combine(Root, "profiles");
     public string ArtDir => Path.Combine(Root, "art");
     public string LogsDir => Path.Combine(Root, "logs");
+    /// <summary>VN Library captures for one edition (by id, so editions with the same title never mix).</summary>
+    public string ScreenshotsDir(Guid entryId) => Path.Combine(Root, "screenshots", entryId.ToString("N"));
 
     public AppPaths(string root)
     {

@@ -23,7 +23,11 @@ public sealed class LibraryStore
         var doc = JsonFile.Read<LibraryDocument>(Paths.LibraryFile);
         var list = doc?.Entries ?? new List<LibraryEntry>();
         // Defensive: drop accidental duplicate ids from hand edits.
-        return list.Where(e => e is not null).GroupBy(e => e.Id).Select(g => g.First()).ToList();
+        var entries = list.Where(e => e is not null).GroupBy(e => e.Id).Select(g => g.First()).ToList();
+        // v1.5: remember the title each edition had when this version first saw it, so search finds it after a rename.
+        foreach (var e in entries)
+            if (e.ImportedTitle is null && !string.IsNullOrWhiteSpace(e.Title)) e.ImportedTitle = e.Title;
+        return entries;
     }
 
     public void Save(IEnumerable<LibraryEntry> entries) =>

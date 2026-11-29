@@ -29,6 +29,11 @@
                         <TextBox x:Name="EditionBox" ToolTip="e.g. Steam, 10th Anniversary, Director's Cut" />
                     </StackPanel>
                 </Grid>
+                <TextBlock Text="Also known as (optional)" Style="{StaticResource FieldLabel}" Margin="0,12,0,4" />
+                <TextBox x:Name="AliasesBox" AutomationProperties.Name="Also known as" ToolTip="Your own names for this edition, separated by commas, e.g. SubaHibi, Suba"
+                         AcceptsReturn="False" />
+                <TextBlock x:Name="AliasesHint" Style="{StaticResource Hint}"
+                           Text="Search finds this edition by these names too, as well as its title, the title it was added with and VNDB's titles. Separate names with commas." />
 
                 <!-- VNDB -->
                 <TextBlock x:Name="VndbLabel" Text="VNDB" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />

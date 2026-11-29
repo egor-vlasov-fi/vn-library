@@ -28,10 +28,16 @@ public sealed record DetailRow(string Label, string Value);
 /// <summary>One screenshot in the gallery; the thumbnail loads asynchronously from the screenshot cache.</summary>
 public sealed class ShotItem : ObservableObject
 {
-    public required VndbImage Image { get; init; }
+    /// <summary>A VNDB screenshot (null for personal screenshots).</summary>
+    public VndbImage? Image { get; init; }
+    /// <summary>A personal screenshot on disk (VN Library capture or Steam's).</summary>
+    public PersonalShot? Personal { get; init; }
     public int Index { get; init; }
+    /// <summary>Source label shown on the tile and in the viewer.</summary>
+    public string Source => Personal?.SourceLabel ?? "VNDB";
+    public bool IsPersonal => Personal is not null;
     /// <summary>Width / height, so thumbnails keep the screenshot's proportions.</summary>
-    public double Aspect => Image.Height > 0 ? (double)Image.Width / Image.Height : 4.0 / 3;
+    public double Aspect => Image is { Height: > 0 } i ? (double)i.Width / i.Height : 4.0 / 3;
     private ImageSource? _thumb;
     public ImageSource? Thumb { get => _thumb; set => Set(ref _thumb, value); }
     public string Name => $"Screenshot {Index + 1}";
@@ -103,6 +109,67 @@ public sealed class EntryViewModel : ObservableObject
     public bool HasScreenshots => Gallery.Count > 0;
     /// <summary>The two thumbnails beside the description.</summary>
     public IReadOnlyList<ShotItem> ShotThumbs => _shotThumbs ??= Gallery.Take(2).Select((g, i) => new ShotItem { Image = g, Index = i }).ToList();
+
+    // ---- v1.5: My screenshots (VN Library captures + Steam's own, read-only) ----
+    private IReadOnlyList<PersonalShot> _personal = [];
+    public IReadOnlyList<PersonalShot> Personal { get => _personal; private set { _personal = value; Raise(); Raise(nameof(HasPersonal)); } }
+    public bool HasPersonal => _personal.Count > 0;
+    private IReadOnlyList<ShotItem> _personalThumbs = [];
+    public IReadOnlyList<ShotItem> PersonalThumbs { get => _personalThumbs; private set { _personalThumbs = value; Raise(); } }
+    /// <summary>Steam's screenshot folder for this edition's AppID, when it can be identified reliably.</summary>
+    public string? SteamShotsFolder { get; private set; }
+    private int _personalVersion;
+
+    /// <summary>Re-list this edition's personal screenshots (after a capture, on selection, when the app is activated).</summary>
+    public void RefreshPersonal()
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null) return;
+        int v = ++_personalVersion;
+        var captureDir = App.Services.Paths.ScreenshotsDir(Id);
+        int? appId = IsSteam ? Model.SteamAppId : null;
+        Task.Run(() =>
+        {
+            string? steamDir = appId is int a ? SteamScreenshots.FindFolder(App.Services.DetectSteamRoot(), a) : null;
+            var list = PersonalScreenshots.List(captureDir, steamDir);
+            var thumbs = list.Take(2).Select((p, i) => new ShotItem { Personal = p, Index = i }).ToList();
+            dispatcher.BeginInvoke(() =>
+            {
+                if (v != _personalVersion) return;
+                SteamShotsFolder = steamDir;
+                bool changed = list.Count != _personal.Count || list.Zip(_personal).Any(t => t.First.Path != t.Second.Path);
+                if (!changed) return;
+                Personal = list;
+                PersonalThumbs = thumbs;
+            });
+            foreach (var t in thumbs)
+            {
+                var bmp = Art.Load(t.Personal!.Path, 520);
+                if (bmp is not null) dispatcher.BeginInvoke(() => t.Thumb = bmp);
+            }
+        });
+    }
+
+    // ---- v1.5: favorites and reading status ----
+    public bool IsFavorite => Model.Favorite;
+    public ReadingStatus? Status => Model.ReadingStatus;
+    public bool HasStatus => Model.ReadingStatus is not null;
+    public string StatusText => ReadingStatusText.Name(Model.ReadingStatus);
+    /// <summary>Line under the poster title: edition (when meaningful) and reading status.</summary>
+    public string ShelfMeta => string.Join(" · ", new[] { EditionSubtitle, HasStatus ? StatusText : null }.Where(x => x is not null));
+    public bool HasShelfMeta => ShelfMeta.Length > 0;
+    /// <summary>Full name list for the poster tooltip (title, edition, aliases).</summary>
+    public string ShelfTooltip
+    {
+        get
+        {
+            var t = ToString();
+            if (Model.Aliases is { Count: > 0 } a) t += $"\nAlso known as: {string.Join(", ", a)}";
+            if (Model.Favorite) t += "\n★ Favorite";
+            if (HasStatus) t += $"\n{StatusText}";
+            return t;
+        }
+    }
     private List<ShotItem>? _shotThumbs;
     private bool _shotsRequested;
 
@@ -263,7 +330,8 @@ public sealed class EntryViewModel : ObservableObject
                                   nameof(VndbTitle), nameof(VndbOriginalTitle), nameof(VndbFacts), nameof(BannerDisplayFraming), nameof(BannerIsFit),
                                   nameof(LastPlayedUtc), nameof(LastPlayedSort), nameof(HasBeenPlayed), nameof(LastPlayedText), nameof(EditionSourceText), nameof(CardMeta), nameof(ControllerShort),
                                   nameof(EditionSubtitle), nameof(HasEditionSubtitle), nameof(PlayedText), nameof(HasPlayedText), nameof(LastPlayedLong), nameof(HasLastPlayed),
-                                  nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix) })
+                                  nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix),
+                                  nameof(IsFavorite), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip) })
             Raise(n);
         if (!ReferenceEquals(_galleryFrom, Model.Vndb))
         {
@@ -339,6 +407,8 @@ public sealed class MainViewModel : ObservableObject
             if (live.CanChangeLiveFiltering)
             {
                 live.LiveFilteringProperties.Add(nameof(EntryViewModel.HasBeenPlayed));
+                live.LiveFilteringProperties.Add(nameof(EntryViewModel.IsFavorite));
+                live.LiveFilteringProperties.Add(nameof(EntryViewModel.Status));
                 live.IsLiveFiltering = true;
             }
         }
@@ -349,11 +419,25 @@ public sealed class MainViewModel : ObservableObject
     private bool Matches(EntryViewModel e)
     {
         if (Page == LibraryPage.Continue && !e.HasBeenPlayed) return false;
-        if (string.IsNullOrWhiteSpace(SearchText)) return true;
-        var terms = SearchText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var hay = $"{e.Title} {e.Edition} {e.SourceLabel} {e.Model.SteamAppId} {e.OriginalTitle} {e.Model.Vndb?.Title} {e.Model.VndbId}";
-        return terms.All(t => hay.Contains(t, StringComparison.CurrentCultureIgnoreCase));
+        if (!_filter.Matches(e.Model)) return false;
+        return LibrarySearch.Matches(e.Model, SearchText);
     }
+
+    private LibraryFilter _filter = LibraryFilter.None;
+    /// <summary>Favorites / reading-status filter for the shelf (not saved; cleared with one click).</summary>
+    public LibraryFilter Filter
+    {
+        get => _filter;
+        set
+        {
+            if (!Set(ref _filter, value ?? LibraryFilter.None)) return;
+            View.Refresh();
+            RaiseCounts();
+            Raise(nameof(HasActiveFilter)); Raise(nameof(FilterLabel));
+        }
+    }
+    public bool HasActiveFilter => _filter.IsActive;
+    public string FilterLabel => _filter.IsActive ? _filter.Describe() : "Filter";
 
     private void ApplySort()
     {
@@ -437,12 +521,14 @@ public sealed class MainViewModel : ObservableObject
 
     private void RaiseCounts()
     {
-        Raise(nameof(CountText)); Raise(nameof(NoResults)); Raise(nameof(ShowAddTile)); Raise(nameof(PlayedCount)); Raise(nameof(ContinueEmpty));
+        Raise(nameof(CountText)); Raise(nameof(NoResults)); Raise(nameof(NoResultsText)); Raise(nameof(ShowAddTile)); Raise(nameof(PlayedCount)); Raise(nameof(ContinueEmpty));
         Raise(nameof(LibraryCountBadge)); Raise(nameof(ContinueCountBadge));
     }
 
     public bool IsEmpty => Entries.Count == 0;
     public bool NoResults => !IsEmpty && View.IsEmpty && !ContinueEmpty;
+    public string NoResultsText => HasActiveFilter && string.IsNullOrWhiteSpace(SearchText) ? "No editions match the current filter."
+        : HasActiveFilter ? "No editions match your search and filter." : "No editions match your search.";
     public int PlayedCount => Entries.Count(e => e.HasBeenPlayed);
     public string LibraryCountBadge => Entries.Count.ToString();
     public string ContinueCountBadge => PlayedCount.ToString();

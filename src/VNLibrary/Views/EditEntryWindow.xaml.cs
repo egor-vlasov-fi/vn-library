@@ -47,6 +47,9 @@ public partial class EditEntryWindow : Window
         SaveButton.Content = isNew ? "Add to library" : "Save";
 
         TitleBox.Text = entry.Title;
+        AliasesBox.Text = entry.Aliases is { Count: > 0 } al ? string.Join(", ", al) : "";
+        if (!string.IsNullOrWhiteSpace(entry.ImportedTitle) && entry.ImportedTitle != entry.Title)
+            AliasesHint.Text += $" Added as \"{entry.ImportedTitle}\" (still searchable).";
         EditionBox.Text = entry.Edition;
         DescriptionBox.Text = entry.EffectiveDescription;
         LangOverrideBox.Text = entry.LanguageOverride is { Count: > 0 } lo ? string.Join(", ", lo.Select(LanguageNames.Display)) : "";
@@ -444,6 +447,8 @@ public partial class EditEntryWindow : Window
 
         var updated = _entry.Clone();
         updated.Title = title;
+        updated.Aliases = Core.Models.LibrarySearch.ParseAliases(AliasesBox.Text);
+        updated.ImportedTitle ??= title; // new editions: the first saved title stays searchable after renames
         updated.Edition = EditionBox.Text.Trim();
         updated.LanguageNote = string.IsNullOrWhiteSpace(LangNoteBox.Text) ? null : LangNoteBox.Text.Trim();
         var langs = LanguageNames.ParseList(LangOverrideBox.Text);

@@ -26,6 +26,8 @@ public enum BindingAction
     MouseMiddle,
     WheelUp,
     WheelDown,
+    /// <summary>App action (v1.5): VN Library takes a screenshot of the game. Not a key, so it's independent of the keyboard shortcut.</summary>
+    TakeScreenshot,
 }
 
 public sealed class ButtonBinding

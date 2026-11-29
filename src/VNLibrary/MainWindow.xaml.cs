@@ -79,10 +79,16 @@ public partial class MainWindow : Window
             switch (e.PropertyName)
             {
                 case nameof(MainViewModel.Selected):
+                    // A search or filter hid the selected edition: show the first one still on the shelf instead of a blank area.
+                    if (_vm.Selected is null && !_vm.IsEmpty)
+                        Dispatcher.BeginInvoke(() => { if (_vm.Selected is null) _vm.Selected = _vm.View.Cast<EntryViewModel>().FirstOrDefault(); }, DispatcherPriority.Background);
                     CloseOverlays();
+                    WatchSelectedGallery();
                     UpdateHero();
                     UpdateHeroText();
                     _vm.Selected?.EnsureShotsLoaded();
+                    _vm.Selected?.RefreshPersonal();
+                    UpdateGallery(selectionChanged: true);
                     break;
                 case nameof(MainViewModel.PosterWidth):
                     S.Settings.PosterWidth = _vm.PosterWidth;
@@ -100,9 +106,190 @@ public partial class MainWindow : Window
             }
         };
         _vm.Selected?.EnsureShotsLoaded();
+        WatchSelectedGallery();
+        _vm.Selected?.RefreshPersonal();
+        Loaded += (_, _) => UpdateGallery(selectionChanged: true);
+        // Steam (or another tool) may have added screenshots while VN Library was in the background.
+        Activated += (_, _) => _vm.Selected?.RefreshPersonal();
+        InitCapture();
     }
 
     private readonly DispatcherTimer _settingsSave;
+
+    // ---------- Screenshot gallery (VNDB / My screenshots) ----------
+
+    private enum GalleryTab { Vndb, Mine }
+    private GalleryTab _galleryTab = GalleryTab.Vndb;
+    private bool _userPickedMine;
+    private bool _syncingTabs;
+    private EntryViewModel? _galleryWatched;
+
+    private void WatchSelectedGallery()
+    {
+        if (_galleryWatched is not null) _galleryWatched.PropertyChanged -= OnSelectedGalleryChanged;
+        _galleryWatched = _vm.Selected;
+        if (_galleryWatched is not null) _galleryWatched.PropertyChanged += OnSelectedGalleryChanged;
+    }
+
+    private void OnSelectedGalleryChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(EntryViewModel.PersonalThumbs) or nameof(EntryViewModel.ShotThumbs) or nameof(EntryViewModel.HasScreenshots))
+        {
+            UpdateGallery(selectionChanged: false);
+            UpdateHeroText();
+        }
+    }
+
+    /// <summary>Show the selected edition's VNDB or personal screenshots; hidden when it has neither.</summary>
+    private void UpdateGallery(bool selectionChanged)
+    {
+        var vm = _vm.Selected;
+        bool any = vm is not null && (vm.HasScreenshots || vm.HasPersonal);
+        ScreenshotsBlock.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        if (vm is null || !any) return;
+        if (selectionChanged || (_galleryTab == GalleryTab.Vndb && !vm.HasScreenshots) || (_galleryTab == GalleryTab.Mine && !vm.HasPersonal && !_userPickedMine))
+            _galleryTab = (_userPickedMine && vm.HasPersonal) || !vm.HasScreenshots ? GalleryTab.Mine : GalleryTab.Vndb;
+        _syncingTabs = true;
+        GalleryTabVndb.IsChecked = _galleryTab == GalleryTab.Vndb;
+        GalleryTabMine.IsChecked = _galleryTab == GalleryTab.Mine;
+        _syncingTabs = false;
+
+        bool mine = _galleryTab == GalleryTab.Mine;
+        var thumbs = mine ? vm.PersonalThumbs : vm.ShotThumbs;
+        int count = mine ? vm.Personal.Count : vm.Gallery.Count;
+        if (!ReferenceEquals(ShotStrip.ItemsSource, thumbs)) ShotStrip.ItemsSource = thumbs;
+        ShotStrip.Visibility = thumbs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        GalleryEmpty.Visibility = thumbs.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        GalleryEmpty.Text = mine
+            ? vm.Model.EffectiveCapture
+                ? S.Settings.ScreenshotKey != 0
+                    ? $"No screenshots yet. Press {CaptureHotkey.KeyName(S.Settings.ScreenshotKey)} in the game (or your controller's Take screenshot button) to save one here."
+                    : "No screenshots yet. Assign a screenshot key in Settings or a controller button under Controller."
+                : vm.IsSteam ? "No screenshots yet. Steam's screenshot key (F12 by default) saves them; they show here, labelled Steam."
+                : "No screenshots yet. VN Library capture is off for this edition (Controller → Screenshots)."
+            : "No suitable VNDB screenshots for this edition.";
+        ShotsFolderButton.Visibility = mine ? Visibility.Visible : Visibility.Collapsed;
+        ViewAllButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ViewAllText.Text = count > 2 ? $"View all ({count})" : "View all";
+    }
+
+    private void GalleryTab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_syncingTabs) return;
+        _galleryTab = ReferenceEquals(sender, GalleryTabMine) ? GalleryTab.Mine : GalleryTab.Vndb;
+        _userPickedMine = _galleryTab == GalleryTab.Mine;
+        UpdateGallery(selectionChanged: false);
+    }
+
+    private void ShotsFolder_Click(object sender, RoutedEventArgs e) { if (_vm.Selected is { } vm) OpenShotsFolder(vm); }
+
+    /// <summary>
+    /// The edition's VN Library capture folder (created on first use). A Steam edition without VN Library captures opens
+    /// Steam's own screenshot folder instead (read-only use: VN Library never changes Steam's files).
+    /// </summary>
+    private void OpenShotsFolder(EntryViewModel vm)
+    {
+        var dir = S.Paths.ScreenshotsDir(vm.Id);
+        bool hasOwn = Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*.png").Any();
+        if (!hasOwn && vm.SteamShotsFolder is { } steam && Directory.Exists(steam)) dir = steam;
+        else Directory.CreateDirectory(dir);
+        try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true })?.Dispose(); }
+        catch (Exception ex) { Log.Warn(ex.Message); _vm.SetStatus($"Couldn't open {dir}: {ex.Message}", error: true); }
+    }
+
+    // ---------- Favorites, reading status, filters ----------
+
+    private void PosterMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ContextMenu menu) return;
+        var vm = menu.DataContext as EntryViewModel ?? (menu.PlacementTarget as FrameworkElement)?.DataContext as EntryViewModel;
+        if (vm is null) return;
+        foreach (var item in menu.Items.OfType<MenuItem>())
+        {
+            if (item.Tag is "fav")
+            {
+                item.Header = vm.IsFavorite ? "Remove from favorites" : "Add to favorites";
+                if (item.Icon is TextBlock star) { star.Text = vm.IsFavorite ? "\uE735" : "\uE734"; star.Foreground = vm.IsFavorite ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("MutedBrush"); }
+            }
+            else if (item.Tag is string t && t.StartsWith("status:"))
+            {
+                var status = ParseStatus(t);
+                bool current = vm.Status == status;
+                item.Icon = current ? new TextBlock { Style = (Style)FindResource("Icon"), Text = "\uE73E", FontSize = 13, Foreground = (Brush)FindResource("AccentBrush") } : null;
+                item.FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+        }
+    }
+
+    private static ReadingStatus? ParseStatus(string tag) =>
+        Enum.TryParse<ReadingStatus>(tag["status:".Length..], out var s) ? s : null;
+
+    private void MenuFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (MenuTarget(sender) is not { } target || _vm.Entries.FirstOrDefault(x => x.Id == target.Id) is not { } vm) return;
+        vm.Model.Favorite = !vm.Model.Favorite;
+        vm.Refresh();
+        _vm.OnEntryChanged();
+        if (SaveLibrary()) _vm.SetStatus(vm.Model.Favorite ? $"Added \"{vm.Title}\" to favorites." : $"Removed \"{vm.Title}\" from favorites.");
+    }
+
+    private void MenuStatus_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string tag } || MenuTarget(sender) is not { } target || _vm.Entries.FirstOrDefault(x => x.Id == target.Id) is not { } vm) return;
+        vm.Model.ReadingStatus = ParseStatus(tag);
+        vm.Refresh();
+        _vm.OnEntryChanged();
+        if (SaveLibrary()) _vm.SetStatus($"\"{vm.Title}\": {ReadingStatusText.Name(vm.Model.ReadingStatus)}.");
+    }
+
+    private void MenuShotsFolder_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) OpenShotsFolder(vm); }
+
+    /// <summary>One menu for every shelf filter: favorites, then reading statuses (any of the ticked ones).</summary>
+    private void FilterButton_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = FilterButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        MenuItem Item(string header, bool on, Action toggle, string? auto = null)
+        {
+            var mi = new MenuItem { Header = header, Style = (Style)FindResource("VnMenuItem"), StaysOpenOnClick = true };
+            void Paint(bool v)
+            {
+                mi.Icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = v ? "\uE73E" : "", FontSize = 13, Foreground = (Brush)FindResource("AccentBrush") };
+                mi.FontWeight = v ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+            Paint(on);
+            mi.Click += (_, _) => { toggle(); Paint(!on); on = !on; };
+            System.Windows.Automation.AutomationProperties.SetName(mi, auto ?? header);
+            return mi;
+        }
+        var f = _vm.Filter;
+        menu.Items.Add(Item("Favorites only", f.FavoritesOnly, () => _vm.Filter = _vm.Filter with { FavoritesOnly = !_vm.Filter.FavoritesOnly }, "Filter: Favorites only"));
+        menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "Reading status", Tag = "Shows editions with any ticked status" });
+        foreach (ReadingStatus? st in new ReadingStatus?[] { ReadingStatus.NotStarted, ReadingStatus.Reading, ReadingStatus.OnHold, ReadingStatus.Completed, null })
+        {
+            var status = st;
+            bool on = f.Statuses?.Contains(status) == true;
+            menu.Items.Add(Item(ReadingStatusText.Name(status), on, () =>
+            {
+                var set = new HashSet<ReadingStatus?>(_vm.Filter.Statuses ?? new HashSet<ReadingStatus?>());
+                if (!set.Remove(status)) set.Add(status);
+                _vm.Filter = _vm.Filter with { Statuses = set.Count == 0 ? null : set };
+            }, $"Filter: {ReadingStatusText.Name(status)}"));
+        }
+        menu.Items.Add(new Separator());
+        var clear = new MenuItem { Header = "Clear filters", Style = (Style)FindResource("VnMenuItem") };
+        clear.Icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = "\uE711", FontSize = 12 };
+        clear.Click += (_, _) => ClearFilter_Click(clear, new RoutedEventArgs());
+        System.Windows.Automation.AutomationProperties.SetName(clear, "Filter: Clear filters");
+        menu.Items.Add(clear);
+        menu.Closed += (_, _) => Log.Info($"Shelf filter: {_vm.Filter.Describe()}");
+        menu.IsOpen = true;
+    }
+
+    private void ClearFilter_Click(object sender, RoutedEventArgs e)
+    {
+        _vm.Filter = LibraryFilter.None;
+        Log.Info("Shelf filter cleared");
+    }
     private readonly DispatcherTimer _clock;
 
     /// <summary>Verification hook (like VNLIBRARY_DEBUG_ART_DELAY_MS): Play records a successful launch without starting anything.</summary>
@@ -152,7 +339,7 @@ public partial class MainWindow : Window
         _vm.ShelfPosterWidth = r.PosterWidth;
 
         double leftW = Math.Round(Math.Clamp(width * 0.34, 360, 560));
-        double rightW = Math.Round(Math.Clamp(width * 0.28, 300, 440));
+        double rightW = Math.Round(Math.Clamp(width * 0.30, 300, 470));
         HeroLeftColumn.Width = new GridLength(leftW);
         HeroRightColumn.Width = new GridLength(rightW);
         // The artwork button lives in the open middle; hide it when the middle is too narrow.
@@ -161,8 +348,8 @@ public partial class MainWindow : Window
     }
 
     private const double DescLineHeight = 23;
-    /// <summary>The two screenshot thumbnails together are at most this wide (they keep their own proportions).</summary>
-    private const double MaxShotStripWidth = 330;
+    /// <summary>Screenshot tile slot shape (width / height). Every tile has this slot; the picture keeps its own shape inside.</summary>
+    private const double TileAspect = 1.6;
 
     /// <summary>Fit the left and right hero columns into the current hero height.</summary>
     private void UpdateHeroText()
@@ -185,35 +372,43 @@ public partial class MainWindow : Window
         HeroTitle.LineHeight = Math.Round(chosen * 0.97);
         HeroTitle.MaxHeight = Math.Round(chosen * 0.97) * 3 + 4;
 
-        // Right: shorten the excerpt first (4 → 2 lines), then drop the Screenshots heading, then make thumbnails smaller.
+        // Right: the two screenshot tiles use the column's full width. In shorter windows the excerpt gets shorter first,
+        // then the About heading and the second language line go, and only then do the tiles get smaller (compact gallery).
         double rightW = HeroRightColumn.Width.Value;
-        double stripW = Math.Min(rightW, MaxShotStripWidth);
-        double thumbFull = vm.HasScreenshots ? (stripW - 10) / 2 / Math.Max(1.2, vm.ShotThumbs.FirstOrDefault()?.Aspect ?? 1.333) : 0;
+        bool gallery = vm.HasScreenshots || vm.HasPersonal;
+        double tileFull = (rightW - 10) / 2 / TileAspect;
         double fullTextH = vm.HasDescription ? MeasureText(vm.Description, rightW) : 0;
         double langLines = vm.HasLanguagesLine ? Math.Min(2, Math.Max(1, Math.Round(MeasureLine(vm.LanguagesPrefix + vm.LanguagesLine, rightW) / 22))) : 0;
-        // Steps, most generous first: description lines, Screenshots heading, thumbnail scale, About heading, language lines.
-        var configs = new (int Lines, bool Heading, double Thumb, bool About, double LangLines)[]
+        var configs = new (int Lines, double Tile, bool About, double LangLines)[]
         {
-            (4, true, 1, true, 2), (3, true, 1, true, 2), (3, false, 1, true, 2), (3, false, 0.8, true, 2), (3, false, 0.62, true, 2),
-            (2, false, 0.62, true, 2), (2, false, 0.5, true, 1), (2, false, 0.5, false, 1), (1, false, 0.5, false, 1),
+            (4, 1, true, 2), (3, 1, true, 2), (3, 1, true, 1), (3, 1, false, 1), (2, 1, false, 1),
+            (2, 0.8, false, 1), (2, 0.66, false, 1), (1, 0.66, false, 1), (1, 0.52, false, 1),
         };
         var pick = configs[^1];
         foreach (var c in configs)
         {
-            double lang = langLines == 0 ? 0 : 12 + 22 * Math.Min(langLines, c.LangLines);
-            double baseH = (c.About ? 40 : 0) + lang + (vm.HasLanguageNote ? 22 : 0) + 34 /* VNDB */;
-            double desc = vm.HasDescription ? Math.Min(c.Lines * DescLineHeight, fullTextH) + 6 : 30;
-            bool more = fullTextH > c.Lines * DescLineHeight + 1;
-            double shots = vm.HasScreenshots ? 14 + (c.Heading ? 36 : 0) + thumbFull * c.Thumb : 0;
-            if (baseH + desc + (more ? 28 : 0) + shots <= avail) { pick = c; break; }
+            double h = (c.About ? 38 : 0)
+                       + (vm.HasDescription ? Math.Min(c.Lines * DescLineHeight, fullTextH) + 4 : 26)
+                       + 32 /* Read more · VNDB */
+                       + (langLines == 0 ? 0 : 8 + 22 * Math.Min(langLines, c.LangLines))
+                       + (vm.HasLanguageNote ? 22 : 0)
+                       + (gallery ? 12 + 32 + 6 + tileFull * c.Tile : 0);
+            if (h <= avail) { pick = c; break; }
         }
         AboutHeading.Visibility = pick.About ? Visibility.Visible : Visibility.Collapsed;
         LanguagesBlock.MaxHeight = 22 * pick.LangLines;
         DescriptionText.MaxHeight = pick.Lines * DescLineHeight;
         ReadMoreButton.Visibility = vm.HasDescription && fullTextH > pick.Lines * DescLineHeight + 1 ? Visibility.Visible : Visibility.Collapsed;
-        ScreenshotsHeading.Visibility = pick.Heading ? Visibility.Visible : Visibility.Collapsed;
-        ShotStrip.Width = Math.Round(stripW * pick.Thumb);
+        // Tiles: each slot is half the strip minus the 10 px gap (the gap trails the second tile, hence +10).
+        ShotStrip.Width = Math.Round(rightW * pick.Tile) + 10;
+        ShotStrip.Margin = new Thickness(0, 6, -10, 0);
+        GalleryEmpty.MaxWidth = rightW;
+        // Narrow column (minimum window): the tabs carry the meaning, the serif heading steps aside.
+        ScreenshotsHeading.Visibility = rightW >= 360 || pick.Tile >= 1 ? Visibility.Visible : Visibility.Collapsed;
+        _lastTileScale = pick.Tile;
     }
+
+    private double _lastTileScale = 1;
 
     private int TitleLines(string text, double size, double width)
     {
@@ -442,55 +637,84 @@ public partial class MainWindow : Window
         Log.Info($"Read more: '{_vm.Selected}'");
     }
 
-    private List<VndbImage> _viewerShots = new();
+    /// <summary>One picture in the viewer: a VNDB screenshot (via the screenshot cache) or a personal file.</summary>
+    private sealed record ViewerItem(VndbImage? Vndb, PersonalShot? Personal);
+    private List<ViewerItem> _viewerItems = new();
     private int _viewerIndex, _viewerVersion;
     private IInputElement? _focusBeforeOverlay;
 
     private void Shot_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: ViewModels.ShotItem item }) OpenViewer(item.Index);
+        if (sender is FrameworkElement { DataContext: ViewModels.ShotItem item }) OpenViewer(item.Index, item.IsPersonal);
     }
 
-    /// <summary>Open the large screenshot viewer at one of the selected edition's suitable screenshots.</summary>
-    public void OpenViewer(int index)
+    private void ViewAll_Click(object sender, RoutedEventArgs e) => OpenViewer(0, _galleryTab == GalleryTab.Mine);
+
+    /// <summary>Open the large viewer at one picture of the selected edition's VNDB or personal screenshots.</summary>
+    public void OpenViewer(int index, bool personal = false)
     {
-        if (_vm.Selected is not { HasScreenshots: true } sel) return;
+        if (_vm.Selected is not { } sel) return;
+        var items = personal
+            ? sel.Personal.Select(p => new ViewerItem(null, p)).ToList()
+            : sel.Gallery.Select(g => new ViewerItem(g, null)).ToList();
+        if (items.Count == 0) return;
         _focusBeforeOverlay = Keyboard.FocusedElement;
-        _viewerShots = sel.Gallery.ToList();
-        _viewerIndex = Math.Clamp(index, 0, _viewerShots.Count - 1);
+        _viewerItems = items;
+        _viewerIndex = Math.Clamp(index, 0, items.Count - 1);
         ViewerOverlay.Visibility = Visibility.Visible;
         ViewerClose.Focus();
         ShowViewerImage();
+        Log.Info($"Viewer: {(personal ? "my screenshots" : "VNDB")} {_viewerIndex + 1}/{items.Count} for '{sel}'");
     }
 
     private void ShowViewerImage()
     {
         int v = ++_viewerVersion;
-        var shot = _viewerShots[_viewerIndex];
-        ViewerCaption.Text = $"{_viewerIndex + 1} / {_viewerShots.Count}   ·   {shot.Width}×{shot.Height}   ·   from VNDB";
+        var item = _viewerItems[_viewerIndex];
         ViewerPrev.IsEnabled = _viewerIndex > 0;
-        ViewerNext.IsEnabled = _viewerIndex < _viewerShots.Count - 1;
-        // The cached thumbnail shows at once; the full image replaces it when ready.
-        var thumbPath = shot.Thumbnail is { } tu ? S.Screenshots.TryGet(tu) : null;
-        ViewerImage.Source = thumbPath is null ? null : Art.Load(thumbPath, 480);
+        ViewerNext.IsEnabled = _viewerIndex < _viewerItems.Count - 1;
         ViewerLoading.Visibility = Visibility.Visible;
         ViewerLoading.Text = "Loading…";
         var dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-        int decode = (int)Math.Clamp(ActualWidth * dpi, 960, Math.Max(960, shot.Width));
+        int decode = (int)Math.Clamp(ActualWidth * dpi, 960, 3840);
+        string counter = $"{_viewerIndex + 1} / {_viewerItems.Count}";
+        if (item.Vndb is { } shot)
+        {
+            ViewerCaption.Text = $"{counter}   ·   {shot.Width}×{shot.Height}   ·   from VNDB";
+            // The cached thumbnail shows at once; the full image replaces it when ready.
+            var thumbPath = shot.Thumbnail is { } tu ? S.Screenshots.TryGet(tu) : null;
+            ViewerImage.Source = thumbPath is null ? null : Art.Load(thumbPath, 480);
+        }
+        else
+        {
+            var p = item.Personal!;
+            ViewerCaption.Text = $"{counter}   ·   {(p.FromSteam ? "Steam screenshot" : "VN Library capture")}   ·   {p.TakenUtc.ToLocalTime():g}";
+            ViewerImage.Source = null;
+        }
         Task.Run(async () =>
         {
-            var path = await S.Screenshots.GetAsync(shot.Url);
-            return path is null ? null : Art.Load(path, Math.Min(decode, shot.Width));
+            if (item.Vndb is { } sh)
+            {
+                var path = await S.Screenshots.GetAsync(sh.Url);
+                return path is null ? null : Art.Load(path, Math.Min(decode, sh.Width));
+            }
+            var full = Art.Load(item.Personal!.Path, 0); // native size: the capture's own resolution
+            return full is { PixelWidth: > 0 } && full.PixelWidth > decode ? Art.Load(item.Personal.Path, decode) : full;
         }).ContinueWith(t =>
         {
             if (v != _viewerVersion || ViewerOverlay.Visibility != Visibility.Visible) return;
             if (t.IsFaulted || t.Result is null)
             {
-                ViewerLoading.Text = "Couldn't load this screenshot. You may be offline.";
+                ViewerLoading.Text = item.Vndb is null ? "Couldn't open this screenshot file." : "Couldn't load this screenshot. You may be offline.";
                 return;
             }
             ViewerImage.Source = t.Result;
             ViewerLoading.Visibility = Visibility.Collapsed;
+            if (item.Personal is { } pp)
+            {
+                var (w, h) = Art.PixelSize(pp.Path) ?? (t.Result.PixelWidth, t.Result.PixelHeight);
+                ViewerCaption.Text = $"{counter}   ·   {w}×{h}   ·   {(pp.FromSteam ? "Steam screenshot" : "VN Library capture")}   ·   {pp.TakenUtc.ToLocalTime():g}";
+            }
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
@@ -499,7 +723,7 @@ public partial class MainWindow : Window
 
     private void StepViewer(int delta)
     {
-        int next = Math.Clamp(_viewerIndex + delta, 0, _viewerShots.Count - 1);
+        int next = Math.Clamp(_viewerIndex + delta, 0, _viewerItems.Count - 1);
         if (next == _viewerIndex) return;
         _viewerIndex = next;
         ShowViewerImage();
@@ -681,6 +905,7 @@ public partial class MainWindow : Window
         EntryViewModel? first = null;
         foreach (var entry in dlg.Imported)
         {
+            entry.ImportedTitle ??= entry.Title; // the Steam name stays searchable after a rename
             var vm = new EntryViewModel(entry);
             _vm.Entries.Add(vm);
             first ??= vm;
@@ -800,6 +1025,7 @@ public partial class MainWindow : Window
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
         _vm.ShowContinueBanner = S.Settings.ShowContinueBanner;
         ApplyVisualSettings();
+        ApplyCaptureSettings();
     }
 
     private void Controller_Click(object sender, RoutedEventArgs e)
@@ -818,6 +1044,8 @@ public partial class MainWindow : Window
         {
             vm.Refresh();
             SaveLibrary();
+            UpdateCaptureHook();
+            UpdateGallery(selectionChanged: false);
         }
     }
 
@@ -901,6 +1129,7 @@ public partial class MainWindow : Window
                 return;
             }
             CloseReplacedSessionClock(entry.Id);
+            WireSession(session);
             S.SetSession(session);
             _sessionTimer.Start();
             UpdateSessionUi();
@@ -912,6 +1141,20 @@ public partial class MainWindow : Window
             _vm.SetStatus(running
                 ? $"Handed \"{vm.Title}\" to Steam (steam://run/{appId}). Steam manages the session and controller input."
                 : $"Starting Steam for \"{vm.Title}\" (steam://run/{appId})…");
+            if (entry.EffectiveCapture)
+            {
+                // VN Library screenshots for this Steam edition: track the game window only; Steam Input keeps the controller.
+                try
+                {
+                    var tracking = GameSession.AttachSteam(entry, null, launched, () => SteamLauncher.GetRunningAppId() == appId);
+                    CloseReplacedSessionClock(entry.Id);
+                    WireSession(tracking);
+                    S.SetSession(tracking);
+                    _sessionTimer.Start();
+                    UpdateSessionUi();
+                }
+                catch (LaunchException ex) { Log.Warn($"VN Library screenshots unavailable for this Steam launch: {ex.Message}"); }
+            }
         }
         WatchSteam(vm, appId, remap);
     }
@@ -997,6 +1240,7 @@ public partial class MainWindow : Window
             return;
         }
         CloseReplacedSessionClock(entry.Id);
+        WireSession(session);
         S.SetSession(session);
         MarkPlayed(vm);
         StartClock(vm, $"process {session.RootPid} started");
@@ -1073,7 +1317,7 @@ public partial class MainWindow : Window
             if (!mine) continue;
             string text;
             if (!session!.RemapperEnabled)
-                text = "Running · remapper off";
+                text = session.IsSteam ? "Running through Steam · Steam Input manages the controller" : "Running · remapper off";
             else if (session.IsSteam && !session.GameWindowFound)
                 text = "Waiting for the game window · the remapper stays idle until Steam has started the game";
             else if (session.IsSteam && session.PausedForOverlay)
@@ -1088,6 +1332,7 @@ public partial class MainWindow : Window
                 text = session.IsSteam ? "Running through Steam · VN Library controller mapping active" : "Running · controller mapping active";
             else
                 text = "Running · mapping paused (game not in foreground)";
+            if (e.Model.EffectiveCapture && S.Settings.ScreenshotKey != 0) text += $" · {CaptureHotkey.KeyName(S.Settings.ScreenshotKey)} saves a screenshot";
             e.SessionText = text;
         }
         if (session is null) _sessionTimer.Stop();

@@ -4,6 +4,9 @@ namespace VNLibrary.Core.Models;
 
 public enum EntrySource { Local, Steam }
 
+/// <summary>Optional, manual reading status (v1.5). Independent of launch history.</summary>
+public enum ReadingStatus { NotStarted, Reading, OnHold, Completed }
+
 /// <summary>Who handles the controller for a Steam edition. Stored per edition; changes apply on the next launch.</summary>
 public enum SteamControllerMode
 {
@@ -72,10 +75,28 @@ public sealed class LibraryEntry
     /// </summary>
     public long? PlayTimeSeconds { get; set; }
 
+    // v1.5 library organisation. All optional, so older files load unchanged.
+    public bool Favorite { get; set; }
+    /// <summary>Manual reading status; null = not set.</summary>
+    public ReadingStatus? ReadingStatus { get; set; }
+    /// <summary>The user's own alternative names ("Also known as"), searched like the title.</summary>
+    public List<string>? Aliases { get; set; }
+    /// <summary>The title the edition was first added with (Steam name, or the first saved title), so search still finds it after a rename.</summary>
+    public string? ImportedTitle { get; set; }
+    /// <summary>
+    /// Capture screenshots with VN Library (hotkey / controller binding) for this edition. Null = default: on for standalone
+    /// editions, off for Steam editions (which use Steam's own screenshot key).
+    /// </summary>
+    public bool? CaptureWithVnLibrary { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool EffectiveCapture => CaptureWithVnLibrary ?? Source == EntrySource.Local;
+
     public LibraryEntry Clone()
     {
         var c = (LibraryEntry)MemberwiseClone();
         c.LanguageOverride = LanguageOverride?.ToList(); // VndbDetails is immutable and may be shared
+        c.Aliases = Aliases?.ToList();
         return c;
     }
 

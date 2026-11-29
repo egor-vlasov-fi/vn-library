@@ -21,6 +21,11 @@ public partial class SettingsWindow : Window
         ContinueBannerCheck.IsChecked = App.Services.Settings.ShowContinueBanner;
         AcrylicCheck.IsChecked = App.Services.Settings.AcrylicEnabled;
         TransparencySlider.Value = App.Services.Settings.EffectiveTransparency;
+        foreach (var (vk, name) in Services.CaptureHotkey.Choices)
+            ShotKeyBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = name, Tag = vk });
+        int cur = App.Services.Settings.ScreenshotKey;
+        ShotKeyBox.SelectedItem = ShotKeyBox.Items.Cast<System.Windows.Controls.ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == cur)
+                                  ?? ShotKeyBox.Items.Cast<System.Windows.Controls.ComboBoxItem>().First(i => (int)i.Tag == 0x7B);
         UpdateTransparencyUi();
         if (Backdrop.Unavailable is { } why) TransparencyHint.Text = $"{why} The setting is kept for when the effect is available.";
         if (!Backdrop.BlurSupported) { AcrylicHint.Text = "Needs Windows 11 version 22H2 or later; what shows through stays unblurred."; }
@@ -49,6 +54,14 @@ public partial class SettingsWindow : Window
         App.Services.Settings.TiltEnabled = TiltCheck.IsChecked == true;
         App.Services.SaveSettings();
         if (Owner?.DataContext is ViewModels.MainViewModel vm) vm.TiltEnabled = App.Services.Settings.TiltEnabled;
+    }
+
+    private void ShotKey_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (!_ready || ShotKeyBox.SelectedItem is not System.Windows.Controls.ComboBoxItem { Tag: int vk }) return;
+        App.Services.Settings.ScreenshotKey = vk;
+        App.Services.SaveSettings();
+        (Owner as MainWindow)?.ApplyCaptureSettings();
     }
 
     private void ContinueBanner_Changed(object sender, RoutedEventArgs e)

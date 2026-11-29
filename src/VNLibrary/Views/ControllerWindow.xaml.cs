@@ -26,6 +26,7 @@ public sealed class BindingRow : ObservableObject
         new(BindingAction.MouseMiddle, "Middle click"),
         new(BindingAction.WheelUp, "Wheel up"),
         new(BindingAction.WheelDown, "Wheel down"),
+        new(BindingAction.TakeScreenshot, "Take screenshot (VN Library)"),
     ];
 
     public PadButton Button { get; }
@@ -136,8 +137,10 @@ public partial class ControllerWindow : Window
             RunningHint.Visibility = s is not null && s.Entry.Id == entry.Id && !s.HasEnded ? Visibility.Visible : Visibility.Collapsed;
             (entry.SteamControllerMode == SteamControllerMode.VnLibrary ? VnLibraryMode : SteamInputMode).IsChecked = true;
         }
+        CaptureCheck.IsChecked = entry.EffectiveCapture;
         _ready = true;
         ApplyMode();
+        UpdateCaptureHint();
 
         Closed += (_, _) => StopDiagnostics();
         PreviewKeyDown += OnPreviewKeyDown;
@@ -145,7 +148,23 @@ public partial class ControllerWindow : Window
 
     private bool ProfileVisible => !_isSteam || VnLibraryMode.IsChecked == true;
 
-    private void Mode_Changed(object sender, RoutedEventArgs e) { if (_ready) ApplyMode(); }
+    private void Capture_Changed(object sender, RoutedEventArgs e) { if (_ready) UpdateCaptureHint(); }
+
+    /// <summary>What VN Library capture means for this edition, including the Steam shortcut conflict.</summary>
+    private void UpdateCaptureHint()
+    {
+        int vk = App.Services.Settings.ScreenshotKey;
+        string key = vk == 0 ? "no keyboard shortcut (set one in Settings)" : $"{Services.CaptureHotkey.KeyName(vk)} (change it in Settings)";
+        bool on = CaptureCheck.IsChecked == true;
+        CaptureHint.Text = !_isSteam
+            ? on ? $"Saves the game's picture (client area only, PNG) under My screenshots with {key}, or a controller button set to \"Take screenshot\" below. Only while the game is in front."
+                 : "Off: no shortcut or controller capture for this edition."
+            : on ? $"VN Library also captures this game with {key}" + (VnLibraryMode.IsChecked == true ? " or a button set to \"Take screenshot\"." : ".") +
+                   " Steam's screenshot key (F12 by default) keeps working; if both use the same key you may get two screenshots, so change one of them (Steam → Settings → In Game → Screenshot shortcut keys). Your controller mode is unchanged."
+                 : "Off (default for Steam editions): use Steam's screenshot key and controller layout. Steam's screenshots for this game still show under My screenshots, labelled Steam.";
+    }
+
+    private void Mode_Changed(object sender, RoutedEventArgs e) { if (_ready) { ApplyMode(); UpdateCaptureHint(); } }
 
     /// <summary>
     /// Steam Input mode never opens the controller (v1 behavior); the profile editor and live diagnostics
@@ -361,6 +380,14 @@ public partial class ControllerWindow : Window
         }
         if (saveProfile)
             Log.Info($"Saved controller profile for '{_entry.Title}' ({profile.Bindings.Count} bindings, left stick {profile.LeftStickMouse}, right stick {profile.RightStickMouse}, dz {profile.StickDeadZone}, speed {profile.StickSpeed})");
+        bool capture = CaptureCheck.IsChecked == true;
+        bool? stored = capture == (_entry.Source == EntrySource.Local) ? null : capture; // default stays implicit
+        if (_entry.CaptureWithVnLibrary != stored)
+        {
+            _entry.CaptureWithVnLibrary = stored;
+            EntryChanged = true;
+            Log.Info($"VN Library screenshots for '{_entry.Title}' ({_entry.Id}): {(capture ? "on" : "off")}");
+        }
         DialogResult = true;
     }
 }

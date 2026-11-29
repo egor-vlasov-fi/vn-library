@@ -37,6 +37,12 @@ public sealed class RemapEngine
     }
 
     public bool IsActive { get { lock (_gate) return _wasActive; } }
+
+    /// <summary>
+    /// Raised (on the input thread) when a button bound to <see cref="BindingAction.TakeScreenshot"/> is pressed while the
+    /// game is in front. Press edges only, so holding the button gives one request.
+    /// </summary>
+    public event Action? ScreenshotRequested;
     public int HeldCount { get { lock (_gate) return _held.Count; } }
 
     /// <summary>Swap in an edited profile. Held outputs are released and a fresh press is required.</summary>
@@ -145,6 +151,7 @@ public sealed class RemapEngine
             case BindingAction.MouseMiddle: Hold((1, (int)MouseButton.Middle)); break;
             case BindingAction.WheelUp: _sink.Wheel(120); _wheelTimers[b] = -WheelRepeatDelay; break;
             case BindingAction.WheelDown: _sink.Wheel(-120); _wheelTimers[b] = -WheelRepeatDelay; break;
+            case BindingAction.TakeScreenshot: ScreenshotRequested?.Invoke(); break;
         }
     }
 

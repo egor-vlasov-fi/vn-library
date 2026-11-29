@@ -9,6 +9,8 @@ public sealed class AppSettings
     public bool AcrylicEnabled { get; set; }
     /// <summary>Show the slim Continue Playing banner under the featured artwork. Off reclaims its space.</summary>
     public bool ShowContinueBanner { get; set; } = true;
+    /// <summary>Virtual-key code of the screenshot shortcut (F12 by default); 0 = disabled. Applies while a capture-enabled game is in front.</summary>
+    public int ScreenshotKey { get; set; } = 0x7B;
     /// <summary>Window transparency in percent (0 = solid). Null in settings saved before 1.2.</summary>
     public int? WindowTransparency { get; set; }
     /// <summary>Poster width in the library grid, in device-independent pixels.</summary>

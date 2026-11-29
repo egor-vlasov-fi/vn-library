@@ -718,6 +718,32 @@
         </Setter>
     </Style>
 
+    <!-- Small pill tabs (screenshot gallery: VNDB / My screenshots) -->
+    <Style x:Key="GalleryTab" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="#C8BAB3" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Bd" CornerRadius="11" Padding="10,2,10,3" Background="#14FFFFFF" BorderBrush="Transparent" BorderThickness="1">
+                        <ContentPresenter VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="#24FFFFFF" /></Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="#33F2A488" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="#99F2A488" />
+                            <Setter Property="Foreground" Value="#FFF7D5C7" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" /></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Thin horizontal scroll bar for the shelf -->
     <Style x:Key="ShelfThumb" TargetType="Thumb">
         <Setter Property="Template">

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using VNLibrary.Core.Input;
 using VNLibrary.Core.Models;
+using VNLibrary.Core.Native;
 
 namespace VNLibrary.Core.Launch;
 
@@ -45,6 +46,20 @@ public sealed class GameSession : IDisposable
     public bool PausedForOverlay => _guidePaused;
 
     public event Action<GameSession>? Ended;
+    /// <summary>The controller's Take screenshot binding was pressed while the game was in front (input thread).</summary>
+    public event Action<GameSession>? ScreenshotRequested;
+
+    /// <summary>The game's window to capture: the foreground window when it belongs to the game, else its largest visible window.</summary>
+    public nint FindGameWindow()
+    {
+        var fg = Win32.GetForegroundWindow();
+        if (fg != 0)
+        {
+            Win32.GetWindowThreadProcessId(fg, out var pid);
+            if (_tracker.TrackedPids.Contains(pid) && Win32.IsWindowVisible(fg) && !Win32.IsToolWindow(fg)) return fg;
+        }
+        return Win32.FindVisibleTopLevelWindow(_tracker.TrackedPids);
+    }
 
     private GameSession(LibraryEntry entry, GameProcessTracker tracker, int rootPid, bool elevated, bool steam,
         ControllerProfile? profile, IInputSink? sink, GamepadService? gamepads)
@@ -60,6 +75,7 @@ public sealed class GameSession : IDisposable
         {
             _sink = sink;
             _engine = new RemapEngine(sink, profile.Clone().Normalize());
+            _engine.ScreenshotRequested += () => ScreenshotRequested?.Invoke(this);
             _lease = gamepads.Acquire(OnTick);
             Log.Info(steam
                 ? $"Remapper attached to Steam edition '{entry.Title}' (AppID {entry.SteamAppId}, folder '{entry.SteamInstallDir}', exe override '{entry.TrackedExeOverride}')"
@@ -91,14 +107,14 @@ public sealed class GameSession : IDisposable
     /// <paramref name="launchedUtc"/>. <paramref name="steamSaysRunning"/> (Steam's RunningAppID check) keeps the
     /// session alive across a launcher hand-off.
     /// </summary>
-    public static GameSession AttachSteam(LibraryEntry entry, ControllerProfile profile, DateTime launchedUtc,
+    /// <param name="profile">Null = track the game only (Steam Input keeps the controller), e.g. for VN Library screenshots.</param>
+    public static GameSession AttachSteam(LibraryEntry entry, ControllerProfile? profile, DateTime launchedUtc,
         Func<bool>? steamSaysRunning, IInputSink? sink = null, GamepadService? gamepads = null, TimeSpan? giveUpAfter = null)
     {
         if (entry.Source != EntrySource.Steam) throw new InvalidOperationException("AttachSteam is only for Steam editions.");
         if (string.IsNullOrWhiteSpace(entry.SteamInstallDir) && string.IsNullOrWhiteSpace(entry.TrackedExeOverride))
             throw new LaunchException("This Steam edition has no install folder recorded, so its game window can't be identified. Re-import it from Steam or set the game executable in Edit.");
-        sink ??= new SendInputSink();
-        gamepads ??= GamepadService.Shared;
+        if (profile is not null) { sink ??= new SendInputSink(); gamepads ??= GamepadService.Shared; }
         var dir = !string.IsNullOrWhiteSpace(entry.SteamInstallDir) ? entry.SteamInstallDir! : Path.GetDirectoryName(entry.TrackedExeOverride!)!;
         var tracker = GameProcessTracker.ForInstallFolder(dir, entry.TrackedExeOverride, launchedUtc, steamSaysRunning, giveUpAfter: giveUpAfter);
         return new GameSession(entry, tracker, 0, elevated: false, steam: true, profile, sink, gamepads);
