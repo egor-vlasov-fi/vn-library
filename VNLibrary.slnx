@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/VNLibrary.Core/VNLibrary.Core.csproj" />
+    <Project Path="src/VNLibrary/VNLibrary.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/VNLibrary.Tests/VNLibrary.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/VNLibrary.Diag/VNLibrary.Diag.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,33 @@
+namespace VNLibrary.Core.Models;
+
+public sealed class AppSettings
+{
+    public bool TiltEnabled { get; set; } = true;
+    /// <summary>Fade a background image (user-chosen, or a large landscape banner) behind the library for the selected edition.</summary>
+    public bool BackgroundEnabled { get; set; } = true;
+    /// <summary>Blur what shows through a transparent window (Windows 11 acrylic). Only applies when transparency is above 0%.</summary>
+    public bool AcrylicEnabled { get; set; }
+    /// <summary>Window transparency in percent (0 = solid). Null in settings saved before 1.2.</summary>
+    public int? WindowTransparency { get; set; }
+    /// <summary>Poster width in the library grid, in device-independent pixels.</summary>
+    public double PosterWidth { get; set; } = DefaultPosterWidth;
+
+    public const int MaxTransparency = 80;
+    public const double MinPosterWidth = 110, MaxPosterWidth = 240, DefaultPosterWidth = 160;
+
+    /// <summary>
+    /// Transparency to apply. Settings from 1.1 had only the acrylic switch, which showed the desktop faintly (about 18%);
+    /// that look is kept until the user moves the new slider.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int EffectiveTransparency => Math.Clamp(WindowTransparency ?? (AcrylicEnabled ? 18 : 0), 0, MaxTransparency);
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double EffectivePosterWidth => double.IsFinite(PosterWidth) ? Math.Clamp(PosterWidth, MinPosterWidth, MaxPosterWidth) : DefaultPosterWidth;
+    /// <summary>User-chosen Steam folder, used when automatic detection fails or is wrong.</summary>
+    public string? SteamPathOverride { get; set; }
+    public Guid? LastSelectedEntry { get; set; }
+    public double? WindowWidth { get; set; }
+    public double? WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
+}

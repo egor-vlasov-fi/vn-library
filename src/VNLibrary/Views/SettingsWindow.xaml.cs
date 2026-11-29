@@ -1,0 +1,112 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using Microsoft.Win32;
+using VNLibrary.Core;
+using VNLibrary.Core.Steam;
+using VNLibrary.Services;
+
+namespace VNLibrary.Views;
+
+public partial class SettingsWindow : Window
+{
+    private readonly bool _ready;
+
+    public SettingsWindow()
+    {
+        InitializeComponent();
+        DarkWindow.Apply(this);
+        TiltCheck.IsChecked = App.Services.Settings.TiltEnabled;
+        BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
+        AcrylicCheck.IsChecked = App.Services.Settings.AcrylicEnabled;
+        TransparencySlider.Value = App.Services.Settings.EffectiveTransparency;
+        UpdateTransparencyUi();
+        if (Backdrop.Unavailable is { } why) TransparencyHint.Text = $"{why} The setting is kept for when the effect is available.";
+        if (!Backdrop.BlurSupported) { AcrylicHint.Text = "Needs Windows 11 version 22H2 or later; what shows through stays unblurred."; }
+        // Settings apply live; they are written once when the window closes.
+        Closed += (_, _) => App.Services.SaveSettings();
+        DataText.Text = App.Services.Paths.Root;
+        var v = typeof(App).Assembly.GetName().Version;
+        AboutText.Text = $"VN Library {v?.ToString(3)} · .NET {Environment.Version} · {(Environment.Is64BitProcess ? "x64" : "x86")}";
+        UpdateSteamText();
+        _ready = true;
+    }
+
+    private void UpdateSteamText()
+    {
+        var s = App.Services.Settings;
+        var detected = App.Services.DetectSteamRoot();
+        SteamText.Text = detected is null
+            ? "Steam installation: not found. Choose the folder that contains steam.exe."
+            : $"Steam installation: {detected}{(string.IsNullOrEmpty(s.SteamPathOverride) ? " (detected automatically)" : " (chosen manually)")}";
+        ResetSteamButton.Visibility = string.IsNullOrEmpty(s.SteamPathOverride) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void Tilt_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        App.Services.Settings.TiltEnabled = TiltCheck.IsChecked == true;
+        App.Services.SaveSettings();
+        if (Owner?.DataContext is ViewModels.MainViewModel vm) vm.TiltEnabled = App.Services.Settings.TiltEnabled;
+    }
+
+    private void Visual_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        App.Services.Settings.BackgroundEnabled = BackgroundCheck.IsChecked == true;
+        App.Services.Settings.AcrylicEnabled = AcrylicCheck.IsChecked == true;
+        App.Services.SaveSettings();
+        (Owner as MainWindow)?.ApplyVisualSettings();
+    }
+
+    /// <summary>Live preview: the library window behind this dialog updates while the slider moves.</summary>
+    private void Transparency_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (TransparencyValue is null) return;
+        UpdateTransparencyUi();
+        if (!_ready) return;
+        App.Services.Settings.WindowTransparency = (int)Math.Round(TransparencySlider.Value);
+        (Owner as MainWindow)?.ApplyTransparency();
+    }
+
+    private void UpdateTransparencyUi()
+    {
+        int v = (int)Math.Round(TransparencySlider.Value);
+        TransparencyValue.Text = $"{v}%";
+        AcrylicCheck.IsEnabled = v > 0 && Backdrop.BlurSupported && Backdrop.Unavailable is null;
+    }
+
+    private void ChooseSteam_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog { Title = "Choose your Steam folder (contains steam.exe and steamapps)" };
+        if (dlg.ShowDialog(this) != true) return;
+        if (!SteamLocator.IsSteamRoot(dlg.FolderName))
+        {
+            MessageBox.Show(this, "That folder doesn't look like a Steam installation. It should contain steam.exe or steamapps\\libraryfolders.vdf.",
+                "Not a Steam folder", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        App.Services.Settings.SteamPathOverride = dlg.FolderName;
+        App.Services.SaveSettings();
+        UpdateSteamText();
+    }
+
+    private void ResetSteam_Click(object sender, RoutedEventArgs e)
+    {
+        App.Services.Settings.SteamPathOverride = null;
+        App.Services.SaveSettings();
+        UpdateSteamText();
+    }
+
+    private void OpenData_Click(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{App.Services.Paths.Root}\"") { UseShellExecute = true })?.Dispose();
+
+    private void OpenLog_Click(object sender, RoutedEventArgs e)
+    {
+        var log = Log.FilePath;
+        if (log is not null && File.Exists(log))
+            Process.Start(new ProcessStartInfo(log) { UseShellExecute = true })?.Dispose();
+    }
+
+    private void Done_Click(object sender, RoutedEventArgs e) => Close();
+}

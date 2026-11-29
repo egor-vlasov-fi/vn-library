@@ -1,0 +1,92 @@
+using VNLibrary.Core.Vndb;
+
+namespace VNLibrary.Core.Models;
+
+public enum EntrySource { Local, Steam }
+
+/// <summary>Who handles the controller for a Steam edition. Stored per edition; changes apply on the next launch.</summary>
+public enum SteamControllerMode
+{
+    /// <summary>Steam Input manages the controller; VN Library never opens it for the session (v1 behavior, default).</summary>
+    SteamInput = 0,
+    /// <summary>VN Library's remapper runs for the session. The user disables Steam Input for this game in Steam.</summary>
+    VnLibrary = 1,
+}
+
+/// <summary>
+/// One edition of a novel. Entries are keyed by <see cref="Id"/>, never by title, so two
+/// entries may share a title while keeping independent editions, launch settings, art and profiles.
+/// </summary>
+public sealed class LibraryEntry
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Title { get; set; } = "";
+    public string Edition { get; set; } = "";
+    public string Description { get; set; } = "";
+    public EntrySource Source { get; set; }
+
+    // Steam editions
+    public int? SteamAppId { get; set; }
+    public string? SteamInstallDir { get; set; }
+    public string? SteamLibraryPath { get; set; }
+    public SteamControllerMode SteamControllerMode { get; set; } = SteamControllerMode.SteamInput;
+    /// <summary>The user confirmed Steam Input is disabled for this game in Steam (asked before the first VN Library-mode launch).</summary>
+    public bool SteamInputDisabledConfirmed { get; set; }
+
+    // Local editions
+    public string? ExePath { get; set; }
+    public string? WorkingDirectory { get; set; }
+    public string? Arguments { get; set; }
+    /// <summary>
+    /// Local editions: optional executable (file name or full path) to track in addition to the launched process tree.
+    /// Steam editions (VN Library mode): optional exact path of the game executable, for titles with a separate launcher.
+    /// </summary>
+    public string? TrackedExeOverride { get; set; }
+    public bool RemapperEnabled { get; set; } = true;
+
+    // Artwork, stored relative to the data folder. User-chosen art always wins over VNDB art.
+    public string? CoverFile { get; set; }
+    public string? BannerFile { get; set; }
+    /// <summary>User-selected full-window background (local image or a chosen VNDB screenshot).</summary>
+    public string? BackgroundFile { get; set; }
+    /// <summary>Fit/Fill and focus point for the detail-panel banner. Null = fill, centred.</summary>
+    public ArtFraming? BannerFraming { get; set; }
+    /// <summary>Focus point for the full-window background (always fills). Null = centred.</summary>
+    public ArtFraming? BackgroundFraming { get; set; }
+
+    // VNDB link. Work and release are stored separately; the release is optional.
+    public string? VndbId { get; set; }
+    public string? VndbReleaseId { get; set; }
+    /// <summary>Cached VNDB metadata so details show offline. Refreshing replaces only this.</summary>
+    public VndbDetails? Vndb { get; set; }
+    /// <summary>Per-edition text languages (VNDB codes) replacing VNDB's, e.g. after a fan patch. Null = use VNDB.</summary>
+    public List<string>? LanguageOverride { get; set; }
+    /// <summary>Free-text note shown with the languages, e.g. "Russian fan patch".</summary>
+    public string? LanguageNote { get; set; }
+
+    public DateTime AddedUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? LastPlayedUtc { get; set; }
+
+    public LibraryEntry Clone()
+    {
+        var c = (LibraryEntry)MemberwiseClone();
+        c.LanguageOverride = LanguageOverride?.ToList(); // VndbDetails is immutable and may be shared
+        return c;
+    }
+
+    /// <summary>The user's description when set, otherwise VNDB's.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string EffectiveDescription => !string.IsNullOrWhiteSpace(Description) ? Description : Vndb?.Description ?? "";
+
+    /// <summary>The user's cover when set, otherwise the cached VNDB cover (data-relative path).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? EffectiveCoverFile => CoverFile ?? Vndb?.CoverFile;
+
+    /// <summary>True when a launch of this edition starts VN Library's remapper.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesRemapper => Source == EntrySource.Steam ? SteamControllerMode == SteamControllerMode.VnLibrary : RemapperEnabled;
+
+    public string EffectiveWorkingDirectory =>
+        !string.IsNullOrWhiteSpace(WorkingDirectory) ? WorkingDirectory!
+        : (Path.GetDirectoryName(ExePath ?? "") ?? "");
+}

@@ -1,0 +1,52 @@
+<Window x:Class="VNLibrary.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Settings" Width="640" SizeToContent="Height" ResizeMode="NoResize"
+        Style="{StaticResource WindowBase}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <StackPanel>
+        <StackPanel Margin="28,20,28,20">
+            <TextBlock Text="Settings" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" />
+
+            <TextBlock Text="Appearance" Style="{StaticResource SectionLabel}" Margin="0,20,0,6" />
+            <CheckBox x:Name="TiltCheck" Content="Tilt covers toward the cursor (3D hover animation)" Checked="Tilt_Changed" Unchecked="Tilt_Changed" />
+            <CheckBox x:Name="BackgroundCheck" Content="Show the selected novel's background behind the library" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed" />
+            <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Uses the background chosen in Edit, or a landscape banner of at least 1280×720, dimmed. Smaller artwork (banner or cover) becomes a soft blurred wash. The dark gradient stays when a novel has no artwork." />
+
+            <Grid Margin="0,16,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="52" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Window transparency" VerticalAlignment="Center" Margin="0,0,16,0" />
+                <Slider x:Name="TransparencySlider" Grid.Column="1" Minimum="0" Maximum="80" SmallChange="5" LargeChange="10" TickFrequency="5"
+                        IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="Transparency_Changed" AutomationProperties.Name="Window transparency" />
+                <TextBlock x:Name="TransparencyValue" Grid.Column="2" Text="0%" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"
+                           AutomationProperties.Name="Window transparency value" />
+            </Grid>
+            <TextBlock x:Name="TransparencyHint" Style="{StaticResource Hint}" Text="0% is solid. Higher values let the desktop and windows behind VN Library show through its background and panels. Text, buttons and covers stay fully opaque." />
+            <CheckBox x:Name="AcrylicCheck" Content="Blur what shows through (Windows 11 acrylic)" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed" />
+            <TextBlock x:Name="AcrylicHint" Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Softens busy windows behind VN Library. Applies when transparency is above 0%." />
+
+            <TextBlock Text="Steam" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
+            <TextBlock x:Name="SteamText" TextWrapping="Wrap" FontSize="13" />
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <Button Style="{StaticResource SecondaryButton}" Content="Choose Steam folder…" Click="ChooseSteam_Click" Margin="0,0,8,0" />
+                <Button x:Name="ResetSteamButton" Style="{StaticResource GhostButton}" Content="Use automatic detection" Click="ResetSteam_Click" />
+            </StackPanel>
+
+            <TextBlock Text="Data" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
+            <TextBlock x:Name="DataText" TextWrapping="Wrap" FontSize="13" />
+            <TextBlock Style="{StaticResource Hint}" Text="Library, imported artwork, controller profiles, settings and logs are all stored here." />
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <Button Style="{StaticResource SecondaryButton}" Content="Open data folder" Click="OpenData_Click" Margin="0,0,8,0" />
+                <Button Style="{StaticResource GhostButton}" Content="Open log" Click="OpenLog_Click" />
+            </StackPanel>
+
+            <TextBlock x:Name="AboutText" Style="{StaticResource Hint}" Margin="0,24,0,0" />
+        </StackPanel>
+        <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
+            <Button Style="{StaticResource AccentButton}" Content="Done" IsDefault="True" IsCancel="True" HorizontalAlignment="Right" MinWidth="110" Click="Done_Click" />
+        </Border>
+    </StackPanel>
+</Window>
