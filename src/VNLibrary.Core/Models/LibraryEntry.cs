@@ -66,6 +66,11 @@ public sealed class LibraryEntry
 
     public DateTime AddedUtc { get; set; } = DateTime.UtcNow;
     public DateTime? LastPlayedUtc { get; set; }
+    /// <summary>
+    /// Total confirmed play time in seconds (v1.4+). Null = never measured (older launches weren't timed), so the UI omits it.
+    /// Only sessions confirmed by process tracking or Steam's RunningAppID are added; see <see cref="PlaySessionClock"/>.
+    /// </summary>
+    public long? PlayTimeSeconds { get; set; }
 
     public LibraryEntry Clone()
     {

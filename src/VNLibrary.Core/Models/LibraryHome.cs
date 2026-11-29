@@ -27,6 +27,20 @@ public static class RelativeTime
         if (days < 7) return $"{days} days ago";
         return then.Year == nowUtc.ToLocalTime().Year ? then.ToString("d MMM") : then.ToString("d MMM yyyy");
     }
+
+    /// <summary>Spelled-out form for sentences: "4 hours ago", "1 minute ago", "yesterday", "on 3 Mar".</summary>
+    public static string FormatLong(DateTime utc, DateTime nowUtc)
+    {
+        var d = nowUtc - utc;
+        if (d < TimeSpan.FromMinutes(1)) return "just now";
+        if (d < TimeSpan.FromHours(1)) { int m = (int)d.TotalMinutes; return m == 1 ? "1 minute ago" : $"{m} minutes ago"; }
+        if (d < TimeSpan.FromHours(24)) { int h = (int)d.TotalHours; return h == 1 ? "1 hour ago" : $"{h} hours ago"; }
+        var then = utc.ToLocalTime();
+        int days = (nowUtc.ToLocalTime().Date - then.Date).Days;
+        if (days <= 1) return "yesterday";
+        if (days < 7) return $"{days} days ago";
+        return "on " + (then.Year == nowUtc.ToLocalTime().Year ? then.ToString("d MMM") : then.ToString("d MMM yyyy"));
+    }
 }
 
 /// <summary>Separable box blur on 32-bit pixels; three passes approximate a Gaussian. Used for the soft library backdrop.</summary>

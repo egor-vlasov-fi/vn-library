@@ -95,22 +95,22 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- Banner crop preview: same aspect ratio and rendering as the detail panel -->
+                    <!-- Banner crop preview: the featured artwork area's current shape -->
                     <StackPanel Grid.Column="2">
                         <Border CornerRadius="8" Background="{StaticResource SurfaceBrush}" ClipToBounds="True" x:Name="BannerFrame">
-                            <c:AspectBox>
+                            <c:AspectBox x:Name="BannerBox">
                                 <Grid ClipToBounds="True">
                                     <c:FramedImage x:Name="BannerUnderlayPreview" ForceFit="Fill" Margin="-30" Opacity="0.5" Visibility="Collapsed" IsHitTestVisible="False">
                                         <c:FramedImage.Effect><BlurEffect Radius="30" KernelType="Gaussian" /></c:FramedImage.Effect>
                                     </c:FramedImage>
                                     <c:FramedImage x:Name="BannerPreview" AllowPan="True" Focusable="True" KeyDown="FramePreview_KeyDown"
                                                    AutomationProperties.Name="Banner crop preview" ToolTip="Drag to reframe (arrow keys also work)" />
-                                    <TextBlock x:Name="BannerEmpty" Text="No banner: a blurred cover is used" Style="{StaticResource Muted}"
+                                    <TextBlock x:Name="BannerEmpty" Text="No banner: the cover is shown at its own shape" Style="{StaticResource Muted}"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
                                 </Grid>
                             </c:AspectBox>
                         </Border>
-                        <TextBlock x:Name="BannerHint" Style="{StaticResource Hint}" Text="Banner (wide), shown exactly as in the detail panel." />
+                        <TextBlock x:Name="BannerHint" Style="{StaticResource Hint}" Text="Banner (wide), shown as in the featured artwork area." />
                         <WrapPanel Margin="0,6,0,0">
                             <Button Style="{StaticResource SecondaryButton}" Content="Choose…" Padding="10,5" Click="ChooseBanner_Click" AutomationProperties.Name="Choose banner" Margin="0,0,4,6" />
                             <Button Style="{StaticResource GhostButton}" Content="Clear" Padding="8,5" Click="ClearBanner_Click" Margin="0,0,14,6" AutomationProperties.Name="Clear banner" />
@@ -148,9 +148,9 @@
                         </c:AspectBox>
                     </Border>
                     <StackPanel Grid.Column="2" VerticalAlignment="Top">
-                        <TextBlock Text="Library background (optional)" FontWeight="SemiBold" />
+                        <TextBlock Text="Featured background (optional)" FontWeight="SemiBold" />
                         <TextBlock x:Name="BackgroundHint" Style="{StaticResource Hint}"
-                                   Text="Fades in behind the library when this edition is selected. Automatic uses the banner when it's a landscape image of at least 1280×720; otherwise the dark gradient stays." />
+                                   Text="Shown in the featured artwork area when this edition is selected, before the banner. Automatic uses a wide banner, then a suitable VNDB screenshot, then the cover." />
                         <TextBlock x:Name="BackgroundFrameHint" Style="{StaticResource Hint}" Visibility="Collapsed" />
                         <WrapPanel Margin="0,8,0,0">
                             <Button Style="{StaticResource SecondaryButton}" Content="Choose…" Padding="10,5" Click="ChooseBackground_Click" ToolTip="A local image or a VNDB screenshot"

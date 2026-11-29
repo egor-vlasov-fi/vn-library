@@ -13,6 +13,8 @@ public static class DarkWindow
     public static void Apply(Window w)
     {
         w.Style ??= (Style)Application.Current.FindResource("WindowBase");
+        // Verification hook (see MainWindow.ApplyDebugPlacement): UI checks never take focus from the user's other windows.
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW"))) w.ShowActivated = false;
         w.SourceInitialized += (_, _) =>
         {
             var hwnd = new WindowInteropHelper(w).Handle;

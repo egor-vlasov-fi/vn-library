@@ -23,7 +23,8 @@ public sealed record VndbVn(
 public sealed record VndbRelease(
     string Id, string Title, string? AltTitle, string? Released,
     IReadOnlyList<VndbLanguage> Languages, IReadOnlyList<string> Platforms,
-    IReadOnlyList<int> SteamAppIds, IReadOnlyList<(string Id, string Title)> Vns);
+    IReadOnlyList<int> SteamAppIds, IReadOnlyList<(string Id, string Title)> Vns,
+    bool Patch = false, bool Official = true, bool Freeware = false, int? MinAge = null);
 
 /// <summary>
 /// Metadata cached locally per edition, so details show offline. Never overwrites the user's own

@@ -23,7 +23,7 @@ public sealed class VndbClient : IDisposable
 {
     public const string DefaultEndpoint = "https://api.vndb.org/kana/";
     private const string VnFields = "id,title,alttitle,released,languages,description,image.url,image.dims,image.sexual,image.violence,screenshots.url,screenshots.dims,screenshots.sexual,screenshots.violence,screenshots.thumbnail,screenshots.release.id";
-    private const string ReleaseFields = "id,title,alttitle,released,languages.lang,languages.mtl,platforms,extlinks.name,extlinks.id,vns.id,vns.title";
+    private const string ReleaseFields = "id,title,alttitle,released,languages.lang,languages.mtl,platforms,extlinks.name,extlinks.id,vns.id,vns.title,patch,official,freeware,minage";
 
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -190,7 +190,13 @@ public sealed class VndbClient : IDisposable
         (n["platforms"] as JsonArray)?.Select(x => Str(x) ?? "").Where(x => x.Length > 0).ToList() ?? new List<string>(),
         (n["extlinks"] as JsonArray)?.OfType<JsonObject>().Where(l => Str(l["name"]) == "steam")
             .Select(l => int.TryParse(l["id"]?.ToString(), out var id) ? id : 0).Where(id => id > 0).ToList() ?? new List<int>(),
-        (n["vns"] as JsonArray)?.OfType<JsonObject>().Select(v => (Str(v["id"]) ?? "", Str(v["title"]) ?? "")).ToList() ?? new List<(string, string)>());
+        (n["vns"] as JsonArray)?.OfType<JsonObject>().Select(v => (Str(v["id"]) ?? "", Str(v["title"]) ?? "")).ToList() ?? new List<(string, string)>(),
+        Patch: Bool(n["patch"]) ?? false,
+        Official: Bool(n["official"]) ?? true,
+        Freeware: Bool(n["freeware"]) ?? false,
+        MinAge: n["minage"] is JsonValue ma && ma.TryGetValue<int>(out var age) ? age : null);
+
+    private static bool? Bool(JsonNode? n) => n is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
 
     private static VndbImage? ParseImage(JsonObject o)
     {

@@ -16,6 +16,9 @@ public sealed class AppServices
     /// <summary>Shared VNDB client; created on first use so the library opens without touching the network.</summary>
     public VndbClient Vndb => _vndb ??= new VndbClient();
     private VndbClient? _vndb;
+    /// <summary>Downloaded VNDB screenshots, kept between sessions.</summary>
+    public ScreenshotCache Screenshots => _screenshots ??= new ScreenshotCache(Paths.Root);
+    private ScreenshotCache? _screenshots;
 
     private GameSession? _session;
     public GameSession? ActiveSession => _session;

@@ -1,0 +1,75 @@
+namespace VNLibrary.Core.Models;
+
+/// <summary>
+/// Times confirmed play sessions per edition. A clock starts only once a session is confirmed (the standalone process
+/// started, or Steam reports the AppID running) and is added to <see cref="LibraryEntry.PlayTimeSeconds"/> when it stops.
+/// One clock per edition: a second confirmation while one is open (a relaunch, a launcher hand-off) keeps the earlier
+/// start, so overlapping sessions are never counted twice. Very short sessions are treated as failed launches.
+/// Not thread-safe; used from the UI thread.
+/// </summary>
+public sealed class PlaySessionClock
+{
+    /// <summary>Sessions shorter than this are not counted (crashed or failed starts).</summary>
+    public static readonly TimeSpan MinSession = TimeSpan.FromSeconds(30);
+    /// <summary>One session never adds more than this (guards against a missed exit, e.g. across sleep).</summary>
+    public static readonly TimeSpan MaxSession = TimeSpan.FromHours(24);
+
+    private readonly Dictionary<Guid, DateTime> _open = new();
+
+    public bool IsOpen(Guid entryId) => _open.ContainsKey(entryId);
+    public IReadOnlyCollection<Guid> OpenEntries => _open.Keys;
+
+    /// <summary>Start timing a confirmed session. Returns false (and keeps the earlier start) if one is already open.</summary>
+    public bool Start(Guid entryId, DateTime utc) => _open.TryAdd(entryId, utc);
+
+    /// <summary>
+    /// Close the edition's clock. Returns the duration to add, or null when no clock was open or the session was too short
+    /// to count. A clock is closed at most once, so a duplicate stop adds nothing.
+    /// </summary>
+    public TimeSpan? Stop(Guid entryId, DateTime utc)
+    {
+        if (!_open.Remove(entryId, out var start)) return null;
+        var d = utc - start;
+        if (d < MinSession) return null;
+        return d > MaxSession ? MaxSession : d;
+    }
+
+    /// <summary>Forget an open clock without counting it (e.g. the edition was removed).</summary>
+    public void Abandon(Guid entryId) => _open.Remove(entryId);
+
+    /// <summary>Add a counted duration to the edition (unknown play time becomes known).</summary>
+    public static void Record(LibraryEntry entry, TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero) return;
+        entry.PlayTimeSeconds = (entry.PlayTimeSeconds ?? 0) + (long)Math.Round(duration.TotalSeconds);
+    }
+}
+
+/// <summary>Plain-text play time and last-played wording for the library.</summary>
+public static class PlayTimeText
+{
+    /// <summary>"2 h 15 min", "45 min", "3 h", "less than a minute".</summary>
+    public static string Duration(TimeSpan t)
+    {
+        if (t < TimeSpan.FromMinutes(1)) return "less than a minute";
+        long minutes = (long)t.TotalMinutes;
+        long h = minutes / 60, m = minutes % 60;
+        if (h == 0) return $"{m} min";
+        return m == 0 ? $"{h} h" : $"{h} h {m} min";
+    }
+
+    /// <summary>
+    /// The line under Play: "2 h 15 min played · Last played 4 hours ago". Unknown parts are left out; null when both are
+    /// unknown (the line is hidden).
+    /// </summary>
+    public static string? Line(long? playSeconds, DateTime? lastPlayedUtc, DateTime nowUtc)
+    {
+        var parts = new List<string>(2);
+        if (playSeconds is long s && s > 0) parts.Add($"{Duration(TimeSpan.FromSeconds(s))} played");
+        if (lastPlayedUtc is DateTime lp) parts.Add($"Last played {RelativeTime.FormatLong(lp, nowUtc)}");
+        return parts.Count == 0 ? null : string.Join(" · ", parts);
+    }
+
+    /// <summary>Exact local date and time, for the Last played tooltip.</summary>
+    public static string Exact(DateTime utc) => utc.ToLocalTime().ToString("dddd, d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.CurrentCulture);
+}

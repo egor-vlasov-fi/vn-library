@@ -25,6 +25,18 @@ public abstract class ObservableObject : INotifyPropertyChanged
 
 public sealed record DetailRow(string Label, string Value);
 
+/// <summary>One screenshot in the gallery; the thumbnail loads asynchronously from the screenshot cache.</summary>
+public sealed class ShotItem : ObservableObject
+{
+    public required VndbImage Image { get; init; }
+    public int Index { get; init; }
+    /// <summary>Width / height, so thumbnails keep the screenshot's proportions.</summary>
+    public double Aspect => Image.Height > 0 ? (double)Image.Width / Image.Height : 4.0 / 3;
+    private ImageSource? _thumb;
+    public ImageSource? Thumb { get => _thumb; set => Set(ref _thumb, value); }
+    public string Name => $"Screenshot {Index + 1}";
+}
+
 public sealed class EntryViewModel : ObservableObject
 {
     public LibraryEntry Model { get; private set; }
@@ -32,6 +44,7 @@ public sealed class EntryViewModel : ObservableObject
     public EntryViewModel(LibraryEntry model)
     {
         Model = model;
+        _galleryFrom = model.Vndb;
         LoadArt();
     }
 
@@ -45,6 +58,72 @@ public sealed class EntryViewModel : ObservableObject
     /// <summary>Roughly more than six lines in the detail panel: shown collapsed with "Show more".</summary>
     public bool IsLongDescription => Description.Length > 330 || Description.Count(c => c == '\n') >= 4;
     public bool DescriptionFromVndb => string.IsNullOrWhiteSpace(Model.Description) && HasDescription;
+    /// <summary>Shown under the featured title: the edition, unless it only repeats the source ("Steam" on a Steam edition).</summary>
+    public string? EditionSubtitle => HasEdition && !string.Equals(Edition, SourceLabel, StringComparison.OrdinalIgnoreCase) ? Edition : null;
+    public bool HasEditionSubtitle => EditionSubtitle is not null;
+
+    // Play time line (plain text under Play). Unknown parts are omitted.
+    public string? PlayedText => Model.PlayTimeSeconds is long s && s > 0 ? $"{PlayTimeText.Duration(TimeSpan.FromSeconds(s))} played" : null;
+    public bool HasPlayedText => PlayedText is not null;
+    public string? LastPlayedLong => Model.LastPlayedUtc is DateTime lp ? $"Last played {RelativeTime.FormatLong(lp, DateTime.UtcNow)}" : null;
+    public bool HasLastPlayed => Model.LastPlayedUtc is not null;
+    public bool HasPlayLineSeparator => HasPlayedText && HasLastPlayed;
+    public bool HasPlayLine => HasPlayedText || HasLastPlayed;
+    /// <summary>Exact local date and time for the Last played tooltip.</summary>
+    public string? LastPlayedExact => Model.LastPlayedUtc is DateTime lp ? PlayTimeText.Exact(lp) : null;
+
+    /// <summary>Languages on one line, English and Russian first: "English · Russian · Japanese".</summary>
+    public string LanguagesLine => string.Join("  ·  ", OrderedLanguages);
+    private IReadOnlyList<string> OrderedLanguages
+    {
+        get
+        {
+            if (Model.LanguageOverride is { Count: > 0 } o) return LanguageOrder.DisplayNames(o);
+            if (Model.Vndb is not { } d) return new List<string>();
+            return LanguageOrder.Order(d.Languages.Select(l => l.Code))
+                .Select(c => LanguageNames.Display(c) + (d.Languages.Where(l => l.Code.Equals(c, StringComparison.OrdinalIgnoreCase)).All(l => l.Mtl) ? " (MTL)" : ""))
+                .Distinct().ToList();
+        }
+    }
+    public bool HasLanguagesLine => OrderedLanguages.Count > 0;
+    /// <summary>Inline label before the list.</summary>
+    public string LanguagesPrefix =>
+        Model.LanguageOverride is { Count: > 0 } ? "This edition:  "
+        : Model.Vndb is { LanguagesFromRelease: true } ? "Linked release:  "
+        : "Available for this work:  ";
+    /// <summary>What the language list describes.</summary>
+    public string LanguagesLabel =>
+        Model.LanguageOverride is { Count: > 0 } ? "Languages for this edition"
+        : Model.Vndb is { LanguagesFromRelease: true } ? "Languages of the linked release"
+        : "Languages available for this work";
+
+    /// <summary>Suitable screenshots (not flagged, landscape), safest first.</summary>
+    public IReadOnlyList<VndbImage> Gallery => _gallery ??= ScreenshotPicker.Gallery(Model.Vndb?.Screenshots);
+    private List<VndbImage>? _gallery;
+    public bool HasScreenshots => Gallery.Count > 0;
+    /// <summary>The two thumbnails beside the description.</summary>
+    public IReadOnlyList<ShotItem> ShotThumbs => _shotThumbs ??= Gallery.Take(2).Select((g, i) => new ShotItem { Image = g, Index = i }).ToList();
+    private List<ShotItem>? _shotThumbs;
+    private bool _shotsRequested;
+
+    /// <summary>Load the thumbnails (once) from the screenshot cache, downloading them in the background if needed.</summary>
+    public void EnsureShotsLoaded()
+    {
+        if (_shotsRequested) return;
+        _shotsRequested = true;
+        var dispatcher = Application.Current?.Dispatcher;
+        foreach (var item in ShotThumbs)
+        {
+            var url = item.Image.Thumbnail ?? item.Image.Url;
+            _ = Task.Run(async () =>
+            {
+                var path = await App.Services.Screenshots.GetAsync(url);
+                var bmp = Art.Load(path, 480);
+                if (bmp is not null) dispatcher?.BeginInvoke(() => item.Thumb = bmp);
+            });
+        }
+    }
+
     public string? OriginalTitle => Model.Vndb?.OriginalTitle is { Length: > 0 } o && o != Title ? o : null;
     public bool HasOriginalTitle => OriginalTitle is not null;
     public string? Released => Model.Vndb?.Released;
@@ -86,7 +165,7 @@ public sealed class EntryViewModel : ObservableObject
         : Model.RemapperEnabled ? "VN Library mapping" : "Remapper off";
 
     /// <summary>Called every minute so "5 min ago" labels stay current.</summary>
-    public void RefreshTimes() { Raise(nameof(LastPlayedText)); Raise(nameof(CardMeta)); }
+    public void RefreshTimes() { Raise(nameof(LastPlayedText)); Raise(nameof(CardMeta)); Raise(nameof(LastPlayedLong)); }
 
     public bool IsSteam => Model.Source == EntrySource.Steam;
     public bool IsLocal => Model.Source == EntrySource.Local;
@@ -162,6 +241,7 @@ public sealed class EntryViewModel : ObservableObject
             if (Released is not null) rows.Add(new("Released", Released));
             if (Model.VndbId is not null) rows.Add(new("VNDB", $"{Model.VndbId}{(Model.VndbReleaseId is null ? " (work only)" : $" · release {Model.VndbReleaseId}")}{(Model.Vndb is { } d && d.FetchedUtc != default ? $" · cached {d.FetchedUtc.ToLocalTime():d}" : "")}"));
             rows.Add(new("Last played", Model.LastPlayedUtc is DateTime lp ? lp.ToLocalTime().ToString("g") : "Never"));
+            rows.Add(new("Play time", Model.PlayTimeSeconds is long s && s > 0 ? $"{PlayTimeText.Duration(TimeSpan.FromSeconds(s))} (confirmed sessions since v1.4)" : "Not measured yet (timed from v1.4)"));
             rows.Add(new("Added", Model.AddedUtc.ToLocalTime().ToString("d")));
             return rows;
         }
@@ -181,12 +261,21 @@ public sealed class EntryViewModel : ObservableObject
         foreach (var n in new[] { nameof(DescriptionFromVndb), nameof(OriginalTitle), nameof(HasOriginalTitle), nameof(Released), nameof(Languages), nameof(HasLanguages),
                                   nameof(LanguagesCaption), nameof(HasLanguagesCaption), nameof(LanguageNote), nameof(HasLanguageNote), nameof(VndbUrl), nameof(VndbLinkText), nameof(HasVndb),
                                   nameof(VndbTitle), nameof(VndbOriginalTitle), nameof(VndbFacts), nameof(BannerDisplayFraming), nameof(BannerIsFit),
-                                  nameof(LastPlayedUtc), nameof(LastPlayedSort), nameof(HasBeenPlayed), nameof(LastPlayedText), nameof(EditionSourceText), nameof(CardMeta), nameof(ControllerShort) })
+                                  nameof(LastPlayedUtc), nameof(LastPlayedSort), nameof(HasBeenPlayed), nameof(LastPlayedText), nameof(EditionSourceText), nameof(CardMeta), nameof(ControllerShort),
+                                  nameof(EditionSubtitle), nameof(HasEditionSubtitle), nameof(PlayedText), nameof(HasPlayedText), nameof(LastPlayedLong), nameof(HasLastPlayed),
+                                  nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix) })
             Raise(n);
+        if (!ReferenceEquals(_galleryFrom, Model.Vndb))
+        {
+            _galleryFrom = Model.Vndb;
+            _gallery = null; _shotThumbs = null; _shotsRequested = false;
+            Raise(nameof(Gallery)); Raise(nameof(HasScreenshots)); Raise(nameof(ShotThumbs));
+        }
         LoadArt();
     }
 
     private int _artVersion;
+    private VndbDetails? _galleryFrom;
 
     private void LoadArt()
     {
@@ -286,7 +375,7 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!Set(ref _page, value)) return;
             ApplySort();
-            Raise(nameof(IsLibraryPage)); Raise(nameof(IsContinuePage)); Raise(nameof(PageTitle)); Raise(nameof(SectionTitle));
+            Raise(nameof(IsLibraryPage)); Raise(nameof(IsContinuePage)); Raise(nameof(PageTitle)); Raise(nameof(SectionTitle)); Raise(nameof(ShowContinueStrip));
             RaiseCounts();
         }
     }
@@ -294,13 +383,13 @@ public sealed class MainViewModel : ObservableObject
     public bool IsLibraryPage { get => Page == LibraryPage.Library; set { if (value) Page = LibraryPage.Library; } }
     public bool IsContinuePage { get => Page == LibraryPage.Continue; set { if (value) Page = LibraryPage.Continue; } }
     public string PageTitle => Page == LibraryPage.Continue ? "Continue Playing" : "Library";
-    public string SectionTitle => Page == LibraryPage.Continue ? "Recently played" : "All novels";
+    public string SectionTitle => Page == LibraryPage.Continue ? "Continue playing" : "Library";
 
     private string _searchText = "";
     public string SearchText
     {
         get => _searchText;
-        set { if (Set(ref _searchText, value)) { View.Refresh(); RaiseCounts(); Raise(nameof(ShowFeature)); } }
+        set { if (Set(ref _searchText, value)) { View.Refresh(); RaiseCounts(); Raise(nameof(ShowFeature)); Raise(nameof(ShowContinueStrip)); } }
     }
 
     private EntryViewModel? _featured;
@@ -308,11 +397,29 @@ public sealed class MainViewModel : ObservableObject
     public EntryViewModel? Featured
     {
         get => _featured;
-        private set { if (Set(ref _featured, value)) { Raise(nameof(HasFeatured)); Raise(nameof(ShowFeature)); } }
+        private set { if (Set(ref _featured, value)) { Raise(nameof(HasFeatured)); Raise(nameof(ShowFeature)); Raise(nameof(ShowContinueStrip)); } }
     }
     public bool HasFeatured => _featured is not null;
     /// <summary>The feature is hidden without launch history and while searching (results come first).</summary>
     public bool ShowFeature => _featured is not null && string.IsNullOrWhiteSpace(SearchText);
+
+    private bool _showContinueBanner = true;
+    /// <summary>Saved setting: the slim Continue Playing banner under the featured artwork.</summary>
+    public bool ShowContinueBanner
+    {
+        get => _showContinueBanner;
+        set { if (Set(ref _showContinueBanner, value)) Raise(nameof(ShowContinueStrip)); }
+    }
+    private bool _continueStripFits = true;
+    /// <summary>False while the window is too short for the banner, the artwork and the shelf together (set by the layout).</summary>
+    public bool ContinueStripFits
+    {
+        get => _continueStripFits;
+        set { if (Set(ref _continueStripFits, value)) Raise(nameof(ShowContinueStrip)); }
+    }
+    /// <summary>The banner shows when enabled, something has been played, on the Library page, not while searching, and when it fits.</summary>
+    public bool WantsContinueStrip => _showContinueBanner && ShowFeature && Page == LibraryPage.Library;
+    public bool ShowContinueStrip => WantsContinueStrip && _continueStripFits;
 
     public void UpdateFeatured()
     {
@@ -369,6 +476,10 @@ public sealed class MainViewModel : ObservableObject
         get => _posterWidth;
         set => Set(ref _posterWidth, Math.Clamp(Math.Round(value), AppSettings.MinPosterWidth, AppSettings.MaxPosterWidth));
     }
+
+    private double _shelfPosterWidth = AppSettings.DefaultPosterWidth;
+    /// <summary>Poster width actually used on the shelf: the saved size, reduced only when the window is too short for it.</summary>
+    public double ShelfPosterWidth { get => _shelfPosterWidth; set => Set(ref _shelfPosterWidth, value); }
 
     private bool _tiltEnabled = true;
     public bool TiltEnabled { get => _tiltEnabled; set => Set(ref _tiltEnabled, value); }

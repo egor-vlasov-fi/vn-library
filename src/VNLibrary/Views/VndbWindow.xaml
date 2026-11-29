@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:c="clr-namespace:VNLibrary.Controls"
-        Title="Find on VNDB" Width="1180" Height="760" MinWidth="960" MinHeight="560"
+        Title="Link to VNDB" Width="1120" Height="840" MinWidth="900" MinHeight="600"
         Style="{StaticResource WindowBase}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <Window.Resources>
         <c:BoolToVisibility x:Key="BoolVis" />
@@ -12,6 +12,32 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
             <Setter Property="Padding" Value="4" />
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                        <Setter Property="Cursor" Value="Hand" />
+                        <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="Bd" CornerRadius="8" Padding="8,4" Margin="0,1" Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="#10FFFFFF" /></Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="#2EF2A488" />
+                                            <Setter TargetName="Bd" Property="BorderBrush" Value="#99F2A488" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" /></Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
     <Grid>
@@ -19,16 +45,29 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <StackPanel Margin="28,20,28,6">
-            <TextBlock Text="Find on VNDB" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" />
+        <StackPanel Margin="28,20,28,4">
+            <TextBlock Text="Link to VNDB" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="26" />
             <TextBlock x:Name="SubHeading" Style="{StaticResource Hint}" FontSize="13" />
         </StackPanel>
 
-        <Border x:Name="Banner" Grid.Row="1" Margin="28,6,28,6" CornerRadius="10" Padding="14,10" Background="{StaticResource SurfaceBrush}">
+        <!-- Current link, with a one-click switch from a release to the work itself -->
+        <Border x:Name="CurrentLinkBar" Grid.Row="1" Margin="28,8,28,2" CornerRadius="10" Padding="14,10" Background="#1FF2A488" BorderBrush="#40F2A488" BorderThickness="1" Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <TextBlock x:Name="CurrentLinkText" TextWrapping="Wrap" FontSize="13" VerticalAlignment="Center" />
+                <Button x:Name="WorkOnlyButton" Grid.Column="1" Style="{StaticResource AccentButton}" Margin="12,0,0,0" Padding="14,7" Click="WorkOnly_Click"
+                        AutomationProperties.Name="Link the work itself" ToolTip="Keep the same visual novel, drop the specific release. Your artwork, description and launch settings are kept.">
+                    <TextBlock Text="Link the work itself instead" />
+                </Button>
+            </Grid>
+        </Border>
+
+        <Border x:Name="Banner" Grid.Row="2" Margin="28,8,28,6" CornerRadius="10" Padding="14,10" Background="{StaticResource SurfaceBrush}">
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                 <TextBlock x:Name="BannerText" TextWrapping="Wrap" FontSize="13" VerticalAlignment="Center" Text="…" />
@@ -36,28 +75,27 @@
             </Grid>
         </Border>
 
-        <Grid Grid.Row="2" Margin="28,6,28,10">
+        <Grid Grid.Row="3" Margin="28,6,28,10">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <TextBox x:Name="QueryBox" Padding="10,7" VerticalContentAlignment="Center" KeyDown="QueryBox_KeyDown" AutomationProperties.Name="VNDB search"
                      ToolTip="Title (any language) or a VNDB id like v3144" />
-            <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="Search_Click" x:Name="SearchButton">
+            <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="Search_Click" x:Name="SearchButton" AutomationProperties.Name="Search">
                 <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Margin="0,0,8,0" /><TextBlock Text="Search" /></StackPanel>
             </Button>
         </Grid>
 
-        <Grid Grid.Row="3" Margin="28,0,28,16">
+        <Grid Grid.Row="4" Margin="28,0,28,16">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="0.95*" />
-                <ColumnDefinition Width="14" />
-                <ColumnDefinition Width="1*" />
-                <ColumnDefinition Width="14" />
-                <ColumnDefinition Width="1.15*" />
+                <ColumnDefinition Width="0.9*" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="1.35*" />
             </Grid.ColumnDefinitions>
 
             <!-- Works -->
             <DockPanel>
-                <TextBlock DockPanel.Dock="Top" Text="1 · Visual novel (work)" Style="{StaticResource SectionLabel}" Margin="2,0,0,6" />
-                <ListBox x:Name="VnList" Style="{StaticResource PickList}" SelectionChanged="VnList_SelectionChanged" AutomationProperties.Name="VNDB works">
+                <TextBlock DockPanel.Dock="Top" Text="Visual novel" Style="{StaticResource SectionLabel}" Margin="2,0,0,6" />
+                <ListBox x:Name="VnList" Style="{StaticResource PickList}" SelectionChanged="VnList_SelectionChanged" AutomationProperties.Name="VNDB works"
+                         MouseDoubleClick="VnList_DoubleClick">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <Grid Margin="2,4">
@@ -68,7 +106,7 @@
                                 <StackPanel Grid.Column="1" Margin="8,0,0,0">
                                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="{Binding AltTitle}" Foreground="{StaticResource MutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Meta}" Foreground="{StaticResource MutedBrush}" FontSize="11.5" />
+                                    <TextBlock Text="{Binding Meta}" Foreground="{StaticResource MutedBrush}" FontSize="11.5" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Grid>
                         </DataTemplate>
@@ -76,64 +114,97 @@
                 </ListBox>
             </DockPanel>
 
-            <!-- Releases -->
-            <DockPanel Grid.Column="2">
-                <TextBlock DockPanel.Dock="Top" Text="2 · Release (this edition)" Style="{StaticResource SectionLabel}" Margin="2,0,0,6" />
-                <ListBox x:Name="ReleaseList" Style="{StaticResource PickList}" SelectionChanged="ReleaseList_SelectionChanged" AutomationProperties.Name="VNDB releases">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel Margin="2,4">
-                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                <Border Style="{StaticResource Badge}" Background="{StaticResource SteamBadgeBrush}" Margin="0,3,0,2" Padding="6,1" HorizontalAlignment="Left"
-                                        Visibility="{Binding SteamMatch, Converter={StaticResource BoolVis}}">
-                                    <TextBlock Text="Steam AppID match" FontSize="11" Foreground="{StaticResource SteamBadgeText}" />
-                                </Border>
-                                <TextBlock Text="{Binding Meta}" Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-            </DockPanel>
-
-            <!-- Preview -->
-            <DockPanel Grid.Column="4">
-                <TextBlock DockPanel.Dock="Top" Text="3 · Preview" Style="{StaticResource SectionLabel}" Margin="2,0,0,6" />
-                <Border Background="{StaticResource PanelBrush}" CornerRadius="10" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <StackPanel Margin="16" x:Name="Preview" Visibility="Collapsed">
+            <!-- Preview of the selected work; releases are optional (advanced) -->
+            <Border Grid.Column="2" Background="{StaticResource PanelBrush}" CornerRadius="10" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1">
+                <DockPanel Margin="18,16,18,14" x:Name="Preview" Visibility="Collapsed">
+                    <Grid DockPanel.Dock="Top">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Border Width="96" Height="136" CornerRadius="6" Background="{StaticResource SurfaceBrush}" ClipToBounds="True" VerticalAlignment="Top">
                             <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                <Border Width="104" Height="148" CornerRadius="6" Background="{StaticResource SurfaceBrush}" ClipToBounds="True" VerticalAlignment="Top">
-                                    <Grid>
-                                        <Image x:Name="PreviewCover" Stretch="UniformToFill" />
-                                        <TextBlock x:Name="PreviewCoverHidden" Text="Cover hidden (flagged suggestive on VNDB)" Style="{StaticResource Hint}" TextAlignment="Center" VerticalAlignment="Center" Margin="8" Visibility="Collapsed" />
-                                    </Grid>
-                                </Border>
-                                <StackPanel Grid.Column="1" Margin="14,0,0,0">
-                                    <TextBlock x:Name="PreviewTitle" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="PreviewAlt" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
-                                    <TextBlock x:Name="PreviewRelease" Foreground="{StaticResource AccentHoverBrush}" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="13" />
-                                    <TextBlock x:Name="PreviewDate" Foreground="{StaticResource MutedBrush}" FontSize="12.5" Margin="0,2,0,0" />
-                                    <TextBlock x:Name="PreviewLangs" TextWrapping="Wrap" FontSize="12.5" Margin="0,8,0,0" />
-                                </StackPanel>
+                                <Image x:Name="PreviewCover" Stretch="UniformToFill" />
+                                <TextBlock x:Name="PreviewCoverHidden" Text="Cover hidden (flagged on VNDB)" Style="{StaticResource Hint}" TextAlignment="Center" VerticalAlignment="Center" Margin="8" Visibility="Collapsed" />
                             </Grid>
-                            <TextBlock x:Name="PreviewDesc" TextWrapping="Wrap" LineHeight="20" Foreground="#CDD2DC" Margin="0,14,0,0" FontSize="13" />
-                            <TextBlock Text="Apply to this edition" Style="{StaticResource SectionLabel}" Margin="0,18,0,4" />
-                            <CheckBox x:Name="UseTitleCheck" Content="Replace the title with VNDB's title" />
-                            <CheckBox x:Name="UseCoverCheck" Content="Use the VNDB cover" Margin="0,6,0,0" />
-                            <TextBlock x:Name="KeepHint" Style="{StaticResource Hint}" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="16,0,0,0">
+                            <TextBlock x:Name="PreviewTitle" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="21" TextWrapping="Wrap" />
+                            <TextBlock x:Name="PreviewAlt" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            <TextBlock x:Name="PreviewDate" Foreground="{StaticResource MutedBrush}" FontSize="12.5" Margin="0,4,0,0" />
+                            <TextBlock Text="Languages available for this work" Style="{StaticResource Eyebrow}" Margin="0,12,0,3" Foreground="{StaticResource AccentBrush}" />
+                            <TextBlock x:Name="PreviewLangs" TextWrapping="Wrap" FontSize="13.5" AutomationProperties.Name="Languages available for this work" />
                         </StackPanel>
-                    </ScrollViewer>
-                </Border>
-            </DockPanel>
+                    </Grid>
+
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <WrapPanel>
+                            <CheckBox x:Name="UseTitleCheck" Content="Use VNDB's title" Margin="0,0,22,4" ToolTip="Replace this edition's title with VNDB's title" />
+                            <CheckBox x:Name="UseCoverCheck" Content="Use the VNDB cover" Margin="0,0,0,4" />
+                        </WrapPanel>
+                        <TextBlock x:Name="KeepHint" Style="{StaticResource Hint}" />
+                    </StackPanel>
+
+                    <!-- Advanced: choose a specific release -->
+                    <StackPanel DockPanel.Dock="Top" Margin="0,12,0,0">
+                        <ToggleButton x:Name="AdvancedToggle" HorizontalAlignment="Left" Cursor="Hand" FocusVisualStyle="{x:Null}" Checked="Advanced_Changed" Unchecked="Advanced_Changed"
+                                      AutomationProperties.Name="Choose a specific release">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <StackPanel Orientation="Horizontal" Background="Transparent">
+                                        <TextBlock x:Name="Chevron" Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="11" Margin="0,1,8,0" Foreground="{StaticResource AccentBrush}" />
+                                        <TextBlock x:Name="Label" Text="Choose a specific release (advanced)" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                                    </StackPanel>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Chevron" Property="Text" Value="&#xE70D;" />
+                                            <Setter TargetName="Label" Property="Text" Value="Specific release (advanced) · turn off to link the work itself" />
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Label" Property="TextDecorations" Value="Underline" /></Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Label" Property="TextDecorations" Value="Underline" /></Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                    </StackPanel>
+
+                    <Grid Margin="0,10,0,0">
+                        <!-- Default: the work's description -->
+                        <ScrollViewer x:Name="DescScroll" VerticalScrollBarVisibility="Auto">
+                            <TextBlock x:Name="PreviewDesc" TextWrapping="Wrap" LineHeight="20" Foreground="#E2D6D0" FontSize="13" />
+                        </ScrollViewer>
+                        <!-- Advanced: releases, Windows English/Russian first -->
+                        <DockPanel x:Name="ReleasePanel" Visibility="Collapsed">
+                            <TextBlock DockPanel.Dock="Top" x:Name="ReleaseHint" Style="{StaticResource Hint}" Margin="0,0,0,6"
+                                       Text="Releases of this work. Windows releases in English or Russian are listed first." />
+                            <ListBox x:Name="ReleaseList" Style="{StaticResource PickList}" SelectionChanged="ReleaseList_SelectionChanged" AutomationProperties.Name="VNDB releases">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,3">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Id}" Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="10,1,0,0" />
+                                            </Grid>
+                                            <TextBlock Text="{Binding Facts}" Foreground="#D8CCC6" FontSize="12.5" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                            <Border Style="{StaticResource Badge}" Background="{StaticResource SteamBadgeBrush}" Margin="0,4,0,0" Padding="6,1" HorizontalAlignment="Left"
+                                                    Visibility="{Binding SteamMatch, Converter={StaticResource BoolVis}}">
+                                                <TextBlock Text="Steam AppID match" FontSize="11" Foreground="{StaticResource SteamBadgeText}" />
+                                            </Border>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </Grid>
+                </DockPanel>
+            </Border>
         </Grid>
 
-        <Border Grid.Row="4" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
+        <Border Grid.Row="5" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
             <Grid>
-                <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0" Text="Data from vndb.org (Kana API). Details are cached so they show offline." />
+                <TextBlock x:Name="FooterHint" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,320,0" TextWrapping="Wrap"
+                           Text="Data from vndb.org (Kana API). Details are cached so they show offline." />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button Style="{StaticResource SecondaryButton}" Content="Cancel" IsCancel="True" Margin="0,0,8,0" MinWidth="90" />
-                    <Button x:Name="LinkButton" Style="{StaticResource AccentButton}" Content="Link" Click="Link_Click" MinWidth="140" IsEnabled="False" />
+                    <Button x:Name="LinkButton" Style="{StaticResource AccentButton}" Content="Link this visual novel" Click="Link_Click" MinWidth="190" IsEnabled="False" IsDefault="True" />
                 </StackPanel>
             </Grid>
         </Border>

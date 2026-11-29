@@ -1,15 +1,19 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using VNLibrary.Controls;
 using VNLibrary.Core;
 using VNLibrary.Core.Launch;
 using VNLibrary.Core.Models;
 using VNLibrary.Core.Steam;
+using VNLibrary.Core.Vndb;
 using VNLibrary.Services;
 using VNLibrary.ViewModels;
 using VNLibrary.Views;
@@ -20,7 +24,9 @@ public partial class MainWindow : Window
 {
     private readonly MainViewModel _vm = new();
     private readonly DispatcherTimer _sessionTimer;
-    private DispatcherTimer? _steamWatch;
+    private readonly Dictionary<int, DispatcherTimer> _steamWatches = new();
+    /// <summary>Times confirmed sessions; see <see cref="PlaySessionClock"/>.</summary>
+    private readonly PlaySessionClock _playClock = new();
     private AppServices S => App.Services;
 
     public MainWindow()
@@ -30,9 +36,11 @@ public partial class MainWindow : Window
         DataContext = _vm;
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
+        _vm.ShelfPosterWidth = _vm.PosterWidth;
+        _vm.ShowContinueBanner = S.Settings.ShowContinueBanner;
 
         foreach (var e in S.Store.Load()) _vm.Entries.Add(new EntryViewModel(e));
-        // The grid shows the filtered, sorted editions followed by the Add tile.
+        // The shelf shows the filtered, sorted editions followed by the Add tile.
         Library.ItemsSource = new System.Windows.Data.CompositeCollection
         {
             new System.Windows.Data.CollectionContainer { Collection = _vm.View },
@@ -41,33 +49,57 @@ public partial class MainWindow : Window
         _vm.SetStatus(_vm.IsEmpty ? $"Data folder: {S.Paths.Root}" : $"Loaded {_vm.CountText} from {S.Paths.Root}");
         if (S.Settings.LastSelectedEntry is Guid last)
             _vm.Selected = _vm.Entries.FirstOrDefault(x => x.Id == last);
+        _vm.Selected ??= _vm.View.Cast<EntryViewModel>().FirstOrDefault();
 
         if (S.Settings.WindowWidth is double w && S.Settings.WindowHeight is double h && w >= MinWidth && h >= MinHeight)
         { Width = w; Height = h; }
         if (S.Settings.WindowMaximized) WindowState = WindowState.Maximized;
+        ApplyDebugPlacement();
 
         _sessionTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(400), DispatcherPriority.Background, (_, _) => UpdateSessionUi(), Dispatcher);
         S.SessionChanged += () => Dispatcher.BeginInvoke(UpdateSessionUi);
 
         PreviewKeyDown += OnPreviewKeyDown;
-        Closing += (_, _) => SaveWindowState();
-        Loaded += (_, _) => { if (_vm.Selected is not null) Library.ScrollIntoView(_vm.Selected); Library.Focus(); UpdateBackground(); };
-        SourceInitialized += (_, _) => ApplyTransparency();
-        SizeChanged += (_, _) => UpdateDetailWidth();
+        Closing += (_, _) => { CloseOpenClocks("VN Library closed"); SaveWindowState(); };
+        Loaded += (_, _) =>
+        {
+            if (_vm.Selected is not null) Library.ScrollIntoView(_vm.Selected);
+            Library.Focus();
+            UpdateHero();
+            UpdateMainLayout();
+        };
+        SourceInitialized += (_, _) => { ApplyTransparency(); InitChrome(); };
         // "Played 5 min ago" labels stay current.
         _clock = new DispatcherTimer(TimeSpan.FromMinutes(1), DispatcherPriority.Background, (_, _) => { foreach (var e in _vm.Entries) e.RefreshTimes(); }, Dispatcher);
         _clock.Start();
-        if (DryRunLaunch) Log.Info("VNLIBRARY_DEBUG_NO_LAUNCH is set: Play logs and records the launch without starting Steam or the game.");
+        if (DryRunLaunch) Log.Info("VNLIBRARY_DEBUG_NO_LAUNCH is set: Play logs and records the launch without starting Steam or the game (no play time is counted).");
         _settingsSave = new DispatcherTimer(TimeSpan.FromMilliseconds(600), DispatcherPriority.Background, (_, _) => { _settingsSave!.Stop(); S.SaveSettings(); }, Dispatcher);
         _vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(MainViewModel.Selected)) { DescriptionMore.IsChecked = false; UpdateBackground(); }
-            else if (e.PropertyName == nameof(MainViewModel.PosterWidth))
+            switch (e.PropertyName)
             {
-                S.Settings.PosterWidth = _vm.PosterWidth;
-                _settingsSave.Stop(); _settingsSave.Start(); // saved shortly after the slider stops moving
+                case nameof(MainViewModel.Selected):
+                    CloseOverlays();
+                    UpdateHero();
+                    UpdateHeroText();
+                    _vm.Selected?.EnsureShotsLoaded();
+                    break;
+                case nameof(MainViewModel.PosterWidth):
+                    S.Settings.PosterWidth = _vm.PosterWidth;
+                    _settingsSave.Stop(); _settingsSave.Start(); // saved shortly after the slider stops moving
+                    UpdateMainLayout();
+                    break;
+                case nameof(MainViewModel.ShowContinueBanner):
+                    S.Settings.ShowContinueBanner = _vm.ShowContinueBanner;
+                    S.SaveSettings();
+                    Log.Info($"Continue Playing banner {(_vm.ShowContinueBanner ? "shown" : "hidden")}");
+                    break;
+                case nameof(MainViewModel.ShowContinueStrip):
+                    Dispatcher.BeginInvoke(UpdateMainLayout, DispatcherPriority.Loaded);
+                    break;
             }
         };
+        _vm.Selected?.EnsureShotsLoaded();
     }
 
     private readonly DispatcherTimer _settingsSave;
@@ -76,28 +108,142 @@ public partial class MainWindow : Window
     /// <summary>Verification hook (like VNLIBRARY_DEBUG_ART_DELAY_MS): Play records a successful launch without starting anything.</summary>
     private static readonly bool DryRunLaunch = Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_NO_LAUNCH") == "1";
 
+    /// <summary>
+    /// Verification hook: VNLIBRARY_DEBUG_WINDOW="left,top,width,height" opens the window at that position (e.g. on a
+    /// secondary monitor) without activating it, so UI checks don't take focus from other windows.
+    /// </summary>
+    private void ApplyDebugPlacement()
+    {
+        var spec = Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW");
+        if (string.IsNullOrWhiteSpace(spec)) return;
+        var p = spec.Split(',').Select(x => double.TryParse(x, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : double.NaN).ToArray();
+        if (p.Length != 4 || p.Any(double.IsNaN)) return;
+        WindowState = WindowState.Normal;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = p[0]; Top = p[1]; Width = Math.Max(MinWidth, p[2]); Height = Math.Max(MinHeight, p[3]);
+        ShowActivated = false;
+        Log.Info($"Debug window placement {Left},{Top} {Width}x{Height} (not activated)");
+    }
+
     // ---------- Layout ----------
 
-    /// <summary>The detail panel grows with the window (340 to 440 px); its banner keeps a fixed aspect ratio.</summary>
-    private void UpdateDetailWidth()
+    private double? _heroAspect;
+    private (double, double, double, double, bool, bool) _lastLayout;
+    private bool _heroCropped;
+
+    private void ContentGrid_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateMainLayout();
+
+    /// <summary>
+    /// Splits the window between the featured artwork and the shelf (see <see cref="MainLayout"/>), then fits the text
+    /// columns: the title steps down in size only when needed, and the description loses lines before anything shrinks.
+    /// </summary>
+    private void UpdateMainLayout()
     {
-        double w = Math.Round(Math.Clamp(ActualWidth * 0.28, 340, 440));
-        if (Math.Abs(DetailColumn.Width.Value - w) > 0.5) DetailColumn.Width = new GridLength(w);
+        double width = ContentGrid.ActualWidth, height = ContentGrid.ActualHeight;
+        if (width <= 0 || height <= 0) return;
+        double strip = _vm.WantsContinueStrip ? ContinueStrip.Height + ContinueStrip.Margin.Top : 0;
+        double status = 24, shelfMargins = ShelfArea.Margin.Top;
+        var r = MainLayout.ComputeWithBanner(width, height - status - shelfMargins, _heroAspect, _vm.PosterWidth, strip);
+        _vm.ContinueStripFits = r.BannerFits;
+        var sig = (Math.Round(width), Math.Round(height), r.HeroHeight, r.PosterWidth, r.BannerFits, _vm.WantsContinueStrip);
+        if (sig != _lastLayout) { _lastLayout = sig; Log.Info($"Layout {sig.Item1}x{sig.Item2}: hero {r.HeroHeight}{(r.HeroCropped ? " (cropped)" : "")}, posters {r.PosterWidth}, banner {(_vm.WantsContinueStrip ? (r.BannerFits ? "shown" : "hidden: too short") : "off")}"); }
+        _heroCropped = r.HeroCropped;
+        if (Math.Abs(HeroRow.Height.Value - r.HeroHeight) > 0.5) HeroRow.Height = new GridLength(r.HeroHeight);
+        _vm.ShelfPosterWidth = r.PosterWidth;
+
+        double leftW = Math.Round(Math.Clamp(width * 0.34, 360, 560));
+        double rightW = Math.Round(Math.Clamp(width * 0.28, 300, 440));
+        HeroLeftColumn.Width = new GridLength(leftW);
+        HeroRightColumn.Width = new GridLength(rightW);
+        // The artwork button lives in the open middle; hide it when the middle is too narrow.
+        ArtworkButton.Visibility = width - leftW - rightW - HeroContent.Margin.Left - HeroContent.Margin.Right > 140 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateHeroText();
     }
 
-    /// <summary>Rounded clip for the detail panel (its banner runs to the edges).</summary>
-    private void DetailRoot_SizeChanged(object sender, SizeChangedEventArgs e) =>
-        DetailRoot.Clip = new RectangleGeometry(new Rect(e.NewSize), 17, 17);
+    private const double DescLineHeight = 23;
+    /// <summary>The two screenshot thumbnails together are at most this wide (they keep their own proportions).</summary>
+    private const double MaxShotStripWidth = 330;
 
-    /// <summary>Rounded clip for the Continue Playing card; the cover steps aside when the column is narrow.</summary>
-    private void FeatureHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    /// <summary>Fit the left and right hero columns into the current hero height.</summary>
+    private void UpdateHeroText()
     {
-        FeatureHost.Clip = new RectangleGeometry(new Rect(e.NewSize), 18, 18);
-        FeatureCover.Visibility = e.NewSize.Width < 560 ? Visibility.Collapsed : Visibility.Visible;
+        var vm = _vm.Selected;
+        double heroH = HeroRow.Height.Value, avail = heroH - 18;
+        if (vm is null || avail <= 0) return;
+
+        // Left: the largest title size whose wrapped height leaves room for the actions and the play-time line.
+        double leftW = HeroLeftColumn.Width.Value;
+        double fixedLeft = (vm.HasEditionSubtitle ? 40 : 0) + 24 + 50 + (vm.HasPlayLine ? 38 : 0) + (vm.IsRunning ? 30 : 0);
+        double chosen = 34;
+        foreach (var size in new double[] { 62, 56, 50, 45, 40, 36, 34 })
+        {
+            int lines = TitleLines(vm.Title, size, leftW);
+            int maxLines = size >= 50 ? 2 : 3;
+            if (lines <= maxLines && lines * size * 0.97 + fixedLeft <= avail) { chosen = size; break; }
+        }
+        HeroTitle.FontSize = chosen;
+        HeroTitle.LineHeight = Math.Round(chosen * 0.97);
+        HeroTitle.MaxHeight = Math.Round(chosen * 0.97) * 3 + 4;
+
+        // Right: shorten the excerpt first (4 → 2 lines), then drop the Screenshots heading, then make thumbnails smaller.
+        double rightW = HeroRightColumn.Width.Value;
+        double stripW = Math.Min(rightW, MaxShotStripWidth);
+        double thumbFull = vm.HasScreenshots ? (stripW - 10) / 2 / Math.Max(1.2, vm.ShotThumbs.FirstOrDefault()?.Aspect ?? 1.333) : 0;
+        double fullTextH = vm.HasDescription ? MeasureText(vm.Description, rightW) : 0;
+        double langLines = vm.HasLanguagesLine ? Math.Min(2, Math.Max(1, Math.Round(MeasureLine(vm.LanguagesPrefix + vm.LanguagesLine, rightW) / 22))) : 0;
+        // Steps, most generous first: description lines, Screenshots heading, thumbnail scale, About heading, language lines.
+        var configs = new (int Lines, bool Heading, double Thumb, bool About, double LangLines)[]
+        {
+            (4, true, 1, true, 2), (3, true, 1, true, 2), (3, false, 1, true, 2), (3, false, 0.8, true, 2), (3, false, 0.62, true, 2),
+            (2, false, 0.62, true, 2), (2, false, 0.5, true, 1), (2, false, 0.5, false, 1), (1, false, 0.5, false, 1),
+        };
+        var pick = configs[^1];
+        foreach (var c in configs)
+        {
+            double lang = langLines == 0 ? 0 : 12 + 22 * Math.Min(langLines, c.LangLines);
+            double baseH = (c.About ? 40 : 0) + lang + (vm.HasLanguageNote ? 22 : 0) + 34 /* VNDB */;
+            double desc = vm.HasDescription ? Math.Min(c.Lines * DescLineHeight, fullTextH) + 6 : 30;
+            bool more = fullTextH > c.Lines * DescLineHeight + 1;
+            double shots = vm.HasScreenshots ? 14 + (c.Heading ? 36 : 0) + thumbFull * c.Thumb : 0;
+            if (baseH + desc + (more ? 28 : 0) + shots <= avail) { pick = c; break; }
+        }
+        AboutHeading.Visibility = pick.About ? Visibility.Visible : Visibility.Collapsed;
+        LanguagesBlock.MaxHeight = 22 * pick.LangLines;
+        DescriptionText.MaxHeight = pick.Lines * DescLineHeight;
+        ReadMoreButton.Visibility = vm.HasDescription && fullTextH > pick.Lines * DescLineHeight + 1 ? Visibility.Visible : Visibility.Collapsed;
+        ScreenshotsHeading.Visibility = pick.Heading ? Visibility.Visible : Visibility.Collapsed;
+        ShotStrip.Width = Math.Round(stripW * pick.Thumb);
     }
 
-    /// <summary>Size of the full-window background frame, so the crop preview matches what the library shows.</summary>
-    public Size BackgroundViewport => BackdropHost.ActualWidth > 0 ? new Size(BackdropHost.ActualWidth, BackdropHost.ActualHeight) : new Size(16, 9);
+    private int TitleLines(string text, double size, double width)
+    {
+        var ft = MakeText(text, HeroTitle.FontFamily, FontStyles.Italic, FontWeights.SemiBold, size, width);
+        ft.LineHeight = size * 0.97;
+        return Math.Max(1, (int)Math.Round(ft.Height / (size * 0.97)));
+    }
+
+    private double MeasureText(string text, double width)
+    {
+        var ft = MakeText(text, DescriptionText.FontFamily, FontStyles.Normal, FontWeights.Normal, DescriptionText.FontSize, width);
+        ft.LineHeight = DescLineHeight;
+        return ft.Height;
+    }
+
+    private double MeasureLine(string text, double width)
+    {
+        var ft = MakeText(text, DescriptionText.FontFamily, FontStyles.Normal, FontWeights.Normal, 15, width);
+        ft.LineHeight = 22;
+        return ft.Height;
+    }
+
+    private FormattedText MakeText(string text, FontFamily family, FontStyle style, FontWeight weight, double size, double width) =>
+        new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(family, style, weight, FontStretches.Normal), size, Brushes.White,
+            VisualTreeHelper.GetDpi(this).PixelsPerDip) { MaxTextWidth = Math.Max(10, width), Trimming = TextTrimming.None };
+
+    /// <summary>Size of the featured artwork area, so the Edit window's crop previews match what the library shows.</summary>
+    public Size HeroViewport => HeroHost.ActualWidth > 0 ? new Size(HeroHost.ActualWidth, HeroHost.ActualHeight) : new Size(3, 1);
+    /// <summary>Kept for the Edit window: the background is now shown in the featured artwork area.</summary>
+    public Size BackgroundViewport => HeroViewport;
 
     // ---------- Visual effects (optional) ----------
 
@@ -105,7 +251,8 @@ public partial class MainWindow : Window
     public void ApplyVisualSettings()
     {
         ApplyTransparency();
-        UpdateBackground();
+        _heroKey = null;
+        UpdateHero();
     }
 
     private (bool Transparent, bool Blur)? _backdropState;
@@ -120,9 +267,8 @@ public partial class MainWindow : Window
     public BackdropMode BackdropMode { get; private set; } = BackdropMode.Solid;
 
     /// <summary>
-    /// Window transparency: the backdrop layer (gradient, novel artwork and its shade) and the detail panel become
-    /// translucent so the desktop shows through; text, controls and covers stay opaque. Cheap to call repeatedly
-    /// (the live preview while dragging the slider); DWM is only reconfigured when on/off or blur changes.
+    /// Window transparency: the backdrop, the artwork and the bars become translucent so the desktop shows through;
+    /// text, controls and covers stay opaque. Cheap to call repeatedly (live preview while dragging the slider).
     /// </summary>
     public void ApplyTransparency()
     {
@@ -136,63 +282,95 @@ public partial class MainWindow : Window
         }
         double t = BackdropMode == BackdropMode.Solid ? 0 : percent / 100.0;
         BackdropHost.Opacity = 1 - t;
-        // The panel stays more opaque than the backdrop so its text keeps contrast over bright windows.
-        // At 0% the panel is a dark glass (the artwork glows faintly through); transparency thins it further.
-        var panel = (Color)FindResource("PanelColor");
-        var brush = new SolidColorBrush(Color.FromArgb((byte)Math.Round(255 * 0.86 * (1 - t * 0.65)), panel.R, panel.G, panel.B));
-        brush.Freeze();
-        DetailPanel.Background = brush;
-        var rail = new SolidColorBrush(Color.FromArgb((byte)Math.Round(255 * 0.7 * (1 - t * 0.6)), 0x0A, 0x0B, 0x0F));
-        rail.Freeze();
-        Rail.Background = rail;
+        HeroArtHost.Opacity = 1 - t * 0.6;
+        var bar = new SolidColorBrush(Color.FromArgb((byte)Math.Round(255 * 0.95 * (1 - t * 0.6)), 0x15, 0x0F, 0x11));
+        bar.Freeze();
+        TopBar.Background = bar;
         // Text drawn straight on the backdrop gets a soft dark halo while the window is see-through.
         Resources["TextHalo"] = t > 0 ? TextHalo : null;
     }
 
-    private int _bgVersion;
-    private bool _bgFrontIsA;
-    private string? _bgShownPath;
+    // ---------- Featured artwork ----------
+
+    private int _heroVersion;
+    private string? _heroKey;
+    private bool _heroFrontIsA = true;
     private readonly Dictionary<string, BitmapSource> _bgCache = new();
     private readonly LinkedList<string> _bgOrder = new();
 
     /// <summary>
-    /// Pick and fade in the selected edition's background: the user's choice, else a landscape banner of at least
-    /// 1280×720, shown sharp. Otherwise its artwork (chosen image, banner, then cover) is blurred into a soft ambient wash;
-    /// the dark gradient stays only when there's no artwork at all. Decoding runs off the UI thread; a newer selection
-    /// always wins, so slow loads during rapid clicking can't show a stale image.
+    /// Pick and fade in the selected edition's artwork (<see cref="HeroArt.Pick"/>): custom background, wide banner, an
+    /// eligible VNDB screenshot (downloaded once into the screenshot cache), the cover at its own shape, or the neutral
+    /// gradient. Decoding runs off the UI thread and a newer selection always wins, so rapid clicking never shows stale art.
     /// </summary>
-    private void UpdateBackground()
+    private void UpdateHero()
     {
-        int v = ++_bgVersion;
+        int v = ++_heroVersion;
         var entry = _vm.Selected?.Model;
-        if (!S.Settings.BackgroundEnabled || entry is null) { ShowBackground(null, null, null, false); return; }
-        string? chosen = S.Paths.ResolveArt(entry.BackgroundFile), banner = S.Paths.ResolveArt(entry.BannerFile), cover = S.Paths.ResolveArt(entry.EffectiveCoverFile);
-        var framing = entry.BackgroundFraming;
+        if (entry is null) { ShowHero(HeroVisual.Neutral, null, null); return; }
+        string? background = S.Paths.ResolveArt(entry.BackgroundFile), banner = S.Paths.ResolveArt(entry.BannerFile), cover = S.Paths.ResolveArt(entry.EffectiveCoverFile);
+        var bgFraming = entry.BackgroundFraming;
+        var bannerFraming = entry.BannerFraming;
+        var shots = entry.Vndb?.Screenshots?.ToList();
         var dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
         int decodeWidth = (int)Math.Clamp(Math.Max(ActualWidth, 1280) * dpi, 1280, 3840);
+        bool glow = S.Settings.BackgroundEnabled;
         string title = entry.Title;
         Task.Run(() =>
         {
             if (Art.DebugDelayMs > 0) Thread.Sleep(Art.DebugDelayMs);
-            if (v != Volatile.Read(ref _bgVersion)) return ((string?)null, (BitmapSource?)null, "superseded", false);
-            var cs = Art.PixelSize(chosen);
-            if (Art.IsBackgroundSize(cs)) return (chosen, LoadCached(chosen!, decodeWidth), $"chosen background {cs!.Value.Width}x{cs.Value.Height}", false);
-            var bs = Art.PixelSize(banner);
-            if (Art.IsBackgroundSize(bs) && bs!.Value.Width > bs.Value.Height) return (banner, LoadCached(banner!, decodeWidth), $"landscape banner {bs.Value.Width}x{bs.Value.Height}", false);
-            // Too small for a sharp backdrop: blur whatever artwork there is into a soft wash.
-            foreach (var (soft, label) in new[] { (chosen, "chosen image"), (banner, "banner"), (cover, "cover") })
-                if (soft is not null && LoadCached(soft, 0) is { } blurred) return (soft, blurred, $"soft {label}", true);
-            return (null, null, "no artwork", false);
+            if (v != Volatile.Read(ref _heroVersion)) return null;
+            static ImageSize? Size(string? p) => Art.PixelSize(p) is { } s ? new ImageSize(s.Width, s.Height) : null;
+            var choice = HeroArt.Pick(background, Size(background), bgFraming, banner, Size(banner), bannerFraming, shots, cover, Size(cover));
+            string? path = choice.Path;
+            if (choice.Kind == HeroArtKind.Screenshot)
+            {
+                path = S.Screenshots.GetAsync(choice.ScreenshotUrl!).GetAwaiter().GetResult();
+                if (path is null) // offline: fall back to the next choice
+                {
+                    choice = HeroArt.Pick(background, Size(background), bgFraming, banner, Size(banner), bannerFraming, null, cover, Size(cover));
+                    path = choice.Path;
+                }
+            }
+            if (v != Volatile.Read(ref _heroVersion)) return null;
+            BitmapSource? bmp = path is null ? null : LoadCached(path, choice.Display == HeroDisplay.Portrait ? 1000 : decodeWidth);
+            var (left, mid, right) = Palette(path);
+            BitmapSource? soft = glow && path is not null ? LoadCached(path, 0) : null;
+            return new HeroLoad(choice with { Path = path }, bmp, left, mid, right, soft);
         }).ContinueWith(t =>
         {
-            if (t.IsFaulted || v != _bgVersion) return; // a newer selection is already loading
-            var (path, bmp, why, soft) = t.Result;
-            Log.Info($"Background for '{title}': {(bmp is null ? "dark gradient" : Path.GetFileName(path))} ({why})");
-            ShowBackground(path, bmp, soft ? null : framing, soft);
+            if (t.IsFaulted) { Log.Warn($"Artwork for '{title}' failed: {t.Exception?.GetBaseException().Message}"); return; }
+            if (t.Result is not { } r || v != _heroVersion) return; // a newer selection is already loading
+            var c = r.Choice;
+            var visual = r.Image is null
+                ? HeroVisual.Neutral
+                : new HeroVisual(c.Display, r.Image, c.Framing, r.Left, r.Mid, r.Right, $"{c.Path}|{c.Display}");
+            Log.Info($"Artwork for '{title}': {c.Kind} {(c.Path is null ? "" : Path.GetFileName(c.Path))} ({c.Size.Width}x{c.Size.Height}, {c.Display}{(c.Framing?.Fit == ArtFit.Fit ? ", Fit" : "")})");
+            ShowHero(visual, c.Aspect, r.Soft);
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
-    /// <summary>Decoded backdrop images, most recent first. Width 0 = the small pre-blurred version.</summary>
+    private sealed record HeroLoad(HeroArtChoice Choice, BitmapSource? Image, Color Left, Color Mid, Color Right, BitmapSource? Soft);
+
+    /// <summary>Gradient colours from the artwork itself (neutral when there is none).</summary>
+    private static (Color Left, Color Mid, Color Right) Palette(string? path)
+    {
+        var n = HeroVisual.Neutral;
+        if (path is null || Art.Load(path, 48) is not { } small) return (n.Left, n.Mid, n.Right);
+        try
+        {
+            var bgra = new FormatConvertedBitmap(small, PixelFormats.Bgra32, null, 0);
+            int w = bgra.PixelWidth, h = bgra.PixelHeight;
+            var px = new byte[w * h * 4];
+            bgra.CopyPixels(px, w * 4, 0);
+            var (l, m, r) = ArtPalette.Sample(px, w, h);
+            static Color C(ArtPalette.Rgb x) => Color.FromRgb(x.R, x.G, x.B);
+            return (C(l), C(m), C(r));
+        }
+        catch { return (n.Left, n.Mid, n.Right); }
+    }
+
+    /// <summary>Decoded artwork, most recent first. Width 0 = the small pre-blurred version used for the shelf glow.</summary>
     private BitmapSource? LoadCached(string path, int width)
     {
         string key = $"{path}|{width}";
@@ -203,45 +381,183 @@ public partial class MainWindow : Window
         lock (_bgCache)
         {
             _bgCache[key] = bmp; _bgOrder.AddFirst(key);
-            while (_bgOrder.Count > 6) { _bgCache.Remove(_bgOrder.Last!.Value); _bgOrder.RemoveLast(); }
+            while (_bgOrder.Count > 8) { _bgCache.Remove(_bgOrder.Last!.Value); _bgOrder.RemoveLast(); }
         }
         return bmp;
     }
 
-    private void ShowBackground(string? path, BitmapSource? bmp, ArtFraming? framing, bool soft)
+    private void ShowHero(HeroVisual visual, double? aspect, BitmapSource? soft)
     {
-        string? key = bmp is null ? null : $"{path}|{soft}";
-        if (bmp is not null && key == _bgShownPath) { (_bgFrontIsA ? BgA : BgB).Framing = framing; return; } // same image: just reframe
-        if (bmp is null && _bgShownPath is null) return;
-        _bgShownPath = key;
-        var front = _bgFrontIsA ? BgA : BgB;
-        var back = _bgFrontIsA ? BgB : BgA;
-        var fade = new Duration(TimeSpan.FromMilliseconds(380));
+        bool aspectChanged = !Nullable.Equals(_heroAspect, aspect);
+        _heroAspect = aspect;
+        if (aspectChanged) UpdateMainLayout();
+        ShowGlow(soft);
+
+        var front = _heroFrontIsA ? HeroA : HeroB;
+        var back = _heroFrontIsA ? HeroB : HeroA;
+        if (visual.Key == _heroKey) { front.Visual = visual; return; } // same picture: just reframe
+        _heroKey = visual.Key;
+        var fade = new Duration(TimeSpan.FromMilliseconds(360));
         var ease = new QuadraticEase { EasingMode = EasingMode.EaseInOut };
-        if (bmp is null)
+        back.Visual = visual;
+        back.BeginAnimation(OpacityProperty, new DoubleAnimation(1, fade) { EasingFunction = ease });
+        front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade) { EasingFunction = ease });
+        _heroFrontIsA = !_heroFrontIsA;
+    }
+
+    private bool _glowFrontIsA;
+    private BitmapSource? _glowShown;
+
+    /// <summary>Soft, pre-blurred glow of the artwork behind the shelf (Settings → background). Fades between editions.</summary>
+    private void ShowGlow(BitmapSource? soft)
+    {
+        if (ReferenceEquals(soft, _glowShown)) return;
+        _glowShown = soft;
+        var front = _glowFrontIsA ? BgA : BgB;
+        var back = _glowFrontIsA ? BgB : BgA;
+        var fade = new Duration(TimeSpan.FromMilliseconds(380));
+        if (soft is null)
         {
-            front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade) { EasingFunction = ease });
-            back.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade) { EasingFunction = ease });
+            front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
+            back.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
         }
         else
         {
-            back.Source = bmp;
-            back.Framing = framing;
-            back.BeginAnimation(OpacityProperty, new DoubleAnimation(1, fade) { EasingFunction = ease });
-            front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade) { EasingFunction = ease });
-            _bgFrontIsA = !_bgFrontIsA;
+            back.Source = soft;
+            back.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, fade));
+            front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
+            _glowFrontIsA = !_glowFrontIsA;
         }
-        double shade = bmp is null ? 0 : 1;
-        Log.Info($"Backdrop {(bmp is null ? "gradient" : soft ? "soft" : "sharp")}");
-        BgShade.BeginAnimation(OpacityProperty, new DoubleAnimation(shade, fade) { EasingFunction = ease });
-        BgShadeBottom.BeginAnimation(OpacityProperty, new DoubleAnimation(shade, fade) { EasingFunction = ease });
+        BgShade.BeginAnimation(OpacityProperty, new DoubleAnimation(soft is null ? 0 : 1, fade));
     }
 
-    private void Link_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+    // ---------- Description and screenshot overlays ----------
+
+    private void ReadMore_Click(object sender, RoutedEventArgs e)
     {
-        if (e.Uri is { Scheme: "https" } u && u.Host.EndsWith("vndb.org"))
+        if (_vm.Selected is null) return;
+        DescriptionScroll.ScrollToTop();
+        DescriptionOverlay.Visibility = Visibility.Visible;
+        DescriptionCloseButton.Focus();
+        Log.Info($"Read more: '{_vm.Selected}'");
+    }
+
+    private List<VndbImage> _viewerShots = new();
+    private int _viewerIndex, _viewerVersion;
+    private IInputElement? _focusBeforeOverlay;
+
+    private void Shot_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ViewModels.ShotItem item }) OpenViewer(item.Index);
+    }
+
+    /// <summary>Open the large screenshot viewer at one of the selected edition's suitable screenshots.</summary>
+    public void OpenViewer(int index)
+    {
+        if (_vm.Selected is not { HasScreenshots: true } sel) return;
+        _focusBeforeOverlay = Keyboard.FocusedElement;
+        _viewerShots = sel.Gallery.ToList();
+        _viewerIndex = Math.Clamp(index, 0, _viewerShots.Count - 1);
+        ViewerOverlay.Visibility = Visibility.Visible;
+        ViewerClose.Focus();
+        ShowViewerImage();
+    }
+
+    private void ShowViewerImage()
+    {
+        int v = ++_viewerVersion;
+        var shot = _viewerShots[_viewerIndex];
+        ViewerCaption.Text = $"{_viewerIndex + 1} / {_viewerShots.Count}   ·   {shot.Width}×{shot.Height}   ·   from VNDB";
+        ViewerPrev.IsEnabled = _viewerIndex > 0;
+        ViewerNext.IsEnabled = _viewerIndex < _viewerShots.Count - 1;
+        // The cached thumbnail shows at once; the full image replaces it when ready.
+        var thumbPath = shot.Thumbnail is { } tu ? S.Screenshots.TryGet(tu) : null;
+        ViewerImage.Source = thumbPath is null ? null : Art.Load(thumbPath, 480);
+        ViewerLoading.Visibility = Visibility.Visible;
+        ViewerLoading.Text = "Loading…";
+        var dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+        int decode = (int)Math.Clamp(ActualWidth * dpi, 960, Math.Max(960, shot.Width));
+        Task.Run(async () =>
+        {
+            var path = await S.Screenshots.GetAsync(shot.Url);
+            return path is null ? null : Art.Load(path, Math.Min(decode, shot.Width));
+        }).ContinueWith(t =>
+        {
+            if (v != _viewerVersion || ViewerOverlay.Visibility != Visibility.Visible) return;
+            if (t.IsFaulted || t.Result is null)
+            {
+                ViewerLoading.Text = "Couldn't load this screenshot. You may be offline.";
+                return;
+            }
+            ViewerImage.Source = t.Result;
+            ViewerLoading.Visibility = Visibility.Collapsed;
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    private void ViewerPrev_Click(object sender, RoutedEventArgs e) => StepViewer(-1);
+    private void ViewerNext_Click(object sender, RoutedEventArgs e) => StepViewer(+1);
+
+    private void StepViewer(int delta)
+    {
+        int next = Math.Clamp(_viewerIndex + delta, 0, _viewerShots.Count - 1);
+        if (next == _viewerIndex) return;
+        _viewerIndex = next;
+        ShowViewerImage();
+    }
+
+    private void CloseOverlay_Click(object sender, RoutedEventArgs e) => CloseOverlays();
+    private void Overlay_BackgroundClick(object sender, MouseButtonEventArgs e) { CloseOverlays(); e.Handled = true; }
+
+
+    private void CloseOverlays()
+    {
+        bool wasDescription = DescriptionOverlay.Visibility == Visibility.Visible;
+        bool wasViewer = ViewerOverlay.Visibility == Visibility.Visible;
+        bool wasDetails = DetailsOverlay.Visibility == Visibility.Visible;
+        if (!wasDescription && !wasViewer && !wasDetails) return;
+        DetailsOverlay.Visibility = Visibility.Collapsed;
+        DescriptionOverlay.Visibility = Visibility.Collapsed;
+        ViewerOverlay.Visibility = Visibility.Collapsed;
+        ++_viewerVersion;
+        ViewerImage.Source = null;
+        if (wasDescription && ReadMoreButton.IsVisible) ReadMoreButton.Focus();
+        else if ((wasViewer || wasDetails) && _focusBeforeOverlay is UIElement { IsVisible: true } f) f.Focus();
+        else Library.Focus();
+    }
+
+    // ---------- VNDB ----------
+
+    private void OpenVndb_Click(object sender, RoutedEventArgs e) => OpenVndbPage(_vm.Selected?.VndbUrl);
+
+    private static void OpenVndbPage(string? url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" && (u.Host == "vndb.org" || u.Host.EndsWith(".vndb.org")))
             try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true })?.Dispose(); } catch (Exception ex) { Log.Warn(ex.Message); }
-        e.Handled = true;
+    }
+
+    /// <summary>
+    /// One-step VNDB link for one edition: search, pick the work, Link. Saved immediately; only VNDB fields change
+    /// (custom artwork, description, launch and controller settings are kept). See <see cref="VndbLink"/>.
+    /// </summary>
+    private void LinkVndb(EntryViewModel target)
+    {
+        var vm = _vm.Entries.FirstOrDefault(x => x.Id == target.Id);
+        if (vm is null) return;
+        Log.Info($"VNDB link for {vm.Id} ('{vm}'), currently {VndbLink.Describe(vm.Model)}");
+        var dlg = new VndbWindow(vm.Model.Clone()) { Owner = this };
+        if (dlg.ShowDialog() != true || dlg.Result is not { } r) return;
+        var updated = vm.Model.Clone();
+        try { VndbLink.Apply(updated, vm.Model, r, S.Store); }
+        catch (Exception ex)
+        {
+            Log.Error("Applying the VNDB link failed", ex);
+            _vm.SetStatus($"Couldn't apply the VNDB link: {ex.Message}", error: true);
+            return;
+        }
+        vm.Update(updated);
+        _vm.OnEntryChanged();
+        if (ReferenceEquals(vm, _vm.Selected)) { _heroKey = null; UpdateHero(); UpdateHeroText(); vm.EnsureShotsLoaded(); }
+        if (SaveLibrary()) _vm.SetStatus($"Linked \"{vm.Title}\" to VNDB: {VndbLink.Describe(updated)}.");
     }
 
     // ---------- Persistence ----------
@@ -266,6 +582,7 @@ public partial class MainWindow : Window
         S.Settings.LastSelectedEntry = _vm.Selected?.Id;
         S.Settings.WindowMaximized = WindowState == WindowState.Maximized;
         S.Settings.PosterWidth = _vm.PosterWidth;
+        S.Settings.ShowContinueBanner = _vm.ShowContinueBanner;
         if (WindowState == WindowState.Normal) { S.Settings.WindowWidth = Width; S.Settings.WindowHeight = Height; }
         S.SaveSettings();
     }
@@ -274,6 +591,18 @@ public partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (ViewerOverlay.Visibility == Visibility.Visible)
+        {
+            if (e.Key == Key.Escape) { CloseOverlays(); e.Handled = true; }
+            else if (e.Key == Key.Left) { StepViewer(-1); e.Handled = true; }
+            else if (e.Key == Key.Right) { StepViewer(+1); e.Handled = true; }
+            return;
+        }
+        if (DescriptionOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible)
+        {
+            if (e.Key == Key.Escape) { CloseOverlays(); e.Handled = true; }
+            return;
+        }
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { SearchBox.Focus(); SearchBox.SelectAll(); e.Handled = true; }
         else if (e.Key == Key.Escape && SearchBox.IsKeyboardFocused) { _vm.SearchText = ""; Library.Focus(); e.Handled = true; }
         else if (e.Key == Key.F2 && _vm.Selected is not null) { Edit_Click(this, e); e.Handled = true; }
@@ -283,15 +612,23 @@ public partial class MainWindow : Window
     private void Library_DoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton == MouseButton.Left && e.OriginalSource is DependencyObject d
-            && System.Windows.Controls.ItemsControl.ContainerFromElement(Library, d) is FrameworkElement { DataContext: EntryViewModel vm })
+            && ItemsControl.ContainerFromElement(Library, d) is FrameworkElement { DataContext: EntryViewModel vm })
             Launch(vm, "double-click");
+    }
+
+    /// <summary>The shelf scrolls sideways with the mouse wheel (it has no vertical scrolling).</summary>
+    private void Shelf_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (Library.Template.FindName("ShelfScroll", Library) is not ScrollViewer sv || sv.ScrollableWidth <= 0) return;
+        sv.ScrollToHorizontalOffset(Math.Clamp(sv.HorizontalOffset - e.Delta * 0.9, 0, sv.ScrollableWidth));
+        e.Handled = true;
     }
 
     // ---------- Navigation ----------
 
     private void Nav_Click(object sender, RoutedEventArgs e)
     {
-        CenterScroll.ScrollToTop();
+        if (Library.Template.FindName("ShelfScroll", Library) is ScrollViewer sv) sv.ScrollToHorizontalOffset(0);
         Log.Info($"Navigate to {_vm.Page}");
     }
 
@@ -300,8 +637,19 @@ public partial class MainWindow : Window
 
     private void OpenAddMenu(FrameworkElement target)
     {
-        var menu = (System.Windows.Controls.ContextMenu)FindResource("AddMenu");
+        var menu = (ContextMenu)FindResource("AddMenu");
         menu.PlacementTarget = target;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    /// <summary>The hero's ⋯ button: the poster menu for the selected edition.</summary>
+    private void More_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm.Selected is not { } sel) return;
+        var menu = (ContextMenu)FindResource("PosterMenu");
+        menu.DataContext = sel;
+        menu.PlacementTarget = MoreButton;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
         menu.IsOpen = true;
     }
@@ -358,6 +706,7 @@ public partial class MainWindow : Window
         if (dlg.Deleted)
         {
             if (S.ActiveSession?.Entry.Id == vm.Id) S.SetSession(null);
+            _playClock.Abandon(vm.Id);
             bool wasSelected = ReferenceEquals(vm, _vm.Selected);
             int idx = _vm.View.Cast<EntryViewModel>().ToList().IndexOf(vm);
             _vm.Entries.Remove(vm);
@@ -371,11 +720,16 @@ public partial class MainWindow : Window
             return;
         }
         if (!ok || dlg.Result is null) return;
+        // Play history is owned by the library (a session may have ended while the dialog was open).
+        dlg.Result.LastPlayedUtc = vm.Model.LastPlayedUtc;
+        dlg.Result.PlayTimeSeconds = vm.Model.PlayTimeSeconds;
         vm.Update(dlg.Result);
         if (ReferenceEquals(vm, _vm.Selected))
         {
-            _bgShownPath = null; // the chosen background may have changed
-            UpdateBackground();
+            _heroKey = null; // artwork or framing may have changed
+            UpdateHero();
+            UpdateHeroText();
+            vm.EnsureShotsLoaded();
         }
         _vm.OnEntryChanged();
         Library.ScrollIntoView(vm);
@@ -387,38 +741,50 @@ public partial class MainWindow : Window
     /// <summary>Right-click opens the menu without changing the selection: the menu targets the poster under the cursor.</summary>
     private void Card_PreviewRightDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is System.Windows.Controls.ListBoxItem item) { item.Focus(); e.Handled = true; }
+        if (sender is ListBoxItem item) { item.Focus(); e.Handled = true; }
     }
 
-    private void Card_ContextMenuOpening(object sender, System.Windows.Controls.ContextMenuEventArgs e)
+    private void Card_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        if (sender is not System.Windows.Controls.ListBoxItem item) return;
+        if (sender is not ListBoxItem item) return;
         item.Tag = "menu";
         // Menu key / Shift+F10: open beside the poster instead of over it; mouse: at the cursor.
         bool keyboard = e.CursorLeft < 0 && e.CursorTop < 0;
-        System.Windows.Controls.ContextMenuService.SetPlacement(item, keyboard
+        ContextMenuService.SetPlacement(item, keyboard
             ? System.Windows.Controls.Primitives.PlacementMode.Right : System.Windows.Controls.Primitives.PlacementMode.MousePoint);
-        System.Windows.Controls.ContextMenuService.SetHorizontalOffset(item, keyboard ? 8 : 0);
+        ContextMenuService.SetHorizontalOffset(item, keyboard ? 8 : 0);
     }
 
-    private void Card_ContextMenuClosing(object sender, System.Windows.Controls.ContextMenuEventArgs e)
+    private void Card_ContextMenuClosing(object sender, ContextMenuEventArgs e)
     {
-        if (sender is System.Windows.Controls.ListBoxItem item) item.Tag = null;
+        if (sender is ListBoxItem item) item.Tag = null;
     }
 
-    /// <summary>The edition whose poster the menu was opened on.</summary>
+    /// <summary>The edition whose poster (or the hero's ⋯ button) the menu was opened on.</summary>
     private static EntryViewModel? MenuTarget(object sender) =>
-        sender is System.Windows.Controls.MenuItem { Parent: System.Windows.Controls.ContextMenu { PlacementTarget: FrameworkElement { DataContext: EntryViewModel vm } } } ? vm : null;
+        sender is MenuItem { Parent: ContextMenu menu }
+            ? (menu.DataContext as EntryViewModel ?? (menu.PlacementTarget as FrameworkElement)?.DataContext as EntryViewModel)
+            : null;
 
     private void MenuPlay_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) Launch(vm, "poster menu"); }
     private void MenuEdit_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) EditEntry(vm, EditSection.Details); }
-    private void MenuVndb_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) EditEntry(vm, EditSection.Vndb); }
+    private void MenuVndb_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) LinkVndb(vm); }
     private void MenuArtwork_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) EditEntry(vm, EditSection.Artwork); }
     private void MenuController_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) OpenController(vm); }
+    private void MenuDetails_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) ShowDetails(vm); }
+
+    /// <summary>AppID, install folder, executable, VNDB ids: shown for the exact edition the menu was opened on.</summary>
+    private void ShowDetails(EntryViewModel vm)
+    {
+        _focusBeforeOverlay = Keyboard.FocusedElement;
+        DetailsOverlay.DataContext = vm;
+        DetailsOverlay.Visibility = Visibility.Visible;
+        DetailsCloseButton.Focus();
+    }
 
     private void DetailVndb_Click(object sender, RoutedEventArgs e)
     {
-        if (_vm.Selected is { } sel) EditEntry(sel, EditSection.Vndb);
+        if (_vm.Selected is { } sel) LinkVndb(sel);
     }
 
     private void DetailArtwork_Click(object sender, RoutedEventArgs e)
@@ -428,11 +794,11 @@ public partial class MainWindow : Window
 
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
-        NavSettings.IsChecked = false; // a window, not a page: the rail keeps showing the current page
         var dlg = new SettingsWindow { Owner = this };
         dlg.ShowDialog();
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
+        _vm.ShowContinueBanner = S.Settings.ShowContinueBanner;
         ApplyVisualSettings();
     }
 
@@ -464,10 +830,10 @@ public partial class MainWindow : Window
 
     // ---------- Play ----------
 
-    /// <summary>Detail panel Play (and Enter): the selected edition.</summary>
+    /// <summary>Featured Play (and Enter): the selected edition.</summary>
     private void Play_Click(object sender, RoutedEventArgs e)
     {
-        if (_vm.Selected is { } sel) Launch(sel, "detail panel");
+        if (_vm.Selected is { } sel) Launch(sel, "featured Play");
     }
 
     /// <summary>Continue Playing: the last launched edition, whatever is selected. Launches normally (no save loading).</summary>
@@ -491,7 +857,7 @@ public partial class MainWindow : Window
         Log.Info($"Play {vm.Id} ('{vm}') from {origin}{(ReferenceEquals(vm, _vm.Selected) ? "" : " (not the selected edition)")}");
         if (DryRunLaunch)
         {
-            MarkPlayed(vm);
+            MarkPlayed(vm); // dry runs record the launch history only; no play time is ever counted
             _vm.SetStatus($"Dry run: \"{vm.Title}\" ({vm.Edition}) would start {(vm.IsSteam ? $"through Steam (steam://run/{vm.Model.SteamAppId})" : "directly")}.");
             return;
         }
@@ -531,8 +897,10 @@ public partial class MainWindow : Window
             {
                 _vm.SetStatus(ex.Message, error: true);
                 MessageBox.Show(this, ex.Message, "Controller mapping unavailable", MessageBoxButton.OK, MessageBoxImage.Warning);
+                WatchSteam(vm, appId, remap: false);
                 return;
             }
+            CloseReplacedSessionClock(entry.Id);
             S.SetSession(session);
             _sessionTimer.Start();
             UpdateSessionUi();
@@ -571,19 +939,24 @@ public partial class MainWindow : Window
         return true;
     }
 
-    /// <summary>Report when the Steam client confirms the AppID is running (or doesn't).</summary>
+    /// <summary>
+    /// Report when the Steam client confirms the AppID is running (or doesn't). The play-time clock runs from Steam's
+    /// confirmation to the moment Steam stops reporting the AppID; a launch Steam never confirms is not counted.
+    /// </summary>
     private void WatchSteam(EntryViewModel vm, int appId, bool remap)
     {
-        _steamWatch?.Stop();
+        if (_steamWatches.Remove(appId, out var old)) old.Stop();
         var started = DateTime.UtcNow;
         bool confirmed = false;
-        _steamWatch = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) =>
+        DispatcherTimer? timer = null;
+        timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) =>
         {
             int running = SteamLauncher.GetRunningAppId();
             var elapsed = DateTime.UtcNow - started;
             if (!confirmed && running == appId)
             {
                 confirmed = true;
+                StartClock(vm, "Steam confirmed RunningAppID");
                 _vm.SetStatus(remap
                     ? $"Steam reports \"{vm.Title}\" (AppID {appId}) is running. Steam manages playtime and presence; VN Library maps the controller."
                     : $"Steam reports \"{vm.Title}\" (AppID {appId}) is running. Steam manages playtime, presence and Steam Input.");
@@ -591,16 +964,20 @@ public partial class MainWindow : Window
             }
             else if (confirmed && running != appId)
             {
+                StopClock(vm.Id, $"Steam no longer reports AppID {appId}");
                 _vm.SetStatus($"\"{vm.Title}\" closed.");
-                _steamWatch?.Stop();
+                timer!.Stop();
+                _steamWatches.Remove(appId);
             }
             else if (!confirmed && elapsed > TimeSpan.FromSeconds(90))
             {
                 _vm.SetStatus($"Steam hasn't reported AppID {appId} as running yet. Check the Steam window for prompts (updates, launch options, sign-in).", error: true);
-                _steamWatch?.Stop();
+                timer!.Stop();
+                _steamWatches.Remove(appId);
             }
         }, Dispatcher);
-        _steamWatch.Start();
+        _steamWatches[appId] = timer;
+        timer.Start();
     }
 
     private void PlayLocal(EntryViewModel vm)
@@ -614,12 +991,17 @@ public partial class MainWindow : Window
         }
         catch (LaunchException ex)
         {
+            // Failed launches are never timed.
             _vm.SetStatus(ex.Message.Replace("\n", " "), error: true);
             MessageBox.Show(this, ex.Message, "Couldn't start the game", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+        CloseReplacedSessionClock(entry.Id);
         S.SetSession(session);
         MarkPlayed(vm);
+        StartClock(vm, $"process {session.RootPid} started");
+        var id = vm.Id;
+        session.Ended += _ => Dispatcher.BeginInvoke(() => StopClock(id, "game processes exited"));
         if (session.Elevated && profile is not null && !DarkWindow.IsProcessElevated())
             _vm.SetStatus("This game runs as administrator. Windows blocks VN Library's controller input unless VN Library is also run as administrator.", error: true);
         else
@@ -637,6 +1019,47 @@ public partial class MainWindow : Window
         vm.Refresh();
         _vm.OnEntryChanged();
         SaveLibrary();
+        if (ReferenceEquals(vm, _vm.Selected)) UpdateHeroText();
+    }
+
+    // ---------- Play time ----------
+
+    private void StartClock(EntryViewModel vm, string why)
+    {
+        if (DryRunLaunch) return;
+        bool started = _playClock.Start(vm.Id, DateTime.UtcNow);
+        Log.Info(started ? $"Play time: session started for '{vm}' ({why})" : $"Play time: '{vm}' already has an open session; keeping its start ({why})");
+    }
+
+    private void StopClock(Guid entryId, string why)
+    {
+        bool wasOpen = _playClock.IsOpen(entryId);
+        var counted = _playClock.Stop(entryId, DateTime.UtcNow);
+        var vm = _vm.Entries.FirstOrDefault(x => x.Id == entryId);
+        if (!wasOpen || vm is null) return;
+        if (counted is not { } d)
+        {
+            Log.Info($"Play time: session for '{vm}' not counted (shorter than {PlaySessionClock.MinSession.TotalSeconds:0} s; {why})");
+            return;
+        }
+        PlaySessionClock.Record(vm.Model, d);
+        Log.Info($"Play time: +{d.TotalMinutes:0.0} min for '{vm}' ({why}); total {vm.Model.PlayTimeSeconds} s");
+        vm.Refresh();
+        SaveLibrary();
+        if (ReferenceEquals(vm, _vm.Selected)) UpdateHeroText();
+    }
+
+    /// <summary>A new standalone/remapper session replaces the old one, whose exit can then no longer be observed: count it up to now.</summary>
+    private void CloseReplacedSessionClock(Guid newEntryId)
+    {
+        if (S.ActiveSession is { HasEnded: false } old && old.Entry.Id != newEntryId && !old.IsSteam)
+            StopClock(old.Entry.Id, "replaced by another launch (time counted up to now)");
+    }
+
+    /// <summary>On exit, sessions still running are counted up to now (the time was observed; the rest can't be).</summary>
+    private void CloseOpenClocks(string why)
+    {
+        foreach (var id in _playClock.OpenEntries.ToList()) StopClock(id, why);
     }
 
     private void UpdateSessionUi()

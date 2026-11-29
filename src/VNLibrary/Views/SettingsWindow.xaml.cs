@@ -18,6 +18,7 @@ public partial class SettingsWindow : Window
         DarkWindow.Apply(this);
         TiltCheck.IsChecked = App.Services.Settings.TiltEnabled;
         BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
+        ContinueBannerCheck.IsChecked = App.Services.Settings.ShowContinueBanner;
         AcrylicCheck.IsChecked = App.Services.Settings.AcrylicEnabled;
         TransparencySlider.Value = App.Services.Settings.EffectiveTransparency;
         UpdateTransparencyUi();
@@ -48,6 +49,14 @@ public partial class SettingsWindow : Window
         App.Services.Settings.TiltEnabled = TiltCheck.IsChecked == true;
         App.Services.SaveSettings();
         if (Owner?.DataContext is ViewModels.MainViewModel vm) vm.TiltEnabled = App.Services.Settings.TiltEnabled;
+    }
+
+    private void ContinueBanner_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        App.Services.Settings.ShowContinueBanner = ContinueBannerCheck.IsChecked == true;
+        App.Services.SaveSettings();
+        if (Owner?.DataContext is ViewModels.MainViewModel vm) vm.ShowContinueBanner = App.Services.Settings.ShowContinueBanner;
     }
 
     private void Visual_Changed(object sender, RoutedEventArgs e)

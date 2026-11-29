@@ -74,8 +74,9 @@ public partial class EditEntryWindow : Window
         // The background preview has the library window's current shape, so the crop shown is the crop you get.
         if (Application.Current.MainWindow is MainWindow mw && mw.IsLoaded)
         {
-            var vp = mw.BackgroundViewport;
-            BackgroundBox.Aspect = Math.Clamp(vp.Width / Math.Max(1, vp.Height), 0.5, 4);
+            var vp = mw.HeroViewport;
+            BackgroundBox.Aspect = Math.Clamp(vp.Width / Math.Max(1, vp.Height), 0.5, 6);
+            BannerBox.Aspect = BackgroundBox.Aspect;
             _viewportText = $"{vp.Width:0}×{vp.Height:0}";
         }
         RefreshBackgroundPreview();
@@ -214,20 +215,20 @@ public partial class EditEntryWindow : Window
         BannerFillRadio.IsEnabled = BannerFitRadio.IsEnabled = hasBanner;
         BannerEmpty.Visibility = hasBanner ? Visibility.Collapsed : Visibility.Visible;
         BannerUnderlayPreview.Source = BannerPreview.Source;
-        BannerUnderlayPreview.Visibility = hasBanner && bf.Fit == ArtFit.Fit ? Visibility.Visible : Visibility.Collapsed;
+        BannerUnderlayPreview.Visibility = Visibility.Collapsed; // v1.4: Fit art is feathered over its own colours, not a blurred copy
         BannerResetButton.IsEnabled = hasBanner && !bf.IsCentered;
-        BannerHint.Text = !hasBanner ? "Banner (wide). If empty, a blurred cover is used."
-            : bf.Fit == ArtFit.Fit ? "Fit: the entire image is shown, exactly as in the detail panel."
-            : BannerPreview.CanPan ? "Fill: shown exactly as in the detail panel. Drag the image to choose what stays in view."
-            : "Fill: shown exactly as in the detail panel. This image matches the banner shape, so nothing is cropped.";
+        BannerHint.Text = !hasBanner ? "Banner (wide). If empty, the cover is shown at its own shape."
+            : bf.Fit == ArtFit.Fit ? "Fit: the entire image is always shown; when the area is shorter, its sides fade into colours from the art."
+            : BannerPreview.CanPan ? "Fill: the featured area takes the banner's proportions when there's room. Drag to choose what stays in view when it's cropped."
+            : "Fill: the featured area matches this banner's shape, so nothing is cropped.";
 
         var gf = BackgroundPreview.Framing ?? ArtFraming.Default;
         bool hasBg = BackgroundPreview.Source is not null;
         BackgroundResetButton.IsEnabled = hasBg && !gf.IsCentered;
         BackgroundFrameHint.Visibility = hasBg ? Visibility.Visible : Visibility.Collapsed;
         BackgroundFrameHint.Text = BackgroundPreview.CanPan
-            ? $"The preview has the library window's current shape{(_viewportText is null ? "" : $" ({_viewportText})")}. Drag to choose what stays in view; the same spot stays centred when the window is resized."
-            : $"The preview has the library window's current shape{(_viewportText is null ? "" : $" ({_viewportText})")}. The whole image fits, so there's nothing to reframe at this size.";
+            ? $"The preview has the featured area's current shape{(_viewportText is null ? "" : $" ({_viewportText})")}. Drag to choose what stays in view; the same spot stays centred when the window is resized."
+            : $"The preview has the featured area's current shape{(_viewportText is null ? "" : $" ({_viewportText})")}. The whole image fits, so there's nothing to reframe at this size.";
     }
 
     private void BannerFit_Changed(object sender, RoutedEventArgs e)
@@ -505,13 +506,8 @@ public partial class EditEntryWindow : Window
             }
             else if (_pendingVndb is { } r)
             {
-                // Keep the previously cached cover unless a new one was downloaded or the work changed.
-                string? coverRel = r.VnId == _entry.VndbId ? _entry.Vndb?.CoverFile : null;
-                if (r.CoverDownload is not null) coverRel = store.ImportArt(updated.Id, r.CoverDownload, ArtKind.VndbCover);
-                else if (coverRel is null) store.RemoveArt(updated.Id, ArtKind.VndbCover);
-                updated.VndbId = r.VnId;
-                updated.VndbReleaseId = r.ReleaseId;
-                updated.Vndb = r.Details with { CoverFile = coverRel };
+                // Title and cover choices were already applied to the form; only the VNDB fields are set here.
+                VndbLink.Apply(updated, _entry, r with { ApplyTitle = false, ApplyCover = false }, store);
             }
         }
         catch (Exception ex)

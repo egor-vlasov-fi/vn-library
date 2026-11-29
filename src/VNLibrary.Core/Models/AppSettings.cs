@@ -7,6 +7,8 @@ public sealed class AppSettings
     public bool BackgroundEnabled { get; set; } = true;
     /// <summary>Blur what shows through a transparent window (Windows 11 acrylic). Only applies when transparency is above 0%.</summary>
     public bool AcrylicEnabled { get; set; }
+    /// <summary>Show the slim Continue Playing banner under the featured artwork. Off reclaims its space.</summary>
+    public bool ShowContinueBanner { get; set; } = true;
     /// <summary>Window transparency in percent (0 = solid). Null in settings saved before 1.2.</summary>
     public int? WindowTransparency { get; set; }
     /// <summary>Poster width in the library grid, in device-independent pixels.</summary>
