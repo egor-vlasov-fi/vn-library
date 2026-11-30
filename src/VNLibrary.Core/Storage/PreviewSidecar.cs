@@ -1,0 +1,153 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace VNLibrary.Core.Storage;
+
+/// <summary>
+/// v1.16 shared-profile protection. The stable build (1.2) shares the data folder but does not know the fields added since
+/// (favorites, statuses, notes, session lengths, play time, …), so its next save silently drops them from library.json and
+/// settings.json. This build therefore keeps its own copy of those fields in <c>preview-data.json</c>, keyed by the existing
+/// entry ids, which the stable build never touches. library.json still receives them too, so older previews keep reading them.
+///
+/// Merge rule on load, per field: the sidecar is authoritative. A value found in library.json/settings.json is adopted only when
+/// this build has never written or read that exact value for that field before ("seen" hashes) — i.e. it was written by another
+/// build (first-run migration, or an edit made in an older preview). A field missing from the file (stable save) or holding an
+/// already-seen value (a stale copy) never overrides the sidecar, so a cleared note cannot come back. Migration is just this
+/// merge, so it is idempotent and safe to retry: until the sidecar is written, library.json still has the values.
+/// </summary>
+public sealed class PreviewSidecar
+{
+    public const string FileName = "preview-data.json";
+    public const int SeenCap = 16;
+
+    /// <summary>Entry fields (JSON names) the stable build does not know. Keep in sync with <see cref="Models.LibraryEntry"/>.</summary>
+    public static readonly string[] EntryFields =
+    [
+        "favorite", "pinned", "readingStatus", "readingNote", "lastSessionSeconds", "aliases", "importedTitle",
+        "bannerOrigin", "captureWithVnLibrary", "playTimeSeconds",
+    ];
+
+    /// <summary>Settings fields (JSON names) the stable build does not know. Keep in sync with <see cref="Models.AppSettings"/>.</summary>
+    public static readonly string[] SettingsFields =
+    [
+        "glassEnabled", "theme", "showContinueBanner", "screenshotKey", "shutterSound", "librarySort", "textScale",
+        "controllerNavigation", "returnToLauncherOnExit",
+    ];
+
+    /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>
+    private const string SessionField = "lastSessionSeconds", SessionAnchor = "lastSessionAt", AnchorSource = "lastPlayedUtc";
+
+    private readonly string _path;
+    private JsonObject _root;
+
+    public PreviewSidecar(string dataRoot)
+    {
+        _path = Path.Combine(dataRoot, FileName);
+        _root = JsonFile.ReadNode(_path) as JsonObject ?? new JsonObject();
+        _root["version"] = 1;
+    }
+
+    public bool Exists => File.Exists(_path);
+
+    private JsonObject Section(string name) => _root[name] as JsonObject ?? (JsonObject)(_root[name] = new JsonObject());
+
+    private JsonObject Record(string section, string key)
+    {
+        var s = Section(section);
+        return s[key] as JsonObject ?? (JsonObject)(s[key] = new JsonObject());
+    }
+
+    /// <summary>Merge the sidecar into a raw library document (entries array) before it is deserialized. Returns true when values were adopted.</summary>
+    public bool MergeLibrary(JsonNode? doc)
+    {
+        bool adopted = false;
+        if (doc?["entries"] is not JsonArray entries) return false;
+        foreach (var e in entries.OfType<JsonObject>())
+        {
+            var id = Key(e["id"]);
+            if (id is null) continue;
+            adopted |= Merge(e, Record("entries", id), EntryFields, anchorSession: true);
+        }
+        return adopted;
+    }
+
+    public bool MergeSettings(JsonObject? settings) =>
+        settings is not null && Merge(settings, Record("settings", "app"), SettingsFields, anchorSession: false);
+
+    /// <summary>Record what is about to be written to library.json (call before writing it).</summary>
+    public void CaptureLibrary(JsonNode doc)
+    {
+        if (doc["entries"] is not JsonArray entries) return;
+        foreach (var e in entries.OfType<JsonObject>())
+            if (Key(e["id"]) is { } id) Capture(e, Record("entries", id), EntryFields, anchorSession: true);
+    }
+
+    public void CaptureSettings(JsonObject settings) => Capture(settings, Record("settings", "app"), SettingsFields, anchorSession: false);
+
+    /// <summary>An edition was deleted in this build: forget its preview fields.</summary>
+    public void Forget(Guid id) => Section("entries").Remove(id.ToString());
+
+    public void Save() => JsonFile.WriteNode(_path, _root);
+
+    private static bool Merge(JsonObject target, JsonObject rec, string[] fields, bool anchorSession)
+    {
+        bool adopted = false;
+        var values = rec["values"] as JsonObject;
+        foreach (var f in fields)
+        {
+            var present = target[f];
+            if (present is not null && present.GetValueKind() != JsonValueKind.Null && !Seen(rec, f, present))
+            {
+                // A value this build has never seen: written by another build (migration from v1.15, or an older preview's edit).
+                values ??= (JsonObject)(rec["values"] = new JsonObject());
+                values[f] = present.DeepClone();
+                MarkSeen(rec, f, present);
+                if (anchorSession && f == SessionField) rec[SessionAnchor] = target[AnchorSource]?.DeepClone();
+                adopted = true;
+                continue;
+            }
+            if (values is null || !values.ContainsKey(f)) continue; // nothing recorded: keep the file's value / default
+            var v = values[f];
+            if (v is null || v.GetValueKind() == JsonValueKind.Null) target.Remove(f);
+            else target[f] = v.DeepClone();
+        }
+        if (anchorSession && values?[SessionField] is not null &&
+            !JsonNode.DeepEquals(rec[SessionAnchor], target[AnchorSource]))
+            target.Remove(SessionField); // another build launched the game since: that length no longer describes the last session
+        return adopted;
+    }
+
+    private static void Capture(JsonObject source, JsonObject rec, string[] fields, bool anchorSession)
+    {
+        var values = rec["values"] as JsonObject ?? (JsonObject)(rec["values"] = new JsonObject());
+        foreach (var f in fields)
+        {
+            var v = source[f];
+            if (v is null || v.GetValueKind() == JsonValueKind.Null) { values[f] = null; continue; } // explicit "cleared"
+            values[f] = v.DeepClone();
+            MarkSeen(rec, f, v);
+        }
+        if (anchorSession) rec[SessionAnchor] = source[AnchorSource]?.DeepClone();
+    }
+
+    private static bool Seen(JsonObject rec, string field, JsonNode value) =>
+        rec["seen"]?[field] is JsonArray a && a.Any(h => h?.GetValue<string>() == Hash(value));
+
+    private static void MarkSeen(JsonObject rec, string field, JsonNode value)
+    {
+        var seen = rec["seen"] as JsonObject ?? (JsonObject)(rec["seen"] = new JsonObject());
+        var a = seen[field] as JsonArray ?? (JsonArray)(seen[field] = new JsonArray());
+        var h = Hash(value);
+        if (a.Any(x => x?.GetValue<string>() == h)) return;
+        a.Add(h);
+        while (a.Count > SeenCap) a.RemoveAt(0);
+    }
+
+    private static string Hash(JsonNode value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value.ToJsonString())), 0, 12);
+
+    private static string? Key(JsonNode? id) =>
+        id is JsonValue v && v.TryGetValue(out string? s) && Guid.TryParse(s, out var g) ? g.ToString() : null;
+}

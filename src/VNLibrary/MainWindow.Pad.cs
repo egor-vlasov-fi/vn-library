@@ -73,7 +73,8 @@ public partial class MainWindow : IPadHost
     }
 
     /// <summary>Verification hook (VNLIBRARY_DEBUG_WINDOW only): WM_APP+0x55 with wParam = signed wheel delta scrolls the page like the wheel.</summary>
-    private const int WM_APP_DEBUG_WHEEL = 0x8000 + 0x55;
+    private const int WM_APP_DEBUG_WHEEL = 0x8000 + 0x55, WM_COPYDATA = 0x004A;
+    private struct CopyData { public nint dwData; public int cbData; public nint lpData; }
 
     private IntPtr DebugNavHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
@@ -83,6 +84,16 @@ public partial class MainWindow : IPadHost
             int delta = (int)(long)wParam;
             Dispatcher.BeginInvoke(() => _smooth.Wheel(delta), DispatcherPriority.Input);
             return IntPtr.Zero;
+        }
+        if (msg == WM_COPYDATA && NoteOverlay.Visibility == Visibility.Visible)
+        {
+            // v1.16 verification hook: text for the open note editor (typing would need the window in front).
+            var cds = System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam);
+            string text = cds.cbData > 0 ? System.Runtime.InteropServices.Marshal.PtrToStringUni(cds.lpData, cds.cbData / 2) : "";
+            NoteBox.Text = text;
+            Log.Info($"Debug: note editor text set ({text.Length} characters)");
+            handled = true;
+            return 1;
         }
         if (msg != WM_APP_DEBUG_NAV) return IntPtr.Zero;
         handled = true;
@@ -134,6 +145,7 @@ public partial class MainWindow : IPadHost
             return true;
         }
 
+        if (_tv) return HandleTvPad(cmd);
         switch (cmd)
         {
             case NavCommand.PrevTab or NavCommand.NextTab:
@@ -399,6 +411,10 @@ public partial class MainWindow : IPadHost
     {
         /// <summary>v1.15: the focused Continue row button (Tag), when focus was on the Continue list.</summary>
         public string? RecentPart { get; init; }
+        /// <summary>v1.16: launched from TV Mode: its page and the focused control (game id + Tag) come back.</summary>
+        public bool Tv { get; init; }
+        public LibraryPage TvPage { get; init; }
+        public (Guid? Id, string Part)? TvFocus { get; init; }
         public ReturnWatch Watch { get; } = new();
         public bool Tracked { get; set; }
         /// <summary>Tick count when the game's processes were first seen gone (null while it runs).</summary>
@@ -410,6 +426,12 @@ public partial class MainWindow : IPadHost
 
     private ReturnContext CaptureReturnContext(EntryViewModel vm, string origin)
     {
+        if (_tv)
+            return new ReturnContext(vm.Id, vm.Title, _vm.Page, _vm.Selected?.Id, PageScroll.VerticalOffset, null, null, origin, vm.IsSteam ? vm.Model.SteamAppId : null)
+            {
+                Tv = true, TvPage = _tvPage,
+                TvFocus = TvFocusKey() is { Id: not null } k ? k : (vm.Id, _tvPage == LibraryPage.Continue ? "play" : "cover"),
+            };
         var focus = PadNavigator.FocusOf(this);
         if (focus is FrameworkElement { DataContext: EntryViewModel rf, Tag: string rp } re && RecentList.IsAncestorOf(re))
             return new ReturnContext(vm.Id, vm.Title, _vm.Page, _vm.Selected?.Id, PageScroll.VerticalOffset, rf.Id, null, origin,
@@ -504,6 +526,8 @@ public partial class MainWindow : IPadHost
 
     private void RestoreContext(ReturnContext ctx)
     {
+        if (ctx.Tv) { RestoreTvContext(ctx); return; }
+        if (_tv) { Dispatcher.BeginInvoke(EnsureTvFocus, DispatcherPriority.Loaded); return; } // TV Mode was turned on meanwhile
         if (_vm.Page != ctx.Page) _vm.Page = ctx.Page;
         if (ctx.SelectedId is Guid sid && _vm.Entries.FirstOrDefault(x => x.Id == sid) is { } sel && !ReferenceEquals(_vm.Selected, sel)) _vm.Selected = sel;
         Dispatcher.BeginInvoke(() =>
@@ -530,5 +554,39 @@ public partial class MainWindow : IPadHost
                 Log.Info($"Return: restored page {_vm.Page}, scroll {PageScroll.VerticalOffset:0}, selection '{_vm.Selected}', focus {PadNavigator.DescribeFocus(this)}");
             }, DispatcherPriority.Loaded);
         }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// v1.16: back from a game launched in TV Mode: TV Mode on the same display (re-fitted, in case the game changed the display
+    /// mode), the same page and the same game's control focused. If the user left TV Mode while the game ran, that choice stands.
+    /// </summary>
+    private void RestoreTvContext(ReturnContext ctx)
+    {
+        if (ctx.SelectedId is Guid sid && _vm.Entries.FirstOrDefault(x => x.Id == sid) is { } sel && !ReferenceEquals(_vm.Selected, sel)) _vm.Selected = sel;
+        if (!_tv)
+        {
+            if (ctx.Watch.LauncherUsedDuringGame)
+            {
+                Log.Info("Return: TV Mode was left while the game ran; staying in Desktop Mode");
+                Dispatcher.BeginInvoke(() => FocusCover(null), DispatcherPriority.Loaded);
+                return;
+            }
+            EnterTvMode("return from game", () => ApplyTvContext(ctx));
+            return;
+        }
+        FitTvToMonitor("restoring after the launch");
+        RefreshTvLists(null);
+        Dispatcher.BeginInvoke(() => ApplyTvContext(ctx), DispatcherPriority.Loaded);
+    }
+
+    private void ApplyTvContext(ReturnContext ctx)
+    {
+        if (!_tv) return;
+        if (NoteOverlay.Visibility == Visibility.Visible) { Log.Info("Return: the note editor is open; focus left in it"); return; }
+        ShowTvPage(ctx.TvPage);
+        var k = ctx.TvFocus;
+        if (k is { Id: Guid id }) FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == id), k.Value.Part);
+        else RestoreTvFocus(k);
+        Log.Info($"Return: TV Mode restored on {_tvPage}, selection '{_vm.Selected}', focus {PadNavigator.DescribeFocus(this)}");
     }
 }

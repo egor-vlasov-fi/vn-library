@@ -112,6 +112,7 @@ public partial class MainWindow : Window
                     UpdateGallery(selectionChanged: true);
                     HiddenNotice.Visibility = Visibility.Collapsed;
                     QueueBackToSelected();
+                    UpdateTvArt();
                     break;
                 case nameof(MainViewModel.Featured):
                             break;
@@ -152,6 +153,7 @@ public partial class MainWindow : Window
         Activated += (_, _) => _vm.Selected?.RefreshPersonal();
         InitCapture();
         InitPad();
+        InitTv();
         // Text size changes apply live: re-fit the banner title, the About excerpt and the languages line.
         TextScale.Changed += OnTextScaleChanged;
         Closed += (_, _) => TextScale.Changed -= OnTextScaleChanged;
@@ -1535,6 +1537,7 @@ public partial class MainWindow : Window
         ViewerImage.Source = null;
         if (wasDescription && ReadMoreButton.IsVisible) ReadMoreButton.Focus();
         else if ((wasViewer || wasDetails) && _focusBeforeOverlay is UIElement { IsVisible: true } f) f.Focus();
+        else if (_tv) EnsureTvFocus();
         else Library.Focus();
     }
 
@@ -1596,7 +1599,13 @@ public partial class MainWindow : Window
         S.Settings.WindowMaximized = WindowState == WindowState.Maximized;
         S.Settings.PosterWidth = _vm.PosterWidth;
         S.Settings.ShowContinueBanner = _vm.ShowContinueBanner;
-        if (WindowState == WindowState.Normal) { S.Settings.WindowWidth = Width; S.Settings.WindowHeight = Height; }
+        if (_tv && _tvDesktop is { } d)
+        {
+            // v1.16: closed in TV Mode: keep the desktop window's size, not the fullscreen one.
+            S.Settings.WindowMaximized = d.State == WindowState.Maximized;
+            S.Settings.WindowWidth = d.Bounds.Width; S.Settings.WindowHeight = d.Bounds.Height;
+        }
+        else if (WindowState == WindowState.Normal) { S.Settings.WindowWidth = Width; S.Settings.WindowHeight = Height; }
         S.SaveSettings();
     }
 
@@ -1622,6 +1631,8 @@ public partial class MainWindow : Window
             if (e.Key == Key.Escape) { CloseOverlays(); e.Handled = true; }
             return;
         }
+        if (_tv) { if (TvKey(e)) e.Handled = true; return; }
+        if (e.Key == Key.F11) { EnterTvMode("F11"); e.Handled = true; return; }
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { SearchBox.Focus(); SearchBox.SelectAll(); e.Handled = true; }
         else if (e.Key == Key.Escape && SearchBox.IsKeyboardFocused) { _vm.SearchText = ""; Library.Focus(); e.Handled = true; }
         else if (e.Key == Key.F2 && _vm.Selected is not null) { Edit_Click(this, e); e.Handled = true; }

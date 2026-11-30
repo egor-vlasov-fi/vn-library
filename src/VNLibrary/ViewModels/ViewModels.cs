@@ -600,7 +600,11 @@ public sealed class MainViewModel : ObservableObject
     {
         View.Refresh();
         UpdateFeatured();
+        EntryDataChanged?.Invoke();
     }
+
+    /// <summary>v1.16: an edition's data changed (TV Mode rebuilds its own lists, which ignore the search and filter).</summary>
+    public event Action? EntryDataChanged;
 
     private void RaiseCounts()
     {

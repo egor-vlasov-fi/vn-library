@@ -32,7 +32,8 @@ public static class TextScale
     private static readonly DependencyProperty BaseMaxHeightProperty = DependencyProperty.RegisterAttached("BaseMaxHeight", typeof(double), typeof(TextScale), new PropertyMetadata(double.NaN));
     private static readonly DependencyProperty BaseHeightProperty = DependencyProperty.RegisterAttached("BaseHeight", typeof(double), typeof(TextScale), new PropertyMetadata(double.NaN));
     /// <summary>Set on elements whose size code manages itself (e.g. the banner title).</summary>
-    public static readonly DependencyProperty ExcludeProperty = DependencyProperty.RegisterAttached("Exclude", typeof(bool), typeof(TextScale), new PropertyMetadata(false));
+    public static readonly DependencyProperty ExcludeProperty = DependencyProperty.RegisterAttached("Exclude", typeof(bool), typeof(TextScale),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits)); // v1.16: inherited, so a whole layout (TV Mode) can opt out
     public static void SetExclude(DependencyObject d, bool v) => d.SetValue(ExcludeProperty, v);
     public static bool GetExclude(DependencyObject d) => (bool)d.GetValue(ExcludeProperty);
 

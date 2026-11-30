@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using VNLibrary.Core.Models;
 
 namespace VNLibrary.Core.Storage;
@@ -14,13 +16,40 @@ public sealed class LibraryDocument
 public sealed class LibraryStore
 {
     public AppPaths Paths { get; }
-    public LibraryStore(AppPaths paths) => Paths = paths;
+    public LibraryStore(AppPaths paths)
+    {
+        Paths = paths;
+        Sidecar = new PreviewSidecar(paths.Root);
+    }
+
+    /// <summary>v1.16: this build's copy of the fields the stable build would drop on save. See <see cref="PreviewSidecar"/>.</summary>
+    public PreviewSidecar Sidecar { get; }
+    private readonly object _sidecarLock = new();
 
     public static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff"];
 
     public List<LibraryEntry> Load()
     {
-        var doc = JsonFile.Read<LibraryDocument>(Paths.LibraryFile);
+        var node = JsonFile.ReadNode(Paths.LibraryFile);
+        LibraryDocument? doc = null;
+        if (node is not null)
+        {
+            bool adopted;
+            lock (_sidecarLock) adopted = Sidecar.MergeLibrary(node);
+            try { doc = node.Deserialize<LibraryDocument>(JsonFile.Options); }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or NotSupportedException or InvalidOperationException)
+            {
+                Log.Error("Could not read library.json after merging preview data", ex);
+                doc = JsonFile.Read<LibraryDocument>(Paths.LibraryFile);
+                adopted = false;
+            }
+            if (adopted)
+            {
+                // Record the migrated values right away (library.json is left as it is), so a retry or the next start agrees.
+                lock (_sidecarLock) TrySaveSidecar();
+                Log.Info("Preview data: adopted values from library.json written by another build");
+            }
+        }
         var list = doc?.Entries ?? new List<LibraryEntry>();
         // Defensive: drop accidental duplicate ids from hand edits.
         var entries = list.Where(e => e is not null).GroupBy(e => e.Id).Select(g => g.First()).ToList();
@@ -30,8 +59,19 @@ public sealed class LibraryStore
         return entries;
     }
 
-    public void Save(IEnumerable<LibraryEntry> entries) =>
-        JsonFile.Write(Paths.LibraryFile, new LibraryDocument { Entries = entries.ToList() });
+    public void Save(IEnumerable<LibraryEntry> entries)
+    {
+        var node = JsonSerializer.SerializeToNode(new LibraryDocument { Entries = entries.ToList() }, JsonFile.Options)!;
+        // Sidecar first: if library.json is then not written, its stale values are already marked as seen and stay ignored.
+        lock (_sidecarLock) { Sidecar.CaptureLibrary(node); Sidecar.Save(); }
+        JsonFile.WriteNode(Paths.LibraryFile, node);
+    }
+
+    private void TrySaveSidecar()
+    {
+        try { Sidecar.Save(); }
+        catch (Exception ex) { Log.Error("Could not save preview-data.json", ex); }
+    }
 
     /// <summary>Copy an image into the entry's art folder and return the data-relative path.</summary>
     public string ImportArt(Guid entryId, string sourceFile, ArtKind kind)
@@ -79,6 +119,7 @@ public sealed class LibraryStore
         catch (Exception ex) { Log.Warn($"Could not delete art for {entryId}: {ex.Message}"); }
         TryDelete(ProfilePath(entryId));
         TryDelete(ProfilePath(entryId) + ".bak");
+        lock (_sidecarLock) { Sidecar.Forget(entryId); TrySaveSidecar(); }
     }
 
     // ---- Controller profiles (one file per entry) ----
@@ -93,8 +134,28 @@ public sealed class LibraryStore
         JsonFile.Write(ProfilePath(entryId), profile);
 
     // ---- Settings ----
-    public AppSettings LoadSettings() => JsonFile.Read<AppSettings>(Paths.SettingsFile) ?? new AppSettings();
-    public void SaveSettings(AppSettings settings) => JsonFile.Write(Paths.SettingsFile, settings);
+    public AppSettings LoadSettings()
+    {
+        if (JsonFile.ReadNode(Paths.SettingsFile) is not JsonObject node) return new AppSettings();
+        bool adopted;
+        lock (_sidecarLock) adopted = Sidecar.MergeSettings(node);
+        AppSettings? s = null;
+        try { s = node.Deserialize<AppSettings>(JsonFile.Options); }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            Log.Error("Could not read settings.json after merging preview data", ex);
+            return JsonFile.Read<AppSettings>(Paths.SettingsFile) ?? new AppSettings();
+        }
+        if (adopted) lock (_sidecarLock) TrySaveSidecar();
+        return s ?? new AppSettings();
+    }
+
+    public void SaveSettings(AppSettings settings)
+    {
+        var node = (JsonObject)JsonSerializer.SerializeToNode(settings, JsonFile.Options)!;
+        lock (_sidecarLock) { Sidecar.CaptureSettings(node); Sidecar.Save(); }
+        JsonFile.WriteNode(Paths.SettingsFile, node);
+    }
 
     private static void TryDelete(string path)
     {

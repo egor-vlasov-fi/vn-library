@@ -51,6 +51,10 @@ public sealed class PadNavigator
 
     /// <summary>Last input came from the controller (the focus halo is shown).</summary>
     public bool PadMode { get; private set; }
+    public event Action? PadModeChanged;
+
+    /// <summary>v1.16: controls that draw their own focus outline (TV Mode); the halo is not added on top of them.</summary>
+    public static Func<FrameworkElement, bool>? OwnsFocusVisual { get; set; }
 
     public PadNavigator(Window main, IPadHost host)
     {
@@ -439,6 +443,7 @@ public sealed class PadNavigator
         if (PadMode == on) return;
         PadMode = on;
         QueueHalo();
+        PadModeChanged?.Invoke();
     }
 
     private void OnPreProcessInput(object sender, PreProcessInputEventArgs e)
@@ -495,6 +500,7 @@ public sealed class PadNavigator
     {
         if (f is null || f is MenuItem or ContextMenu or ComboBoxItem or Window || f is ListBox) return null;
         if (PresentationSource.FromVisual(f)?.RootVisual is not Window) return null; // popups draw their own highlight
+        if (OwnsFocusVisual?.Invoke(f) == true) return null;
         if (f is ListBoxItem li && FindDescendantPoster(li) is { } poster) return poster;
         return f;
     }

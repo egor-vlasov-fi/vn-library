@@ -31,6 +31,33 @@ public static class JsonFile
             File.Move(tmp, path);
     }
 
+    /// <summary>Raw form of <see cref="Read{T}"/> (same backup fallback), for merging before deserializing.</summary>
+    public static System.Text.Json.Nodes.JsonNode? ReadNode(string path)
+    {
+        foreach (var candidate in new[] { path, path + ".bak" })
+        {
+            if (!File.Exists(candidate)) continue;
+            try
+            {
+                using var fs = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var node = System.Text.Json.Nodes.JsonNode.Parse(fs, documentOptions: new JsonDocumentOptions
+                    { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                if (node is System.Text.Json.Nodes.JsonObject) return node;
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            {
+                Log.Error($"Could not read {candidate}", ex);
+                if (candidate == path)
+                {
+                    try { File.Copy(path, path + $".corrupt-{DateTime.Now:yyyyMMddHHmmss}", true); } catch { }
+                }
+            }
+        }
+        return null;
+    }
+
+    public static void WriteNode(string path, System.Text.Json.Nodes.JsonNode node) => Write(path, node);
+
     /// <summary>Reads the file, falling back to the backup. A corrupt file is copied aside rather than lost.</summary>
     public static T? Read<T>(string path) where T : class
     {
