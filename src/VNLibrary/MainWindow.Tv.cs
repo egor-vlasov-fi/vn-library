@@ -63,7 +63,7 @@ public partial class MainWindow
         TextScale.SetExclude(TvRoot, true);
         TvLibraryList.ItemsSource = _tvLibrary;
         PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot));
-        _pad.PadModeChanged += () => { if (_tv) QueueTvHints(); };
+        InitTvPolish();
         _vm.RecentChanged += () => { if (_tv) RefreshTvLists("Continue changed"); };
         _vm.EntryDataChanged += () => { if (_tv) RefreshTvLists("library changed"); };
         _vm.Entries.CollectionChanged += (_, _) => { if (_tv) RefreshTvLists("library changed"); };
@@ -115,7 +115,9 @@ public partial class MainWindow
         ContentGrid.Visibility = Visibility.Collapsed;
         TvRoot.Visibility = Visibility.Visible;
         ApplyTvOverlayScale();
+        InitTvPrompts();
         RefreshTvLists(null);
+        UpdateTvFilterBar();
         _tvClockTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(15), DispatcherPriority.Background, (_, _) => TvClock.Text = DateTime.Now.ToString("t"), Dispatcher);
         TvClock.Text = DateTime.Now.ToString("t");
         _tvClockTimer.Start();
@@ -255,19 +257,22 @@ public partial class MainWindow
     private void RefreshTvLists(string? why)
     {
         var recent = RecentPlays.Pick(_vm.Entries.Select(e => e.Model)).Select(m => _vm.Entries.First(e => e.Id == m.Id)).ToList();
-        var all = _vm.Entries.OrderByDescending(e => e.IsPinned)
-            .ThenByDescending(e => _vm.Sort == LibrarySort.LastPlayed ? e.LastPlayedSort : DateTime.MinValue)
-            .ThenBy(e => e.Title, StringComparer.CurrentCultureIgnoreCase).ThenBy(e => e.Edition, StringComparer.CurrentCultureIgnoreCase).ToList();
+        var all = _vm.View.Cast<EntryViewModel>().ToList(); // v1.17: the shelf's search, status filter and sort
+        if (TvDetails.DataContext is EntryViewModel shown && !all.Contains(shown) && _tvPage == LibraryPage.Library)
+            CloseTvDetails("game filtered out", refocus: false, animate: false);
         bool changed = !recent.SequenceEqual(_tvRecent) || !all.SequenceEqual(_tvLibrary);
         if (!changed) { UpdateTvEmptyStates(); return; }
         var keep = TvFocusKey();
-        bool hadFocus = TvRoot.IsKeyboardFocusWithin || (keep is not null && PadNavigator.FocusOf(this) is null or Window);
+        // Only focus that sat on a list item moves (typing in the search box keeps its focus).
+        var now = PadNavigator.FocusOf(this) as DependencyObject;
+        bool hadFocus = (now is not null && (TvRecentList.IsAncestorOf(now) || TvLibraryList.IsAncestorOf(now)))
+            || (keep is { Id: not null } && now is null or Window);
         Replace(_tvRecent, recent);
         Replace(_tvLibrary, all);
         UpdateTvEmptyStates();
         if (why is not null) Log.Info($"TV Mode: lists updated ({why}): {_tvRecent.Count} recent, {_tvLibrary.Count} in library");
         if (hadFocus && keep is { } k)
-            Dispatcher.BeginInvoke(() => { if (_tv && !OverlayOpen) FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == k.Id), k.Part); }, DispatcherPriority.Loaded);
+            Dispatcher.BeginInvoke(() => { if (_tv && !OverlayOpen && !TvDetailsOpen) FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == k.Id), k.Part); }, DispatcherPriority.Loaded);
 
         static void Replace(ObservableCollection<EntryViewModel> target, List<EntryViewModel> items)
         {
@@ -281,15 +286,21 @@ public partial class MainWindow
         bool cont = _tvPage == LibraryPage.Continue;
         TvContinueScroll.Visibility = cont && _tvRecent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvContinueEmpty.Visibility = cont && _tvRecent.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvFeature.Visibility = TvContinueScroll.Visibility;
+        bool details = TvDetailsOpen;
+        TvFeature.Visibility = TvContinueScroll.Visibility == Visibility.Visible && !details ? Visibility.Visible : Visibility.Collapsed;
+        bool any = _vm.Entries.Count > 0;
         TvLibraryScroll.Visibility = !cont && _tvLibrary.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvLibraryEmpty.Visibility = !cont && _tvLibrary.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvLibraryEmpty.Visibility = !cont && !any ? Visibility.Visible : Visibility.Collapsed;
+        TvNoResults.Visibility = !cont && any && _tvLibrary.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvFilterBar.Visibility = !cont && any ? Visibility.Visible : Visibility.Collapsed;
+        Grid.SetColumnSpan(TvLibraryScroll, details ? 1 : 2); // the covers make room for the details panel
         TvTabContinue.Tag = cont ? "active" : "";
         TvTabLibrary.Tag = cont ? "" : "active";
     }
 
     private void ShowTvPage(LibraryPage page)
     {
+        if (page != _tvPage && TvDetailsOpen) CloseTvDetails("page changed", refocus: false, animate: false);
         _tvPage = page;
         UpdateTvEmptyStates();
         TvRoot.UpdateLayout();
@@ -353,13 +364,13 @@ public partial class MainWindow
             else
             {
                 vm = vm is not null && _tvRecent.Contains(vm) ? vm : _vm.Selected is { } s && _tvRecent.Contains(s) ? s : _tvRecent[0];
-                if (part is not ("play" or "note" or "status")) part = "play";
+                if (part is not ("play" or "note" or "status" or "details")) part = "play";
                 target = TvPart(TvRecentList, vm, part) ?? TvPart(TvRecentList, vm, "play");
             }
         }
         else
         {
-            if (_tvLibrary.Count == 0) target = TvAddButton;
+            if (_tvLibrary.Count == 0) target = _vm.Entries.Count == 0 ? TvAddButton : TvNoResultsClear;
             else
             {
                 vm = vm is not null && _tvLibrary.Contains(vm) ? vm : _vm.Selected is { } s && _tvLibrary.Contains(s) ? s : _tvLibrary[0];
@@ -419,7 +430,11 @@ public partial class MainWindow
     {
         if (key is { Id: null, Part: var p })
         {
-            FrameworkElement? el = p switch { "browse" => TvBrowseButton, "add" => TvAddButton, _ => null };
+            FrameworkElement? el = p switch
+            {
+                "browse" => TvBrowseButton, "add" => TvAddButton, "search" => TvSearchBox, "statusfilter" => TvStatusButton,
+                "clearfilter" => TvClearFilterButton.IsVisible ? TvClearFilterButton : TvNoResultsClear, _ => null,
+            };
             if (el is { IsVisible: true }) { PadNavigator.SetFocus(el); OnTvFocus(el); return; }
             if (ReferenceEquals(PadNavigator.FocusOf(this), TvDesktopButton) || p == "desktop") { PadNavigator.SetFocus(TvDesktopButton); return; }
         }
@@ -434,8 +449,31 @@ public partial class MainWindow
         if (_tvTransition) return true;
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inTv = f is not null && TvRoot.IsAncestorOf(f) && f.IsVisible;
+        if (TvDetailsOpen)
+        {
+            bool inPanel = f is not null && TvDetails.IsAncestorOf(f);
+            switch (cmd)
+            {
+                case NavCommand.Back or NavCommand.Details: CloseTvDetails(cmd == NavCommand.Back ? "B" : "Y"); break;
+                case NavCommand.Menu: OpenTvGameMenu(inPanel ? f : TvDetailsPlay); break;
+                case NavCommand.PrevTab or NavCommand.NextTab:
+                    CloseTvDetails("page changed", refocus: false, animate: false);
+                    TvSwitch(cmd == NavCommand.NextTab ? LibraryPage.Continue : LibraryPage.Library, cmd == NavCommand.NextTab ? "RB" : "LB");
+                    break;
+                case NavCommand.Accept:
+                    if (inPanel) PadNavigator.Activate(f!); else PadNavigator.SetFocus(TvDetailsPlay);
+                    break;
+                default:
+                    if (!inPanel) { PadNavigator.SetFocus(TvDetailsPlay); break; }
+                    PadNavigator.Move(TvDetails, cmd, null, (sv, d) => sv.ScrollToVerticalOffset(sv.VerticalOffset + (d == NavCommand.Up ? -120 : 120)));
+                    break;
+            }
+            QueueTvHints();
+            return true;
+        }
         switch (cmd)
         {
+            case NavCommand.Details: ToggleTvDetails(f, "Y"); return true;
             case NavCommand.PrevTab: TvSwitch(LibraryPage.Library, "LB"); return true;
             case NavCommand.NextTab: TvSwitch(LibraryPage.Continue, "RB"); return true;
             case NavCommand.Menu: OpenTvGameMenu(f); return true;
@@ -461,7 +499,8 @@ public partial class MainWindow
     private void TvBack(FrameworkElement? f, bool inTv)
     {
         if (!inTv) { EnsureTvFocus(); return; }
-        if (f!.Tag is "note" or "status" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "play"); return; }
+        if (f!.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "play"); return; }
+        if (f.Tag is "search" or "statusfilter" or "clearfilter") { FocusTvGame(null, "cover"); return; }
         if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue))
         {
             RestoreTvFocus(_tvFocus is { Part: not "desktop" } k ? k : null);
@@ -488,8 +527,9 @@ public partial class MainWindow
             menu.Closed -= Closed;
             Dispatcher.BeginInvoke(() =>
             {
-                if (_tv && !OverlayOpen && PadNavigator.FocusOf(this) is not TextBox)
-                    FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == vm.Id), part);
+                if (!_tv || OverlayOpen || PadNavigator.FocusOf(this) is TextBox) return;
+                if (part is "dplay" or "dclose" && TvDetailsOpen) PadNavigator.SetFocus(part == "dplay" ? TvDetailsPlay : TvDetailsClose);
+                else FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == vm.Id), part);
             }, DispatcherPriority.Loaded);
         }
         menu.Closed += Closed;
@@ -503,8 +543,22 @@ public partial class MainWindow
     {
         if (!_tv) return false;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (Keyboard.FocusedElement is TextBox tb && ReferenceEquals(tb, TvSearchBox))
+        {
+            // Typing searches; Enter or Down goes to the covers, Esc leaves the box, Up reaches the header.
+            switch (key)
+            {
+                case Key.Enter or Key.Down or Key.Escape: FocusTvGame(null, "cover"); return true;
+                case Key.Up: HandleTvPad(NavCommand.Up); return true;
+                case Key.F11: ExitTvMode("F11"); return true;
+                default: return false;
+            }
+        }
+        if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { FocusTvSearch(); return true; }
+        if (TvDetailsOpen && key is Key.Escape or Key.I) { CloseTvDetails(key == Key.I ? "I" : "Esc"); return true; }
         switch (key)
         {
+            case Key.I when Keyboard.Modifiers == ModifierKeys.None: HandleTvPad(NavCommand.Details); return true;
             case Key.F11 or Key.Escape: ExitTvMode(key == Key.F11 ? "F11" : "Esc"); return true;
             case Key.Up: HandleTvPad(NavCommand.Up); return true;
             case Key.Down: HandleTvPad(NavCommand.Down); return true;
@@ -527,85 +581,6 @@ public partial class MainWindow
         if (_tvHintsQueued || !_tv) return;
         _tvHintsQueued = true;
         Dispatcher.BeginInvoke(() => { _tvHintsQueued = false; UpdateTvHints(); }, DispatcherPriority.Loaded);
-    }
-
-    private static readonly Color PadA = Color.FromRgb(0x5D, 0xBB, 0x4C), PadB = Color.FromRgb(0xE0, 0x4E, 0x46), PadX = Color.FromRgb(0x3A, 0x8D, 0xE6);
-
-    /// <summary>The buttons that do something for what has focus (controller glyphs, or keys after keyboard use).</summary>
-    private void UpdateTvHints()
-    {
-        if (!_tv) return;
-        bool pad = _pad.PadMode || !(InputManager.Current.MostRecentInputDevice is KeyboardDevice);
-        var f = Keyboard.FocusedElement as FrameworkElement ?? PadNavigator.FocusOf(this) as FrameworkElement;
-        var hints = new List<(string Btn, string Text)>();
-        string Accept(string t) => pad ? "A" : "Enter";
-        if (NoteOverlay.Visibility == Visibility.Visible)
-        {
-            hints.Add((Accept(""), "Select")); hints.Add((pad ? "B" : "Esc", "Cancel"));
-            if (!pad) hints.Add(("Ctrl+Enter", "Save"));
-        }
-        else if (f is MenuItem || f is ComboBoxItem)
-        {
-            hints.Add((Accept(""), "Choose")); hints.Add((pad ? "B" : "Esc", "Close"));
-        }
-        else if (OverlayOpen)
-        {
-            hints.Add((pad ? "B" : "Esc", "Close"));
-        }
-        else
-        {
-            string? a = f?.Tag switch
-            {
-                "play" or "cover" => "Play",
-                "note" => (f.DataContext as EntryViewModel)?.NoteActionText ?? "Note",
-                "status" => "Set status",
-                "browse" => "Browse Library",
-                "add" => "Add a novel",
-                _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
-                _ when ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) => "Open",
-                _ => null,
-            };
-            if (a is not null) hints.Add((Accept(""), a));
-            if (f?.DataContext is EntryViewModel && (TvRecentList.IsAncestorOf(f) || TvLibraryList.IsAncestorOf(f))) hints.Add((pad ? "X" : "Menu key", "Game menu"));
-            hints.Add((pad ? "LB RB" : "Ctrl+Tab", "Library / Continue"));
-            if (pad) hints.Add(("B", f?.Tag is "note" or "status" ? "Back" : ReferenceEquals(f, TvDesktopButton) ? "Back to games" : "Back"));
-            else hints.Add(("Esc", "Desktop Mode"));
-        }
-        TvHints.Children.Clear();
-        foreach (var (btn, text) in hints) TvHints.Children.Add(Hint(btn, text, pad));
-        System.Windows.Automation.AutomationProperties.SetHelpText(TvHints, string.Join("; ", hints.Select(h => $"{h.Btn}: {h.Text}")));
-    }
-
-    private FrameworkElement Hint(string btn, string text, bool pad)
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 34, 0), VerticalAlignment = VerticalAlignment.Center };
-        foreach (var b in btn.Split(' '))
-        {
-            FrameworkElement glyph;
-            if (pad && b.Length == 1)
-            {
-                var c = b switch { "A" => PadA, "B" => PadB, "X" => PadX, _ => Colors.Gray };
-                glyph = new Border
-                {
-                    Width = 32, Height = 32, CornerRadius = new CornerRadius(16), Background = new SolidColorBrush(Color.FromArgb(0x33, c.R, c.G, c.B)),
-                    BorderBrush = new SolidColorBrush(c), BorderThickness = new Thickness(2),
-                    Child = new TextBlock { Text = b, FontSize = 16, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-                };
-            }
-            else
-            {
-                glyph = new Border
-                {
-                    CornerRadius = new CornerRadius(7), Padding = new Thickness(9, 2, 9, 3), Background = new SolidColorBrush(Color.FromArgb(0x26, 255, 255, 255)),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 255, 255, 255)), BorderThickness = new Thickness(1), MinHeight = 32,
-                    Child = new TextBlock { Text = b, FontSize = 15, FontWeight = FontWeights.Bold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center },
-                };
-            }
-            glyph.Margin = new Thickness(0, 0, 6, 0);
-            row.Children.Add(glyph);
-        }
-        row.Children.Add(new TextBlock { Text = text, FontSize = 19, Margin = new Thickness(6, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("TextBrush") });
-        return row;
     }
 
     // ---------- Artwork ----------

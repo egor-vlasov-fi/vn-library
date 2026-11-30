@@ -67,6 +67,30 @@ public sealed record LibraryFilter(bool FavoritesOnly = false, IReadOnlySet<Read
     public bool Matches(LibraryEntry e) =>
         (!FavoritesOnly || e.Favorite) && (Statuses is not { Count: > 0 } s || s.Contains(e.ReadingStatus));
 
+    /// <summary>
+    /// v1.17 status picker (beside search): one choice — All, one status, or No status. Keeps the favorites part, so the picker
+    /// and the full filter menu work together. Filtering never changes an edition's status.
+    /// </summary>
+    public LibraryFilter WithStatus(StatusChoice choice) => this with
+    {
+        Statuses = choice.IsAll ? null : new HashSet<ReadingStatus?> { choice.Status },
+    };
+
+    /// <summary>The status part as one picker choice; null when several statuses are ticked in the full filter menu.</summary>
+    public StatusChoice? StatusPick => Statuses switch
+    {
+        null or { Count: 0 } => StatusChoice.All,
+        { Count: 1 } s => StatusChoice.Of(s.First()),
+        _ => null,
+    };
+
+    public bool HasStatusFilter => Statuses is { Count: > 0 };
+
+    /// <summary>"Reading", "No status", "Reading, On hold" or "All statuses".</summary>
+    public string StatusLabel => Statuses is { Count: > 0 } s
+        ? string.Join(", ", s.OrderBy(ReadingStatusText.Order).Select(ReadingStatusText.Name))
+        : "All statuses";
+
     /// <summary>Short label for the filter button: "Favorites · Reading, On hold".</summary>
     public string Describe()
     {
@@ -76,6 +100,18 @@ public sealed record LibraryFilter(bool FavoritesOnly = false, IReadOnlySet<Read
             parts.Add(string.Join(", ", s.OrderBy(ReadingStatusText.Order).Select(ReadingStatusText.Name)));
         return parts.Count == 0 ? "All" : string.Join(" · ", parts);
     }
+}
+
+/// <summary>v1.17 one entry of the status picker: All, a status, or No status.</summary>
+public readonly record struct StatusChoice(bool IsAll, ReadingStatus? Status)
+{
+    public static readonly StatusChoice All = new(true, null);
+    public static readonly StatusChoice NoStatus = new(false, null);
+    public static StatusChoice Of(ReadingStatus? s) => new(false, s);
+    /// <summary>All, Reading, On hold, Finished, Plan to read, No status.</summary>
+    public static IReadOnlyList<StatusChoice> Picker { get; } =
+        [All, .. ReadingStatusText.All.Select(s => Of(s)), NoStatus];
+    public string Label => IsAll ? "All statuses" : ReadingStatusText.Name(Status);
 }
 
 public static class ReadingStatusText

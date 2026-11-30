@@ -3,7 +3,8 @@ using VNLibrary.Core.Models;
 namespace VNLibrary.Core.Input;
 
 /// <summary>What a controller press means inside VN Library's own windows (v1.14 controller navigation).</summary>
-public enum NavCommand { Up, Down, Left, Right, Accept, Back, Menu, PrevTab, NextTab }
+/// <summary>Launcher commands. v1.17: Details (Y). Values are fixed (the debug hook sends them as numbers).</summary>
+public enum NavCommand { Up, Down, Left, Right, Accept, Back, Menu, PrevTab, NextTab, Details }
 
 /// <summary>
 /// Turns controller snapshots into launcher navigation commands: D-pad and left stick move (with hold-to-repeat), A accepts,
@@ -64,6 +65,7 @@ public sealed class PadNavInput
             if ((pressed & GamepadSnapshot.Bit(PadButton.South)) != 0) output.Add(NavCommand.Accept);
             if ((pressed & GamepadSnapshot.Bit(PadButton.East)) != 0) output.Add(NavCommand.Back);
             if ((pressed & GamepadSnapshot.Bit(PadButton.West)) != 0) output.Add(NavCommand.Menu);
+            if ((pressed & GamepadSnapshot.Bit(PadButton.North)) != 0) output.Add(NavCommand.Details);
             if ((pressed & GamepadSnapshot.Bit(PadButton.LeftShoulder)) != 0) output.Add(NavCommand.PrevTab);
             if ((pressed & GamepadSnapshot.Bit(PadButton.RightShoulder)) != 0) output.Add(NavCommand.NextTab);
         }

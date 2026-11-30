@@ -52,6 +52,8 @@ public sealed class PadNavigator
     /// <summary>Last input came from the controller (the focus halo is shown).</summary>
     public bool PadMode { get; private set; }
     public event Action? PadModeChanged;
+    /// <summary>v1.17: every controller command (source "pad" or "debug"), before it is handled.</summary>
+    public event Action<NavCommand, string>? CommandReceived;
 
     /// <summary>v1.16: controls that draw their own focus outline (TV Mode); the halo is not added on top of them.</summary>
     public static Func<FrameworkElement, bool>? OwnsFocusVisual { get; set; }
@@ -125,6 +127,7 @@ public sealed class PadNavigator
     public void Handle(NavCommand cmd, string source)
     {
         if (!_enabled && source == "pad") return;
+        CommandReceived?.Invoke(cmd, source); // v1.17: a deliberate controller input (drift never produces a command)
         SetPadMode(true);
         string where;
         Window scope = _main;
@@ -176,7 +179,7 @@ public sealed class PadNavigator
         {
             null => "(none)",
             ListBoxItem { DataContext: { } dc } => $"cover '{dc}'",
-            MenuItem mi => $"menu item '{mi.Header}'",
+            MenuItem mi => $"menu item '{(System.Windows.Automation.AutomationProperties.GetName(mi) is { Length: > 0 } an ? an : mi.Header)}'",
             FrameworkElement fe when System.Windows.Automation.AutomationProperties.GetName(fe) is { Length: > 0 } n => $"{fe.GetType().Name} '{n}'",
             FrameworkElement { Name.Length: > 0 } fe => $"{fe.GetType().Name} '{fe.Name}'",
             ContentControl { Content: string s } cc => $"{cc.GetType().Name} '{s}'",

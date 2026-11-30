@@ -487,8 +487,18 @@ public sealed class MainViewModel : ObservableObject
             View.Refresh();
             RaiseCounts();
             Raise(nameof(HasActiveFilter)); Raise(nameof(FilterLabel)); Raise(nameof(ShowClearFilter));
+            Raise(nameof(HasStatusFilter)); Raise(nameof(StatusFilterLabel)); Raise(nameof(StatusFilterIcon));
+            Raise(nameof(StatusFilterIconVisible)); Raise(nameof(StatusFilterIconHidden));
         }
     }
+
+    // v1.17 status picker beside search (Desktop and TV): All, one status, or No status; works together with the search.
+    public bool HasStatusFilter => _filter.HasStatusFilter;
+    public string StatusFilterLabel => _filter.StatusLabel;
+    /// <summary>The picked status's icon (null for All, No status, or several statuses).</summary>
+    public ReadingStatus? StatusFilterIcon => _filter.StatusPick is { IsAll: false, Status: { } s } ? s : null;
+    public bool StatusFilterIconVisible => StatusFilterIcon is not null;
+    public bool StatusFilterIconHidden => StatusFilterIcon is null;
     public bool HasActiveFilter => _filter.IsActive;
     /// <summary>Filters belong to the Library shelf; the Continue tab doesn't show them.</summary>
     public bool ShowClearFilter => _filter.IsActive && Page == LibraryPage.Library;

@@ -85,6 +85,15 @@ public partial class MainWindow : IPadHost
             Dispatcher.BeginInvoke(() => _smooth.Wheel(delta), DispatcherPriority.Input);
             return IntPtr.Zero;
         }
+        if (msg == WM_COPYDATA && System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam) is { dwData: 1 } search)
+        {
+            // v1.17 verification hook: the search text (Desktop and TV share it), as if typed.
+            string q = search.cbData > 0 ? System.Runtime.InteropServices.Marshal.PtrToStringUni(search.lpData, search.cbData / 2) : "";
+            _vm.SearchText = q;
+            Log.Info($"Debug: search set to '{q}'");
+            handled = true;
+            return 1;
+        }
         if (msg == WM_COPYDATA && NoteOverlay.Visibility == Visibility.Visible)
         {
             // v1.16 verification hook: text for the open note editor (typing would need the window in front).
@@ -153,6 +162,8 @@ public partial class MainWindow : IPadHost
                 return true;
             case NavCommand.Menu:
                 OpenCoverMenuByPad();
+                return true;
+            case NavCommand.Details: // v1.17 Y: TV Mode only
                 return true;
             case NavCommand.Back:
                 PadBack();
