@@ -63,7 +63,7 @@
             </MenuItem>
         </ContextMenu>
 
-        <!-- Shelf poster. The ring and glow keep the v1.3 spacing around the artwork (ring 3 px out, 2 px wide). -->
+        <!-- Shelf poster. The selection ring is flush with the cover edge (v1.8); the glow stays outside it. -->
         <Style x:Key="CardItem" TargetType="ListBoxItem">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Cursor" Value="Hand" />
@@ -90,7 +90,9 @@
                                 </Border>
                                 <c:TiltPoster x:Name="Poster" Source="{Binding Cover}" CornerRadius="10"
                                               TiltEnabled="{Binding DataContext.TiltEnabled, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                <Border x:Name="Ring" CornerRadius="13" Margin="-3" BorderThickness="2" BorderBrush="Transparent" IsHitTestVisible="False" />
+                                <!-- v1.8: the outline straddles the cover edge (1 px out, 1 px over the art) with arcs concentric to the cover's
+                                     10 px corners, so no shadow shows between them. The poster's bounds and layout never change. -->
+                                <Border x:Name="Ring" CornerRadius="11" Margin="-1" BorderThickness="2" BorderBrush="Transparent" IsHitTestVisible="False" />
                                 <!-- Favorites only: a small star -->
                                 <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,7,0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource T_D9150F11}"
                                         IsHitTestVisible="False" Visibility="{Binding IsFavorite, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Favorite">
@@ -248,11 +250,29 @@
                     <Border x:Name="HeroLeftShadeLayer" Background="{StaticResource HeroLeftShade}" />
                     <Border x:Name="HeroRightShadeLayer" Background="{StaticResource HeroRightShade}" Visibility="Collapsed" />
                     <Border Background="{StaticResource HeroBottomShade}" />
+                    <!-- v1.8: the art fades into the details surface over a short feather instead of ending on a hard edge -->
+                    <Border x:Name="HeroSeamFeather" HorizontalAlignment="Right" Width="72">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="{Binding Color, Source={StaticResource T_00221A1D}}" Offset="0" />
+                                <GradientStop Color="{Binding Color, Source={StaticResource T_99221A1D}}" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
                     <Border VerticalAlignment="Bottom" Height="1" Background="{DynamicResource T_26F2A488}" />
                 </Grid>
 
-                <Border x:Name="DetailsSurface" HorizontalAlignment="Right" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1,0,0,1"
-                        IsHitTestVisible="False" Visibility="{Binding DataContext.HasSelection, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}" />
+                <!-- v1.8: About and Screenshots keep their own column, on a lightly translucent surface tinted by the palette (a tracked
+                     gradient) over the window's shared gradient and artwork glow, instead of a flat near-black panel. -->
+                <Border x:Name="DetailsSurface" HorizontalAlignment="Right" BorderBrush="{DynamicResource T_26F2A488}" BorderThickness="0,0,0,1"
+                        IsHitTestVisible="False" Visibility="{Binding DataContext.HasSelection, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0.35,1">
+                            <GradientStop Color="{Binding Color, Source={StaticResource T_C7221A1D}}" Offset="0" />
+                            <GradientStop Color="{Binding Color, Source={StaticResource T_AD221A1D}}" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
 
                 <!-- Nothing selected (empty library) -->
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460"

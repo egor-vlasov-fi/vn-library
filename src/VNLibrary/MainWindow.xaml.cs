@@ -37,6 +37,8 @@ public partial class MainWindow : Window
         foreach (var key in new[] { "HeroLeftShade", "HeroRightShade", "HeroBottomShade" }) ThemeService.TrackGradient(Resources[key] as GradientBrush);
         ThemeService.TrackGradient(BaseLayer.Background as GradientBrush);
         ThemeService.TrackGradient(BgShade.Background as GradientBrush);
+        ThemeService.TrackGradient(DetailsSurface.Background as GradientBrush);
+        ThemeService.TrackGradient(HeroSeamFeather.Background as GradientBrush);
         DataContext = _vm;
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
@@ -619,7 +621,7 @@ public partial class MainWindow : Window
                 }
             }
             catch (Exception ex) { Log.Warn($"Palette extraction failed for {Path.GetFileName(p)}: {ex.Message}"); }
-            Log.Info($"Theme palette for {Path.GetFileName(p)}: {pal.Name} accent {pal.AccentHue:0}°/{pal.AccentSaturation:0.00}, base {pal.BaseHue:0}°×{pal.BaseSaturationScale:0.00} ({sw.ElapsedMilliseconds} ms)");
+            Log.Info($"Theme palette for {Path.GetFileName(p)}: {pal.Name} accent {pal.AccentHue:0}°/{pal.AccentSaturation:0.00}, base {pal.BaseHue:0}°×{pal.BaseSaturationScale:0.00}, lift {pal.SurfaceLift:0.00} ({sw.ElapsedMilliseconds} ms)");
             return pal;
         });
     }

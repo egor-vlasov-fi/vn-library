@@ -17,9 +17,18 @@ public partial class MainWindow
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     private const int SM_CXSIZEFRAME = 32, SM_CYSIZEFRAME = 33, SM_CXPADDEDBORDER = 92;
 
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int value, int size);
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2;
+
     private void InitChrome()
     {
         if (PresentationSource.FromVisual(this) is HwndSource src) src.AddHook(ChromeHook);
+        // v1.8: native Windows 11 rounded corners. A WindowChrome window with no glass frame doesn't get them by default; asking
+        // DWM explicitly rounds all four corners and clips the whole window (top bar, backdrop, transparency) to that outline.
+        // DWM itself squares them while the window is maximized or snapped. Older Windows ignores the attribute.
+        int round = DWMWCP_ROUND;
+        int hr = DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+        if (hr != 0) VNLibrary.Core.Log.Info($"Rounded window corners unavailable (DWM 0x{hr:X8})");
         StateChanged += (_, _) => UpdateChromeState();
         UpdateChromeState();
     }

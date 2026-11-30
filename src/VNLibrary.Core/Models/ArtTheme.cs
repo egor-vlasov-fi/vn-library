@@ -14,7 +14,9 @@ public enum AppThemeMode
 /// originals by <see cref="ThemeColors.Map"/>, which keeps each colour's relative luminance, so every text/background pair
 /// keeps the contrast it has in the warm theme. Semantic colours (warnings, destructive actions, Steam blue) are never mapped.
 /// </summary>
-public sealed record ThemePalette(double AccentHue, double AccentSaturation, double BaseHue, double BaseSaturationScale, string Name)
+/// <param name="SurfaceLift">v1.8: how much the darkest surfaces are lifted (1 = warm theme). Bright, pastel art gives softer, lighter
+/// surfaces and dark art deeper ones, so editions whose art shares a hue (CLANNAD's pink, Tsui no Sora's crimson) still look different.</param>
+public sealed record ThemePalette(double AccentHue, double AccentSaturation, double BaseHue, double BaseSaturationScale, string Name, double SurfaceLift = 1)
 {
     /// <summary>Identity: the warm theme exactly as designed.</summary>
     public static readonly ThemePalette Warm = new(ThemeColors.WarmAccentHue, ThemeColors.WarmAccentSaturation, ThemeColors.WarmBaseHue, 1, "warm");
@@ -26,7 +28,8 @@ public sealed record ThemePalette(double AccentHue, double AccentSaturation, dou
     /// <summary>Close enough to reuse without an animation (avoids flicker between editions with near-identical art).</summary>
     public bool NearlyEquals(ThemePalette o) =>
         ThemeColors.HueDistance(AccentHue, o.AccentHue) < 2 && Math.Abs(AccentSaturation - o.AccentSaturation) < 0.02 &&
-        ThemeColors.HueDistance(BaseHue, o.BaseHue) < 2 && Math.Abs(BaseSaturationScale - o.BaseSaturationScale) < 0.02;
+        ThemeColors.HueDistance(BaseHue, o.BaseHue) < 2 && Math.Abs(BaseSaturationScale - o.BaseSaturationScale) < 0.02 &&
+        Math.Abs(SurfaceLift - o.SurfaceLift) < 0.02;
 }
 
 public readonly record struct Argb(byte A, byte R, byte G, byte B)
@@ -46,6 +49,14 @@ public static class ThemeColors
     public const double WarmAccentHue = 15.6, WarmAccentSaturation = 0.81, WarmBaseHue = 340;
     /// <summary>Accent saturation is kept restrained, whatever the art.</summary>
     public const double MaxAccentSaturation = 0.66, MinAccentSaturation = 0.32;
+    /// <summary>Surface lift range (v1.8); see <see cref="ThemePalette.SurfaceLift"/>.</summary>
+    public const double MinSurfaceLift = 0.85, MaxSurfaceLift = 1.6;
+    /// <summary>
+    /// v1.8: colours darker than this luminance are "surfaces". At such low lightness a hue barely shows, so surfaces take a
+    /// stronger share of the base hue (up to <see cref="SurfaceTintBoost"/> extra) and the palette's lift. Text is far brighter
+    /// and is mapped as before.
+    /// </summary>
+    public const double SurfaceLuminance = 0.06, SurfaceTintBoost = 1.7, MaxSurfaceSaturation = 0.55;
 
     // ---------- Colour maths ----------
 
@@ -130,7 +141,10 @@ public static class ThemeColors
         else
         {
             nh = p.BaseHue;
-            ns = Math.Clamp(s * p.BaseSaturationScale, 0, 0.45);
+            // Surfaces: the darker, the more of the base hue they carry (fades out by SurfaceLuminance), and the palette's lift.
+            double surface = Math.Clamp(1 - y / SurfaceLuminance, 0, 1);
+            ns = Math.Clamp(s * p.BaseSaturationScale * (1 + SurfaceTintBoost * surface), 0, 0.45 + (MaxSurfaceSaturation - 0.45) * surface);
+            y *= 1 + (p.SurfaceLift - 1) * surface;
         }
         double nl = LightnessFor(nh, ns, y);
         var (r, g, b) = FromHsl(nh, ns, nl);
@@ -149,7 +163,7 @@ public static class ThemeColors
         if (width < 1 || height < 1 || bgra.Length < width * height * 4) return ThemePalette.Neutral;
         const int Bins = 36;
         var hist = new double[Bins];
-        double sumW = 0, castX = 0, castY = 0, castW = 0, chromaSum = 0;
+        double sumW = 0, castX = 0, castY = 0, castW = 0, chromaSum = 0, lightSum = 0;
         int n = width * height;
         for (int i = 0; i < n; i++)
         {
@@ -158,6 +172,7 @@ public static class ThemeColors
             var (h, s, l) = ToHsl(r, g, b);
             double chroma = s * (1 - Math.Abs(2 * l - 1)); // 0..1, low for near-black/near-white
             chromaSum += chroma;
+            lightSum += l;
             double rad = h * Math.PI / 180;
             castX += Math.Cos(rad) * chroma; castY += Math.Sin(rad) * chroma; castW += chroma;
             if (chroma < 0.12 || l < 0.18 || l > 0.9) continue;
@@ -187,7 +202,10 @@ public static class ThemeColors
         double baseHue = castW > 1e-6 ? (Math.Atan2(castY, castX) * 180 / Math.PI + 360) % 360 : accentHue;
         // A strong colour cast tints the surfaces a little more; never more than the warm theme's own warmth (x1.1).
         double baseScale = Math.Clamp(0.35 + meanChroma * 3.0, 0.35, 1.1);
-        return new ThemePalette(Math.Round(accentHue, 1), Math.Round(accentSat, 3), Math.Round(baseHue, 1), Math.Round(baseScale, 3), "artwork");
+        // v1.8: bright art lifts the surfaces (softer, lighter), dark art keeps them deep. CLANNAD's pastel banner (mean
+        // lightness 0.9) lands near the top, Tsui no Sora's dark crimson cover (0.39) near 1.
+        double lift = Math.Clamp(0.6 + lightSum / n * 1.1, MinSurfaceLift, MaxSurfaceLift);
+        return new ThemePalette(Math.Round(accentHue, 1), Math.Round(accentSat, 3), Math.Round(baseHue, 1), Math.Round(baseScale, 3), "artwork", Math.Round(lift, 3));
     }
 }
 

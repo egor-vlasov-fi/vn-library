@@ -4,6 +4,7 @@
 
     <!-- Themable tints (v1.6): the warm theme's literal colours, recoloured by ThemeService for "Follow novel artwork". Generated; keep sorted. -->
     <SolidColorBrush x:Key="T_00150F11" Color="#00150F11" />
+    <SolidColorBrush x:Key="T_00221A1D" Color="#00221A1D" />
     <SolidColorBrush x:Key="T_1A140F11" Color="#1A140F11" />
     <SolidColorBrush x:Key="T_1FF2A488" Color="#1FF2A488" />
     <SolidColorBrush x:Key="T_26F2A488" Color="#26F2A488" />
@@ -20,13 +21,16 @@
     <SolidColorBrush x:Key="T_8C150F11" Color="#8C150F11" />
     <SolidColorBrush x:Key="T_8CF4ECE7" Color="#8CF4ECE7" />
     <SolidColorBrush x:Key="T_99150F11" Color="#99150F11" />
+    <SolidColorBrush x:Key="T_99221A1D" Color="#99221A1D" />
     <SolidColorBrush x:Key="T_99F2A488" Color="#99F2A488" />
+    <SolidColorBrush x:Key="T_AD221A1D" Color="#AD221A1D" />
     <SolidColorBrush x:Key="T_B30A0607" Color="#B30A0607" />
     <SolidColorBrush x:Key="T_B30E0A0B" Color="#B30E0A0B" />
     <SolidColorBrush x:Key="T_B3150F11" Color="#B3150F11" />
     <SolidColorBrush x:Key="T_B3221A1D" Color="#B3221A1D" />
     <SolidColorBrush x:Key="T_B3EADFD9" Color="#B3EADFD9" />
     <SolidColorBrush x:Key="T_B3F4ECE7" Color="#B3F4ECE7" />
+    <SolidColorBrush x:Key="T_C7221A1D" Color="#C7221A1D" />
     <SolidColorBrush x:Key="T_C8EADFD9" Color="#C8EADFD9" />
     <SolidColorBrush x:Key="T_CC150F11" Color="#CC150F11" />
     <SolidColorBrush x:Key="T_D9150F11" Color="#D9150F11" />
