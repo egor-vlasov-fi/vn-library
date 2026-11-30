@@ -34,9 +34,13 @@ public partial class MainWindow : Window
         InitializeComponent();
         DarkWindow.Apply(this);
         // Gradient stops bind to tint brushes; point them at this window's animatable copies.
-        foreach (var key in new[] { "HeroLeftShade", "HeroBottomShade" }) ThemeService.TrackGradient(Resources[key] as GradientBrush);
+        foreach (var key in new[] { "HeroLeftShade", "HeroBottomShade", "HeroBottomFade", "StatusScrim" }) ThemeService.TrackGradient(Resources[key] as GradientBrush);
         ThemeService.TrackGradient(BaseLayer.Background as GradientBrush);
         ThemeService.TrackGradient(BgShade.Background as GradientBrush);
+        // v1.12 Library backdrop: continues the banner's title shade and darkens toward the theme's base colour.
+        foreach (var b in new[] { AmbientA, AmbientB }) { b.LeftShade = (Brush)Resources["HeroLeftShade"]; b.BaseColor = ThemeService.Map(BackdropBase); }
+        ThemeService.Changed += () => Dispatcher.BeginInvoke(() => { foreach (var b in new[] { AmbientA, AmbientB }) b.BaseColor = ThemeService.Map(BackdropBase); });
+        StatusText.SizeChanged += (_, e) => { if (e.HeightChanged) UpdateMainLayout(); };
         DataContext = _vm;
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
@@ -385,6 +389,11 @@ public partial class MainWindow : Window
         _vm.ContinueStripFits = true;
         _vm.ShelfPosterWidth = _vm.PosterWidth;
         if (Math.Abs(HeroHost.Height - r.BannerHeight) > 0.5) HeroHost.Height = r.BannerHeight;
+        AmbientA.HeroHeight = AmbientB.HeroHeight = HeroHost.Height;
+        // v1.12: the page runs under the status line; the Library surface reaches at least the window's bottom edge.
+        double statusH = StatusText.ActualHeight;
+        if (Math.Abs(LibraryContent.Margin.Bottom - statusH) > 0.5) LibraryContent.Margin = new Thickness(LibraryContent.Margin.Left, 0, LibraryContent.Margin.Right, statusH);
+        LibrarySurface.MinHeight = Math.Max(0, height - HeroHost.Height);
 
         if (r.Stacked)
         {
@@ -435,6 +444,7 @@ public partial class MainWindow : Window
         double titleEnd = HeroLeft.Margin.Left + leftW;
         double target = Math.Clamp(Math.Max(0.5, (titleEnd + 120) / width), 0.5, 0.7);
         HeroA.ContentCenterX = HeroB.ContentCenterX = target * width;
+        AmbientA.ContentCenterX = AmbientB.ContentCenterX = EdgeA.ContentCenterX = EdgeB.ContentCenterX = target * width;
         BannerTargetFraction = target;
         UpdateHeroShades(width, titleEnd);
         UpdateHeroText();
@@ -686,7 +696,7 @@ public partial class MainWindow : Window
         {
             if (FollowArtwork) ThemeService.Apply(ThemePalette.Neutral);
             ShowHero(ThemedNeutral(), null, null);
-            ShowAmbient(null);
+            ShowAmbient(null, null);
             return;
         }
         var dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
@@ -710,9 +720,9 @@ public partial class MainWindow : Window
             // The soft shelf glow is for wide art only: a portrait cover is never repeated as a blurred wallpaper.
             BitmapSource? soft = glow && path is not null && choice.Display == HeroDisplay.Wide ? LoadCached(path, 0) : null;
             var glassArt = glass ? GlassFor(bmp is null ? null : path, choice.Display, left, mid, right) : null;
-            var ambientArt = ambient && bmp is not null ? AmbientFor(path, choice.Display, left, mid, right) : null;
-            var theme = follow ? ThemeFor(bmp is null ? null : path) : null;
             double? subject = choice.Display == HeroDisplay.Wide ? SubjectFor(path) : null;
+            var ambientArt = ambient && bmp is not null ? BackdropFor(path!, choice.Display, choice.Framing, subject) : null;
+            var theme = follow ? ThemeFor(bmp is null ? null : path) : null;
             return new HeroLoad(choice, bmp, left, mid, right, soft, theme, subject, glassArt, ambientArt);
         }).ContinueWith(t =>
         {
@@ -729,12 +739,12 @@ public partial class MainWindow : Window
             Log.Info($"Artwork for '{title}': {c.Kind} {(c.Path is null ? "" : Path.GetFileName(c.Path))} ({c.Size.Width}x{c.Size.Height}, {c.Display}{(c.Framing?.Fit == ArtFit.Fit ? ", Fit" : "")})");
             ShowHero(visual, c.Aspect, r.Soft);
             ShowGlass(r.Glass);
-            ShowAmbient(r.Ambient);
+            ShowAmbient(r.Ambient, r.Image is null ? null : visual);
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     private sealed record HeroLoad(HeroArtChoice Choice, BitmapSource? Image, Color Left, Color Mid, Color Right, BitmapSource? Soft, ThemePalette? Theme, double? Subject,
-        GlassArt? Glass = null, AmbientArt? Ambient = null);
+        GlassArt? Glass = null, BackdropArt? Ambient = null);
 
     /// <summary>
     /// The featured artwork of one edition (<see cref="HeroArt.Pick"/>, with the path of a VNDB screenshot resolved through the
@@ -874,7 +884,9 @@ public partial class MainWindow : Window
             foreach (var k in new[] { "GlassBrush", "GlassHoverBrush", "GlassBorderBrush", "T_1A140F11" }) Resources.Remove(k);
         }
         TopBarSheen.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        HeroBottomShadeLayer.Opacity = on ? 0.6 : 1; // the banner flows into the glass instead of a dark band
+        HeroBottomShadeLayer.Opacity = on ? 0.6 : 1;
+        if (on) ShowAmbient(null, null); // glass replaces the Library backdrop
+        ApplyHeroFade();
         if (on)
         {
             // Glass replaces the soft shelf glow.
@@ -1030,89 +1042,100 @@ public partial class MainWindow : Window
         CtrlFHint.Opacity = SearchHost.ActualWidth >= 250 ? 1 : 0;
     }
 
-    // ---------- Library surface background (v1.11) ----------
+    // ---------- Library backdrop (v1.12) ----------
 
-    /// <summary>The blurred, subdued colours of one artwork for the Library surface, and the tint that keeps it quiet.</summary>
-    public sealed record AmbientArt(string Key, Brush Brush, double Tint);
+    /// <summary>The warm theme's base colour (mapped to the current theme) that the backdrop darkens toward.</summary>
+    private static readonly Color BackdropBase = Color.FromRgb(0x15, 0x0F, 0x11);
 
-    private static readonly Dictionary<string, AmbientArt> AmbientCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, BackdropArt> BackdropCache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// v1.11: the shared background of the Library grid and Screenshots / About. Wide artwork: the bottom of the picture,
-    /// decoded tiny, box-blurred, desaturated and mirrored so its top edge continues the banner's bottom edge. A portrait cover:
-    /// the same left/middle/right colours as the gradient around it in the banner. No artwork: null (the normal theme).
+    /// v1.12: the continuation of one artwork below the banner (see <see cref="ArtBackdrop"/>). Wide art: decoded at 480 px,
+    /// mirrored below itself with the subject's column filled from the sky beside it, blurred twice (light / soft), and the
+    /// tint that keeps About readable measured on the mirrored part. A portrait cover: no picture (its colours continue).
     /// </summary>
-    private static AmbientArt? AmbientFor(string? path, HeroDisplay display, Color left, Color mid, Color right)
+    private static BackdropArt? BackdropFor(string path, HeroDisplay display, ArtFraming? framing, double? autoSubject)
     {
-        if (path is null) return null;
-        if (display != HeroDisplay.Wide)
-        {
-            var g = new LinearGradientBrush(new GradientStopCollection { new(left, 0), new(mid, 0.5), new(right, 1) }, new Point(0, 0), new Point(1, 0));
-            g.Freeze();
-            return new AmbientArt($"gradient|{left}|{mid}|{right}", g, 0.25);
-        }
-        lock (AmbientCache)
-            if (AmbientCache.TryGetValue(path, out var hit)) return hit;
-        var soft = Art.LoadSoft(path, 96, 5);
-        if (soft is null) return null;
-        int w = soft.PixelWidth, h = soft.PixelHeight, top = (int)(h * 0.5), bh = h - top;
+        if (display == HeroDisplay.Portrait) return new BackdropArt($"portrait|{path}", null, null, 0.5);
+        if (display != HeroDisplay.Wide) return null;
+        double subject = ArtFramingMath.SubjectX((framing ?? ArtFraming.Default).Normalize(), autoSubject);
+        string key = $"{path}|{subject:0.00}";
+        lock (BackdropCache)
+            if (BackdropCache.TryGetValue(key, out var hit)) return hit;
+        var sw = Stopwatch.StartNew();
+        if (Art.Load(path, 480) is not { } src) return null;
+        var bgra = new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+        int w = bgra.PixelWidth, h = bgra.PixelHeight;
         var px = new byte[w * h * 4];
-        soft.CopyPixels(px, w * 4, 0);
-        // Bottom half, mirrored (row 0 = the picture's bottom edge), saturation and brightness toned down.
-        var outPx = new byte[w * bh * 4];
-        for (int y = 0; y < bh; y++)
-            for (int x = 0; x < w; x++)
-            {
-                int si = ((h - 1 - y) * w + x) * 4, di = (y * w + x) * 4;
-                double l = 0.114 * px[si] + 0.587 * px[si + 1] + 0.299 * px[si + 2];
-                for (int c = 0; c < 3; c++) outPx[di + c] = (byte)Math.Clamp(Math.Round((l + (px[si + c] - l) * 0.8) * 0.85), 0, 255);
-                outPx[di + 3] = 255;
-            }
-        Core.Models.BoxBlur.Apply(outPx, w, bh, 4);
-        var bmp = BitmapSource.Create(w, bh, 96, 96, PixelFormats.Bgra32, null, outPx, w * 4);
-        bmp.Freeze();
-        // Subdued: darker than the glass mode, so covers and text keep full contrast.
-        double tint = GlassTint.RequiredOpacity(outPx, w, bh, 0x15, 0x0F, 0x11, maxLuminance: 0.06);
-        var brush = new ImageBrush(bmp) { Stretch = Stretch.Fill };
-        brush.Freeze();
-        var result = new AmbientArt(path, brush, tint);
-        lock (AmbientCache)
+        bgra.CopyPixels(px, w * 4, 0);
+        var ext = ArtBackdrop.Extend(px, w, h, subject);
+        var light = (byte[])ext.Clone();
+        Core.Models.BoxBlur.Apply(light, w, h * 2, Math.Max(2, w / 220));
+        var strong = ext;
+        Core.Models.BoxBlur.Apply(strong, w, h * 2, Math.Max(3, w / 90));
+        // Readability is measured where text sits: the mirrored half, after the soft blur.
+        var lower = new byte[w * h * 4];
+        Buffer.BlockCopy(strong, w * h * 4, lower, 0, lower.Length);
+        double tint = GlassTint.RequiredOpacity(lower, w, h, BackdropBase.R, BackdropBase.G, BackdropBase.B, maxLuminance: 0.1, percentile: 0.9);
+        BitmapSource Bmp(byte[] b) { var x = BitmapSource.Create(w, h * 2, 96, 96, PixelFormats.Bgra32, null, b, w * 4); x.Freeze(); return x; }
+        var result = new BackdropArt(key, Bmp(light), Bmp(strong), tint);
+        Log.Info($"Library backdrop for {Path.GetFileName(path)}: {w}x{h * 2}, subject {subject:0.00}, tint {tint:0.00} ({sw.ElapsedMilliseconds} ms)");
+        lock (BackdropCache)
         {
-            if (AmbientCache.Count > 24) AmbientCache.Clear();
-            AmbientCache[path] = result;
+            if (BackdropCache.Count > 24) BackdropCache.Clear();
+            BackdropCache[key] = result;
         }
         return result;
     }
 
     private bool _ambientFrontIsA;
     private string? _ambientKey = "";
+    private double _heroFade = 1;
 
-    /// <summary>Cross-fades the Library surface background (two static layers; one opacity animation per switch).</summary>
-    private void ShowAmbient(AmbientArt? art)
+    /// <summary>The banner's lower fade where the backdrop continues it (alpha of the base colour at the banner's bottom edge).</summary>
+    private static double Junction(BackdropArt art) => art.Strong is null ? 0.35 : Math.Clamp(art.Tint - 0.22, 0.3, 0.55);
+
+    /// <summary>Cross-fades the Library backdrop (two static layers; one opacity animation per switch).</summary>
+    private void ShowAmbient(BackdropArt? art, HeroVisual? visual)
     {
         bool enabled = S.Settings.BackgroundEnabled && !Glass;
-        if (!enabled) art = null;
-        string key = art?.Key ?? "";
-        if (key == _ambientKey) return;
-        _ambientKey = key;
+        if (!enabled || visual is null) art = null;
+        string key = art is null ? "" : $"{art.Key}|{visual!.Key}";
         var fade = new Duration(TimeSpan.FromMilliseconds(380));
         var ease = new QuadraticEase { EasingMode = EasingMode.EaseInOut };
         var front = _ambientFrontIsA ? AmbientA : AmbientB;
         var back = _ambientFrontIsA ? AmbientB : AmbientA;
+        var frontEdge = _ambientFrontIsA ? EdgeA : EdgeB;
+        var backEdge = _ambientFrontIsA ? EdgeB : EdgeA;
+        if (key == _ambientKey)
+        {
+            if (art is not null) { front.Show(visual!, art, Junction(art)); frontEdge.Show(visual!, art, 0); } // same picture: reframed
+            return;
+        }
+        _ambientKey = key;
         if (art is null)
         {
-            front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
-            back.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
-            AmbientTint.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
+            foreach (var l in new UIElement[] { front, back, frontEdge, backEdge }) l.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
+            _heroFade = 1;
+            ApplyHeroFade();
             Log.Info("Library surface: theme background (no artwork)");
             return;
         }
-        back.Background = art.Brush;
-        back.BeginAnimation(OpacityProperty, new DoubleAnimation(1, fade) { EasingFunction = ease });
-        front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade) { EasingFunction = ease });
+        back.Show(visual!, art, Junction(art));
+        backEdge.Show(visual!, art, 0);
+        foreach (var l in new UIElement[] { back, backEdge }) l.BeginAnimation(OpacityProperty, new DoubleAnimation(1, fade) { EasingFunction = ease });
+        foreach (var l in new UIElement[] { front, frontEdge }) l.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade) { EasingFunction = ease });
         _ambientFrontIsA = !_ambientFrontIsA;
-        AmbientTint.BeginAnimation(OpacityProperty, new DoubleAnimation(art.Tint, fade) { EasingFunction = ease });
-        Log.Info($"Library surface: {(art.Key.StartsWith("gradient|") ? "cover colours" : Path.GetFileName(art.Key))}, tint {art.Tint:0.00}");
+        // HeroBottomFade ends at 0.9 alpha: its opacity sets the banner's bottom edge to the backdrop's first row.
+        _heroFade = Junction(art) / 0.9;
+        ApplyHeroFade();
+        Log.Info($"Library surface: {(art.Strong is null ? "cover colours" : "artwork continued")}, tint {art.Tint:0.00}, edge {Junction(art):0.00}");
+    }
+
+    private void ApplyHeroFade()
+    {
+        double target = _heroFade * (Glass ? 0.6 : 1); // glass: the banner flows into the glass instead of a dark band
+        HeroBottomFadeLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(target, new Duration(TimeSpan.FromMilliseconds(380))));
     }
 
     // ---------- Back to selected (v1.10) ----------

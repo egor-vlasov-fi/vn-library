@@ -131,20 +131,42 @@ public sealed class HeroLayer : FrameworkElement
                 // v1.7: the layer is the artwork column; the subject point goes to the open area beside the title.
                 // v1.11: in a frame much wider than the art (full-screen 4K), keep the art's own proportions: full height, whole
                 // width, feathered sides, instead of zooming in and cropping the subject.
-                var framing = v.Framing;
-                if (w / h > iw / ih * WideFrameFitRatio) framing = (framing ?? ArtFraming.Default) with { Fit = ArtFit.Fit };
-                var (r, pillar) = ArtFramingMath.BannerLayout(iw, ih, w, h, framing, v.AutoSubjectX, cx / w);
-                var rect = new Rect(r.X, r.Y, r.Width, r.Height);
+                var (rect, pillar) = WidePlacement(v, w, h, cx);
                 if (!pillar) dc.DrawImage(img, rect);
                 else
                 {
-                    var mask = new LinearGradientBrush(new GradientStopCollection { new(Colors.Transparent, 0), new(Colors.Black, 0.12), new(Colors.Black, 0.88), new(Colors.Transparent, 1) }, new Point(0, 0), new Point(1, 0));
-                    dc.PushOpacityMask(mask);
+                    dc.PushOpacityMask(PillarMask);
                     dc.DrawImage(img, rect);
                     dc.Pop();
                 }
             }
         }
+    }
+
+    /// <summary>Side feathering of artwork shown whole in a wider frame (relative to the drawn image).</summary>
+    public static readonly Brush PillarMask = FrozenMask();
+    private static Brush FrozenMask()
+    {
+        var m = new LinearGradientBrush(new GradientStopCollection { new(Colors.Transparent, 0), new(Colors.Black, 0.12), new(Colors.Black, 0.88), new(Colors.Transparent, 1) }, new Point(0, 0), new Point(1, 0));
+        m.Freeze();
+        return m;
+    }
+
+    /// <summary>
+    /// Where wide artwork is drawn in a <paramref name="w"/>×<paramref name="h"/> banner (may extend past it when cropping);
+    /// <c>Pillar</c> = shown whole with feathered sides. Shared with <see cref="ArtBackdrop"/>, so the Library backdrop
+    /// continues the banner exactly.
+    /// </summary>
+    public static (Rect Rect, bool Pillar) WidePlacement(HeroVisual v, double w, double h, double cx)
+    {
+        if (v.Image is not { PixelWidth: > 0, PixelHeight: > 0 } img || w <= 0 || h <= 0) return (Rect.Empty, false);
+        double iw = img.PixelWidth, ih = img.PixelHeight;
+        // v1.7: the layer is the artwork column; the subject point goes to the open area beside the title.
+        // v1.11: in a frame much wider than the art (full-screen 4K), keep the art's own proportions.
+        var framing = v.Framing;
+        if (w / h > iw / ih * WideFrameFitRatio) framing = (framing ?? ArtFraming.Default) with { Fit = ArtFit.Fit };
+        var (r, pillar) = ArtFramingMath.BannerLayout(iw, ih, w, h, framing, v.AutoSubjectX, cx / w);
+        return (new Rect(r.X, r.Y, r.Width, r.Height), pillar);
     }
 
     /// <summary>Fill placement with the focus point at <paramref name="targetX"/>; see <see cref="ArtFramingMath.LayoutAt"/>.</summary>
