@@ -9,32 +9,32 @@
         <Style x:Key="ModeCard" TargetType="RadioButton">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Border x:Name="Bd" CornerRadius="12" Padding="16,13" BorderThickness="1.5"
-                                Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}">
+                                Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}">
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                 <Grid Width="18" Height="18" VerticalAlignment="Top" Margin="0,2,12,0">
-                                    <Ellipse x:Name="Outer" Stroke="{StaticResource MutedBrush}" StrokeThickness="1.5" />
-                                    <Ellipse x:Name="Dot" Width="8" Height="8" Fill="{StaticResource AccentBrush}" Visibility="Collapsed" />
+                                    <Ellipse x:Name="Outer" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.5" />
+                                    <Ellipse x:Name="Dot" Width="8" Height="8" Fill="{DynamicResource AccentBrush}" Visibility="Collapsed" />
                                 </Grid>
                                 <ContentPresenter Grid.Column="1" />
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource SurfaceBrush}" />
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SurfaceBrush}" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                                <Setter TargetName="Outer" Property="Stroke" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Outer" Property="Stroke" Value="{DynamicResource AccentBrush}" />
                                 <Setter TargetName="Dot" Property="Visibility" Value="Visible" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -99,6 +99,9 @@
                 <TextBlock Text="To change the layout" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
                 <TextBlock Style="{StaticResource Muted}" LineHeight="21"
                            Text="In Steam, right-click the game in your Library and choose Properties → Controller, or open the Steam overlay (Shift+Tab, or the Guide/Xbox button) while playing and choose Controller Layout." />
+                <TextBlock Text="Screenshots with the View button" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
+                <TextBlock x:Name="SteamViewHint" Style="{StaticResource Muted}" LineHeight="21" AutomationProperties.Name="Steam View screenshot hint"
+                           Text="VN Library's defaults (View = Take screenshot) apply only in VN Library mode. To get the same with Steam Input, edit Steam's layout for this game: open Controller Layout (Steam overlay while playing, or Library → right-click the game → Properties → Controller), select the View button and bind it to Steam's Screenshot command (usually listed under System). Steam then saves the picture and it shows here under My screenshots, labelled Steam." />
                 <TextBlock Text="Coming back from VN Library mode?" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
                 <TextBlock Style="{StaticResource Muted}" LineHeight="21"
                            Text="If you disabled Steam Input for this game earlier, turn it back on in Steam → Library → right-click the game → Properties → Controller." />
@@ -113,7 +116,7 @@
             </Grid.RowDefinitions>
 
             <!-- Status -->
-            <Border Margin="28,4,28,12" Background="{StaticResource PanelBrush}" CornerRadius="12" Padding="16,12" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1">
+            <Border Margin="28,4,28,12" Background="{DynamicResource PanelBrush}" CornerRadius="12" Padding="16,12" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -122,10 +125,10 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
-                            <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                            <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                             <TextBlock x:Name="StatusText" Text="Starting gamepad backend…" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock x:Name="LastButtonText" Style="{StaticResource Hint}" FontSize="13" Margin="20,6,0,0" Text="Last button detected: none yet. Press any button." />
+                        <TextBlock x:Name="LastButtonText" Style="{StaticResource Hint}" FontSize="13" Margin="20,6,0,0" TextWrapping="Wrap" Text="Last button detected: none yet. Press any button." />
                         <TextBlock x:Name="BackendText" Style="{StaticResource Hint}" Margin="20,2,0,0" />
                         <TextBlock x:Name="SteamDesktopWarning" Style="{StaticResource Hint}" Foreground="{StaticResource WarnBrush}" Margin="20,8,0,0" Visibility="Collapsed"
                                    Text="Steam is running. If Steam's Desktop Layout is enabled for this controller, Steam also turns it into mouse/keyboard input outside Steam games, which would double up with these bindings. Turn it off in Steam → Settings → Controller → Desktop Layout (or disable Steam Input for this pad) while playing standalone editions." />
@@ -133,20 +136,20 @@
                     <!-- Stick visualisers -->
                     <StackPanel Grid.Column="1" Margin="16,0,0,0">
                         <Grid Width="70" Height="70">
-                            <Ellipse Stroke="{StaticResource BorderBrushSubtle}" StrokeThickness="2" Fill="{StaticResource SurfaceBrush}" />
-                            <Ellipse x:Name="LeftDeadZoneRing" Stroke="{StaticResource MutedBrush}" StrokeThickness="1" StrokeDashArray="2 2" Width="13" Height="13" />
+                            <Ellipse Stroke="{DynamicResource BorderBrushSubtle}" StrokeThickness="2" Fill="{DynamicResource SurfaceBrush}" />
+                            <Ellipse x:Name="LeftDeadZoneRing" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1" StrokeDashArray="2 2" Width="13" Height="13" />
                             <Canvas>
-                                <Ellipse x:Name="LeftStickDot" Width="10" Height="10" Fill="{StaticResource AccentBrush}" Canvas.Left="30" Canvas.Top="30" />
+                                <Ellipse x:Name="LeftStickDot" Width="10" Height="10" Fill="{DynamicResource AccentBrush}" Canvas.Left="30" Canvas.Top="30" />
                             </Canvas>
                         </Grid>
                         <TextBlock Text="Left stick" Style="{StaticResource Hint}" HorizontalAlignment="Center" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" Margin="12,0,0,0">
                         <Grid Width="70" Height="70">
-                            <Ellipse Stroke="{StaticResource BorderBrushSubtle}" StrokeThickness="2" Fill="{StaticResource SurfaceBrush}" />
-                            <Ellipse x:Name="DeadZoneRing" Stroke="{StaticResource MutedBrush}" StrokeThickness="1" StrokeDashArray="2 2" Width="13" Height="13" />
+                            <Ellipse Stroke="{DynamicResource BorderBrushSubtle}" StrokeThickness="2" Fill="{DynamicResource SurfaceBrush}" />
+                            <Ellipse x:Name="DeadZoneRing" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1" StrokeDashArray="2 2" Width="13" Height="13" />
                             <Canvas>
-                                <Ellipse x:Name="StickDot" Width="10" Height="10" Fill="{StaticResource AccentBrush}" Canvas.Left="30" Canvas.Top="30" />
+                                <Ellipse x:Name="StickDot" Width="10" Height="10" Fill="{DynamicResource AccentBrush}" Canvas.Left="30" Canvas.Top="30" />
                             </Canvas>
                         </Grid>
                         <TextBlock Text="Right stick" Style="{StaticResource Hint}" HorizontalAlignment="Center" />
@@ -183,17 +186,17 @@
                     <ItemsControl x:Name="Rows">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border x:Name="RowBorder" CornerRadius="8" Padding="12,6" Margin="0,0,0,4" Background="{StaticResource PanelBrush}">
+                                <Border x:Name="RowBorder" CornerRadius="8" Padding="12,6" Margin="0,0,0,4" Background="{DynamicResource PanelBrush}">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="250" />
-                                            <ColumnDefinition Width="200" />
+                                            <ColumnDefinition Width="310" />
+                                            <ColumnDefinition Width="240" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Ellipse x:Name="PressDot" Width="8" Height="8" Fill="{StaticResource BorderBrushSubtle}" Margin="0,0,10,0" />
+                                            <Ellipse x:Name="PressDot" Width="8" Height="8" Fill="{DynamicResource BorderBrushSubtle}" Margin="0,0,10,0" />
                                             <TextBlock Text="{Binding Label}" VerticalAlignment="Center" FontWeight="SemiBold" />
-                                            <TextBlock Text="{Binding Position}" VerticalAlignment="Center" Margin="8,1,0,0" FontSize="11.5" Foreground="{StaticResource MutedBrush}"
+                                            <TextBlock Text="{Binding Position}" VerticalAlignment="Center" Margin="8,1,0,0" FontSize="11.5" Foreground="{DynamicResource MutedBrush}"
                                                        Visibility="{Binding ShowPosition, Converter={StaticResource BoolVis}}" />
                                         </StackPanel>
                                         <ComboBox Grid.Column="1" ItemsSource="{Binding ActionOptions}" DisplayMemberPath="Label" SelectedValuePath="Action"
@@ -230,10 +233,10 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <TextBlock Text="Dead zone" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" />
+                        <TextBlock Text="Dead zone" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
                         <Slider x:Name="DeadZoneSlider" Grid.Column="1" Minimum="0" Maximum="0.6" SmallChange="0.01" LargeChange="0.05" VerticalAlignment="Center" ValueChanged="Slider_ValueChanged" AutomationProperties.Name="Dead zone" />
                         <TextBlock x:Name="DeadZoneValue" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" />
-                        <TextBlock Grid.Row="1" Text="Speed" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,10,0,0" />
+                        <TextBlock Grid.Row="1" Text="Speed" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" Margin="0,10,0,0" />
                         <Slider x:Name="SpeedSlider" Grid.Row="1" Grid.Column="1" Minimum="200" Maximum="4000" SmallChange="50" LargeChange="250" VerticalAlignment="Center" Margin="0,10,0,0" ValueChanged="Slider_ValueChanged" AutomationProperties.Name="Speed" />
                         <TextBlock x:Name="SpeedValue" Grid.Row="1" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,10,0,0" />
                     </Grid>
@@ -242,7 +245,7 @@
             </ScrollViewer>
         </Grid>
 
-        <Border Grid.Row="3" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,12,28,14">
+        <Border Grid.Row="3" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,12,28,14">
           <StackPanel>
             <!-- Screenshots (all modes): VN Library capture for this edition -->
             <Grid Margin="0,0,0,12">

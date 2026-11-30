@@ -33,6 +33,10 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DarkWindow.Apply(this);
+        // Gradient stops bind to tint brushes; point them at this window's animatable copies.
+        foreach (var key in new[] { "HeroLeftShade", "HeroRightShade", "HeroBottomShade" }) ThemeService.TrackGradient(Resources[key] as GradientBrush);
+        ThemeService.TrackGradient(BaseLayer.Background as GradientBrush);
+        ThemeService.TrackGradient(BgShade.Background as GradientBrush);
         DataContext = _vm;
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
@@ -83,6 +87,7 @@ public partial class MainWindow : Window
                     if (_vm.Selected is null && !_vm.IsEmpty)
                         Dispatcher.BeginInvoke(() => { if (_vm.Selected is null) _vm.Selected = _vm.View.Cast<EntryViewModel>().FirstOrDefault(); }, DispatcherPriority.Background);
                     CloseOverlays();
+                    _languagesExpanded = false;
                     WatchSelectedGallery();
                     UpdateHero();
                     UpdateHeroText();
@@ -157,20 +162,33 @@ public partial class MainWindow : Window
         bool mine = _galleryTab == GalleryTab.Mine;
         var thumbs = mine ? vm.PersonalThumbs : vm.ShotThumbs;
         int count = mine ? vm.Personal.Count : vm.Gallery.Count;
-        if (!ReferenceEquals(ShotStrip.ItemsSource, thumbs)) ShotStrip.ItemsSource = thumbs;
+        UpdateGalleryItems();
         ShotStrip.Visibility = thumbs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         GalleryEmpty.Visibility = thumbs.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         GalleryEmpty.Text = mine
             ? vm.Model.EffectiveCapture
                 ? S.Settings.ScreenshotKey != 0
-                    ? $"No screenshots yet. Press {CaptureHotkey.KeyName(S.Settings.ScreenshotKey)} in the game (or your controller's Take screenshot button) to save one here."
+                    ? $"No screenshots yet. Press {CaptureHotkey.KeyName(S.Settings.ScreenshotKey)} in the game (or your controller's Take screenshot button: View by default) to save one here."
                     : "No screenshots yet. Assign a screenshot key in Settings or a controller button under Controller."
                 : vm.IsSteam ? "No screenshots yet. Steam's screenshot key (F12 by default) saves them; they show here, labelled Steam."
                 : "No screenshots yet. VN Library capture is off for this edition (Controller → Screenshots)."
             : "No suitable VNDB screenshots for this edition.";
         ShotsFolderButton.Visibility = mine ? Visibility.Visible : Visibility.Collapsed;
         ViewAllButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ViewAllText.Text = count > 2 ? $"View all ({count})" : "View all";
+        ViewAllText.Text = count > 1 ? $"View all ({count})" : "View all";
+    }
+
+    private object? _shotSourceKey;
+
+    /// <summary>The first one or two thumbnails of the selected tab; clicking one opens the viewer at that picture.</summary>
+    private void UpdateGalleryItems()
+    {
+        if (_vm.Selected is not { } vm) return;
+        var thumbs = _galleryTab == GalleryTab.Mine ? vm.PersonalThumbs : vm.ShotThumbs;
+        var key = (thumbs, _galleryTiles);
+        if (Equals(_shotSourceKey, key)) return;
+        _shotSourceKey = key;
+        ShotStrip.ItemsSource = thumbs.Take(_galleryTiles).ToList();
     }
 
     private void GalleryTab_Checked(object sender, RoutedEventArgs e)
@@ -338,18 +356,43 @@ public partial class MainWindow : Window
         if (Math.Abs(HeroRow.Height.Value - r.HeroHeight) > 0.5) HeroRow.Height = new GridLength(r.HeroHeight);
         _vm.ShelfPosterWidth = r.PosterWidth;
 
-        double leftW = Math.Round(Math.Clamp(width * 0.34, 360, 560));
-        double rightW = Math.Round(Math.Clamp(width * 0.30, 300, 470));
+        // v1.6: the details column gets roughly 40 % of the upper section; the title column keeps about 30 %.
+        double margins = HeroContent.Margin.Left + HeroContent.Margin.Right;
+        // The title column never drops below 340 so Play, Controller and ⋯ always fit on one row.
+        double leftW = Math.Round(Math.Clamp(width * 0.30, 340, 520));
+        double rightW = Math.Round(Math.Clamp(width * 0.40, 360, 760));
+        double middle = width - margins - leftW - rightW;
+        if (middle < 120) { rightW = Math.Max(340, rightW - (120 - middle)); middle = width - margins - leftW - rightW; }
         HeroLeftColumn.Width = new GridLength(leftW);
         HeroRightColumn.Width = new GridLength(rightW);
         // The artwork button lives in the open middle; hide it when the middle is too narrow.
-        ArtworkButton.Visibility = width - leftW - rightW - HeroContent.Margin.Left - HeroContent.Margin.Right > 140 ? Visibility.Visible : Visibility.Collapsed;
+        ArtworkButton.Visibility = middle > 140 ? Visibility.Visible : Visibility.Collapsed;
+        // Artwork framing follows the open middle: wide art puts its focus point there, a portrait cover is centred there.
+        double centerX = HeroContent.Margin.Left + leftW + middle / 2;
+        HeroA.ContentCenterX = HeroB.ContentCenterX = centerX;
+        UpdateHeroShades(width, HeroContent.Margin.Left + leftW, width - HeroContent.Margin.Right - rightW);
         UpdateHeroText();
     }
 
-    private const double DescLineHeight = 23;
+    /// <summary>Readability shades end/start at the text columns, so the art in the open middle stays clear.</summary>
+    private void UpdateHeroShades(double width, double leftEdge, double rightEdge)
+    {
+        if (width <= 0) return;
+        double e = Math.Clamp((leftEdge + 30) / width, 0.2, 0.6);
+        if (FindResource("HeroLeftShade") is LinearGradientBrush l && !l.IsFrozen && l.GradientStops.Count == 4)
+        { l.GradientStops[1].Offset = e * 0.44; l.GradientStops[2].Offset = e * 0.72; l.GradientStops[3].Offset = e; }
+        double r = Math.Clamp((rightEdge - 10) / width, 0.4, 0.8);
+        if (FindResource("HeroRightShade") is LinearGradientBrush rs && !rs.IsFrozen && rs.GradientStops.Count == 4)
+        { rs.GradientStops[0].Offset = Math.Max(0, r - 0.2); rs.GradientStops[1].Offset = Math.Max(0, r - 0.08); rs.GradientStops[2].Offset = r; }
+    }
+
+    private const double DescLineHeight = 24;
     /// <summary>Screenshot tile slot shape (width / height). Every tile has this slot; the picture keeps its own shape inside.</summary>
     private const double TileAspect = 1.6;
+    private const double TileGap = 12;
+    /// <summary>Below this width two thumbnails stop being useful; one larger preview with View all (N) is shown instead.</summary>
+    private const double MinTwoTileWidth = 210;
+    private const double LangLineHeight = 26;
 
     /// <summary>Fit the left and right hero columns into the current hero height.</summary>
     private void UpdateHeroText()
@@ -357,6 +400,7 @@ public partial class MainWindow : Window
         var vm = _vm.Selected;
         double heroH = HeroRow.Height.Value, avail = heroH - 18;
         if (vm is null || avail <= 0) return;
+        BuildLanguages(vm);
 
         // Left: the largest title size whose wrapped height leaves room for the actions and the play-time line.
         double leftW = HeroLeftColumn.Width.Value;
@@ -372,43 +416,120 @@ public partial class MainWindow : Window
         HeroTitle.LineHeight = Math.Round(chosen * 0.97);
         HeroTitle.MaxHeight = Math.Round(chosen * 0.97) * 3 + 4;
 
-        // Right: the two screenshot tiles use the column's full width. In shorter windows the excerpt gets shorter first,
-        // then the About heading and the second language line go, and only then do the tiles get smaller (compact gallery).
+        // Right: the excerpt gets shorter first, then the About heading goes, then the thumbnails get smaller; when two
+        // thumbnails would be too small, one larger preview is shown with View all (N).
         double rightW = HeroRightColumn.Width.Value;
         bool gallery = vm.HasScreenshots || vm.HasPersonal;
-        double tileFull = (rightW - 10) / 2 / TileAspect;
         double fullTextH = vm.HasDescription ? MeasureText(vm.Description, rightW) : 0;
-        double langLines = vm.HasLanguagesLine ? Math.Min(2, Math.Max(1, Math.Round(MeasureLine(vm.LanguagesPrefix + vm.LanguagesLine, rightW) / 22))) : 0;
-        var configs = new (int Lines, double Tile, bool About, double LangLines)[]
+        double workLines = Math.Max(1, Math.Round(LanguagesBlock.DesiredSize.Height / LangLineHeight));
+        double langH = (vm.HasEditionLanguages ? 8 + 24 : 0) + (vm.HasWorkLanguages ? 6 + LangLineHeight * workLines : 0) + (vm.HasLanguageNote ? 24 : 0);
+        double TextH(int lines, bool about) => (about ? 40 : 0)
+                       + (vm.HasDescription ? Math.Min(lines * DescLineHeight, fullTextH) + 4 : 28)
+                       + 32 /* Read more · VNDB */ + langH;
+        // Short hero (minimum window): a tighter gallery header leaves more room for the preview.
+        bool compactGallery = avail < 280;
+        GalleryHeader.Height = compactGallery ? 30 : 36;
+        ScreenshotsBlock.Margin = new Thickness(0, compactGallery ? 6 : 12, 0, 0);
+        double galleryChrome = (compactGallery ? 6 + 30 : 12 + 36) + 6;
+        double twoFull = (rightW - TileGap) / 2;
+
+        (int Lines, bool About, int Tiles, double TileW) pick = (1, false, 1, 80);
+        bool found = false;
+        var ladder = new (int Lines, bool About)[] { (4, true), (3, true), (3, false), (2, false) };
+        // 1) Two full-width thumbnails; 2) two smaller ones (never below MinTwoTileWidth); 3) one larger preview.
+        foreach (double scale in new[] { 1.0, 0.85 })
         {
-            (4, 1, true, 2), (3, 1, true, 2), (3, 1, true, 1), (3, 1, false, 1), (2, 1, false, 1),
-            (2, 0.8, false, 1), (2, 0.66, false, 1), (1, 0.66, false, 1), (1, 0.52, false, 1),
-        };
-        var pick = configs[^1];
-        foreach (var c in configs)
-        {
-            double h = (c.About ? 38 : 0)
-                       + (vm.HasDescription ? Math.Min(c.Lines * DescLineHeight, fullTextH) + 4 : 26)
-                       + 32 /* Read more · VNDB */
-                       + (langLines == 0 ? 0 : 8 + 22 * Math.Min(langLines, c.LangLines))
-                       + (vm.HasLanguageNote ? 22 : 0)
-                       + (gallery ? 12 + 32 + 6 + tileFull * c.Tile : 0);
-            if (h <= avail) { pick = c; break; }
+            foreach (var (lines, about) in ladder)
+            {
+                double tileW = twoFull * scale;
+                double h = TextH(lines, about) + (gallery ? galleryChrome + tileW / TileAspect : 0);
+                if (h <= avail && (!gallery || tileW >= MinTwoTileWidth)) { pick = (lines, about, 2, tileW); found = true; break; }
+            }
+            if (found) break;
         }
+        if (!found && gallery)
+        {
+            foreach (var (lines, about) in ladder.Append((1, false)))
+            {
+                double room = avail - TextH(lines, about) - galleryChrome;
+                double tileW = Math.Min(rightW, room * TileAspect);
+                if (tileW >= Math.Min(MinTwoTileWidth, twoFull) || (lines == 1 && tileW > 80)) { pick = (lines, about, 1, Math.Max(80, tileW)); found = true; break; }
+            }
+        }
+        if (!found)
+        {
+            foreach (var (lines, about) in ladder.Append((1, false)))
+                if (TextH(lines, about) <= avail || lines == 1) { pick = (lines, about, gallery ? 1 : 2, 80); break; }
+        }
+
         AboutHeading.Visibility = pick.About ? Visibility.Visible : Visibility.Collapsed;
-        LanguagesBlock.MaxHeight = 22 * pick.LangLines;
         DescriptionText.MaxHeight = pick.Lines * DescLineHeight;
         ReadMoreButton.Visibility = vm.HasDescription && fullTextH > pick.Lines * DescLineHeight + 1 ? Visibility.Visible : Visibility.Collapsed;
-        // Tiles: each slot is half the strip minus the 10 px gap (the gap trails the second tile, hence +10).
-        ShotStrip.Width = Math.Round(rightW * pick.Tile) + 10;
-        ShotStrip.Margin = new Thickness(0, 6, -10, 0);
+        // Tiles: each slot is TileW wide; the gap trails every tile, hence the negative right margin.
+        _galleryTiles = pick.Tiles;
+        ShotStrip.Tag = pick.Tiles;
+        ShotStrip.Width = Math.Round(pick.TileW * pick.Tiles + TileGap * pick.Tiles);
+        ShotStrip.Margin = new Thickness(0, 6, -TileGap, 0);
         GalleryEmpty.MaxWidth = rightW;
-        // Narrow column (minimum window): the tabs carry the meaning, the serif heading steps aside.
-        ScreenshotsHeading.Visibility = rightW >= 360 || pick.Tile >= 1 ? Visibility.Visible : Visibility.Collapsed;
-        _lastTileScale = pick.Tile;
+        // Narrow column: the tabs carry the meaning, the serif heading steps aside so View all (N) is never clipped.
+        ScreenshotsHeading.Visibility = rightW >= 500 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateGalleryItems();
     }
 
-    private double _lastTileScale = 1;
+    /// <summary>1 or 2 thumbnails beside the description (see <see cref="UpdateHeroText"/>).</summary>
+    private int _galleryTiles = 2;
+    private string? _languagesKey;
+    private bool _languagesExpanded;
+
+    /// <summary>
+    /// The work's languages: English and Russian first (else the first available), then a "+N" button that reveals the
+    /// rest inline. The button is a real, focusable button (Enter/Space toggles it) with an expanded/collapsed name.
+    /// The installed edition's languages, when known, get their own line so the two are never confused.
+    /// </summary>
+    private void BuildLanguages(EntryViewModel vm)
+    {
+        var lead = vm.WorkLanguagesLead; var rest = vm.WorkLanguagesRest; var edition = vm.EditionLanguages;
+        string key = $"{vm.Id}|{vm.WorkLanguagesPrefix}|{string.Join(",", lead)}|{string.Join(",", rest)}|{string.Join(",", edition)}|{_languagesExpanded}";
+        if (key == _languagesKey) return;
+        bool hadFocus = LanguagesBlock.IsKeyboardFocusWithin;
+        _languagesKey = key;
+        var muted = (Brush)FindResource("T_B3EADFD9");
+
+        EditionLanguagesBlock.Inlines.Clear();
+        if (edition.Count > 0)
+        {
+            EditionLanguagesBlock.Inlines.Add(new System.Windows.Documents.Run("Installed edition:  ") { Foreground = muted, FontSize = 14 });
+            EditionLanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(string.Join("  ·  ", edition)) { FontWeight = FontWeights.SemiBold });
+        }
+
+        LanguagesBlock.Inlines.Clear();
+        if (lead.Count == 0 && rest.Count == 0) return;
+        LanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(vm.WorkLanguagesPrefix + "  ") { Foreground = muted, FontSize = 14 });
+        var shown = _languagesExpanded ? lead.Concat(rest) : lead;
+        LanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(string.Join("  ·  ", shown)));
+        if (rest.Count > 0)
+        {
+            var more = new Button
+            {
+                Style = (Style)FindResource("LangMoreButton"),
+                Content = _languagesExpanded ? "Show fewer" : $"+{rest.Count}",
+                Margin = new Thickness(10, 0, 0, 0),
+                ToolTip = _languagesExpanded ? "Show only the first languages" : string.Join(", ", rest),
+            };
+            System.Windows.Automation.AutomationProperties.SetName(more, _languagesExpanded
+                ? "Show fewer languages" : $"Show {rest.Count} more {(rest.Count == 1 ? "language" : "languages")}: {string.Join(", ", rest)}");
+            more.Click += (_, _) =>
+            {
+                _languagesExpanded = !_languagesExpanded;
+                Log.Info($"Languages {(_languagesExpanded ? "expanded" : "collapsed")} for '{vm}'");
+                _languagesKey = null;
+                UpdateHeroText();
+            };
+            LanguagesBlock.Inlines.Add(new System.Windows.Documents.InlineUIContainer(more) { BaselineAlignment = BaselineAlignment.Center });
+            if (hadFocus) Dispatcher.BeginInvoke(() => more.Focus(), DispatcherPriority.Input);
+        }
+        LanguagesBlock.Measure(new Size(HeroRightColumn.Width.Value, double.PositiveInfinity));
+    }
 
     private int TitleLines(string text, double size, double width)
     {
@@ -446,8 +567,38 @@ public partial class MainWindow : Window
     public void ApplyVisualSettings()
     {
         ApplyTransparency();
+        if (!FollowArtwork) ThemeService.Apply(ThemePalette.Warm);
         _heroKey = null;
         UpdateHero();
+    }
+
+    private bool FollowArtwork => S.Settings.Theme == AppThemeMode.FollowArtwork;
+
+    /// <summary>Palettes extracted per artwork file (the work is done once per picture, off the UI thread).</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ThemePalette> PaletteCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static ThemePalette ThemeFor(string? path)
+    {
+        if (path is null) return ThemePalette.Neutral;
+        return PaletteCache.GetOrAdd(path, p =>
+        {
+            var sw = Stopwatch.StartNew();
+            var pal = ThemePalette.Neutral;
+            try
+            {
+                if (Art.Load(p, 64) is { } small)
+                {
+                    var bgra = new FormatConvertedBitmap(small, PixelFormats.Bgra32, null, 0);
+                    int w = bgra.PixelWidth, h = bgra.PixelHeight;
+                    var px = new byte[w * h * 4];
+                    bgra.CopyPixels(px, w * 4, 0);
+                    pal = ThemeColors.Extract(px, w, h);
+                }
+            }
+            catch (Exception ex) { Log.Warn($"Palette extraction failed for {Path.GetFileName(p)}: {ex.Message}"); }
+            Log.Info($"Theme palette for {Path.GetFileName(p)}: {pal.Name} accent {pal.AccentHue:0}°/{pal.AccentSaturation:0.00}, base {pal.BaseHue:0}°×{pal.BaseSaturationScale:0.00} ({sw.ElapsedMilliseconds} ms)");
+            return pal;
+        });
     }
 
     private (bool Transparent, bool Blur)? _backdropState;
@@ -478,9 +629,8 @@ public partial class MainWindow : Window
         double t = BackdropMode == BackdropMode.Solid ? 0 : percent / 100.0;
         BackdropHost.Opacity = 1 - t;
         HeroArtHost.Opacity = 1 - t * 0.6;
-        var bar = new SolidColorBrush(Color.FromArgb((byte)Math.Round(255 * 0.95 * (1 - t * 0.6)), 0x15, 0x0F, 0x11));
-        bar.Freeze();
-        TopBar.Background = bar;
+        // The bar takes the theme's base colour (BgBrush follows the theme) at the transparency's opacity.
+        TopBarFill.Opacity = 0.95 * (1 - t * 0.6);
         // Text drawn straight on the backdrop gets a soft dark halo while the window is see-through.
         Resources["TextHalo"] = t > 0 ? TextHalo : null;
     }
@@ -502,7 +652,12 @@ public partial class MainWindow : Window
     {
         int v = ++_heroVersion;
         var entry = _vm.Selected?.Model;
-        if (entry is null) { ShowHero(HeroVisual.Neutral, null, null); return; }
+        if (entry is null)
+        {
+            if (FollowArtwork) ThemeService.Apply(ThemePalette.Neutral);
+            ShowHero(ThemedNeutral(), null, null);
+            return;
+        }
         string? background = S.Paths.ResolveArt(entry.BackgroundFile), banner = S.Paths.ResolveArt(entry.BannerFile), cover = S.Paths.ResolveArt(entry.EffectiveCoverFile);
         var bgFraming = entry.BackgroundFraming;
         var bannerFraming = entry.BannerFraming;
@@ -510,6 +665,7 @@ public partial class MainWindow : Window
         var dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
         int decodeWidth = (int)Math.Clamp(Math.Max(ActualWidth, 1280) * dpi, 1280, 3840);
         bool glow = S.Settings.BackgroundEnabled;
+        bool follow = FollowArtwork;
         string title = entry.Title;
         Task.Run(() =>
         {
@@ -530,22 +686,36 @@ public partial class MainWindow : Window
             if (v != Volatile.Read(ref _heroVersion)) return null;
             BitmapSource? bmp = path is null ? null : LoadCached(path, choice.Display == HeroDisplay.Portrait ? 1000 : decodeWidth);
             var (left, mid, right) = Palette(path);
-            BitmapSource? soft = glow && path is not null ? LoadCached(path, 0) : null;
-            return new HeroLoad(choice with { Path = path }, bmp, left, mid, right, soft);
+            // The soft shelf glow is for wide art only: a portrait cover is never repeated as a blurred wallpaper.
+            BitmapSource? soft = glow && path is not null && choice.Display == HeroDisplay.Wide ? LoadCached(path, 0) : null;
+            var theme = follow ? ThemeFor(bmp is null ? null : path) : null;
+            return new HeroLoad(choice with { Path = path }, bmp, left, mid, right, soft, theme);
         }).ContinueWith(t =>
         {
             if (t.IsFaulted) { Log.Warn($"Artwork for '{title}' failed: {t.Exception?.GetBaseException().Message}"); return; }
-            if (t.Result is not { } r || v != _heroVersion) return; // a newer selection is already loading
+            if (t.Result is not { } r || v != _heroVersion) return; // a newer selection is already loading: never apply its palette late
             var c = r.Choice;
+            if (r.Theme is { } theme && FollowArtwork)
+            {
+                try { ThemeService.Apply(theme); } catch (Exception ex) { Log.Error("Applying the artwork theme failed", ex); }
+            }
             var visual = r.Image is null
-                ? HeroVisual.Neutral
+                ? ThemedNeutral()
                 : new HeroVisual(c.Display, r.Image, c.Framing, r.Left, r.Mid, r.Right, $"{c.Path}|{c.Display}");
             Log.Info($"Artwork for '{title}': {c.Kind} {(c.Path is null ? "" : Path.GetFileName(c.Path))} ({c.Size.Width}x{c.Size.Height}, {c.Display}{(c.Framing?.Fit == ArtFit.Fit ? ", Fit" : "")})");
             ShowHero(visual, c.Aspect, r.Soft);
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
-    private sealed record HeroLoad(HeroArtChoice Choice, BitmapSource? Image, Color Left, Color Mid, Color Right, BitmapSource? Soft);
+    private sealed record HeroLoad(HeroArtChoice Choice, BitmapSource? Image, Color Left, Color Mid, Color Right, BitmapSource? Soft, ThemePalette? Theme);
+
+    /// <summary>The no-artwork gradient in the current theme (warm-dark, or neutral grey when following artwork).</summary>
+    private static HeroVisual ThemedNeutral()
+    {
+        var n = HeroVisual.Neutral;
+        var p = ThemeService.Current;
+        return n with { Left = ThemeService.Map(n.Left), Mid = ThemeService.Map(n.Mid), Right = ThemeService.Map(n.Right), Key = $"neutral|{p.Name}|{p.AccentHue:0}|{p.BaseHue:0}" };
+    }
 
     /// <summary>Gradient colours from the artwork itself (neutral when there is none).</summary>
     private static (Color Left, Color Mid, Color Right) Palette(string? path)

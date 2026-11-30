@@ -92,6 +92,21 @@ public sealed class EntryViewModel : ObservableObject
         }
     }
     public bool HasLanguagesLine => OrderedLanguages.Count > 0;
+
+    // ---- v1.6: compact language row. The work's VNDB availability and the installed edition's languages are kept apart. ----
+    private string WorkLanguageName(string code) =>
+        LanguageNames.Display(code) + (Model.Vndb!.Languages.Where(l => l.Code.Equals(code, StringComparison.OrdinalIgnoreCase)).All(l => l.Mtl) ? " (MTL)" : "");
+    private (List<string> Lead, List<string> Others) WorkSplit =>
+        Model.Vndb is { Languages.Count: > 0 } d ? LanguageRow.Split(d.Languages.Select(l => l.Code)) : (new List<string>(), new List<string>());
+    /// <summary>Work-level (or linked release) languages shown first: English and Russian, else the first available.</summary>
+    public IReadOnlyList<string> WorkLanguagesLead => WorkSplit.Lead.Select(WorkLanguageName).Distinct().ToList();
+    /// <summary>The remaining work languages, revealed by "+N".</summary>
+    public IReadOnlyList<string> WorkLanguagesRest => WorkSplit.Others.Select(WorkLanguageName).Distinct().ToList();
+    public bool HasWorkLanguages => Model.Vndb is { Languages.Count: > 0 };
+    public string WorkLanguagesPrefix => Model.Vndb is { LanguagesFromRelease: true } ? "Linked release:" : "Available for this work:";
+    /// <summary>The installed edition's languages (Edit → language override), when known.</summary>
+    public IReadOnlyList<string> EditionLanguages => Model.LanguageOverride is { Count: > 0 } o ? LanguageOrder.DisplayNames(o) : [];
+    public bool HasEditionLanguages => EditionLanguages.Count > 0;
     /// <summary>Inline label before the list.</summary>
     public string LanguagesPrefix =>
         Model.LanguageOverride is { Count: > 0 } ? "This edition:  "
@@ -330,7 +345,7 @@ public sealed class EntryViewModel : ObservableObject
                                   nameof(VndbTitle), nameof(VndbOriginalTitle), nameof(VndbFacts), nameof(BannerDisplayFraming), nameof(BannerIsFit),
                                   nameof(LastPlayedUtc), nameof(LastPlayedSort), nameof(HasBeenPlayed), nameof(LastPlayedText), nameof(EditionSourceText), nameof(CardMeta), nameof(ControllerShort),
                                   nameof(EditionSubtitle), nameof(HasEditionSubtitle), nameof(PlayedText), nameof(HasPlayedText), nameof(LastPlayedLong), nameof(HasLastPlayed),
-                                  nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix),
+                                  nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix), nameof(WorkLanguagesLead), nameof(WorkLanguagesRest), nameof(HasWorkLanguages), nameof(WorkLanguagesPrefix), nameof(EditionLanguages), nameof(HasEditionLanguages),
                                   nameof(IsFavorite), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip) })
             Raise(n);
         if (!ReferenceEquals(_galleryFrom, Model.Vndb))

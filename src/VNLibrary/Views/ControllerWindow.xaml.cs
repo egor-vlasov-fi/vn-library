@@ -40,14 +40,14 @@ public sealed class BindingRow : ObservableObject
     private PadLayout _layout;
     /// <summary>Printed label for the connected controller ("A", "Menu" on Xbox); the stored id stays <see cref="Button"/>.</summary>
     public string Label => PadNames.Label(Button, _layout);
-    public string Position => PadNames.Position(Button);
+    public string Position => PadNames.Position(Button, _layout);
     public bool ShowPosition => _layout != PadLayout.Generic && Position.Length > 0;
 
     public void SetLayout(PadLayout layout)
     {
         if (_layout == layout) return;
         _layout = layout;
-        Raise(nameof(Label)); Raise(nameof(ShowPosition));
+        Raise(nameof(Label)); Raise(nameof(Position)); Raise(nameof(ShowPosition));
     }
 
     private BindingAction _action;
@@ -66,6 +66,15 @@ public sealed class BindingRow : ObservableObject
     public ushort VirtualKey { get => _vk; set { if (Set(ref _vk, value)) Raise(nameof(KeyText)); } }
 
     public bool IsKeyAction => _action is BindingAction.KeyTap or BindingAction.KeyHold;
+
+    /// <summary>What this row's draft binding does, for the diagnostics line ("Esc (tap)", "Take screenshot", "not bound").</summary>
+    public string ActionSummary => _action switch
+    {
+        BindingAction.None => "not bound",
+        BindingAction.KeyTap => _vk == 0 ? "key not set" : $"{KeyNames.Name(_vk)} (tap)",
+        BindingAction.KeyHold => _vk == 0 ? "key not set" : $"{KeyNames.Name(_vk)} (hold)",
+        _ => Options.FirstOrDefault(o => o.Action == _action)?.Label ?? _action.ToString(),
+    };
     public string KeyText => IsCapturing ? "Press a key…" : _vk == 0 ? "Set key…" : KeyNames.Name(_vk);
 
     private bool _pressed;
@@ -156,7 +165,16 @@ public partial class ControllerWindow : Window
         int vk = App.Services.Settings.ScreenshotKey;
         string key = vk == 0 ? "no keyboard shortcut (set one in Settings)" : $"{Services.CaptureHotkey.KeyName(vk)} (change it in Settings)";
         bool on = CaptureCheck.IsChecked == true;
-        CaptureHint.Text = !_isSteam
+        string? padButton = _rows.FirstOrDefault(r => r.Action == BindingAction.TakeScreenshot) is { } shotRow ? PadNames.Label(shotRow.Button, _layout) : null;
+        string offNote = !on && padButton is not null && ProfileVisible
+            ? $" {padButton} is set to Take screenshot below, but it does nothing while VN Library screenshots are off for this edition."
+            : "";
+        CaptureHint.Text = offNote.Length == 0 ? BaseCaptureHint(on, key) : BaseCaptureHint(on, key) + offNote;
+    }
+
+    private string BaseCaptureHint(bool on, string key)
+    {
+        return !_isSteam
             ? on ? $"Saves the game's picture (client area only, PNG) under My screenshots with {key}, or a controller button set to \"Take screenshot\" below. Only while the game is in front."
                  : "Off: no shortcut or controller capture for this edition."
             : on ? $"VN Library also captures this game with {key}" + (VnLibraryMode.IsChecked == true ? " or a button set to \"Take screenshot\"." : ".") +
@@ -202,7 +220,9 @@ public partial class ControllerWindow : Window
         foreach (var b in PadNames.Bindable)
         {
             var bind = p.Bindings.LastOrDefault(x => x.Button == b);
-            _rows.Add(new BindingRow(b, bind?.Action ?? BindingAction.None, bind?.VirtualKey ?? 0, _layout));
+            var row = new BindingRow(b, bind?.Action ?? BindingAction.None, bind?.VirtualKey ?? 0, _layout);
+            row.PropertyChanged += (_, e) => { if (_ready && e.PropertyName == nameof(BindingRow.Action)) UpdateCaptureHint(); };
+            _rows.Add(row);
         }
         Rows.ItemsSource = null;
         Rows.ItemsSource = _rows;
@@ -257,8 +277,11 @@ public partial class ControllerWindow : Window
         {
             var ago = DateTime.Now - t;
             var label = PadNames.Label(lb, _layout);
-            var pos = _layout == PadLayout.Generic ? "" : PadNames.Position(lb);
-            LastButtonText.Text = $"Last button detected: {label}{(pos.Length > 0 ? $" ({pos})" : "")} · {(ago.TotalSeconds < 1 ? "just now" : $"{ago.TotalSeconds:0}s ago")}";
+            var pos = _layout == PadLayout.Generic ? "" : PadNames.Position(lb, _layout);
+            // The row's draft binding, so Menu, View and Share can be told apart and checked against what they will send.
+            var row = _rows.FirstOrDefault(r => r.Button == lb);
+            string does = row is null ? "not bindable" : row.ActionSummary;
+            LastButtonText.Text = $"Last button detected: {label}{(pos.Length > 0 ? $" ({pos})" : "")} → {does} · SDL {SdlName(lb)} · {(ago.TotalSeconds < 1 ? "just now" : $"{ago.TotalSeconds:0}s ago")}";
         }
 
         var snap = st.Snapshot;
@@ -271,6 +294,14 @@ public partial class ControllerWindow : Window
         Canvas.SetLeft(StickDot, 30 + snap.RightX * 30);
         Canvas.SetTop(StickDot, 30 + snap.RightY * 30);
     }
+
+    /// <summary>SDL's own name for the button, so a report can be matched with SDL's documentation.</summary>
+    private static string SdlName(PadButton b) => b switch
+    {
+        PadButton.Start => "Start", PadButton.Back => "Back", PadButton.Guide => "Guide", PadButton.Misc1 => "Misc1",
+        PadButton.South => "South", PadButton.East => "East", PadButton.West => "West", PadButton.North => "North",
+        _ => b.ToString(),
+    };
 
     private void Slider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateSliderLabels();
 
@@ -330,6 +361,7 @@ public partial class ControllerWindow : Window
         var starter = ControllerProfile.CreateStarter();
         _draftTriggerThreshold = starter.TriggerThreshold;
         LoadProfileIntoUi(starter);
+        UpdateCaptureHint();
         ResetNotice.Visibility = Visibility.Visible;
         Log.Info($"Controller profile draft for '{_entry.Title}' ({_entry.Id}) reset to defaults (not saved yet)");
     }

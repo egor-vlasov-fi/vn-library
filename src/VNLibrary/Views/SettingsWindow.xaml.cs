@@ -17,6 +17,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         DarkWindow.Apply(this);
         TiltCheck.IsChecked = App.Services.Settings.TiltEnabled;
+        (App.Services.Settings.Theme == Core.Models.AppThemeMode.FollowArtwork ? ThemeArtwork : ThemeWarm).IsChecked = true;
         BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
         ContinueBannerCheck.IsChecked = App.Services.Settings.ShowContinueBanner;
         AcrylicCheck.IsChecked = App.Services.Settings.AcrylicEnabled;
@@ -46,6 +47,18 @@ public partial class SettingsWindow : Window
             ? "Steam installation: not found. Choose the folder that contains steam.exe."
             : $"Steam installation: {detected}{(string.IsNullOrEmpty(s.SteamPathOverride) ? " (detected automatically)" : " (chosen manually)")}";
         ResetSteamButton.Visibility = string.IsNullOrEmpty(s.SteamPathOverride) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>Applies at once: the main window recolours (animated) to the selected novel's palette or back to warm.</summary>
+    private void Theme_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        var mode = ThemeArtwork.IsChecked == true ? Core.Models.AppThemeMode.FollowArtwork : Core.Models.AppThemeMode.Warm;
+        if (App.Services.Settings.Theme == mode) return;
+        App.Services.Settings.Theme = mode;
+        App.Services.SaveSettings();
+        Core.Log.Info($"Theme: {mode}");
+        (Owner as MainWindow)?.ApplyVisualSettings();
     }
 
     private void Tilt_Changed(object sender, RoutedEventArgs e)

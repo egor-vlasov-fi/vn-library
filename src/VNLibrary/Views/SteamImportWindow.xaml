@@ -29,13 +29,13 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <Grid>
                 <TextBox x:Name="SearchBox" Padding="34,7,10,7" TextChanged="Search_TextChanged" />
-                <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Margin="12,0,0,0" HorizontalAlignment="Left" Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False" />
+                <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Margin="12,0,0,0" HorizontalAlignment="Left" Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False" />
             </Grid>
             <CheckBox x:Name="ShowToolsCheck" Grid.Column="1" Content="Show tools &amp; redistributables" Margin="16,0,0,0" VerticalAlignment="Center" Checked="Filter_Changed" Unchecked="Filter_Changed" />
         </Grid>
 
         <!-- List -->
-        <Border Grid.Row="2" Margin="28,0" Background="{StaticResource PanelBrush}" CornerRadius="10" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1">
+        <Border Grid.Row="2" Margin="28,0" Background="{DynamicResource PanelBrush}" CornerRadius="10" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1">
             <Grid>
                 <ListBox x:Name="AppList" Background="Transparent" BorderThickness="0" Padding="4" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.ItemContainerStyle>
@@ -55,9 +55,9 @@
                                 <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,6,0" MinWidth="0" />
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
-                                <Border Grid.Column="2" CornerRadius="5" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center" Background="{StaticResource SurfaceBrush}"
+                                <Border Grid.Column="2" CornerRadius="5" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center" Background="{DynamicResource SurfaceBrush}"
                                         Visibility="{Binding HasStatus, Converter={StaticResource BoolVis}}">
                                     <TextBlock Text="{Binding Status}" FontSize="11.5" Foreground="{Binding StatusBrush}" />
                                 </Border>
@@ -94,7 +94,7 @@
             </ItemsControl>
         </Expander>
 
-        <Border Grid.Row="4" Margin="0,14,0,0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
+        <Border Grid.Row="4" Margin="0,14,0,0" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
             <Grid>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
                     <Button Style="{StaticResource GhostButton}" Content="Select all shown" Click="SelectAll_Click" />

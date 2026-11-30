@@ -7,8 +7,8 @@
     <Window.Resources>
         <c:BoolToVisibility x:Key="BoolVis" />
         <Style x:Key="PickList" TargetType="ListBox">
-            <Setter Property="Background" Value="{StaticResource PanelBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}" />
+            <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushSubtle}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
             <Setter Property="Padding" Value="4" />
@@ -17,7 +17,7 @@
                     <Style TargetType="ListBoxItem">
                         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                         <Setter Property="Cursor" Value="Hand" />
-                        <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                        <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ListBoxItem">
@@ -27,10 +27,10 @@
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="#10FFFFFF" /></Trigger>
                                         <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="Bd" Property="Background" Value="#2EF2A488" />
-                                            <Setter TargetName="Bd" Property="BorderBrush" Value="#99F2A488" />
+                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource T_2EF2A488}" />
+                                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource T_99F2A488}" />
                                         </Trigger>
-                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" /></Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}" /></Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </Setter.Value>
@@ -56,7 +56,7 @@
         </StackPanel>
 
         <!-- Current link, with a one-click switch from a release to the work itself -->
-        <Border x:Name="CurrentLinkBar" Grid.Row="1" Margin="28,8,28,2" CornerRadius="10" Padding="14,10" Background="#1FF2A488" BorderBrush="#40F2A488" BorderThickness="1" Visibility="Collapsed">
+        <Border x:Name="CurrentLinkBar" Grid.Row="1" Margin="28,8,28,2" CornerRadius="10" Padding="14,10" Background="{DynamicResource T_1FF2A488}" BorderBrush="{DynamicResource T_40F2A488}" BorderThickness="1" Visibility="Collapsed">
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                 <TextBlock x:Name="CurrentLinkText" TextWrapping="Wrap" FontSize="13" VerticalAlignment="Center" />
@@ -67,7 +67,7 @@
             </Grid>
         </Border>
 
-        <Border x:Name="Banner" Grid.Row="2" Margin="28,8,28,6" CornerRadius="10" Padding="14,10" Background="{StaticResource SurfaceBrush}">
+        <Border x:Name="Banner" Grid.Row="2" Margin="28,8,28,6" CornerRadius="10" Padding="14,10" Background="{DynamicResource SurfaceBrush}">
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                 <TextBlock x:Name="BannerText" TextWrapping="Wrap" FontSize="13" VerticalAlignment="Center" Text="…" />
@@ -100,13 +100,13 @@
                         <DataTemplate>
                             <Grid Margin="2,4">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="44" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                <Border Width="40" Height="56" CornerRadius="4" Background="{StaticResource SurfaceBrush}" ClipToBounds="True" VerticalAlignment="Top">
+                                <Border Width="40" Height="56" CornerRadius="4" Background="{DynamicResource SurfaceBrush}" ClipToBounds="True" VerticalAlignment="Top">
                                     <Image Source="{Binding Thumb}" Stretch="UniformToFill" />
                                 </Border>
                                 <StackPanel Grid.Column="1" Margin="8,0,0,0">
                                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock Text="{Binding AltTitle}" Foreground="{StaticResource MutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Meta}" Foreground="{StaticResource MutedBrush}" FontSize="11.5" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding AltTitle}" Foreground="{DynamicResource MutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Meta}" Foreground="{DynamicResource MutedBrush}" FontSize="11.5" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Grid>
                         </DataTemplate>
@@ -115,11 +115,11 @@
             </DockPanel>
 
             <!-- Preview of the selected work; releases are optional (advanced) -->
-            <Border Grid.Column="2" Background="{StaticResource PanelBrush}" CornerRadius="10" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1">
+            <Border Grid.Column="2" Background="{DynamicResource PanelBrush}" CornerRadius="10" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1">
                 <DockPanel Margin="18,16,18,14" x:Name="Preview" Visibility="Collapsed">
                     <Grid DockPanel.Dock="Top">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <Border Width="96" Height="136" CornerRadius="6" Background="{StaticResource SurfaceBrush}" ClipToBounds="True" VerticalAlignment="Top">
+                        <Border Width="96" Height="136" CornerRadius="6" Background="{DynamicResource SurfaceBrush}" ClipToBounds="True" VerticalAlignment="Top">
                             <Grid>
                                 <Image x:Name="PreviewCover" Stretch="UniformToFill" />
                                 <TextBlock x:Name="PreviewCoverHidden" Text="Cover hidden (flagged on VNDB)" Style="{StaticResource Hint}" TextAlignment="Center" VerticalAlignment="Center" Margin="8" Visibility="Collapsed" />
@@ -127,9 +127,9 @@
                         </Border>
                         <StackPanel Grid.Column="1" Margin="16,0,0,0">
                             <TextBlock x:Name="PreviewTitle" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="21" TextWrapping="Wrap" />
-                            <TextBlock x:Name="PreviewAlt" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
-                            <TextBlock x:Name="PreviewDate" Foreground="{StaticResource MutedBrush}" FontSize="12.5" Margin="0,4,0,0" />
-                            <TextBlock Text="Languages available for this work" Style="{StaticResource Eyebrow}" Margin="0,12,0,3" Foreground="{StaticResource AccentBrush}" />
+                            <TextBlock x:Name="PreviewAlt" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            <TextBlock x:Name="PreviewDate" Foreground="{DynamicResource MutedBrush}" FontSize="12.5" Margin="0,4,0,0" />
+                            <TextBlock Text="Languages available for this work" Style="{StaticResource Eyebrow}" Margin="0,12,0,3" Foreground="{DynamicResource AccentBrush}" />
                             <TextBlock x:Name="PreviewLangs" TextWrapping="Wrap" FontSize="13.5" AutomationProperties.Name="Languages available for this work" />
                         </StackPanel>
                     </Grid>
@@ -149,8 +149,8 @@
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
                                     <StackPanel Orientation="Horizontal" Background="Transparent">
-                                        <TextBlock x:Name="Chevron" Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="11" Margin="0,1,8,0" Foreground="{StaticResource AccentBrush}" />
-                                        <TextBlock x:Name="Label" Text="Choose a specific release (advanced)" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                                        <TextBlock x:Name="Chevron" Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="11" Margin="0,1,8,0" Foreground="{DynamicResource AccentBrush}" />
+                                        <TextBlock x:Name="Label" Text="Choose a specific release (advanced)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                                     </StackPanel>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsChecked" Value="True">
@@ -168,7 +168,7 @@
                     <Grid Margin="0,10,0,0">
                         <!-- Default: the work's description -->
                         <ScrollViewer x:Name="DescScroll" VerticalScrollBarVisibility="Auto">
-                            <TextBlock x:Name="PreviewDesc" TextWrapping="Wrap" LineHeight="20" Foreground="#E2D6D0" FontSize="13" />
+                            <TextBlock x:Name="PreviewDesc" TextWrapping="Wrap" LineHeight="20" Foreground="{DynamicResource T_FFE2D6D0}" FontSize="13" />
                         </ScrollViewer>
                         <!-- Advanced: releases, Windows English/Russian first -->
                         <DockPanel x:Name="ReleasePanel" Visibility="Collapsed">
@@ -181,9 +181,9 @@
                                             <Grid>
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock Grid.Column="1" Text="{Binding Id}" Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="10,1,0,0" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Id}" Foreground="{DynamicResource MutedBrush}" FontSize="11.5" Margin="10,1,0,0" />
                                             </Grid>
-                                            <TextBlock Text="{Binding Facts}" Foreground="#D8CCC6" FontSize="12.5" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                            <TextBlock Text="{Binding Facts}" Foreground="{DynamicResource T_FFD8CCC6}" FontSize="12.5" TextWrapping="Wrap" Margin="0,2,0,0" />
                                             <Border Style="{StaticResource Badge}" Background="{StaticResource SteamBadgeBrush}" Margin="0,4,0,0" Padding="6,1" HorizontalAlignment="Left"
                                                     Visibility="{Binding SteamMatch, Converter={StaticResource BoolVis}}">
                                                 <TextBlock Text="Steam AppID match" FontSize="11" Foreground="{StaticResource SteamBadgeText}" />
@@ -198,7 +198,7 @@
             </Border>
         </Grid>
 
-        <Border Grid.Row="5" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
+        <Border Grid.Row="5" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
             <Grid>
                 <TextBlock x:Name="FooterHint" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,320,0" TextWrapping="Wrap"
                            Text="Data from vndb.org (Kana API). Details are cached so they show offline." />

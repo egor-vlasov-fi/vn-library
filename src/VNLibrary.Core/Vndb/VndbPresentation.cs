@@ -48,6 +48,24 @@ public static class LanguageOrder
         Order(codes).Select(LanguageNames.Display).Distinct().ToList();
 }
 
+/// <summary>
+/// The compact language row (v1.6): English and Russian first when available, otherwise the first available languages,
+/// and the remainder behind a "+N" disclosure.
+/// </summary>
+public static class LanguageRow
+{
+    /// <summary>How many languages lead the row when neither English nor Russian is available.</summary>
+    public const int FallbackLead = 2;
+
+    public static (List<string> Lead, List<string> Others) Split(IEnumerable<string> codes)
+    {
+        var ordered = LanguageOrder.Order(codes);
+        int preferred = ordered.TakeWhile(c => c.Equals("en", StringComparison.OrdinalIgnoreCase) || c.Equals("ru", StringComparison.OrdinalIgnoreCase)).Count();
+        int lead = preferred > 0 ? preferred : Math.Min(FallbackLead, ordered.Count);
+        return (ordered.Take(lead).ToList(), ordered.Skip(lead).ToList());
+    }
+}
+
 /// <summary>Readable release facts and the order releases are offered in.</summary>
 public static class ReleaseInfo
 {

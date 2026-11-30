@@ -36,7 +36,7 @@
                     <CheckBox x:Name="ShowSensitiveCheck" Content="Also show screenshots VNDB flags as suggestive or violent" Checked="Filter_Changed" Unchecked="Filter_Changed" Margin="2,0,0,8" />
                     <TextBlock x:Name="ListInfo" Style="{StaticResource Hint}" Margin="2,0,0,8" />
                 </StackPanel>
-                <ListBox x:Name="Shots" SelectionChanged="Shots_SelectionChanged" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}"
+                <ListBox x:Name="Shots" SelectionChanged="Shots_SelectionChanged" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="4" AutomationProperties.Name="VNDB screenshots">
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
@@ -50,7 +50,7 @@
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <StackPanel Width="176" Margin="0,2">
-                                <Border Height="99" CornerRadius="5" Background="{StaticResource SurfaceBrush}" ClipToBounds="True">
+                                <Border Height="99" CornerRadius="5" Background="{DynamicResource SurfaceBrush}" ClipToBounds="True">
                                     <Grid>
                                         <Image Source="{Binding Thumb}" Stretch="UniformToFill" />
                                         <Border VerticalAlignment="Top" HorizontalAlignment="Right" Margin="4" CornerRadius="4" Padding="5,1" Background="#C0101318"
@@ -59,7 +59,7 @@
                                         </Border>
                                     </Grid>
                                 </Border>
-                                <TextBlock Text="{Binding Caption}" FontSize="11.5" Foreground="{StaticResource MutedBrush}" Margin="2,3,0,0" />
+                                <TextBlock Text="{Binding Caption}" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" Margin="2,3,0,0" />
                             </StackPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -69,7 +69,7 @@
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                 <TextBlock Text="Preview" Style="{StaticResource SectionLabel}" Margin="2,0,0,6" />
-                <Border Grid.Row="1" CornerRadius="10" Background="{StaticResource BgBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" ClipToBounds="True">
+                <Border Grid.Row="1" CornerRadius="10" Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1" ClipToBounds="True">
                     <Grid>
                         <Image x:Name="PreviewImage" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
                         <!-- Same darkening the library applies, so the preview shows the real result -->
@@ -81,7 +81,7 @@
             </Grid>
         </Grid>
 
-        <Border Grid.Row="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
+        <Border Grid.Row="2" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button Style="{StaticResource SecondaryButton}" Content="Cancel" IsCancel="True" Margin="0,0,8,0" MinWidth="90" />
                 <Button x:Name="UseButton" Style="{StaticResource AccentButton}" Content="Use as background" Click="Use_Click" MinWidth="150" IsEnabled="False" />

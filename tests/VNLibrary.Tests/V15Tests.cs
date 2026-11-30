@@ -151,9 +151,10 @@ public class ScreenshotTests
     }
 
     [Fact]
-    public void Starter_profile_leaves_take_screenshot_unassigned()
+    public void Starter_profile_assigns_take_screenshot_to_view_only()
     {
-        Assert.DoesNotContain(ControllerProfile.CreateStarter().Bindings, b => b.Action == BindingAction.TakeScreenshot);
+        var shot = Assert.Single(ControllerProfile.CreateStarter().Bindings, b => b.Action == BindingAction.TakeScreenshot);
+        Assert.Equal(PadButton.Back, shot.Button);
     }
 
     [Fact]

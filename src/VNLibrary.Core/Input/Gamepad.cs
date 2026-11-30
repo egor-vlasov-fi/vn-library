@@ -113,11 +113,15 @@ public static class PadNames
     };
 
     /// <summary>Secondary text for the bindings list, so the position is visible next to a printed label.</summary>
-    public static string Position(PadButton b) => b switch
+    public static string Position(PadButton b, PadLayout layout = PadLayout.Generic) => (layout, b) switch
     {
-        PadButton.South => "South face button", PadButton.East => "East face button",
-        PadButton.West => "West face button", PadButton.North => "North face button",
-        PadButton.Back => "Left center button", PadButton.Start => "Right center button", PadButton.Guide => "Center button",
+        // Xbox: the three center buttons look alike in photos, so describe their icons as well.
+        (PadLayout.Xbox, PadButton.Start) => "three lines · right of the Xbox button",
+        (PadLayout.Xbox, PadButton.Back) => "two rectangles · left of the Xbox button",
+        (PadLayout.Xbox, PadButton.Misc1) => "arrow · below the Xbox button",
+        (_, PadButton.South) => "South face button", (_, PadButton.East) => "East face button",
+        (_, PadButton.West) => "West face button", (_, PadButton.North) => "North face button",
+        (_, PadButton.Back) => "Left center button", (_, PadButton.Start) => "Right center button", (_, PadButton.Guide) => "Center button",
         _ => "",
     };
 

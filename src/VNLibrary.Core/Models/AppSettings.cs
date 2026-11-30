@@ -7,6 +7,8 @@ public sealed class AppSettings
     public bool BackgroundEnabled { get; set; } = true;
     /// <summary>Blur what shows through a transparent window (Windows 11 acrylic). Only applies when transparency is above 0%.</summary>
     public bool AcrylicEnabled { get; set; }
+    /// <summary>Colours: the fixed warm theme, or a palette that follows the selected novel's artwork (v1.6).</summary>
+    public AppThemeMode Theme { get; set; } = AppThemeMode.Warm;
     /// <summary>Show the slim Continue Playing banner under the featured artwork. Off reclaims its space.</summary>
     public bool ShowContinueBanner { get; set; } = true;
     /// <summary>Virtual-key code of the screenshot shortcut (F12 by default); 0 = disabled. Applies while a capture-enabled game is in front.</summary>

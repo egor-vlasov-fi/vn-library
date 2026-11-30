@@ -50,6 +50,27 @@ public static class ArtFramingMath
         return new FrameRect(Offset(frameW, w, f.FocusX), Offset(frameH, h, f.FocusY), w, h);
     }
 
+    /// <summary>Largest extra zoom <see cref="LayoutAt"/> uses to move the focus point toward its target.</summary>
+    public const double MaxFocusZoom = 1.12;
+
+    /// <summary>
+    /// Fill placement with the focus point moved toward <paramref name="targetX"/> (v1.6: the open middle between the hero's
+    /// text columns) instead of the frame centre. Zooms in only as much as needed, at most <see cref="MaxFocusZoom"/>, so the
+    /// image still covers the whole frame; the vertical focus works as in <see cref="Layout"/>.
+    /// </summary>
+    public static FrameRect LayoutAt(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing, double targetX)
+    {
+        if (imageW <= 0 || imageH <= 0 || frameW <= 0 || frameH <= 0) return new FrameRect(0, 0, 0, 0);
+        var f = (framing ?? ArtFraming.Default).Normalize();
+        double s0 = Math.Max(frameW / imageW, frameH / imageH);
+        double fx = f.FocusX;
+        double need = Math.Max(fx > 0.001 ? targetX / fx : frameW, fx < 0.999 ? (frameW - targetX) / (1 - fx) : frameW);
+        double s = Math.Clamp(need / imageW, s0, s0 * MaxFocusZoom);
+        double w = imageW * s, h = imageH * s;
+        double x = Math.Clamp(targetX - fx * w, frameW - w, 0);
+        return new FrameRect(x, Offset(frameH, h, f.FocusY), w, h);
+    }
+
     /// <summary>Put the focus point at the frame centre, clamped so the image always covers the frame.</summary>
     private static double Offset(double frame, double drawn, double focus)
     {

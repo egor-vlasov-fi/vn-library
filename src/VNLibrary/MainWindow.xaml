@@ -82,7 +82,7 @@
                     <ControlTemplate TargetType="ListBoxItem">
                         <StackPanel Background="Transparent">
                             <Grid>
-                                <Border x:Name="Glow" CornerRadius="14" Margin="-6" Background="{StaticResource AccentBrush}" Opacity="0">
+                                <Border x:Name="Glow" CornerRadius="14" Margin="-6" Background="{DynamicResource AccentBrush}" Opacity="0">
                                     <Border.Effect><BlurEffect Radius="16" /></Border.Effect>
                                 </Border>
                                 <Border x:Name="Shadow" CornerRadius="10" Background="#000000" Margin="2,6,2,-4" Opacity="0.5">
@@ -92,11 +92,11 @@
                                               TiltEnabled="{Binding DataContext.TiltEnabled, RelativeSource={RelativeSource AncestorType=Window}}" />
                                 <Border x:Name="Ring" CornerRadius="13" Margin="-3" BorderThickness="2" BorderBrush="Transparent" IsHitTestVisible="False" />
                                 <!-- Favorites only: a small star -->
-                                <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,7,0" Width="24" Height="24" CornerRadius="12" Background="#D9150F11"
+                                <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,7,0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource T_D9150F11}"
                                         IsHitTestVisible="False" Visibility="{Binding IsFavorite, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Favorite">
-                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE735;" FontSize="12" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" Margin="0,0,0,1" />
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE735;" FontSize="12" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" Margin="0,0,0,1" />
                                 </Border>
-                                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" CornerRadius="6" Padding="7,2,8,3" Background="#D9150F11"
+                                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" CornerRadius="6" Padding="7,2,8,3" Background="{DynamicResource T_D9150F11}"
                                         IsHitTestVisible="False" Visibility="{Binding IsRunning, Converter={StaticResource BoolVis}}">
                                     <StackPanel Orientation="Horizontal">
                                         <Ellipse Width="6" Height="6" Fill="{StaticResource OkBrush}" Margin="0,1,6,0" VerticalAlignment="Center" />
@@ -107,23 +107,23 @@
                             <!-- Up to two lines; the full title is in the tooltip -->
                             <TextBlock x:Name="TitleText" Text="{Binding Title}" Margin="0,12,0,0" FontFamily="{StaticResource SerifHeadingFont}" FontSize="16.5" FontWeight="SemiBold"
                                        LineHeight="20" LineStackingStrategy="BlockLineHeight" MaxHeight="40" TextWrapping="Wrap" TextTrimming="WordEllipsis" TextAlignment="Center"
-                                       Foreground="#E8DDD8" Effect="{DynamicResource TextHalo}" />
+                                       Foreground="{DynamicResource T_FFE8DDD8}" Effect="{DynamicResource TextHalo}" />
                             <TextBlock x:Name="MetaText" Text="{Binding ShelfMeta}" Margin="0,2,0,0" FontSize="12" TextAlignment="Center" TextTrimming="CharacterEllipsis"
-                                       Foreground="{StaticResource MutedBrush}" Visibility="{Binding HasShelfMeta, Converter={StaticResource BoolVis}}" />
+                                       Foreground="{DynamicResource MutedBrush}" Visibility="{Binding HasShelfMeta, Converter={StaticResource BoolVis}}" />
                         </StackPanel>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="TitleText" Property="Foreground" Value="White" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
                                 <Setter TargetName="Glow" Property="Opacity" Value="0.28" />
                                 <Setter TargetName="TitleText" Property="Foreground" Value="White" />
-                                <Setter TargetName="MetaText" Property="Foreground" Value="{StaticResource AccentHoverBrush}" />
+                                <Setter TargetName="MetaText" Property="Foreground" Value="{DynamicResource AccentHoverBrush}" />
                             </Trigger>
                             <!-- The poster a menu was opened on (may differ from the selection) -->
                             <Trigger Property="Tag" Value="menu">
-                                <Setter TargetName="Ring" Property="BorderBrush" Value="#B3F4ECE7" />
+                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource T_B3F4ECE7}" />
                                 <Setter TargetName="TitleText" Property="Foreground" Value="White" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -150,19 +150,19 @@
                                         <Grid Background="Transparent">
                                             <Rectangle x:Name="Frame" RadiusX="10" RadiusY="10" Stroke="#38FFFFFF" StrokeThickness="1.5" StrokeDashArray="4 3" Fill="#08FFFFFF" />
                                             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                                                <Border Width="44" Height="44" CornerRadius="22" Background="{StaticResource GlassBrush}" HorizontalAlignment="Center">
-                                                    <TextBlock x:Name="Plus" Style="{StaticResource Icon}" Text="&#xE710;" FontSize="17" HorizontalAlignment="Center" Foreground="{StaticResource MutedBrush}" />
+                                                <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource GlassBrush}" HorizontalAlignment="Center">
+                                                    <TextBlock x:Name="Plus" Style="{StaticResource Icon}" Text="&#xE710;" FontSize="17" HorizontalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
                                                 </Border>
-                                                <TextBlock Text="Add novel" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,0" Foreground="#D8CCC6" />
-                                                <TextBlock Text="Steam or local .exe" FontSize="11.5" HorizontalAlignment="Center" Margin="0,3,0,0" Foreground="{StaticResource MutedBrush}" />
+                                                <TextBlock Text="Add novel" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,0" Foreground="{DynamicResource T_FFD8CCC6}" />
+                                                <TextBlock Text="Steam or local .exe" FontSize="11.5" HorizontalAlignment="Center" Margin="0,3,0,0" Foreground="{DynamicResource MutedBrush}" />
                                             </StackPanel>
                                         </Grid>
                                     </c:AspectBox>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Frame" Property="Stroke" Value="{StaticResource AccentBrush}" />
+                                            <Setter TargetName="Frame" Property="Stroke" Value="{DynamicResource AccentBrush}" />
                                             <Setter TargetName="Frame" Property="Fill" Value="#10FFFFFF" />
-                                            <Setter TargetName="Plus" Property="Foreground" Value="{StaticResource AccentHoverBrush}" />
+                                            <Setter TargetName="Plus" Property="Foreground" Value="{DynamicResource AccentHoverBrush}" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -177,22 +177,22 @@
 
         <!-- Readability gradients over the artwork -->
         <LinearGradientBrush x:Key="HeroLeftShade" StartPoint="0,0" EndPoint="1,0">
-            <GradientStop Color="#F2150F11" Offset="0" />
-            <GradientStop Color="#CC150F11" Offset="0.22" />
-            <GradientStop Color="#66150F11" Offset="0.36" />
-            <GradientStop Color="#00150F11" Offset="0.5" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_F2150F11}}" Offset="0" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_CC150F11}}" Offset="0.22" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_66150F11}}" Offset="0.36" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_00150F11}}" Offset="0.5" />
         </LinearGradientBrush>
         <LinearGradientBrush x:Key="HeroRightShade" StartPoint="0,0" EndPoint="1,0">
-            <GradientStop Color="#00150F11" Offset="0.44" />
-            <GradientStop Color="#8C150F11" Offset="0.58" />
-            <GradientStop Color="#DE150F11" Offset="0.68" />
-            <GradientStop Color="#F5150F11" Offset="1" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_00150F11}}" Offset="0.44" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_8C150F11}}" Offset="0.58" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_DE150F11}}" Offset="0.68" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_F5150F11}}" Offset="1" />
         </LinearGradientBrush>
         <LinearGradientBrush x:Key="HeroBottomShade" StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Color="#80150F11" Offset="0" />
-            <GradientStop Color="#00150F11" Offset="0.16" />
-            <GradientStop Color="#00150F11" Offset="0.66" />
-            <GradientStop Color="#E6150F11" Offset="1" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_80150F11}}" Offset="0" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_00150F11}}" Offset="0.16" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_00150F11}}" Offset="0.66" />
+            <GradientStop Color="{Binding Color, Source={StaticResource T_E6150F11}}" Offset="1" />
         </LinearGradientBrush>
         <DropShadowEffect x:Key="TitleShadow" BlurRadius="16" ShadowDepth="0" Opacity="0.85" Color="#0A0506" />
         <DropShadowEffect x:Key="SoftTextShadow" BlurRadius="8" ShadowDepth="0" Opacity="0.9" Color="#0A0506" />
@@ -210,9 +210,9 @@
             <Border x:Name="BaseLayer">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0.4,1">
-                        <GradientStop Color="#FF1E1518" Offset="0" />
-                        <GradientStop Color="#FF181113" Offset="0.55" />
-                        <GradientStop Color="#FF120C0E" Offset="1" />
+                        <GradientStop Color="{Binding Color, Source={StaticResource T_FF1E1518}}" Offset="0" />
+                        <GradientStop Color="{Binding Color, Source={StaticResource T_FF181113}}" Offset="0.55" />
+                        <GradientStop Color="{Binding Color, Source={StaticResource T_FF120C0E}}" Offset="1" />
                     </LinearGradientBrush>
                 </Border.Background>
             </Border>
@@ -221,10 +221,10 @@
             <Border x:Name="BgShade" Opacity="0">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#E6150F11" Offset="0" />
-                        <GradientStop Color="#B3150F11" Offset="0.6" />
-                        <GradientStop Color="#99150F11" Offset="0.85" />
-                        <GradientStop Color="#D9150F11" Offset="1" />
+                        <GradientStop Color="{Binding Color, Source={StaticResource T_E6150F11}}" Offset="0" />
+                        <GradientStop Color="{Binding Color, Source={StaticResource T_B3150F11}}" Offset="0.6" />
+                        <GradientStop Color="{Binding Color, Source={StaticResource T_99150F11}}" Offset="0.85" />
+                        <GradientStop Color="{Binding Color, Source={StaticResource T_D9150F11}}" Offset="1" />
                     </LinearGradientBrush>
                 </Border.Background>
             </Border>
@@ -247,7 +247,7 @@
                     <Border x:Name="HeroLeftShadeLayer" Background="{StaticResource HeroLeftShade}" />
                     <Border x:Name="HeroRightShadeLayer" Background="{StaticResource HeroRightShade}" />
                     <Border Background="{StaticResource HeroBottomShade}" />
-                    <Border VerticalAlignment="Bottom" Height="1" Background="#26F2A488" />
+                    <Border VerticalAlignment="Bottom" Height="1" Background="{DynamicResource T_26F2A488}" />
                 </Grid>
 
                 <!-- Nothing selected (empty library) -->
@@ -262,26 +262,26 @@
                     </StackPanel>
                 </StackPanel>
 
-                <Grid x:Name="HeroContent" Margin="56,0,48,0"
+                <Grid x:Name="HeroContent" Margin="56,0,40,0"
                       Visibility="{Binding DataContext.HasSelection, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="HeroLeftColumn" Width="460" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition x:Name="HeroRightColumn" Width="400" />
+                        <ColumnDefinition x:Name="HeroRightColumn" Width="560" />
                     </Grid.ColumnDefinitions>
 
                     <!-- Left: title, edition, actions, play time -->
                     <StackPanel x:Name="HeroLeft" VerticalAlignment="Center" Margin="0,8,0,4">
                         <TextBlock x:Name="HeroTitle" Text="{Binding Title}" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold"
                                    FontSize="62" LineHeight="60" LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="180"
-                                   Foreground="#FFF8F1EC" Effect="{StaticResource TitleShadow}" AutomationProperties.Name="Featured title" />
+                                   Foreground="{DynamicResource T_FFF8F1EC}" Effect="{StaticResource TitleShadow}" AutomationProperties.Name="Featured title" />
                         <TextBlock x:Name="HeroEdition" Text="{Binding EditionSubtitle}" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontSize="26"
-                                   Foreground="#F0E6DE" Margin="2,6,0,0" TextTrimming="CharacterEllipsis" Effect="{StaticResource SoftTextShadow}"
+                                   Foreground="{DynamicResource T_FFF0E6DE}" Margin="2,6,0,0" TextTrimming="CharacterEllipsis" Effect="{StaticResource SoftTextShadow}"
                                    Visibility="{Binding HasEditionSubtitle, Converter={StaticResource BoolVis}}" />
                         <StackPanel x:Name="HeroActions" Orientation="Horizontal" Margin="0,24,0,0">
                             <Button x:Name="PlayButton" Style="{StaticResource HeroPlayButton}" Click="Play_Click" ToolTip="Play (Enter)" AutomationProperties.Name="Play">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="M0,0 L13,8 L0,16 Z" Fill="{StaticResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,1,13,0" />
+                                    <Path Data="M0,0 L13,8 L0,16 Z" Fill="{DynamicResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,1,13,0" />
                                     <TextBlock Text="Play" VerticalAlignment="Center" Margin="0,0,0,2" />
                                 </StackPanel>
                             </Button>
@@ -298,11 +298,11 @@
                             </Button>
                         </StackPanel>
                         <!-- Plain text, no badge: "2 h 15 min played · Last played 4 hours ago" -->
-                        <StackPanel x:Name="PlayLine" Orientation="Horizontal" Margin="2,16,0,0" TextElement.FontSize="15" TextElement.Foreground="#EADFD9"
+                        <StackPanel x:Name="PlayLine" Orientation="Horizontal" Margin="2,16,0,0" TextElement.FontSize="15" TextElement.Foreground="{DynamicResource T_FFEADFD9}"
                                     Visibility="{Binding HasPlayLine, Converter={StaticResource BoolVis}}">
                             <TextBlock x:Name="PlayedText" Text="{Binding PlayedText}" Effect="{StaticResource SoftTextShadow}"
                                        Visibility="{Binding HasPlayedText, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Play time" />
-                            <TextBlock Text="  ·  " Foreground="#B3EADFD9" Visibility="{Binding HasPlayLineSeparator, Converter={StaticResource BoolVis}}" />
+                            <TextBlock Text="  ·  " Foreground="{DynamicResource T_B3EADFD9}" Visibility="{Binding HasPlayLineSeparator, Converter={StaticResource BoolVis}}" />
                             <TextBlock x:Name="LastPlayedText" Text="{Binding LastPlayedLong}" ToolTip="{Binding LastPlayedExact}" Effect="{StaticResource SoftTextShadow}" Background="Transparent"
                                        Visibility="{Binding HasLastPlayed, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Last played" />
                         </StackPanel>
@@ -328,10 +328,10 @@
                     <!-- Right: description, languages, VNDB, screenshots -->
                     <StackPanel x:Name="HeroRight" Grid.Column="2" VerticalAlignment="Center" Margin="0,4,0,4">
                         <TextBlock x:Name="AboutHeading" Text="About" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="27" Effect="{StaticResource SoftTextShadow}" />
-                        <TextBlock x:Name="DescriptionText" Text="{Binding Description}" FontSize="15.5" LineHeight="23" LineStackingStrategy="BlockLineHeight" MaxHeight="92"
-                                   TextWrapping="Wrap" TextTrimming="WordEllipsis" Foreground="#F0E6E0" Margin="0,4,0,0" Effect="{StaticResource SoftTextShadow}"
+                        <TextBlock x:Name="DescriptionText" Text="{Binding Description}" FontSize="16" LineHeight="24" LineStackingStrategy="BlockLineHeight" MaxHeight="92"
+                                   TextWrapping="Wrap" TextTrimming="WordEllipsis" Foreground="{DynamicResource T_FFF0E6E0}" Margin="0,4,0,0" Effect="{StaticResource SoftTextShadow}"
                                    Visibility="{Binding HasDescription, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Description" />
-                        <TextBlock Text="No description yet." Foreground="#B3EADFD9" FontStyle="Italic" FontSize="14.5" Margin="0,4,0,0">
+                        <TextBlock Text="No description yet." Foreground="{DynamicResource T_B3EADFD9}" FontStyle="Italic" FontSize="15.5" Margin="0,4,0,0">
                             <TextBlock.Visibility><Binding Path="HasDescription" Converter="{StaticResource BoolVis}" ConverterParameter="invert" /></TextBlock.Visibility>
                         </TextBlock>
 
@@ -339,13 +339,13 @@
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Height="26">
                             <Button x:Name="ReadMoreButton" Style="{StaticResource LinkButton}" VerticalAlignment="Center" Click="ReadMore_Click"
                                     AutomationProperties.Name="Read more" Visibility="Collapsed">
-                                <TextBlock Text="Read more" FontSize="14.5" FontWeight="SemiBold" />
+                                <TextBlock Text="Read more" FontSize="15.5" FontWeight="SemiBold" />
                             </Button>
-                            <TextBlock x:Name="ReadMoreDot" Text="·" Foreground="#80EADFD9" Margin="12,0" VerticalAlignment="Center" Visibility="{Binding Visibility, ElementName=ReadMoreButton}" />
+                            <TextBlock x:Name="ReadMoreDot" Text="·" Foreground="{DynamicResource T_80EADFD9}" Margin="12,0" VerticalAlignment="Center" Visibility="{Binding Visibility, ElementName=ReadMoreButton}" />
                             <Button x:Name="VndbLinkButton" Style="{StaticResource LinkButton}" VerticalAlignment="Center" Click="OpenVndb_Click"
                                     ToolTip="{Binding VndbUrl}" AutomationProperties.Name="Open on VNDB" Visibility="{Binding HasVndb, Converter={StaticResource BoolVis}}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="VNDB" FontSize="14.5" TextDecorations="Underline" />
+                                    <TextBlock Text="VNDB" FontSize="15.5" TextDecorations="Underline" />
                                     <TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="12" Margin="6,2,0,0" />
                                 </StackPanel>
                             </Button>
@@ -359,18 +359,21 @@
                             </Button>
                         </StackPanel>
 
-                        <!-- Labelled inline, so it's clear what the list describes (the work, the linked release, or this edition) -->
-                        <TextBlock x:Name="LanguagesBlock" Margin="0,8,0,0" FontSize="15" Foreground="#F0E6E0" TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="44"
-                                   LineHeight="22" LineStackingStrategy="BlockLineHeight" Effect="{StaticResource SoftTextShadow}"
-                                   ToolTip="{Binding LanguagesLabel}" AutomationProperties.Name="Languages" Visibility="{Binding HasLanguagesLine, Converter={StaticResource BoolVis}}">
-                            <Run Text="{Binding LanguagesPrefix, Mode=OneWay}" Foreground="#B3EADFD9" FontSize="13.5" /><Run Text="{Binding LanguagesLine, Mode=OneWay}" />
-                        </TextBlock>
-                        <TextBlock Text="{Binding LanguageNote}" FontSize="13" Foreground="{StaticResource AccentHoverBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
+                        <!-- Languages (v1.6): the installed edition's languages (when known) on their own line, then the work's VNDB
+                             availability with English and Russian first and the rest behind a keyboard-accessible "+N" (built in code). -->
+                        <TextBlock x:Name="EditionLanguagesBlock" Margin="0,8,0,0" FontSize="15.5" Foreground="{DynamicResource T_FFF0E6E0}" TextWrapping="Wrap" TextTrimming="WordEllipsis"
+                                   MaxHeight="24" LineHeight="24" LineStackingStrategy="BlockLineHeight" Effect="{StaticResource SoftTextShadow}"
+                                   ToolTip="Languages of your installed edition (Edit → Languages)" AutomationProperties.Name="Installed edition languages"
+                                   Visibility="{Binding HasEditionLanguages, Converter={StaticResource BoolVis}}" />
+                        <TextBlock x:Name="LanguagesBlock" Margin="0,6,0,0" FontSize="15.5" Foreground="{DynamicResource T_FFF0E6E0}" TextWrapping="Wrap"
+                                   LineHeight="26" LineStackingStrategy="BlockLineHeight" Effect="{StaticResource SoftTextShadow}"
+                                   AutomationProperties.Name="Languages available for this work" Visibility="{Binding HasWorkLanguages, Converter={StaticResource BoolVis}}" />
+                        <TextBlock Text="{Binding LanguageNote}" FontSize="14" Foreground="{DynamicResource AccentHoverBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
                                    Visibility="{Binding HasLanguageNote, Converter={StaticResource BoolVis}}" />
 
                         <!-- Screenshots: VNDB and My screenshots, two equal tiles that use the column's width -->
                         <StackPanel x:Name="ScreenshotsBlock" Margin="0,12,0,0" Visibility="Collapsed">
-                            <Grid x:Name="GalleryHeader" Height="32">
+                            <Grid x:Name="GalleryHeader" Height="36">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
@@ -378,7 +381,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="ScreenshotsHeading" Text="Screenshots" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="22"
+                                <TextBlock x:Name="ScreenshotsHeading" Text="Screenshots" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="24"
                                            VerticalAlignment="Center" Margin="0,0,12,2" Effect="{StaticResource SoftTextShadow}" />
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <RadioButton x:Name="GalleryTabVndb" GroupName="Gallery" Style="{StaticResource GalleryTab}" Content="VNDB" Checked="GalleryTab_Checked"
@@ -392,33 +395,34 @@
                                 </Button>
                                 <Button x:Name="ViewAllButton" Grid.Column="4" Style="{StaticResource LinkButton}" VerticalAlignment="Center" Click="ViewAll_Click"
                                         AutomationProperties.Name="View all screenshots">
-                                    <TextBlock x:Name="ViewAllText" Text="View all" FontSize="14" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="ViewAllText" Text="View all" FontSize="15.5" FontWeight="SemiBold" />
                                 </Button>
                             </Grid>
-                            <ItemsControl x:Name="ShotStrip" AutomationProperties.Name="Screenshots" HorizontalAlignment="Left" Margin="0,6,0,0">
-                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" Columns="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl x:Name="ShotStrip" AutomationProperties.Name="Screenshots" HorizontalAlignment="Left" Margin="0,6,0,0" Tag="2">
+                                <!-- Tag = number of tiles (2 on wider windows, 1 larger preview when two would be too small); set by UpdateHeroText -->
+                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" Columns="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Button Click="Shot_Click" Margin="0,0,10,0" Cursor="Hand" FocusVisualStyle="{x:Null}" VerticalAlignment="Top"
+                                        <Button Click="Shot_Click" Margin="0,0,12,0" Cursor="Hand" FocusVisualStyle="{x:Null}" VerticalAlignment="Top"
                                                 AutomationProperties.Name="{Binding Name}" ToolTip="Open in the viewer">
                                             <Button.Template>
                                                 <ControlTemplate TargetType="Button">
                                                     <!-- Same slot for every tile; the picture keeps its own proportions inside it (4:3 and 16:9 alike) -->
                                                     <c:AspectBox Aspect="1.6">
-                                                        <Border x:Name="Frame" CornerRadius="8" Background="#B30E0A0B" BorderBrush="#33FFFFFF" BorderThickness="1" ClipToBounds="True">
+                                                        <Border x:Name="Frame" CornerRadius="8" Background="{DynamicResource T_B30E0A0B}" BorderBrush="#33FFFFFF" BorderThickness="1" ClipToBounds="True">
                                                             <Grid>
                                                                 <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="18" HorizontalAlignment="Center" Foreground="#4DFFFFFF" />
                                                                 <Image Source="{Binding Thumb}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
-                                                                <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="6" CornerRadius="5" Padding="6,1,6,2" Background="#CC150F11"
+                                                                <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="6" CornerRadius="5" Padding="6,1,6,2" Background="{DynamicResource T_CC150F11}"
                                                                         Visibility="{Binding IsPersonal, Converter={StaticResource BoolVis}}">
-                                                                    <TextBlock Text="{Binding Source}" FontSize="11" Foreground="#E8DDD8" />
+                                                                    <TextBlock Text="{Binding Source}" FontSize="12" Foreground="{DynamicResource T_FFE8DDD8}" />
                                                                 </Border>
                                                             </Grid>
                                                         </Border>
                                                     </c:AspectBox>
                                                     <ControlTemplate.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBrush}" /></Trigger>
-                                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBrush}" /></Trigger>
+                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
+                                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </Button.Template>
@@ -426,14 +430,14 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock x:Name="GalleryEmpty" Visibility="Collapsed" Margin="0,8,0,0" FontSize="13.5" Foreground="#C8EADFD9" TextWrapping="Wrap" Effect="{StaticResource SoftTextShadow}" />
+                            <TextBlock x:Name="GalleryEmpty" Visibility="Collapsed" Margin="0,8,0,0" FontSize="15" Foreground="{DynamicResource T_C8EADFD9}" TextWrapping="Wrap" Effect="{StaticResource SoftTextShadow}" />
                         </StackPanel>
                     </StackPanel>
                 </Grid>
             </Grid>
 
             <!-- ===== Continue Playing banner (optional; off reclaims its space) ===== -->
-            <Border x:Name="ContinueStrip" Grid.Row="1" Margin="40,12,40,0" Height="56" CornerRadius="12" Background="#B3221A1D" BorderBrush="#24FFFFFF" BorderThickness="1"
+            <Border x:Name="ContinueStrip" Grid.Row="1" Margin="40,12,40,0" Height="56" CornerRadius="12" Background="{DynamicResource T_B3221A1D}" BorderBrush="#24FFFFFF" BorderThickness="1"
                     DataContext="{Binding Featured}" Visibility="{Binding DataContext.ShowContinueStrip, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
                 <Grid Margin="10,0,14,0">
                     <Grid.ColumnDefinitions>
@@ -445,10 +449,10 @@
                         <Border.Background><ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" /></Border.Background>
                     </Border>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,12,0">
-                        <TextBlock Text="CONTINUE PLAYING" Style="{StaticResource Eyebrow}" FontSize="11.5" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="CONTINUE PLAYING" Style="{StaticResource Eyebrow}" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
                         <TextBlock x:Name="ContinueTitle" Text="{Binding Title}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="19"
                                    Margin="14,0,0,2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="460" AutomationProperties.Name="Continue playing title" />
-                        <TextBlock Text="{Binding LastPlayedLong}" ToolTip="{Binding LastPlayedExact}" Foreground="#C8B9B2" FontSize="13.5" Margin="14,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding LastPlayedLong}" ToolTip="{Binding LastPlayedExact}" Foreground="{DynamicResource T_FFC8B9B2}" FontSize="13.5" Margin="14,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="FeatureDetailsButton" Style="{StaticResource LinkButton}" Content="Show" FontSize="14" Margin="0,0,16,0" Click="FeatureDetails_Click"
@@ -456,7 +460,7 @@
                         <Button x:Name="FeaturePlayButton" Style="{StaticResource AccentButton}" Click="FeaturePlay_Click" Padding="16,7"
                                 AutomationProperties.Name="Continue playing: Play" ToolTip="Launch this edition (doesn't load a save)">
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="M0,0 L9,5.5 L0,11 Z" Fill="{StaticResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,0,9,0" />
+                                <Path Data="M0,0 L9,5.5 L0,11 Z" Fill="{DynamicResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,0,9,0" />
                                 <TextBlock Text="Play" />
                             </StackPanel>
                         </Button>
@@ -481,18 +485,18 @@
                     <TextBlock x:Name="SectionTitleText" Text="{Binding SectionTitle}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="32"
                                VerticalAlignment="Center" Effect="{DynamicResource TextHalo}" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,6,0,0">
-                        <TextBlock Text="{Binding CountText}" Foreground="{StaticResource MutedBrush}" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding CountText}" Foreground="{DynamicResource MutedBrush}" FontSize="13" VerticalAlignment="Center" />
                         <!-- One control for all shelf filters (favorites, reading status) -->
                         <Button x:Name="FilterButton" Margin="16,0,0,0" Height="30" Padding="11,0" FontSize="13" Click="FilterButton_Click"
                                 AutomationProperties.Name="Filter shelf" ToolTip="Filter the shelf by favorites and reading status">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource OutlineButton}">
-                                    <Setter Property="BorderBrush" Value="#40F4ECE7" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource T_40F4ECE7}" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding HasActiveFilter}" Value="True">
-                                            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                                            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-                                            <Setter Property="Background" Value="#1FF2A488" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                            <Setter Property="Background" Value="{DynamicResource T_1FF2A488}" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
@@ -500,7 +504,7 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE71C;" FontSize="12" Margin="0,1,8,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                                 <TextBlock x:Name="FilterLabelText" Text="{Binding FilterLabel}" MaxWidth="260" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="9,1,0,0" Foreground="{StaticResource MutedBrush}" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="9,1,0,0" Foreground="{DynamicResource MutedBrush}" />
                             </StackPanel>
                         </Button>
                         <Button x:Name="ClearFilterButton" Style="{StaticResource BarButton}" Margin="4,0,0,0" Padding="8,5" FontSize="13" Click="ClearFilter_Click"
@@ -512,12 +516,12 @@
                             </StackPanel>
                         </Button>
                     </StackPanel>
-                    <Rectangle Grid.Column="2" Height="1" Fill="#2EF2A488" Margin="20,6,24,0" VerticalAlignment="Center" />
+                    <Rectangle Grid.Column="2" Height="1" Fill="{DynamicResource T_2EF2A488}" Margin="20,6,24,0" VerticalAlignment="Center" />
                     <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" ToolTip="Poster size" Margin="0,4,26,0">
-                        <TextBlock Style="{StaticResource Icon}" Text="&#xE80A;" FontSize="10" Foreground="{StaticResource MutedBrush}" />
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE80A;" FontSize="10" Foreground="{DynamicResource MutedBrush}" />
                         <Slider x:Name="PosterSizeSlider" Style="{StaticResource VnSlider}" Width="110" Margin="8,0" VerticalAlignment="Center" Minimum="110" Maximum="240" SmallChange="5" LargeChange="20"
                                 Value="{Binding PosterWidth, Mode=TwoWay}" AutomationProperties.Name="Poster size" />
-                        <TextBlock Style="{StaticResource Icon}" Text="&#xE80A;" FontSize="15" Foreground="{StaticResource MutedBrush}" />
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE80A;" FontSize="15" Foreground="{DynamicResource MutedBrush}" />
                     </StackPanel>
                     <CheckBox x:Name="ContinueBannerToggle" Grid.Column="4" Style="{StaticResource ToggleSwitch}" Content="Continue banner" VerticalAlignment="Center" Margin="0,4,0,0"
                               IsChecked="{Binding ShowContinueBanner, Mode=TwoWay}" AutomationProperties.Name="Show Continue Playing banner"
@@ -573,7 +577,7 @@
             <TextBlock x:Name="StatusText" Grid.Row="3" Margin="42,0,40,8" Text="{Binding Status}" FontSize="12" TextTrimming="CharacterEllipsis" Effect="{DynamicResource TextHalo}">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
-                        <Setter Property="Foreground" Value="#8C7F7A" />
+                        <Setter Property="Foreground" Value="{DynamicResource T_FF8C7F7A}" />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding StatusIsError}" Value="True">
                                 <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
@@ -585,7 +589,7 @@
         </Grid>
 
         <!-- ===== Top bar (also the window caption) ===== -->
-        <Border x:Name="TopBar" Grid.Row="0" Background="#F2150F11" BorderBrush="#1FF2A488" BorderThickness="0,0,0,1">
+        <Border x:Name="TopBar" Grid.Row="0" Background="Transparent" BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="0,0,0,1">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -599,6 +603,7 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
+                <Rectangle x:Name="TopBarFill" Grid.ColumnSpan="10" Fill="{DynamicResource BgBrush}" Opacity="0.95" IsHitTestVisible="False" />
                 <StackPanel Orientation="Horizontal" Margin="18,0,0,0" VerticalAlignment="Center">
                     <Image Source="Assets/app.ico" Width="26" Height="26" RenderOptions.BitmapScalingMode="HighQuality" />
                     <TextBlock Text="VN Library" FontSize="16" FontWeight="SemiBold" Margin="11,0,0,1" VerticalAlignment="Center" />
@@ -624,8 +629,8 @@
                 <Grid Grid.Column="4" VerticalAlignment="Center" x:Name="SearchHost" WindowChrome.IsHitTestVisibleInChrome="True">
                     <TextBox x:Name="SearchBox" Style="{StaticResource SearchBox}" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Height="38"
                              ToolTip="Search titles and editions (Ctrl+F)" AutomationProperties.Name="Search library" />
-                    <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="14" Margin="14,0,0,0" HorizontalAlignment="Left" Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False" />
-                    <TextBlock Text="Search library" Margin="38,0,0,1" FontSize="14" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="14" Margin="14,0,0,0" HorizontalAlignment="Left" Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False" />
+                    <TextBlock Text="Search library" Margin="38,0,0,1" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -637,7 +642,7 @@
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
-                    <TextBlock Text="Ctrl+F" Margin="0,0,13,1" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#7F726D" IsHitTestVisible="False">
+                    <TextBlock Text="Ctrl+F" Margin="0,0,13,1" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource T_FF7F726D}" IsHitTestVisible="False">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -656,7 +661,7 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Style="{StaticResource Icon}" Text="&#xE710;" FontSize="13" Margin="0,0,9,0" />
                         <TextBlock Text="Add" />
-                        <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="10" Margin="10,1,0,0" Foreground="{StaticResource MutedBrush}" />
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="10" Margin="10,1,0,0" Foreground="{DynamicResource MutedBrush}" />
                     </StackPanel>
                 </Button>
                 <Rectangle Grid.Column="7" Width="1" Height="26" Fill="#2EFFFFFF" Margin="18,0,8,0" />
@@ -683,8 +688,8 @@
 
         <!-- ===== Full description (Read more) ===== -->
         <Grid x:Name="DescriptionOverlay" Grid.Row="1" Visibility="Collapsed" AutomationProperties.Name="Full description">
-            <Rectangle Fill="#B30A0607" MouseLeftButtonDown="Overlay_BackgroundClick" />
-            <Border MaxWidth="780" Margin="60,40" VerticalAlignment="Center" HorizontalAlignment="Center" CornerRadius="16" Background="#F51D1518" BorderBrush="#33F2A488" BorderThickness="1"
+            <Rectangle Fill="{DynamicResource T_B30A0607}" MouseLeftButtonDown="Overlay_BackgroundClick" />
+            <Border MaxWidth="780" Margin="60,40" VerticalAlignment="Center" HorizontalAlignment="Center" CornerRadius="16" Background="{DynamicResource T_F51D1518}" BorderBrush="{DynamicResource T_33F2A488}" BorderThickness="1"
                     DataContext="{Binding Selected}">
                 <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="10" Direction="270" Opacity="0.6" Color="Black" /></Border.Effect>
                 <Grid Margin="40,30,28,28">
@@ -696,7 +701,7 @@
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="About" Style="{StaticResource Eyebrow}" FontSize="12" Foreground="{StaticResource AccentBrush}" />
+                            <TextBlock Text="About" Style="{StaticResource Eyebrow}" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
                             <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="34" TextWrapping="Wrap" Margin="0,2,12,0" />
                         </StackPanel>
                         <Button x:Name="DescriptionCloseButton" Grid.Column="1" Style="{StaticResource BarButton}" Click="CloseOverlay_Click" VerticalAlignment="Top" Padding="10"
@@ -705,7 +710,7 @@
                         </Button>
                     </Grid>
                     <ScrollViewer x:Name="DescriptionScroll" Grid.Row="1" Margin="0,16,0,0" VerticalScrollBarVisibility="Auto" Padding="0,0,14,0" Focusable="False">
-                        <TextBlock x:Name="FullDescriptionText" Text="{Binding Description}" TextWrapping="Wrap" FontSize="16" LineHeight="26" Foreground="#F0E6E0"
+                        <TextBlock x:Name="FullDescriptionText" Text="{Binding Description}" TextWrapping="Wrap" FontSize="16" LineHeight="26" Foreground="{DynamicResource T_FFF0E6E0}"
                                    AutomationProperties.Name="Full description text" />
                     </ScrollViewer>
                     <TextBlock Grid.Row="2" Style="{StaticResource Hint}" Margin="0,14,0,0" Visibility="{Binding DescriptionFromVndb, Converter={StaticResource BoolVis}}"
@@ -716,18 +721,18 @@
 
         <!-- ===== Technical details (AppID, paths, VNDB ids) ===== -->
         <Grid x:Name="DetailsOverlay" Grid.Row="1" Visibility="Collapsed" AutomationProperties.Name="Technical details panel">
-            <Rectangle Fill="#B30A0607" MouseLeftButtonDown="Overlay_BackgroundClick" />
+            <Rectangle Fill="{DynamicResource T_B30A0607}" MouseLeftButtonDown="Overlay_BackgroundClick" />
             <Border x:Name="DetailsCard" MaxWidth="720" MinWidth="460" Margin="60,40" VerticalAlignment="Center" HorizontalAlignment="Center" CornerRadius="16"
-                    Background="#F51D1518" BorderBrush="#33F2A488" BorderThickness="1">
+                    Background="{DynamicResource T_F51D1518}" BorderBrush="{DynamicResource T_33F2A488}" BorderThickness="1">
                 <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="10" Direction="270" Opacity="0.6" Color="Black" /></Border.Effect>
                 <Grid Margin="36,28,24,28">
                     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="Technical details" Style="{StaticResource Eyebrow}" FontSize="12" Foreground="{StaticResource AccentBrush}" />
+                            <TextBlock Text="Technical details" Style="{StaticResource Eyebrow}" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
                             <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="28" TextWrapping="Wrap" Margin="0,2,12,0" />
-                            <TextBlock Text="{Binding EditionSourceText}" Foreground="{StaticResource MutedBrush}" FontSize="13" Margin="0,2,0,0" />
+                            <TextBlock Text="{Binding EditionSourceText}" Foreground="{DynamicResource MutedBrush}" FontSize="13" Margin="0,2,0,0" />
                         </StackPanel>
                         <Button x:Name="DetailsCloseButton" Grid.Column="1" Style="{StaticResource BarButton}" Click="CloseOverlay_Click" VerticalAlignment="Top" Padding="10"
                                 AutomationProperties.Name="Close technical details" ToolTip="Close (Esc)">
@@ -740,8 +745,8 @@
                                 <DataTemplate>
                                     <Grid Margin="0,6,0,0">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="130" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                        <TextBlock Text="{Binding Label}" Foreground="{StaticResource MutedBrush}" FontSize="13" />
-                                        <TextBox Grid.Column="1" Text="{Binding Value, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" FontSize="13" Foreground="#E8DDD8"
+                                        <TextBlock Text="{Binding Label}" Foreground="{DynamicResource MutedBrush}" FontSize="13" />
+                                        <TextBox Grid.Column="1" Text="{Binding Value, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource T_FFE8DDD8}"
                                                  Background="Transparent" BorderThickness="0" Padding="0" />
                                     </Grid>
                                 </DataTemplate>
@@ -753,10 +758,10 @@
         </Grid>
 
         <!-- ===== Screenshot viewer ===== -->
-        <Grid x:Name="ViewerOverlay" Grid.RowSpan="2" Visibility="Collapsed" Background="#F20A0607" AutomationProperties.Name="Screenshot viewer">
+        <Grid x:Name="ViewerOverlay" Grid.RowSpan="2" Visibility="Collapsed" Background="{DynamicResource T_F20A0607}" AutomationProperties.Name="Screenshot viewer">
             <Rectangle Fill="Transparent" MouseLeftButtonDown="Overlay_BackgroundClick" />
             <Grid Margin="96,64,96,72" IsHitTestVisible="False">
-                <TextBlock x:Name="ViewerLoading" Text="Loading…" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14" />
+                <TextBlock x:Name="ViewerLoading" Text="Loading…" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14" />
                 <Image x:Name="ViewerImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Screenshot">
                     <Image.Effect><DropShadowEffect BlurRadius="30" ShadowDepth="0" Opacity="0.7" Color="Black" /></Image.Effect>
                 </Image>
@@ -773,7 +778,7 @@
                     Click="CloseOverlay_Click" AutomationProperties.Name="Close screenshot viewer" ToolTip="Close (Esc)">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="14" />
             </Button>
-            <TextBlock x:Name="ViewerCaption" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,26" FontSize="14" Foreground="#D8CCC6" />
+            <TextBlock x:Name="ViewerCaption" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,26" FontSize="14" Foreground="{DynamicResource T_FFD8CCC6}" />
         </Grid>
     </Grid>
 </Window>

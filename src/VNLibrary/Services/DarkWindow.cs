@@ -13,6 +13,7 @@ public static class DarkWindow
     public static void Apply(Window w)
     {
         w.Style ??= (Style)Application.Current.FindResource("WindowBase");
+        ThemeService.Attach(w); // the window's own animatable copies of the themable brushes
         // Verification hook (see MainWindow.ApplyDebugPlacement): UI checks never take focus from the user's other windows.
         if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW"))) w.ShowActivated = false;
         w.SourceInitialized += (_, _) =>
@@ -24,6 +25,7 @@ public static class DarkWindow
             DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(int));   // DWMWA_CAPTION_COLOR (Win11)
             int text = 0x00_F1_EB_E9;
             DwmSetWindowAttribute(hwnd, 36, ref text, sizeof(int));      // DWMWA_TEXT_COLOR
+            ThemeService.ApplyCaption(w);                                // follows the novel's palette when that theme is on
         };
     }
 

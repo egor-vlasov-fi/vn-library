@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Threading;
 using VNLibrary.Core;
 using VNLibrary.Core.Storage;
@@ -31,6 +31,7 @@ public partial class App : Application
         AppDomain.CurrentDomain.ProcessExit += (_, _) => SafeShutdownInput();
         SessionEnding += (_, _) => SafeShutdownInput();
 
+        ThemeService.Init(this);
         var w = new MainWindow();
         MainWindow = w;
         w.Show();

@@ -44,9 +44,13 @@ public sealed class ButtonBinding
 
 public sealed class ControllerProfile
 {
-    /// <summary>1 = v1 (right stick only). 2 = adds <see cref="LeftStickMouse"/> and the Menu = Esc starter binding.</summary>
+    /// <summary>
+    /// 1 = v1 (right stick only). 2 = adds <see cref="LeftStickMouse"/> and the Menu = Esc starter binding.
+    /// 3 (v1.6) = the starter adds View = Take screenshot. Saved profiles are never upgraded silently; only
+    /// "Reset controller profile to defaults" + Save replaces them.
+    /// </summary>
     public int Version { get; set; } = CurrentVersion;
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
     public List<ButtonBinding> Bindings { get; set; } = new();
     public bool RightStickMouse { get; set; } = true;
     /// <summary>
@@ -63,6 +67,11 @@ public sealed class ControllerProfile
 
     public const ushort VK_ESCAPE = 0x1B, VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27, VK_DOWN = 0x28;
 
+    /// <summary>
+    /// Default profile for new editions and for "Reset to defaults" (v1.6): A = left click, B = Esc tap, Menu (three lines,
+    /// SDL Start) = Esc tap, View (two rectangles, SDL Back) = VN Library's Take screenshot, D-pad = arrow keys (hold),
+    /// LB/RB = wheel, both sticks = cursor. X, Y and Share stay unbound.
+    /// </summary>
     public static ControllerProfile CreateStarter() => new()
     {
         Version = CurrentVersion,
@@ -78,7 +87,8 @@ public sealed class ControllerProfile
             new(PadButton.DpadRight, BindingAction.KeyHold, VK_RIGHT),
             new(PadButton.LeftShoulder, BindingAction.WheelUp),
             new(PadButton.RightShoulder, BindingAction.WheelDown),
-            new(PadButton.Start, BindingAction.KeyTap, VK_ESCAPE), // Xbox Menu button
+            new(PadButton.Start, BindingAction.KeyTap, VK_ESCAPE),   // Xbox Menu (three lines)
+            new(PadButton.Back, BindingAction.TakeScreenshot),       // Xbox View (two rectangles); the app action, never a synthetic F12
         },
     };
 

@@ -8,9 +8,16 @@
             <TextBlock Text="Settings" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" />
 
             <TextBlock Text="Appearance" Style="{StaticResource SectionLabel}" Margin="0,20,0,6" />
+            <TextBlock Text="Colours" Margin="0,0,0,6" />
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                <RadioButton x:Name="ThemeWarm" GroupName="Theme" Content="Warm sunset (fixed)" Checked="Theme_Changed" AutomationProperties.Name="Theme: warm sunset" />
+                <RadioButton x:Name="ThemeArtwork" GroupName="Theme" Content="Follow novel artwork" Margin="24,0,0,0" Checked="Theme_Changed" AutomationProperties.Name="Theme: follow novel artwork" />
+            </StackPanel>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,12"
+                       Text="Follow novel artwork takes a restrained palette from the selected novel's backdrop or cover for VN Library's window, dialogs, menus, selection and buttons. Text keeps the same contrast, warnings and destructive actions keep their colours, and Windows and other apps are unaffected. Without artwork, a neutral palette is used." />
             <CheckBox x:Name="TiltCheck" Content="Tilt covers toward the cursor (3D hover animation)" Checked="Tilt_Changed" Unchecked="Tilt_Changed" />
             <CheckBox x:Name="BackgroundCheck" Content="Soft glow of the selected novel's artwork behind the shelf" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed" />
-            <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="A soft, blurred tint of the selected novel's artwork behind the shelf. The featured artwork itself is always shown." />
+            <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="A soft tint of the selected novel's wide artwork behind the shelf (never for portrait covers). The featured artwork itself is always shown." />
             <CheckBox x:Name="ContinueBannerCheck" Content="Show Continue Playing banner" Margin="0,10,0,0" Checked="ContinueBanner_Changed" Unchecked="ContinueBanner_Changed"
                       AutomationProperties.Name="Show Continue Playing banner (settings)" />
 
@@ -55,7 +62,7 @@
 
             <TextBlock x:Name="AboutText" Style="{StaticResource Hint}" Margin="0,24,0,0" />
         </StackPanel>
-        <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
+        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
             <Button Style="{StaticResource AccentButton}" Content="Done" IsDefault="True" IsCancel="True" HorizontalAlignment="Right" MinWidth="110" Click="Done_Click" />
         </Border>
     </StackPanel>

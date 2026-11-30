@@ -14,7 +14,7 @@ public class StarterProfileV2Tests
     public void Starter_profile_maps_menu_to_esc_tap_and_enables_both_sticks()
     {
         var p = ControllerProfile.CreateStarter();
-        Assert.Equal(2, p.Version);
+        Assert.Equal(3, p.Version);
         Assert.True(p.LeftStickMouse);
         Assert.True(p.RightStickMouse);
         var menu = Assert.Single(p.Bindings, b => b.Button == PadButton.Start);
@@ -29,6 +29,8 @@ public class StarterProfileV2Tests
         var e = new RemapEngine(sink, p);
         e.Update(new GamepadSnapshot(true, 0, 0, 0, 0, 0, 0, 0), true, 0.004);
         e.Update(new GamepadSnapshot(true, GamepadSnapshot.Bit(PadButton.Start), 0, 0, 0, 0, 0, 0), true, 0.004);
+        Assert.Equal(["key 1B down"], sink.Events); // held briefly so frame-polling engines see it
+        e.Update(new GamepadSnapshot(true, 0, 0, 0, 0, 0, 0, 0), true, RemapEngine.TapHoldSeconds);
         Assert.Equal(["key 1B down", "key 1B up"], sink.Events);
         Assert.True(sink.NothingHeld);
     }

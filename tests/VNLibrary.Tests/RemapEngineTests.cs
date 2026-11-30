@@ -49,8 +49,9 @@ public class RemapEngineTests
         Assert.Empty(s.MouseDown);
 
         e.Update(Pad(PadButton.East), true, Dt);
+        Assert.Equal(["key 1B down"], s.Events.Skip(2).ToList());
+        e.Update(Pad(), true, RemapEngine.TapHoldSeconds);
         Assert.Equal(["key 1B down", "key 1B up"], s.Events.Skip(2).ToList());
-        e.Update(Pad(), true, Dt);
 
         e.Update(Pad(PadButton.DpadDown), true, Dt);
         Assert.Contains(ControllerProfile.VK_DOWN, s.KeysDown);

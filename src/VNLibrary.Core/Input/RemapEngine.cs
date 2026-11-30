@@ -15,6 +15,12 @@ namespace VNLibrary.Core.Input;
 public sealed class RemapEngine
 {
     private const double WheelRepeatDelay = 0.40, WheelRepeatInterval = 0.09;
+    /// <summary>
+    /// How long a <see cref="BindingAction.KeyTap"/> keeps the key down. A zero-length down+up pair is invisible to
+    /// engines that poll the keyboard once per frame (GetAsyncKeyState / DirectInput device state, e.g. Artemis), so
+    /// the key stays down for a few frames even at 15-30 fps.
+    /// </summary>
+    public const double TapHoldSeconds = 0.08;
 
     private readonly IInputSink _sink;
     private readonly object _gate = new();
@@ -28,6 +34,8 @@ public sealed class RemapEngine
     private bool _shutdown;
     private double _accX, _accY;
     private readonly Dictionary<PadButton, double> _wheelTimers = new();
+    /// <summary>Pending key-ups of timed taps: virtual key and seconds left.</summary>
+    private readonly List<(ushort Vk, double Left)> _tapReleases = new();
 
     public RemapEngine(IInputSink sink, ControllerProfile profile)
     {
@@ -94,6 +102,7 @@ public sealed class RemapEngine
             _prevEffective = effective;
 
             if (released != 0) ForEachBit(released, b => OnRelease(b));
+            TickTaps(dt);
             if (pressed != 0) ForEachBit(pressed, b => OnPress(b));
             TickWheelRepeat(dt);
             if (_profile.LeftStickMouse || _profile.RightStickMouse) MoveStick(snap, dt);
@@ -130,6 +139,7 @@ public sealed class RemapEngine
         }
         _held.Clear();
         _wheelTimers.Clear();
+        _tapReleases.Clear();
         _prevEffective = 0;
         _accX = _accY = 0;
     }
@@ -140,8 +150,10 @@ public sealed class RemapEngine
         switch (bind.Action)
         {
             case BindingAction.KeyTap when bind.VirtualKey != 0:
-                // If the same key is currently held by another button, don't release it under that button.
-                if (!_held.ContainsKey((0, bind.VirtualKey))) { _sink.Key(bind.VirtualKey, true); _sink.Key(bind.VirtualKey, false); }
+                // Down now, up after TapHoldSeconds (whatever the button does meanwhile). Shares the held-key count, so a
+                // key also held by another button is neither pressed twice nor released under that button.
+                Hold((0, bind.VirtualKey));
+                _tapReleases.Add((bind.VirtualKey, TapHoldSeconds));
                 break;
             case BindingAction.KeyHold when bind.VirtualKey != 0:
                 Hold((0, bind.VirtualKey));
@@ -186,6 +198,18 @@ public sealed class RemapEngine
     {
         if (id.Kind == 0) _sink.Key((ushort)id.Code, down);
         else _sink.Mouse((MouseButton)id.Code, down);
+    }
+
+    private void TickTaps(double dt)
+    {
+        for (int i = _tapReleases.Count - 1; i >= 0; i--)
+        {
+            var (vk, left) = _tapReleases[i];
+            left -= dt;
+            if (left > 0) { _tapReleases[i] = (vk, left); continue; }
+            _tapReleases.RemoveAt(i);
+            Unhold((0, vk));
+        }
     }
 
     private void TickWheelRepeat(double dt)
