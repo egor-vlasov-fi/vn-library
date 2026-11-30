@@ -34,11 +34,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         DarkWindow.Apply(this);
         // Gradient stops bind to tint brushes; point them at this window's animatable copies.
-        foreach (var key in new[] { "HeroLeftShade", "HeroRightShade", "HeroBottomShade" }) ThemeService.TrackGradient(Resources[key] as GradientBrush);
+        foreach (var key in new[] { "HeroLeftShade", "HeroBottomShade" }) ThemeService.TrackGradient(Resources[key] as GradientBrush);
         ThemeService.TrackGradient(BaseLayer.Background as GradientBrush);
         ThemeService.TrackGradient(BgShade.Background as GradientBrush);
-        ThemeService.TrackGradient(DetailsSurface.Background as GradientBrush);
-        ThemeService.TrackGradient(HeroSeamFeather.Background as GradientBrush);
         DataContext = _vm;
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
@@ -52,6 +50,8 @@ public partial class MainWindow : Window
             new System.Windows.Data.CollectionContainer { Collection = _vm.View },
             _vm.AddTile,
         };
+        // Columns beside the details follow the number of covers (a filter or a new edition changes it).
+        ((System.Collections.Specialized.INotifyCollectionChanged)Library.Items).CollectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateMainLayout, DispatcherPriority.Loaded);
         _vm.SetStatus(_vm.IsEmpty ? $"Data folder: {S.Paths.Root}" : $"Loaded {_vm.CountText} from {S.Paths.Root}");
         if (S.Settings.LastSelectedEntry is Guid last)
             _vm.Selected = _vm.Entries.FirstOrDefault(x => x.Id == last);
@@ -69,7 +69,7 @@ public partial class MainWindow : Window
         Closing += (_, _) => { CloseOpenClocks("VN Library closed"); SaveWindowState(); };
         Loaded += (_, _) =>
         {
-            if (_vm.Selected is not null) Library.ScrollIntoView(_vm.Selected);
+            // The page opens at the top (banner first); focusing the shelf must not scroll it.
             Library.Focus();
             UpdateHero();
             UpdateMainLayout();
@@ -107,6 +107,7 @@ public partial class MainWindow : Window
                     S.SaveSettings();
                     Log.Info($"Continue Playing banner {(_vm.ShowContinueBanner ? "shown" : "hidden")}");
                     break;
+                case nameof(MainViewModel.ShowAddTile):
                 case nameof(MainViewModel.ShowContinueStrip):
                     Dispatcher.BeginInvoke(UpdateMainLayout, DispatcherPriority.Loaded);
                     break;
@@ -335,85 +336,108 @@ public partial class MainWindow : Window
     // ---------- Layout ----------
 
     private double? _heroAspect;
-    private (double, double, double, double, bool, bool) _lastLayout;
-    private bool _heroCropped;
+    private (double, double, double, bool, double, int) _lastLayout;
+    private double _detailsWidth = 560;
+    private LibraryLayoutResult _layout;
 
     private void ContentGrid_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateMainLayout();
 
     /// <summary>
-    /// Splits the window between the featured artwork and the shelf (see <see cref="MainLayout"/>), then fits the text
-    /// columns: the title steps down in size only when needed, and the description loses lines before anything shrinks.
+    /// v1.9 Library page (see <see cref="LibraryLayout"/>): a full-width banner, then the covers and the selected novel's
+    /// details side by side (stacked in narrow windows), all in one vertical scroll area. Nothing shrinks to fit; it scrolls.
     /// </summary>
     private void UpdateMainLayout()
     {
         double width = ContentGrid.ActualWidth, height = ContentGrid.ActualHeight;
         if (width <= 0 || height <= 0) return;
-        double strip = _vm.WantsContinueStrip ? ContinueStrip.Height + ContinueStrip.Margin.Top : 0;
-        double status = 24, shelfMargins = ShelfArea.Margin.Top;
-        // v1.7: the artwork column crops wide art by height, so the area no longer takes the banner's shape.
-        var r = MainLayout.ComputeWithBanner(width, height - status - shelfMargins, null, _vm.PosterWidth, strip);
-        _vm.ContinueStripFits = r.BannerFits;
-        var sig = (Math.Round(width), Math.Round(height), r.HeroHeight, r.PosterWidth, r.BannerFits, _vm.WantsContinueStrip);
-        if (sig != _lastLayout) { _lastLayout = sig; Log.Info($"Layout {sig.Item1}x{sig.Item2}: hero {r.HeroHeight}{(r.HeroCropped ? " (cropped)" : "")}, posters {r.PosterWidth}, banner {(_vm.WantsContinueStrip ? (r.BannerFits ? "shown" : "hidden: too short") : "off")}"); }
-        _heroCropped = r.HeroCropped;
-        if (Math.Abs(HeroRow.Height.Value - r.HeroHeight) > 0.5) HeroRow.Height = new GridLength(r.HeroHeight);
-        _vm.ShelfPosterWidth = r.PosterWidth;
+        double inner = width - BodyGrid.Margin.Left - BodyGrid.Margin.Right;
+        int tiles = _vm.View.Cast<object>().Count() + (_vm.ShowAddTile ? 1 : 0);
+        var r = LibraryLayout.Compute(inner, height - StatusText.ActualHeight, width, _vm.PosterWidth, tiles);
+        _layout = r;
+        // The page scrolls, so the Continue Playing banner always has room when it is switched on.
+        _vm.ContinueStripFits = true;
+        _vm.ShelfPosterWidth = _vm.PosterWidth;
+        if (Math.Abs(HeroHost.Height - r.BannerHeight) > 0.5) HeroHost.Height = r.BannerHeight;
 
-        // v1.7: two real columns. Artwork + title/Play/Controller ~60 %, details ~40 % on their own opaque surface.
-        double detailsW = Math.Round(Math.Clamp(width * 0.40, 380, 760));
-        double artW = width - detailsW;
-        double leftW = Math.Round(Math.Clamp(artW * 0.42, 360, 500));
-        HeroArtHost.Width = artW;
-        DetailsSurface.Width = detailsW;
+        if (r.Stacked)
+        {
+            LibraryColumn.Width = new GridLength(1, GridUnitType.Star);
+            BodyGapColumn.Width = new GridLength(0);
+            DetailsColumn.Width = new GridLength(0);
+            Grid.SetColumn(DetailsPanel, 0); Grid.SetRow(DetailsPanel, 1);
+            DetailsPanel.Margin = new Thickness(0, 22, 0, 0);
+            DetailsPanel.MaxWidth = 960;
+            DetailsPanel.HorizontalAlignment = HorizontalAlignment.Left;
+            _detailsWidth = Math.Min(inner, DetailsPanel.MaxWidth);
+        }
+        else
+        {
+            LibraryColumn.Width = new GridLength(r.LibraryWidth);
+            BodyGapColumn.Width = new GridLength(LibraryLayout.ColumnGap);
+            DetailsColumn.Width = new GridLength(1, GridUnitType.Star);
+            Grid.SetColumn(DetailsPanel, 2); Grid.SetRow(DetailsPanel, 0);
+            DetailsPanel.Margin = new Thickness(0);
+            DetailsPanel.MaxWidth = double.PositiveInfinity;
+            DetailsPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _detailsWidth = r.DetailsWidth;
+        }
+        // The poster-size slider and Continue banner switch share the Library heading row when they fit, else go below it.
+        double libW = r.Stacked ? inner : r.LibraryWidth;
+        SectionTitleText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        ((UIElement)FilterButton.Parent).Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        ShelfTools.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        bool toolsBelow = SectionTitleText.DesiredSize.Width + ((UIElement)FilterButton.Parent).DesiredSize.Width + ShelfTools.DesiredSize.Width + 60 > libW;
+        Grid.SetRow(ShelfTools, toolsBelow ? 1 : 0);
+        Grid.SetColumn(ShelfTools, toolsBelow ? 0 : 3);
+        Grid.SetColumnSpan(ShelfTools, toolsBelow ? 4 : 1);
+        ShelfTools.HorizontalAlignment = toolsBelow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        ShelfTools.Margin = toolsBelow ? new Thickness(0, 2, 0, 4) : new Thickness(0);
+
+        var sig = (Math.Round(width), Math.Round(height), r.BannerHeight, r.Stacked, Math.Round(r.DetailsWidth), r.Columns);
+        if (sig != _lastLayout)
+        {
+            _lastLayout = sig;
+            Log.Info($"Layout {sig.Item1}x{sig.Item2}: banner {r.BannerHeight}, {(r.Stacked ? "details below the covers" : $"library {r.LibraryWidth} ({r.Columns} columns) | details {r.DetailsWidth}")}, gallery {r.Tiles}×{r.TileWidth}");
+        }
+
+        // The title column sits on the banner's left; the subject point goes near the window's centre, clear of the title.
+        double leftW = Math.Round(Math.Clamp(width * 0.34, 380, 520));
         HeroLeftColumn.Width = new GridLength(leftW + HeroLeft.Margin.Left);
-        HeroRightColumn.Width = new GridLength(detailsW);
-        double middle = artW - leftW - HeroLeft.Margin.Left;
-        ArtworkButton.Visibility = middle > 140 ? Visibility.Visible : Visibility.Collapsed;
-        // The subject point goes to the middle of the open part of the artwork column, with room before the divider.
         double titleEnd = HeroLeft.Margin.Left + leftW;
-        double target = Math.Clamp((titleEnd + artW) / 2 / artW, 0.5, 0.85);
-        HeroA.ContentCenterX = HeroB.ContentCenterX = target * artW;
+        double target = Math.Clamp(Math.Max(0.5, (titleEnd + 120) / width), 0.5, 0.7);
+        HeroA.ContentCenterX = HeroB.ContentCenterX = target * width;
         BannerTargetFraction = target;
-        UpdateHeroShades(artW, titleEnd);
+        UpdateHeroShades(width, titleEnd);
         UpdateHeroText();
     }
 
-    /// <summary>Where (0..1 of the artwork column) the banner's subject point is placed; the Edit preview uses the same value.</summary>
-    public double BannerTargetFraction { get; private set; } = 0.72;
+    /// <summary>Where (0..1 of the banner width) the banner's subject point is placed; the Edit preview uses the same value.</summary>
+    public double BannerTargetFraction { get; private set; } = 0.5;
 
-    /// <summary>The title shade covers the title column only (the details column never darkens the art).</summary>
+    /// <summary>The title shade covers the title column only.</summary>
     private void UpdateHeroShades(double artW, double titleEnd)
     {
         if (artW <= 0) return;
-        double e = Math.Clamp((titleEnd + 10) / artW, 0.3, 0.75);
+        // v1.9: the banner is full width, so the shade fades out over a longer run past the title (no visible edge on bright art).
+        double e = Math.Clamp((titleEnd + 10) / artW, 0.25, 0.6);
         if (FindResource("HeroLeftShade") is LinearGradientBrush l && !l.IsFrozen && l.GradientStops.Count == 4)
-        { l.GradientStops[1].Offset = e * 0.40; l.GradientStops[2].Offset = e * 0.70; l.GradientStops[3].Offset = e; }
+        { l.GradientStops[1].Offset = e * 0.45; l.GradientStops[2].Offset = e * 0.80; l.GradientStops[3].Offset = Math.Min(0.92, e * 1.35); }
     }
 
     private const double DescLineHeight = 24;
-    /// <summary>Screenshot tile slot shape (width / height). Every tile has this slot; the picture keeps its own shape inside.</summary>
-    private const double TileAspect = 1.6;
-    private const double TileGap = 12;
-    /// <summary>Below this width two thumbnails stop being useful; one larger preview with View all (N) is shown instead.</summary>
-    private const double MinTwoTileWidth = 210;
-    private const double LangLineHeight = 26;
+    /// <summary>About shows this many lines; longer descriptions get Read more.</summary>
+    private const int DescLines = 5;
+    private const double TileGap = LibraryLayout.TileGap;
 
-    /// <summary>Fit the left and right hero columns into the current hero height.</summary>
+    /// <summary>Fit the banner title into the banner height and size the details column (gallery previews, About excerpt).</summary>
     private void UpdateHeroText()
     {
         var vm = _vm.Selected;
-        double heroH = HeroRow.Height.Value, avail = heroH - 18;
-        if (vm is null || avail <= 0) return;
-        // Short window: the work languages share the Read more · VNDB line (their label moves to the tooltip).
-        _langCompact = avail < 280;
-        double innerW = HeroRightColumn.Width.Value - HeroRight.Margin.Left - HeroRight.Margin.Right;
-        LanguagesBlock.Width = _langCompact ? double.NaN : innerW;
-        LanguagesBlock.Margin = _langCompact ? new Thickness(14, 6, 0, 0) : new Thickness(0, 6, 0, 0);
-        LanguagesBlock.ToolTip = _langCompact ? vm.WorkLanguagesPrefix.TrimEnd(':') : null;
-        ReadMoreText.FontSize = VndbText.FontSize = LanguagesBlock.FontSize = _langCompact ? 14 : 15.5;
+        double heroH = HeroHost.Height, avail = heroH - 18;
+        if (vm is null || !(avail > 0)) return;
         BuildLanguages(vm);
 
-        // Left: the largest title size whose wrapped height leaves room for the actions and the play-time line.
+        // Banner: the largest title size whose wrapped height leaves room for the actions and the play-time line.
         double leftW = HeroLeftColumn.Width.Value - HeroLeft.Margin.Left;
         double fixedLeft = (vm.HasEditionSubtitle ? 40 : 0) + 24 + 50 + (vm.HasPlayLine ? 38 : 0) + (vm.IsRunning ? 30 : 0);
         double chosen = 34;
@@ -427,83 +451,26 @@ public partial class MainWindow : Window
         HeroTitle.LineHeight = Math.Round(chosen * 0.97);
         HeroTitle.MaxHeight = Math.Round(chosen * 0.97) * 3 + 4;
 
-        // Right: the excerpt gets shorter first, then the About heading goes, then the thumbnails get smaller; when two
-        // thumbnails would be too small, one larger preview is shown with View all (N).
-        double rightW = HeroRightColumn.Width.Value - HeroRight.Margin.Left - HeroRight.Margin.Right;
-        bool gallery = vm.HasScreenshots || vm.HasPersonal;
-        double fullTextH = vm.HasDescription ? MeasureText(vm.Description, rightW) : 0;
-        // The Read more · VNDB line and the work languages share a wrap panel: measure what it really needs.
-        ReadMoreButton.Visibility = vm.HasDescription && fullTextH > DescLineHeight * 2 + 1 ? Visibility.Visible : Visibility.Collapsed;
-        LinksLangRow.Measure(new Size(rightW, double.PositiveInfinity));
-        double linksH = Math.Max(32, LinksLangRow.DesiredSize.Height);
-        double langH = (vm.HasEditionLanguages ? 8 + 24 : 0) + (vm.HasLanguageNote ? 24 : 0);
-        AboutHeading.FontSize = avail < 280 ? 21 : 27;
-        double aboutH = avail < 280 ? 30 : 40;
-        double TextH(int lines, bool about) => (about ? aboutH : 0)
-                       + (vm.HasDescription ? Math.Min(lines * DescLineHeight, fullTextH) + 4 : 28)
-                       + linksH + langH;
-        // Short hero (minimum window): a tighter gallery header leaves more room for the preview.
-        bool compactGallery = avail < 280;
-        GalleryHeader.Height = compactGallery ? 30 : 36;
-        ScreenshotsBlock.Margin = new Thickness(0, compactGallery ? 6 : 12, 0, 0);
-        double galleryChrome = (compactGallery ? 6 + 30 : 12 + 36) + 6;
-        double twoFull = (rightW - TileGap) / 2;
-
-        (int Lines, bool About, int Tiles, double TileW) pick = (1, false, 1, 80);
-        bool found = false;
-        // v1.7: the About heading always stays; the excerpt gets shorter instead (compact heading in short windows).
-        var ladder = new (int Lines, bool About)[] { (4, true), (3, true), (2, true) };
-        // 1) Two full-width thumbnails; 2) two smaller ones (never below MinTwoTileWidth); 3) one larger preview.
-        foreach (double scale in new[] { 1.0, 0.85 })
-        {
-            foreach (var (lines, about) in ladder)
-            {
-                double tileW = twoFull * scale;
-                double h = TextH(lines, about) + (gallery ? galleryChrome + tileW / TileAspect : 0);
-                if (h <= avail && (!gallery || tileW >= MinTwoTileWidth)) { pick = (lines, about, 2, tileW); found = true; break; }
-            }
-            if (found) break;
-        }
-        if (!found && gallery)
-        {
-            foreach (var (lines, about) in ladder.Append((1, true)))
-            {
-                double room = avail - TextH(lines, about) - galleryChrome;
-                double tileW = Math.Min(rightW, room * TileAspect);
-                if (tileW >= Math.Min(MinTwoTileWidth, twoFull) || (lines == 1 && tileW > 80)) { pick = (lines, about, 1, Math.Max(80, tileW)); found = true; break; }
-            }
-        }
-        if (!found)
-        {
-            if (gallery)
-            {
-                // Very short: one-line excerpt and the largest preview that still fits (never below 80 px wide).
-                double room = avail - TextH(1, true) - galleryChrome;
-                pick = (1, true, 1, Math.Clamp(room * TileAspect, 80, rightW));
-            }
-            else
-                foreach (var (lines, about) in ladder.Append((1, true)))
-                    if (TextH(lines, about) <= avail || lines == 1) { pick = (lines, about, 2, 80); break; }
-        }
-
-        AboutHeading.Visibility = pick.About ? Visibility.Visible : Visibility.Collapsed;
-        DescriptionText.MaxHeight = pick.Lines * DescLineHeight;
-        ReadMoreButton.Visibility = vm.HasDescription && fullTextH > pick.Lines * DescLineHeight + 1 ? Visibility.Visible : Visibility.Collapsed;
-        // Tiles: each slot is TileW wide; the gap trails every tile, hence the negative right margin.
-        _galleryTiles = pick.Tiles;
-        ShotStrip.Tag = pick.Tiles;
-        ShotStrip.Width = Math.Round(pick.TileW * pick.Tiles + TileGap * pick.Tiles);
-        ShotStrip.Margin = new Thickness(0, 6, -TileGap, 0);
-        GalleryEmpty.MaxWidth = rightW;
-        // Narrow column: the tabs carry the meaning, the serif heading steps aside so View all (N) is never clipped.
-        ScreenshotsHeading.Visibility = rightW >= 500 ? Visibility.Visible : Visibility.Collapsed;
+        // Details: two previews (one larger one in a narrow column), then a fixed-length About excerpt with Read more.
+        double w = _detailsWidth;
+        var (tileW, tiles) = LibraryLayout.Gallery(w);
+        _galleryTiles = tiles;
+        ShotStrip.Tag = tiles;
+        ShotStrip.Width = Math.Round(tileW * tiles + TileGap * tiles);
+        ShotStrip.Margin = new Thickness(0, 12, -TileGap, 0);
+        GalleryHeader.Width = ShotStrip.Width - TileGap; // View all (N) lines up with the last preview
+        GalleryEmpty.MaxWidth = w;
+        // The tabs carry the meaning; in a very narrow column the serif heading steps aside so View all (N) is never clipped.
+        ScreenshotsHeading.Visibility = w >= 540 ? Visibility.Visible : Visibility.Collapsed;
+        double fullTextH = vm.HasDescription ? MeasureText(vm.Description, w) : 0;
+        DescriptionText.MaxHeight = DescLines * DescLineHeight;
+        ReadMoreButton.Visibility = vm.HasDescription && fullTextH > DescLines * DescLineHeight + 1 ? Visibility.Visible : Visibility.Collapsed;
         UpdateGalleryItems();
     }
 
-    /// <summary>1 or 2 thumbnails beside the description (see <see cref="UpdateHeroText"/>).</summary>
+    /// <summary>1 or 2 gallery previews (see <see cref="UpdateHeroText"/>).</summary>
     private int _galleryTiles = 2;
     private string? _languagesKey;
-    private bool _langCompact;
     private bool _languagesExpanded;
 
     /// <summary>
@@ -514,7 +481,7 @@ public partial class MainWindow : Window
     private void BuildLanguages(EntryViewModel vm)
     {
         var lead = vm.WorkLanguagesLead; var rest = vm.WorkLanguagesRest; var edition = vm.EditionLanguages;
-        string key = $"{vm.Id}|{_langCompact}|{vm.WorkLanguagesPrefix}|{string.Join(",", lead)}|{string.Join(",", rest)}|{string.Join(",", edition)}|{_languagesExpanded}";
+        string key = $"{vm.Id}|{vm.WorkLanguagesPrefix}|{string.Join(",", lead)}|{string.Join(",", rest)}|{string.Join(",", edition)}|{_languagesExpanded}";
         if (key == _languagesKey) return;
         bool hadFocus = LanguagesBlock.IsKeyboardFocusWithin;
         _languagesKey = key;
@@ -529,7 +496,7 @@ public partial class MainWindow : Window
 
         LanguagesBlock.Inlines.Clear();
         if (lead.Count == 0 && rest.Count == 0) return;
-        if (!_langCompact) LanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(vm.WorkLanguagesPrefix + "  ") { Foreground = muted, FontSize = 14 });
+        LanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(vm.WorkLanguagesPrefix + "  ") { Foreground = muted, FontSize = 14 });
         var shown = _languagesExpanded ? lead.Concat(rest) : lead;
         LanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(string.Join("  ·  ", shown)));
         if (rest.Count > 0)
@@ -553,7 +520,6 @@ public partial class MainWindow : Window
             LanguagesBlock.Inlines.Add(new System.Windows.Documents.InlineUIContainer(more) { BaselineAlignment = BaselineAlignment.Center });
             if (hadFocus) Dispatcher.BeginInvoke(() => more.Focus(), DispatcherPriority.Input);
         }
-        LanguagesBlock.Measure(new Size(HeroRightColumn.Width.Value - HeroRight.Margin.Left - HeroRight.Margin.Right, double.PositiveInfinity));
     }
 
     private int TitleLines(string text, double size, double width)
@@ -1062,19 +1028,31 @@ public partial class MainWindow : Window
             Launch(vm, "double-click");
     }
 
-    /// <summary>The shelf scrolls sideways with the mouse wheel (it has no vertical scrolling).</summary>
-    private void Shelf_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    /// <summary>
+    /// Only keyboard navigation (arrow keys, Tab) scrolls the page to the focused cover. Clicking a cover that is partly out
+    /// of view, selecting from the Continue bar, startup focus and focus returning after a dialog never move the page, so
+    /// the cover stays under the pointer and the banner and details update in place.
+    /// </summary>
+    private void Library_RequestBringIntoView(object sender, RequestBringIntoViewEventArgs e)
     {
-        if (Library.Template.FindName("ShelfScroll", Library) is not ScrollViewer sv || sv.ScrollableWidth <= 0) return;
-        sv.ScrollToHorizontalOffset(Math.Clamp(sv.HorizontalOffset - e.Delta * 0.9, 0, sv.ScrollableWidth));
-        e.Handled = true;
+        if (_revealing) return;
+        if (ReferenceEquals(e.TargetObject, Library) || InputManager.Current.MostRecentInputDevice is not KeyboardDevice) e.Handled = true;
     }
+
+    private bool _revealing;
+
+    /// <summary>Scrolls the page just enough to show a cover that was added, or moved by an edit (e.g. a new title sorts elsewhere).</summary>
+    private void RevealInShelf(EntryViewModel vm) => Dispatcher.BeginInvoke(() =>
+    {
+        _revealing = true;
+        try { Library.ScrollIntoView(vm); Library.UpdateLayout(); }
+        finally { _revealing = false; }
+    }, DispatcherPriority.Loaded);
 
     // ---------- Navigation ----------
 
     private void Nav_Click(object sender, RoutedEventArgs e)
     {
-        if (Library.Template.FindName("ShelfScroll", Library) is ScrollViewer sv) sv.ScrollToHorizontalOffset(0);
         Log.Info($"Navigate to {_vm.Page}");
     }
 
@@ -1105,7 +1083,7 @@ public partial class MainWindow : Window
     {
         if (_vm.Page != LibraryPage.Library) _vm.Page = LibraryPage.Library;
         _vm.Selected = vm;
-        Library.ScrollIntoView(vm);
+        RevealInShelf(vm);
     }
 
     private void AddLocal_Click(object sender, RoutedEventArgs e)
@@ -1179,7 +1157,7 @@ public partial class MainWindow : Window
             vm.EnsureShotsLoaded();
         }
         _vm.OnEntryChanged();
-        Library.ScrollIntoView(vm);
+        RevealInShelf(vm);
         if (SaveLibrary()) _vm.SetStatus($"Saved \"{vm.Title}\".");
     }
 
@@ -1296,7 +1274,7 @@ public partial class MainWindow : Window
     {
         if (_vm.Featured is not { } f) return;
         _vm.Selected = f;
-        Library.ScrollIntoView(f);
+        PageScroll.ScrollToVerticalOffset(0); // "Show this edition above": bring the banner into view
     }
 
     /// <summary>Start one edition, resolved by id (two editions may share a title).</summary>

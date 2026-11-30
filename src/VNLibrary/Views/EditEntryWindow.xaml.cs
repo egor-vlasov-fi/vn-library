@@ -77,7 +77,7 @@ public partial class EditEntryWindow : Window
         // The background preview has the library window's current shape, so the crop shown is the crop you get.
         if (Application.Current.MainWindow is MainWindow mw && mw.IsLoaded)
         {
-            // v1.7: the previews have the artwork column's shape and place the subject exactly like the library.
+            // v1.9: the previews have the full-width banner's shape and place the subject exactly like the library.
             var vp = mw.HeroViewport;
             BackgroundBox.Aspect = Math.Clamp(vp.Width / Math.Max(1, vp.Height), 0.5, 6);
             BannerBox.Aspect = BackgroundBox.Aspect;
@@ -226,7 +226,7 @@ public partial class EditEntryWindow : Window
         BannerUnderlayPreview.Visibility = Visibility.Collapsed; // v1.4: Fit art is feathered over its own colours, not a blurred copy
         BannerResetButton.IsEnabled = hasBanner && !bf.IsCentered;
         BannerHint.Text = !hasBanner ? "Banner (wide). If empty, the cover is shown at its own shape."
-            : (bf.Fit == ArtFit.Fit ? "Fit: the banner keeps its full height in the artwork column. " : "Fill: the banner covers the artwork column. ")
+            : (bf.Fit == ArtFit.Fit ? "Fit: the artwork keeps its full height in the banner. " : "Fill: the artwork covers the whole banner. ")
               + (BannerPreview.CanPan
                   ? (bf.IsCentered ? "The subject is placed automatically at the dashed line; drag (or use the arrow keys) to choose the point yourself."
                                    : "Your chosen point sits at the dashed line. Reset framing returns to automatic placement.")

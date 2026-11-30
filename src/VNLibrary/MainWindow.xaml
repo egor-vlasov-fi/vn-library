@@ -184,12 +184,6 @@
             <GradientStop Color="{Binding Color, Source={StaticResource T_66150F11}}" Offset="0.36" />
             <GradientStop Color="{Binding Color, Source={StaticResource T_00150F11}}" Offset="0.5" />
         </LinearGradientBrush>
-        <LinearGradientBrush x:Key="HeroRightShade" StartPoint="0,0" EndPoint="1,0">
-            <GradientStop Color="{Binding Color, Source={StaticResource T_00150F11}}" Offset="0.44" />
-            <GradientStop Color="{Binding Color, Source={StaticResource T_8C150F11}}" Offset="0.58" />
-            <GradientStop Color="{Binding Color, Source={StaticResource T_DE150F11}}" Offset="0.68" />
-            <GradientStop Color="{Binding Color, Source={StaticResource T_F5150F11}}" Offset="1" />
-        </LinearGradientBrush>
         <LinearGradientBrush x:Key="HeroBottomShade" StartPoint="0,0" EndPoint="0,1">
             <GradientStop Color="{Binding Color, Source={StaticResource T_80150F11}}" Offset="0" />
             <GradientStop Color="{Binding Color, Source={StaticResource T_00150F11}}" Offset="0.16" />
@@ -232,47 +226,24 @@
             </Border>
         </Grid>
 
-        <!-- ===== Content ===== -->
+        <!-- ===== Content (v1.9): one vertical scroll area below the toolbar: banner, Continue Playing, then Library | details ===== -->
         <Grid x:Name="ContentGrid" Grid.Row="1" SizeChanged="ContentGrid_SizeChanged">
             <Grid.RowDefinitions>
-                <RowDefinition x:Name="HeroRow" Height="420" />
-                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
+            <ScrollViewer x:Name="PageScroll" Style="{StaticResource PageScrollViewer}" AutomationProperties.Name="Library page">
+                <StackPanel x:Name="PageStack">
 
-            <!-- ===== Featured novel: one panoramic artwork composition ===== -->
-            <Grid x:Name="HeroHost" ClipToBounds="True" DataContext="{Binding Selected}">
-                <!-- v1.7: the artwork has its own column (about 60 %); the details column beside it is a separate opaque surface. -->
-                <Grid x:Name="HeroArtHost" IsHitTestVisible="False" HorizontalAlignment="Left" ClipToBounds="True">
+            <!-- ===== Featured novel: one banner across the full width ===== -->
+            <Grid x:Name="HeroHost" Height="420" ClipToBounds="True" DataContext="{Binding Selected}">
+                <Grid x:Name="HeroArtHost" IsHitTestVisible="False" ClipToBounds="True">
                     <c:HeroLayer x:Name="HeroA" />
                     <c:HeroLayer x:Name="HeroB" Opacity="0" />
                     <Border x:Name="HeroLeftShadeLayer" Background="{StaticResource HeroLeftShade}" />
-                    <Border x:Name="HeroRightShadeLayer" Background="{StaticResource HeroRightShade}" Visibility="Collapsed" />
                     <Border Background="{StaticResource HeroBottomShade}" />
-                    <!-- v1.8: the art fades into the details surface over a short feather instead of ending on a hard edge -->
-                    <Border x:Name="HeroSeamFeather" HorizontalAlignment="Right" Width="72">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                <GradientStop Color="{Binding Color, Source={StaticResource T_00221A1D}}" Offset="0" />
-                                <GradientStop Color="{Binding Color, Source={StaticResource T_99221A1D}}" Offset="1" />
-                            </LinearGradientBrush>
-                        </Border.Background>
-                    </Border>
                     <Border VerticalAlignment="Bottom" Height="1" Background="{DynamicResource T_26F2A488}" />
                 </Grid>
-
-                <!-- v1.8: About and Screenshots keep their own column, on a lightly translucent surface tinted by the palette (a tracked
-                     gradient) over the window's shared gradient and artwork glow, instead of a flat near-black panel. -->
-                <Border x:Name="DetailsSurface" HorizontalAlignment="Right" BorderBrush="{DynamicResource T_26F2A488}" BorderThickness="0,0,0,1"
-                        IsHitTestVisible="False" Visibility="{Binding DataContext.HasSelection, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0.35,1">
-                            <GradientStop Color="{Binding Color, Source={StaticResource T_C7221A1D}}" Offset="0" />
-                            <GradientStop Color="{Binding Color, Source={StaticResource T_AD221A1D}}" Offset="1" />
-                        </LinearGradientBrush>
-                    </Border.Background>
-                </Border>
 
                 <!-- Nothing selected (empty library) -->
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460"
@@ -291,7 +262,6 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="HeroLeftColumn" Width="460" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition x:Name="HeroRightColumn" Width="560" />
                     </Grid.ColumnDefinitions>
 
                     <!-- Left: title, edition, actions, play time -->
@@ -348,122 +318,12 @@
                             <TextBlock Text="Artwork" />
                         </StackPanel>
                     </Button>
-
-                    <!-- Right: description, languages, VNDB, screenshots -->
-                    <StackPanel x:Name="HeroRight" Grid.Column="2" VerticalAlignment="Center" Margin="30,4,32,4">
-                        <TextBlock x:Name="AboutHeading" Text="About" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="27" Effect="{StaticResource SoftTextShadow}" />
-                        <TextBlock x:Name="DescriptionText" Text="{Binding Description}" FontSize="16" LineHeight="24" LineStackingStrategy="BlockLineHeight" MaxHeight="92"
-                                   TextWrapping="Wrap" TextTrimming="WordEllipsis" Foreground="{DynamicResource T_FFF0E6E0}" Margin="0,4,0,0" Effect="{StaticResource SoftTextShadow}"
-                                   Visibility="{Binding HasDescription, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Description" />
-                        <TextBlock Text="No description yet." Foreground="{DynamicResource T_B3EADFD9}" FontStyle="Italic" FontSize="15.5" Margin="0,4,0,0">
-                            <TextBlock.Visibility><Binding Path="HasDescription" Converter="{StaticResource BoolVis}" ConverterParameter="invert" /></TextBlock.Visibility>
-                        </TextBlock>
-
-                        <!-- One row: Read more · VNDB (or the lookup) -->
-                        <!-- v1.7: in short windows the work languages share this line (LanguagesBlock.Width = NaN) -->
-                        <WrapPanel x:Name="LinksLangRow" Orientation="Horizontal">
-                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Height="26">
-                            <Button x:Name="ReadMoreButton" Style="{StaticResource LinkButton}" VerticalAlignment="Center" Click="ReadMore_Click"
-                                    AutomationProperties.Name="Read more" Visibility="Collapsed">
-                                <TextBlock x:Name="ReadMoreText" Text="Read more" FontSize="15.5" FontWeight="SemiBold" />
-                            </Button>
-                            <TextBlock x:Name="ReadMoreDot" Text="·" Foreground="{DynamicResource T_80EADFD9}" Margin="10,0" VerticalAlignment="Center" Visibility="{Binding Visibility, ElementName=ReadMoreButton}" />
-                            <Button x:Name="VndbLinkButton" Style="{StaticResource LinkButton}" VerticalAlignment="Center" Click="OpenVndb_Click"
-                                    ToolTip="{Binding VndbUrl}" AutomationProperties.Name="Open on VNDB" Visibility="{Binding HasVndb, Converter={StaticResource BoolVis}}">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock x:Name="VndbText" Text="VNDB" FontSize="15.5" TextDecorations="Underline" />
-                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="12" Margin="6,2,0,0" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="VndbLookupButton" Style="{StaticResource OutlineButton}" VerticalAlignment="Center" Padding="10,2" FontSize="13" Click="DetailVndb_Click"
-                                    AutomationProperties.Name="Find this novel on VNDB" ToolTip="Search VNDB and link this visual novel (adds description, languages, screenshots)">
-                                <Button.Visibility><Binding Path="HasVndb" Converter="{StaticResource BoolVis}" ConverterParameter="invert" /></Button.Visibility>
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="11" Margin="0,0,7,0" />
-                                    <TextBlock Text="Find on VNDB" />
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-                        <!-- Languages (v1.6): the installed edition's languages (when known) on their own line, then the work's VNDB
-                             availability with English and Russian first and the rest behind a keyboard-accessible "+N" (built in code). -->
-                        <TextBlock x:Name="LanguagesBlock" Margin="0,6,0,0" FontSize="15.5" Foreground="{DynamicResource T_FFF0E6E0}" TextWrapping="Wrap"
-                                   LineHeight="26" LineStackingStrategy="BlockLineHeight" Effect="{StaticResource SoftTextShadow}"
-                                   AutomationProperties.Name="Languages available for this work" Visibility="{Binding HasWorkLanguages, Converter={StaticResource BoolVis}}" />
-                        </WrapPanel>
-                        <TextBlock x:Name="EditionLanguagesBlock" Margin="0,8,0,0" FontSize="15.5" Foreground="{DynamicResource T_FFF0E6E0}" TextWrapping="Wrap" TextTrimming="WordEllipsis"
-                                   MaxHeight="24" LineHeight="24" LineStackingStrategy="BlockLineHeight" Effect="{StaticResource SoftTextShadow}"
-                                   ToolTip="Languages of your installed edition (Edit → Languages)" AutomationProperties.Name="Installed edition languages"
-                                   Visibility="{Binding HasEditionLanguages, Converter={StaticResource BoolVis}}" />
-                        <TextBlock Text="{Binding LanguageNote}" FontSize="14" Foreground="{DynamicResource AccentHoverBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
-                                   Visibility="{Binding HasLanguageNote, Converter={StaticResource BoolVis}}" />
-
-                        <!-- Screenshots: VNDB and My screenshots, two equal tiles that use the column's width -->
-                        <StackPanel x:Name="ScreenshotsBlock" Margin="0,12,0,0" Visibility="Collapsed">
-                            <Grid x:Name="GalleryHeader" Height="36">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="ScreenshotsHeading" Text="Screenshots" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="24"
-                                           VerticalAlignment="Center" Margin="0,0,12,2" Effect="{StaticResource SoftTextShadow}" />
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <RadioButton x:Name="GalleryTabVndb" GroupName="Gallery" Style="{StaticResource GalleryTab}" Content="VNDB" Checked="GalleryTab_Checked"
-                                                 AutomationProperties.Name="VNDB screenshots" ToolTip="Screenshots from VNDB (not flagged, safest first)" />
-                                    <RadioButton x:Name="GalleryTabMine" GroupName="Gallery" Style="{StaticResource GalleryTab}" Content="My screenshots" Checked="GalleryTab_Checked" Margin="4,0,0,0"
-                                                 AutomationProperties.Name="My screenshots" ToolTip="Your screenshots: VN Library captures and, for Steam editions, Steam's own" />
-                                </StackPanel>
-                                <Button x:Name="ShotsFolderButton" Grid.Column="3" Style="{StaticResource BarButton}" Padding="7,4" Margin="0,0,4,0" VerticalAlignment="Center"
-                                        Click="ShotsFolder_Click" AutomationProperties.Name="Open screenshot folder" ToolTip="Open screenshot folder">
-                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE838;" FontSize="14" />
-                                </Button>
-                                <Button x:Name="ViewAllButton" Grid.Column="4" Style="{StaticResource LinkButton}" VerticalAlignment="Center" Click="ViewAll_Click"
-                                        AutomationProperties.Name="View all screenshots">
-                                    <TextBlock x:Name="ViewAllText" Text="View all" FontSize="15.5" FontWeight="SemiBold" />
-                                </Button>
-                            </Grid>
-                            <ItemsControl x:Name="ShotStrip" AutomationProperties.Name="Screenshots" HorizontalAlignment="Left" Margin="0,6,0,0" Tag="2">
-                                <!-- Tag = number of tiles (2 on wider windows, 1 larger preview when two would be too small); set by UpdateHeroText -->
-                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" Columns="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button Click="Shot_Click" Margin="0,0,12,0" Cursor="Hand" FocusVisualStyle="{x:Null}" VerticalAlignment="Top"
-                                                AutomationProperties.Name="{Binding Name}" ToolTip="Open in the viewer">
-                                            <Button.Template>
-                                                <ControlTemplate TargetType="Button">
-                                                    <!-- Same slot for every tile; the picture keeps its own proportions inside it (4:3 and 16:9 alike) -->
-                                                    <c:AspectBox Aspect="1.6">
-                                                        <Border x:Name="Frame" CornerRadius="8" Background="{DynamicResource T_B30E0A0B}" BorderBrush="#33FFFFFF" BorderThickness="1" ClipToBounds="True">
-                                                            <Grid>
-                                                                <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="18" HorizontalAlignment="Center" Foreground="#4DFFFFFF" />
-                                                                <Image Source="{Binding Thumb}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
-                                                                <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="6" CornerRadius="5" Padding="6,1,6,2" Background="{DynamicResource T_CC150F11}"
-                                                                        Visibility="{Binding IsPersonal, Converter={StaticResource BoolVis}}">
-                                                                    <TextBlock Text="{Binding Source}" FontSize="12" Foreground="{DynamicResource T_FFE8DDD8}" />
-                                                                </Border>
-                                                            </Grid>
-                                                        </Border>
-                                                    </c:AspectBox>
-                                                    <ControlTemplate.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
-                                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
-                                                    </ControlTemplate.Triggers>
-                                                </ControlTemplate>
-                                            </Button.Template>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <TextBlock x:Name="GalleryEmpty" Visibility="Collapsed" Margin="0,8,0,0" FontSize="15" Foreground="{DynamicResource T_C8EADFD9}" TextWrapping="Wrap" Effect="{StaticResource SoftTextShadow}" />
-                        </StackPanel>
-                    </StackPanel>
                 </Grid>
             </Grid>
 
+            <!-- ===== Continue Playing banner (optional) ===== -->
             <!-- ===== Continue Playing banner (optional; off reclaims its space) ===== -->
-            <Border x:Name="ContinueStrip" Grid.Row="1" Margin="40,12,40,0" Height="56" CornerRadius="12" Background="{DynamicResource T_B3221A1D}" BorderBrush="#24FFFFFF" BorderThickness="1"
+            <Border x:Name="ContinueStrip" Margin="40,14,40,0" Height="56" CornerRadius="12" Background="{DynamicResource T_B3221A1D}" BorderBrush="#24FFFFFF" BorderThickness="1"
                     DataContext="{Binding Featured}" Visibility="{Binding DataContext.ShowContinueStrip, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
                 <Grid Margin="10,0,14,0">
                     <Grid.ColumnDefinitions>
@@ -494,20 +354,35 @@
                 </Grid>
             </Border>
 
-            <!-- ===== Shelf ===== -->
-            <Grid x:Name="ShelfArea" Grid.Row="2" Margin="40,10,40,0">
+            <!-- ===== Library (left) and the selected novel's details (right; stacked below the covers in narrow windows) ===== -->
+            <Grid x:Name="BodyGrid" Margin="40,16,40,28">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="LibraryColumn" Width="*" />
+                    <ColumnDefinition x:Name="BodyGapColumn" Width="40" />
+                    <ColumnDefinition x:Name="DetailsColumn" Width="560" />
+                </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <Grid Margin="0,0,0,8">
+
+            <Grid x:Name="ShelfArea" VerticalAlignment="Top">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid x:Name="ShelfHeader" Margin="0,0,0,4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+                    <!-- Row 0 matches the details' Screenshots header (44); in a narrow Library column the tools move to row 1 -->
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="44" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <TextBlock x:Name="SectionTitleText" Text="{Binding SectionTitle}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="32"
                                VerticalAlignment="Center" Effect="{DynamicResource TextHalo}" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,6,0,0">
@@ -543,47 +418,33 @@
                         </Button>
                     </StackPanel>
                     <Rectangle Grid.Column="2" Height="1" Fill="{DynamicResource T_2EF2A488}" Margin="20,6,24,0" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" ToolTip="Poster size" Margin="0,4,26,0">
+                    <StackPanel x:Name="ShelfTools" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="Poster size" Margin="0,4,22,0">
                         <TextBlock Style="{StaticResource Icon}" Text="&#xE80A;" FontSize="10" Foreground="{DynamicResource MutedBrush}" />
                         <Slider x:Name="PosterSizeSlider" Style="{StaticResource VnSlider}" Width="110" Margin="8,0" VerticalAlignment="Center" Minimum="110" Maximum="240" SmallChange="5" LargeChange="20"
                                 Value="{Binding PosterWidth, Mode=TwoWay}" AutomationProperties.Name="Poster size" />
                         <TextBlock Style="{StaticResource Icon}" Text="&#xE80A;" FontSize="15" Foreground="{DynamicResource MutedBrush}" />
                     </StackPanel>
-                    <CheckBox x:Name="ContinueBannerToggle" Grid.Column="4" Style="{StaticResource ToggleSwitch}" Content="Continue banner" VerticalAlignment="Center" Margin="0,4,0,0"
+                    <CheckBox x:Name="ContinueBannerToggle" Style="{StaticResource ToggleSwitch}" Content="Continue banner" VerticalAlignment="Center" Margin="0,4,0,0"
                               IsChecked="{Binding ShowContinueBanner, Mode=TwoWay}" AutomationProperties.Name="Show Continue Playing banner"
-                              ToolTip="Show the Continue Playing banner (saved). Off gives its space back to the artwork and shelf." />
+                              ToolTip="Show the Continue Playing banner (saved)." />
+                    </StackPanel>
                 </Grid>
 
-                <!-- Horizontal shelf of portrait covers; the mouse wheel scrolls it sideways -->
+                <!-- Portrait covers that wrap onto more rows; the page scrolls vertically (no inner scroll area) -->
                 <ListBox x:Name="Library" Grid.Row="1" SelectedItem="{Binding Selected}"
                          ItemContainerStyleSelector="{StaticResource LibraryItemStyles}" SelectionMode="Single" FocusVisualStyle="{x:Null}"
                          Background="Transparent" BorderThickness="0" Padding="0" AutomationProperties.Name="Library shelf" VerticalAlignment="Top"
-                         KeyboardNavigation.DirectionalNavigation="Contained" MouseDoubleClick="Library_DoubleClick" PreviewMouseWheel="Shelf_PreviewMouseWheel">
+                         KeyboardNavigation.DirectionalNavigation="Contained" MouseDoubleClick="Library_DoubleClick" RequestBringIntoView="Library_RequestBringIntoView">
                     <ListBox.Template>
                         <ControlTemplate TargetType="ListBox">
-                            <ScrollViewer x:Name="ShelfScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Focusable="False" CanContentScroll="False">
-                                <ScrollViewer.Template>
-                                    <ControlTemplate TargetType="ScrollViewer">
-                                        <Grid>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="*" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <ScrollContentPresenter CanContentScroll="False" />
-                                            <ScrollBar x:Name="PART_HorizontalScrollBar" Grid.Row="1" Orientation="Horizontal" Style="{StaticResource ShelfScrollBar}" Margin="10,0,10,2"
-                                                       Maximum="{TemplateBinding ScrollableWidth}" ViewportSize="{TemplateBinding ViewportWidth}" Value="{TemplateBinding HorizontalOffset}"
-                                                       Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}" />
-                                        </Grid>
-                                    </ControlTemplate>
-                                </ScrollViewer.Template>
-                                <!-- Room around the posters for the selection glow, ring and hover tilt -->
-                                <ItemsPresenter Margin="12,14,12,12" />
-                            </ScrollViewer>
+                            <!-- Room around the posters for the selection glow, ring and hover tilt -->
+                            <ItemsPresenter Margin="12,14,12,12" />
                         </ControlTemplate>
                     </ListBox.Template>
                     <ListBox.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal" />
+                            <WrapPanel Orientation="Horizontal" />
                         </ItemsPanelTemplate>
                     </ListBox.ItemsPanel>
                 </ListBox>
@@ -599,8 +460,119 @@
                 </StackPanel>
             </Grid>
 
+            <!-- Details of the selected novel: Screenshots first, then About, languages and VNDB. Directly on the shared gradient. -->
+            <StackPanel x:Name="DetailsPanel" Grid.Column="2" VerticalAlignment="Top" DataContext="{Binding Selected}" AutomationProperties.Name="Novel details"
+                        Visibility="{Binding DataContext.HasSelection, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
+                        <!-- Screenshots: VNDB and My screenshots, two equal tiles that use the column's width -->
+                        <StackPanel x:Name="ScreenshotsBlock" Margin="0,0,0,26" Visibility="Collapsed">
+                            <Grid x:Name="GalleryHeader" Height="44" HorizontalAlignment="Left">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="ScreenshotsHeading" Text="Screenshots" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="28"
+                                           VerticalAlignment="Center" Margin="0,0,14,2" Effect="{DynamicResource TextHalo}" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <RadioButton x:Name="GalleryTabVndb" GroupName="Gallery" Style="{StaticResource GalleryTab}" Content="VNDB" Checked="GalleryTab_Checked"
+                                                 AutomationProperties.Name="VNDB screenshots" ToolTip="Screenshots from VNDB (not flagged, safest first)" />
+                                    <RadioButton x:Name="GalleryTabMine" GroupName="Gallery" Style="{StaticResource GalleryTab}" Content="My screenshots" Checked="GalleryTab_Checked" Margin="4,0,0,0"
+                                                 AutomationProperties.Name="My screenshots" ToolTip="Your screenshots: VN Library captures and, for Steam editions, Steam's own" />
+                                </StackPanel>
+                                <Button x:Name="ShotsFolderButton" Grid.Column="3" Style="{StaticResource BarButton}" Padding="7,4" Margin="0,0,4,0" VerticalAlignment="Center"
+                                        Click="ShotsFolder_Click" AutomationProperties.Name="Open screenshot folder" ToolTip="Open screenshot folder">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE838;" FontSize="14" />
+                                </Button>
+                                <Button x:Name="ViewAllButton" Grid.Column="4" Style="{StaticResource LinkButton}" VerticalAlignment="Center" Click="ViewAll_Click"
+                                        AutomationProperties.Name="View all screenshots">
+                                    <TextBlock x:Name="ViewAllText" Text="View all" FontSize="15.5" FontWeight="SemiBold" />
+                                </Button>
+                            </Grid>
+                            <ItemsControl x:Name="ShotStrip" AutomationProperties.Name="Screenshots" HorizontalAlignment="Left" Margin="0,12,0,0" Tag="2">
+                                <!-- Tag = number of tiles (2 on wider windows, 1 larger preview when two would be too small); set by UpdateHeroText -->
+                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" Columns="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Click="Shot_Click" Margin="0,0,12,0" Cursor="Hand" FocusVisualStyle="{x:Null}" VerticalAlignment="Top"
+                                                AutomationProperties.Name="{Binding Name}" ToolTip="Open in the viewer">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <!-- Same slot for every tile; the picture keeps its own proportions inside it (4:3 and 16:9 alike) -->
+                                                    <c:AspectBox Aspect="1.6">
+                                                        <Border x:Name="Frame" CornerRadius="8" Background="{DynamicResource T_B30E0A0B}" BorderBrush="#33FFFFFF" BorderThickness="1" ClipToBounds="True">
+                                                            <Grid>
+                                                                <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="18" HorizontalAlignment="Center" Foreground="#4DFFFFFF" />
+                                                                <Image Source="{Binding Thumb}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                                <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="6" CornerRadius="5" Padding="6,1,6,2" Background="{DynamicResource T_CC150F11}"
+                                                                        Visibility="{Binding IsPersonal, Converter={StaticResource BoolVis}}">
+                                                                    <TextBlock Text="{Binding Source}" FontSize="12" Foreground="{DynamicResource T_FFE8DDD8}" />
+                                                                </Border>
+                                                            </Grid>
+                                                        </Border>
+                                                    </c:AspectBox>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
+                                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock x:Name="GalleryEmpty" Visibility="Collapsed" Margin="0,8,0,0" FontSize="15" Foreground="{DynamicResource T_C8EADFD9}" TextWrapping="Wrap" Effect="{StaticResource SoftTextShadow}" />
+                        </StackPanel>
+
+                <TextBlock x:Name="AboutHeading" Text="About" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="28"
+                           Effect="{DynamicResource TextHalo}" />
+                <TextBlock x:Name="DescriptionText" Text="{Binding Description}" FontSize="16" LineHeight="24" LineStackingStrategy="BlockLineHeight" MaxHeight="96"
+                           TextWrapping="Wrap" TextTrimming="WordEllipsis" Foreground="{DynamicResource T_FFF0E6E0}" Margin="0,6,0,0" Effect="{DynamicResource TextHalo}"
+                           Visibility="{Binding HasDescription, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Description" />
+                <TextBlock Text="No description yet." Foreground="{DynamicResource T_B3EADFD9}" FontStyle="Italic" FontSize="15.5" Margin="0,6,0,0">
+                    <TextBlock.Visibility><Binding Path="HasDescription" Converter="{StaticResource BoolVis}" ConverterParameter="invert" /></TextBlock.Visibility>
+                </TextBlock>
+                <Button x:Name="ReadMoreButton" Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Margin="0,4,0,0" Click="ReadMore_Click"
+                        AutomationProperties.Name="Read more" Visibility="Collapsed">
+                    <TextBlock x:Name="ReadMoreText" Text="Read more" FontSize="15" FontWeight="SemiBold" />
+                </Button>
+                <!-- Languages (v1.6): the work's VNDB availability with English and Russian first and the rest behind a keyboard-accessible
+                     "+N" (built in code), then the installed edition's languages when known. -->
+                <TextBlock x:Name="LanguagesBlock" Margin="0,12,0,0" FontSize="15.5" Foreground="{DynamicResource T_FFF0E6E0}" TextWrapping="Wrap"
+                           LineHeight="26" LineStackingStrategy="BlockLineHeight" Effect="{DynamicResource TextHalo}"
+                           AutomationProperties.Name="Languages available for this work" Visibility="{Binding HasWorkLanguages, Converter={StaticResource BoolVis}}" />
+                <TextBlock x:Name="EditionLanguagesBlock" Margin="0,6,0,0" FontSize="15.5" Foreground="{DynamicResource T_FFF0E6E0}" TextWrapping="Wrap"
+                           LineHeight="24" LineStackingStrategy="BlockLineHeight" Effect="{DynamicResource TextHalo}"
+                           ToolTip="Languages of your installed edition (Edit → Languages)" AutomationProperties.Name="Installed edition languages"
+                           Visibility="{Binding HasEditionLanguages, Converter={StaticResource BoolVis}}" />
+                <TextBlock Text="{Binding LanguageNote}" FontSize="14" Foreground="{DynamicResource AccentHoverBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
+                           Visibility="{Binding HasLanguageNote, Converter={StaticResource BoolVis}}" />
+                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                    <Button x:Name="VndbLinkButton" Style="{StaticResource LinkButton}" VerticalAlignment="Center" Click="OpenVndb_Click"
+                            ToolTip="{Binding VndbUrl}" AutomationProperties.Name="Open on VNDB" Visibility="{Binding HasVndb, Converter={StaticResource BoolVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="VndbText" Text="VNDB" FontSize="15.5" TextDecorations="Underline" />
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="12" Margin="6,2,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="VndbLookupButton" Style="{StaticResource OutlineButton}" VerticalAlignment="Center" Padding="10,3" FontSize="13" Click="DetailVndb_Click"
+                            AutomationProperties.Name="Find this novel on VNDB" ToolTip="Search VNDB and link this visual novel (adds description, languages, screenshots)">
+                        <Button.Visibility><Binding Path="HasVndb" Converter="{StaticResource BoolVis}" ConverterParameter="invert" /></Button.Visibility>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="11" Margin="0,0,7,0" />
+                            <TextBlock Text="Find on VNDB" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+            </Grid>
+
+                </StackPanel>
+            </ScrollViewer>
+
             <!-- Status line -->
-            <TextBlock x:Name="StatusText" Grid.Row="3" Margin="42,0,40,8" Text="{Binding Status}" FontSize="12" TextTrimming="CharacterEllipsis" Effect="{DynamicResource TextHalo}">
+            <TextBlock x:Name="StatusText" Grid.Row="1" Margin="42,4,40,8" Text="{Binding Status}" FontSize="12" TextTrimming="CharacterEllipsis" Effect="{DynamicResource TextHalo}">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
                         <Setter Property="Foreground" Value="{DynamicResource T_FF8C7F7A}" />

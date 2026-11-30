@@ -101,6 +101,24 @@ public sealed class HeroLayer : FrameworkElement
             dc.DrawRectangle(lift, null, full);
         }
 
+        try { DrawArt(dc, v, w, h, cx); }
+        catch (Exception ex) when (ex is ArgumentException or ArithmeticException or InvalidOperationException)
+        {
+            // Never let artwork placement break a layout pass (it runs inside Arrange on every WM_SIZE); the ambient
+            // gradient above stays as the fallback. Logged once per minute so a resize can't flood the log.
+            if (DateTime.UtcNow - _lastRenderError > TimeSpan.FromMinutes(1))
+            {
+                _lastRenderError = DateTime.UtcNow;
+                VNLibrary.Core.Log.Error($"Hero artwork render failed at {w:0.###}x{h:0.###} (gradient shown instead)", ex);
+            }
+        }
+        dc.Pop();
+    }
+
+    private static DateTime _lastRenderError = DateTime.MinValue;
+
+    private void DrawArt(DrawingContext dc, HeroVisual v, double w, double h, double cx)
+    {
         if (v.Image is { PixelWidth: > 0, PixelHeight: > 0 } img)
         {
             double iw = img.PixelWidth, ih = img.PixelHeight;
@@ -120,7 +138,6 @@ public sealed class HeroLayer : FrameworkElement
                 }
             }
         }
-        dc.Pop();
     }
 
     /// <summary>Fill placement with the focus point at <paramref name="targetX"/>; see <see cref="ArtFramingMath.LayoutAt"/>.</summary>

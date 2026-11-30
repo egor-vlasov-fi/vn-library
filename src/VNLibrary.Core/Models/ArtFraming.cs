@@ -42,7 +42,7 @@ public static class ArtFramingMath
     /// <summary>Where the image is drawn inside a frame of the given size (may extend past the frame when filling).</summary>
     public static FrameRect Layout(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing)
     {
-        if (imageW <= 0 || imageH <= 0 || frameW <= 0 || frameH <= 0) return new FrameRect(0, 0, 0, 0);
+        if (!Valid(imageW, imageH, frameW, frameH)) return new FrameRect(0, 0, 0, 0);
         var f = (framing ?? ArtFraming.Default).Normalize();
         double s = f.Fit == ArtFit.Fit ? Math.Min(frameW / imageW, frameH / imageH) : Math.Max(frameW / imageW, frameH / imageH);
         double w = imageW * s, h = imageH * s;
@@ -61,10 +61,10 @@ public static class ArtFramingMath
     public static (FrameRect Rect, bool Pillar) BannerLayout(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing,
         double? autoSubjectX = null, double targetFraction = 0.5)
     {
-        if (imageW <= 0 || imageH <= 0 || frameW <= 0 || frameH <= 0) return (new FrameRect(0, 0, 0, 0), false);
+        if (!Valid(imageW, imageH, frameW, frameH)) return (new FrameRect(0, 0, 0, 0), false);
         var f = (framing ?? ArtFraming.Default).Normalize();
         double fx = SubjectX(f, autoSubjectX);
-        double tx = Math.Clamp(targetFraction, 0, 1) * frameW;
+        double tx = (double.IsFinite(targetFraction) ? Math.Clamp(targetFraction, 0, 1) : 0.5) * frameW;
         double s = f.Fit == ArtFit.Fit ? frameH / imageH : Math.Max(frameW / imageW, frameH / imageH);
         double w = imageW * s, h = imageH * s;
         if (w < frameW - 0.5)
@@ -72,10 +72,17 @@ public static class ArtFramingMath
             // Fit and too narrow at full height: show it whole, as large as fits, near the target.
             s = Math.Min(frameW / imageW, frameH / imageH);
             w = imageW * s; h = imageH * s;
-            return (new FrameRect(Math.Clamp(tx - w / 2, 0, frameW - w), (frameH - h) / 2, w, h), w < frameW - 0.5);
+            return (new FrameRect(Math.Clamp(tx - w / 2, 0, Math.Max(0, frameW - w)), (frameH - h) / 2, w, h), w < frameW - 0.5);
         }
-        double x = Math.Clamp(tx - fx * w, frameW - w, 0);
-        double y = h <= frameH ? (frameH - h) / 2 : Math.Clamp(frameH / 2 - f.FocusY * h, frameH - h, 0);
+        if (w < frameW)
+        {
+            // Within half a pixel of the frame width (the banner height is rounded to whole pixels, and frameH / imageH *
+            // imageW is rarely exact): scale up the hair needed to cover instead of leaving a sub-pixel sliver.
+            s = frameW / imageW;
+            w = imageW * s; h = imageH * s;
+        }
+        double x = CoverOffset(tx - fx * w, frameW, w);
+        double y = h <= frameH ? (frameH - h) / 2 : CoverOffset(frameH / 2 - f.FocusY * h, frameH, h);
         return (new FrameRect(x, y, w, h), false);
     }
 
@@ -119,14 +126,14 @@ public static class ArtFramingMath
     /// </summary>
     public static FrameRect LayoutAt(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing, double targetX)
     {
-        if (imageW <= 0 || imageH <= 0 || frameW <= 0 || frameH <= 0) return new FrameRect(0, 0, 0, 0);
+        if (!Valid(imageW, imageH, frameW, frameH) || !double.IsFinite(targetX)) return new FrameRect(0, 0, 0, 0);
         var f = (framing ?? ArtFraming.Default).Normalize();
         double s0 = Math.Max(frameW / imageW, frameH / imageH);
         double fx = f.FocusX;
         double need = Math.Max(fx > 0.001 ? targetX / fx : frameW, fx < 0.999 ? (frameW - targetX) / (1 - fx) : frameW);
         double s = Math.Clamp(need / imageW, s0, s0 * MaxFocusZoom);
         double w = imageW * s, h = imageH * s;
-        double x = Math.Clamp(targetX - fx * w, frameW - w, 0);
+        double x = CoverOffset(targetX - fx * w, frameW, w);
         return new FrameRect(x, Offset(frameH, h, f.FocusY), w, h);
     }
 
@@ -134,8 +141,32 @@ public static class ArtFramingMath
     private static double Offset(double frame, double drawn, double focus)
     {
         if (drawn <= frame) return (frame - drawn) / 2;
-        return Math.Clamp(frame / 2 - focus * drawn, frame - drawn, 0);
+        return CoverOffset(frame / 2 - focus * drawn, frame, drawn);
     }
+
+    /// <summary>Relative tolerance for "the drawn size equals the frame" (floating-point roundoff, not real pixels).</summary>
+    public const double CoverEpsilon = 1e-9;
+
+    /// <summary>
+    /// Clamps <paramref name="desired"/> to [frame - drawn, 0], the offsets at which an image of size <paramref name="drawn"/>
+    /// covers the frame. Scaling by frame / image and back is rarely exact, so a drawn size that should equal the frame can
+    /// come out an ulp short, which made Math.Clamp throw ("2.27E-13 cannot be greater than 0", v1.9 resize). A near-zero
+    /// gap is normalised to an exact fit; a real gap (image smaller than the frame) centres the image instead of throwing.
+    /// </summary>
+    public static double CoverOffset(double desired, double frame, double drawn)
+    {
+        double min = frame - drawn;
+        if (min > 0)
+        {
+            if (min > CoverEpsilon * Math.Max(1, Math.Abs(frame))) return min / 2;
+            min = 0;
+        }
+        return double.IsFinite(desired) ? Math.Clamp(desired, min, 0) : min / 2;
+    }
+
+    private static bool Valid(double imageW, double imageH, double frameW, double frameH) =>
+        imageW > 0 && imageH > 0 && frameW > 0 && frameH > 0 &&
+        double.IsFinite(imageW) && double.IsFinite(imageH) && double.IsFinite(frameW) && double.IsFinite(frameH);
 
     /// <summary>The focus range that actually changes the picture in this frame (outside it the clamp takes over).</summary>
     public static (double Min, double Max) FocusRange(double frame, double drawn) =>
