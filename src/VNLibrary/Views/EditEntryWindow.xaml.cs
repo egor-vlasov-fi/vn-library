@@ -14,12 +14,21 @@ namespace VNLibrary.Views;
 /// <summary>Where the editor opens: details (title, description), the VNDB search, or the artwork controls.</summary>
 public enum EditSection { Details, Vndb, Artwork }
 
+/// <summary>
+/// Set as banner (v1.10): a full-size picture from the screenshot viewer to preview as the banner. Nothing is saved until
+/// the editor's Save; the picture is copied into the edition's artwork folder (the source is left as it is).
+/// </summary>
+public sealed record BannerPreset(string Path, string Description);
+
 public partial class EditEntryWindow : Window
 {
     private readonly LibraryEntry _entry;
     private readonly bool _isNew;
     // Pending art changes: null = unchanged, "" = cleared, path = new source file.
     private string? _pendingCover, _pendingBanner, _pendingBackground;
+    /// <summary>Origin of a pending banner (chosen here, or set from a screenshot); null = unchanged.</summary>
+    private BannerOrigin? _pendingBannerOrigin;
+    private readonly BannerPreset? _preset;
     // VNDB changes are applied on Save: a new link/refresh, or unlinking.
     private VndbLinkResult? _pendingVndb;
     private bool _unlinkVndb;
@@ -30,12 +39,13 @@ public partial class EditEntryWindow : Window
 
     private const string ImageFilter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff|All files|*.*";
 
-    public EditEntryWindow(LibraryEntry entry, bool isNew, EditSection section = EditSection.Details)
+    public EditEntryWindow(LibraryEntry entry, bool isNew, EditSection section = EditSection.Details, BannerPreset? preset = null)
     {
         InitializeComponent();
         DarkWindow.Apply(this);
         _entry = entry;
         _isNew = isNew;
+        _preset = preset;
 
         bool steam = entry.Source == EntrySource.Steam;
         Title = isNew ? "Add Local Novel" : $"Edit · {entry.Title}";
@@ -84,6 +94,21 @@ public partial class EditEntryWindow : Window
             BannerPreview.BannerTarget = BackgroundPreview.BannerTarget = mw.BannerTargetFraction;
             BannerPreview.AutoSubjectX = MainWindow.SubjectFor(App.Services.Paths.ResolveArt(entry.BannerFile));
             _viewportText = $"{vp.Width:0}×{vp.Height:0}";
+        }
+        if (preset is not null)
+        {
+            // The screenshot becomes the pending banner: shown in the framing preview (filled and centred to start), saved only on Save.
+            _pendingBanner = preset.Path;
+            _pendingBannerOrigin = BannerOrigin.Screenshot;
+            BannerPreview.AutoSubjectX = MainWindow.SubjectFor(preset.Path);
+            BannerPreview.Source = Art.Load(preset.Path, BannerDecodeWidth);
+            BannerPreview.Framing = ArtFraming.Default;
+            Title = $"Set as banner · {entry.Title}";
+            Heading.Text = "Set as banner";
+            PresetText.Text = $"{preset.Description}, for {(string.IsNullOrWhiteSpace(entry.Edition) ? entry.Title : $"{entry.Title} ({entry.Edition})")}. " +
+                              "Drag the preview (or use the arrow keys) to choose what shows, or switch to Fit. Save applies it to this edition only; Cancel keeps the current banner.";
+            PresetNotice.Visibility = Visibility.Visible;
+            SaveButton.Content = "Save banner";
         }
         RefreshBackgroundPreview();
         UpdateVndbUi();
@@ -150,6 +175,7 @@ public partial class EditEntryWindow : Window
         var f = PickImage("Choose a banner image");
         if (f is null) return;
         _pendingBanner = f;
+        _pendingBannerOrigin = BannerOrigin.Custom;
         BannerPreview.AutoSubjectX = MainWindow.SubjectFor(f);
         BannerPreview.Source = Art.Load(f, BannerDecodeWidth);
         BannerPreview.Framing = (BannerPreview.Framing ?? ArtFraming.Default).Centered(); // new picture: start centred, keep Fit/Fill
@@ -165,6 +191,7 @@ public partial class EditEntryWindow : Window
     private void ClearBanner_Click(object sender, RoutedEventArgs e)
     {
         _pendingBanner = "";
+        _pendingBannerOrigin = null;
         BannerPreview.Source = null;
         BannerPreview.Framing = ArtFraming.Default;
         RefreshBackgroundPreview();
@@ -232,6 +259,8 @@ public partial class EditEntryWindow : Window
                                    : "Your chosen point sits at the dashed line. Reset framing returns to automatic placement.")
                   : "The whole banner is visible at this size, so there's nothing to reframe.");
 
+        UpdateHeroSource();
+
         var gf = BackgroundPreview.Framing ?? ArtFraming.Default;
         bool hasBg = BackgroundPreview.Source is not null;
         BackgroundResetButton.IsEnabled = hasBg && !gf.IsCentered;
@@ -239,6 +268,34 @@ public partial class EditEntryWindow : Window
         BackgroundFrameHint.Text = BackgroundPreview.CanPan
             ? $"The preview has the featured area's current shape{(_viewportText is null ? "" : $" ({_viewportText})")}. Drag to choose what stays in view; the same spot stays centred when the window is resized."
             : $"The preview has the featured area's current shape{(_viewportText is null ? "" : $" ({_viewportText})")}. The whole image fits, so there's nothing to reframe at this size.";
+    }
+
+    private string? _heroSourceKey;
+
+    /// <summary>
+    /// v1.10: names the picture the featured area will show with the choices made here (Custom background, Custom banner,
+    /// Steam artwork, VNDB screenshot, Cover fallback), and why a saved banner is skipped when it is.
+    /// </summary>
+    private void UpdateHeroSource()
+    {
+        var paths = App.Services.Paths;
+        string? background = _pendingBackground == "" ? null : _pendingBackground ?? paths.ResolveArt(_entry.BackgroundFile);
+        string? banner = _pendingBanner == "" ? null : _pendingBanner ?? paths.ResolveArt(_entry.BannerFile);
+        string? cover = _pendingCover == "" ? paths.ResolveArt(CurrentVndbView().Vndb?.CoverFile) : _pendingCover ?? paths.ResolveArt(CurrentVndbView().EffectiveCoverFile);
+        bool bannerExplicit = banner is not null && (_pendingBanner is null ? _entry.BannerIsExplicit : _pendingBannerOrigin is BannerOrigin.Custom or BannerOrigin.Screenshot);
+        var shots = CurrentVndbView().Vndb?.Screenshots;
+        string key = $"{background}|{banner}|{cover}|{bannerExplicit}|{shots?.Count}";
+        if (key == _heroSourceKey) return;
+        _heroSourceKey = key;
+        static ImageSize? Size(string? p) => Art.PixelSize(p) is { } s ? new ImageSize(s.Width, s.Height) : null;
+        var bannerSize = Size(banner);
+        var choice = HeroArt.Pick(background, Size(background), null, banner, bannerSize, null, shots, cover, Size(cover), bannerExplicit);
+        HeroSourceRun.Text = HeroArtText.Source(choice.Kind, bannerExplicit, _entry.Source)
+            + (choice.Kind == HeroArtKind.Banner && bannerSize is { } bs ? $" ({bs.Width}×{bs.Height})" : "");
+        var why = HeroArtText.BannerSkipped(bannerSize, bannerExplicit, choice.Kind);
+        HeroSourceWhy.Text = why ?? "";
+        HeroSourceWhy.Visibility = why is null ? Visibility.Collapsed : Visibility.Visible;
+        Log.Info($"Edit artwork for '{_entry.Title}': featured area shows {HeroSourceRun.Text}{(why is null ? "" : $" ({why})")}");
     }
 
     private void BannerFit_Changed(object sender, RoutedEventArgs e)
@@ -501,8 +558,13 @@ public partial class EditEntryWindow : Window
         {
             if (_pendingCover == "") { store.RemoveArt(updated.Id, ArtKind.Cover); updated.CoverFile = null; }
             else if (_pendingCover is not null) updated.CoverFile = store.ImportArt(updated.Id, _pendingCover, ArtKind.Cover);
-            if (_pendingBanner == "") { store.RemoveArt(updated.Id, ArtKind.Banner); updated.BannerFile = null; }
-            else if (_pendingBanner is not null) updated.BannerFile = store.ImportArt(updated.Id, _pendingBanner, ArtKind.Banner);
+            if (_pendingBanner == "") { store.RemoveArt(updated.Id, ArtKind.Banner); updated.BannerFile = null; updated.BannerOrigin = null; }
+            else if (_pendingBanner is not null)
+            {
+                updated.BannerFile = store.ImportArt(updated.Id, _pendingBanner, ArtKind.Banner);
+                updated.BannerOrigin = _pendingBannerOrigin ?? BannerOrigin.Custom;
+                Log.Info($"Banner for {updated.Id} ('{updated.Title}'): {Path.GetFileName(updated.BannerFile)} ({updated.BannerOrigin}) from {_pendingBanner}");
+            }
             if (_pendingBackground == "") { store.RemoveArt(updated.Id, ArtKind.Background); updated.BackgroundFile = null; }
             else if (_pendingBackground is not null)
             {

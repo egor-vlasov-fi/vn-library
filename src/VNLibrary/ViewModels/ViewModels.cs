@@ -316,6 +316,9 @@ public sealed class EntryViewModel : ObservableObject
         private set { if (Set(ref _bannerFromCover, value)) { Raise(nameof(BannerDisplayFraming)); Raise(nameof(BannerIsFit)); } }
     }
 
+    private bool _isCurrent;
+    /// <summary>This edition is the selected one (v1.10). Drives the poster outline, so the ring never stays on a different cover when the selection is hidden by a filter.</summary>
+    public bool IsCurrent { get => _isCurrent; set => Set(ref _isCurrent, value); }
     private bool _isRunning;
     public bool IsRunning { get => _isRunning; set => Set(ref _isRunning, value); }
     private bool _remapperRunning;

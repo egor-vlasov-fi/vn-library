@@ -7,6 +7,17 @@ public enum EntrySource { Local, Steam }
 /// <summary>Optional, manual reading status (v1.5). Independent of launch history.</summary>
 public enum ReadingStatus { NotStarted, Reading, OnHold, Completed }
 
+/// <summary>Where an edition's banner came from (v1.10). Explicit choices are shown even when small or 4:3.</summary>
+public enum BannerOrigin
+{
+    /// <summary>Imported automatically from Steam's library artwork.</summary>
+    Steam = 0,
+    /// <summary>An image the user chose in the artwork editor.</summary>
+    Custom = 1,
+    /// <summary>A screenshot the user set as the banner from the screenshot viewer.</summary>
+    Screenshot = 2,
+}
+
 /// <summary>Who handles the controller for a Steam edition. Stored per edition; changes apply on the next launch.</summary>
 public enum SteamControllerMode
 {
@@ -50,6 +61,11 @@ public sealed class LibraryEntry
     // Artwork, stored relative to the data folder. User-chosen art always wins over VNDB art.
     public string? CoverFile { get; set; }
     public string? BannerFile { get; set; }
+    /// <summary>
+    /// Where <see cref="BannerFile"/> came from. Null in files saved before v1.10: a local edition's banner can only have been
+    /// chosen by the user, a Steam edition's is treated as Steam artwork (see <see cref="BannerIsExplicit"/>).
+    /// </summary>
+    public BannerOrigin? BannerOrigin { get; set; }
     /// <summary>User-selected full-window background (local image or a chosen VNDB screenshot).</summary>
     public string? BackgroundFile { get; set; }
     /// <summary>Fit/Fill and focus point for the detail-panel banner. Null = fill, centred.</summary>
@@ -107,6 +123,11 @@ public sealed class LibraryEntry
     /// <summary>The user's cover when set, otherwise the cached VNDB cover (data-relative path).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? EffectiveCoverFile => CoverFile ?? Vndb?.CoverFile;
+
+    /// <summary>The banner was chosen by the user (not imported automatically), so the featured area shows it whatever its size or shape.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool BannerIsExplicit => BannerFile is not null &&
+        (BannerOrigin is Models.BannerOrigin.Custom or Models.BannerOrigin.Screenshot || (BannerOrigin is null && Source == EntrySource.Local));
 
     /// <summary>True when a launch of this edition starts VN Library's remapper.</summary>
     [System.Text.Json.Serialization.JsonIgnore]

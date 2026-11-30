@@ -15,6 +15,9 @@
             </StackPanel>
             <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,12"
                        Text="Follow novel artwork takes a restrained palette from the selected novel's backdrop or cover for VN Library's window, dialogs, menus, selection and buttons. Text keeps the same contrast, warnings and destructive actions keep their colours, and Windows and other apps are unaffected. Without artwork, a neutral palette is used." />
+            <CheckBox x:Name="GlassCheck" Content="Frosted glass" Checked="Glass_Changed" Unchecked="Glass_Changed" AutomationProperties.Name="Frosted glass" />
+            <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,12"
+                       Text="The selected novel's own artwork, softly blurred and tinted, behind the library and details, with light glass highlights on the bars and a few controls. A soft gradient is used when there's no suitable wide artwork. The banner, covers, screenshots and text stay sharp. This happens inside VN Library only: other windows don't show through (that is Window transparency, below)." />
             <CheckBox x:Name="TiltCheck" Content="Tilt covers toward the cursor (3D hover animation)" Checked="Tilt_Changed" Unchecked="Tilt_Changed" />
             <CheckBox x:Name="BackgroundCheck" Content="Soft glow of the selected novel's artwork behind the shelf" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed" />
             <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="A soft tint of the selected novel's wide artwork behind the shelf (never for portrait covers). The featured artwork itself is always shown." />

@@ -17,6 +17,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         DarkWindow.Apply(this);
         TiltCheck.IsChecked = App.Services.Settings.TiltEnabled;
+        GlassCheck.IsChecked = App.Services.Settings.GlassEnabled;
         ShutterCheck.IsChecked = App.Services.Settings.ShutterSound;
         (App.Services.Settings.Theme == Core.Models.AppThemeMode.FollowArtwork ? ThemeArtwork : ThemeWarm).IsChecked = true;
         BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
@@ -59,6 +60,16 @@ public partial class SettingsWindow : Window
         App.Services.Settings.Theme = mode;
         App.Services.SaveSettings();
         Core.Log.Info($"Theme: {mode}");
+        (Owner as MainWindow)?.ApplyVisualSettings();
+    }
+
+    /// <summary>Applies at once (the library behind this dialog switches); saved immediately. Transparency is unaffected.</summary>
+    private void Glass_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        App.Services.Settings.GlassEnabled = GlassCheck.IsChecked == true;
+        App.Services.SaveSettings();
+        Core.Log.Info($"Settings: frosted glass {(App.Services.Settings.GlassEnabled ? "on" : "off")}");
         (Owner as MainWindow)?.ApplyVisualSettings();
     }
 

@@ -82,17 +82,14 @@
                     <ControlTemplate TargetType="ListBoxItem">
                         <StackPanel Background="Transparent">
                             <Grid>
-                                <Border x:Name="Glow" CornerRadius="14" Margin="-6" Background="{DynamicResource AccentBrush}" Opacity="0">
-                                    <Border.Effect><BlurEffect Radius="16" /></Border.Effect>
-                                </Border>
                                 <Border x:Name="Shadow" CornerRadius="10" Background="#000000" Margin="2,6,2,-4" Opacity="0.5">
                                     <Border.Effect><BlurEffect Radius="14" /></Border.Effect>
                                 </Border>
-                                <c:TiltPoster x:Name="Poster" Source="{Binding Cover}" CornerRadius="10"
+                                <!-- v1.10: the outline (flush with the cover edge) and the glow are drawn by the poster itself, so the tilt moves
+                                     cover, outline and glow together; the brighter part follows the cursor. Bounds and hit area never change. -->
+                                <c:TiltPoster x:Name="Poster" Source="{Binding Cover}" CornerRadius="10" GlowBrush="{DynamicResource AccentBrush}"
+                                              AutomationProperties.AutomationId="Poster"
                                               TiltEnabled="{Binding DataContext.TiltEnabled, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                <!-- v1.8: the outline straddles the cover edge (1 px out, 1 px over the art) with arcs concentric to the cover's
-                                     10 px corners, so no shadow shows between them. The poster's bounds and layout never change. -->
-                                <Border x:Name="Ring" CornerRadius="11" Margin="-1" BorderThickness="2" BorderBrush="Transparent" IsHitTestVisible="False" />
                                 <!-- Favorites only: a small star -->
                                 <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,7,0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource T_D9150F11}"
                                         IsHitTestVisible="False" Visibility="{Binding IsFavorite, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Favorite">
@@ -117,15 +114,15 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="TitleText" Property="Foreground" Value="White" />
                             </Trigger>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                <Setter TargetName="Glow" Property="Opacity" Value="0.28" />
+                            <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                <Setter TargetName="Poster" Property="RingBrush" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Poster" Property="GlowOpacity" Value="0.28" />
                                 <Setter TargetName="TitleText" Property="Foreground" Value="White" />
                                 <Setter TargetName="MetaText" Property="Foreground" Value="{DynamicResource AccentHoverBrush}" />
-                            </Trigger>
+                            </DataTrigger>
                             <!-- The poster a menu was opened on (may differ from the selection) -->
                             <Trigger Property="Tag" Value="menu">
-                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource T_B3F4ECE7}" />
+                                <Setter TargetName="Poster" Property="RingBrush" Value="{DynamicResource T_B3F4ECE7}" />
                                 <Setter TargetName="TitleText" Property="Foreground" Value="White" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -224,6 +221,24 @@
                     </LinearGradientBrush>
                 </Border.Background>
             </Border>
+            <!-- v1.10 frosted glass (Settings > Appearance): the selected novel's artwork, blurred once on the CPU and scaled up,
+                 under a tint whose strength follows the artwork's brightness. Static bitmaps only: nothing re-blurs while
+                 scrolling or resizing. Without suitable wide artwork, a soft gradient from the cover's colours. -->
+            <Grid x:Name="GlassHost" Opacity="0" Visibility="Collapsed">
+                <Border x:Name="GlassGradient" Opacity="0" />
+                <Image x:Name="GlassA" Stretch="UniformToFill" Opacity="0" RenderOptions.BitmapScalingMode="HighQuality" />
+                <Image x:Name="GlassB" Stretch="UniformToFill" Opacity="0" RenderOptions.BitmapScalingMode="HighQuality" />
+                <Border x:Name="GlassTintLayer" Background="{DynamicResource BgBrush}" Opacity="0.6" />
+                <Border x:Name="GlassVignette">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#00000000" Offset="0" />
+                            <GradientStop Color="#00000000" Offset="0.45" />
+                            <GradientStop Color="#33000000" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+            </Grid>
         </Grid>
 
         <!-- ===== Content (v1.9): one vertical scroll area below the toolbar: banner, Continue Playing, then Library | details ===== -->
@@ -241,7 +256,7 @@
                     <c:HeroLayer x:Name="HeroA" />
                     <c:HeroLayer x:Name="HeroB" Opacity="0" />
                     <Border x:Name="HeroLeftShadeLayer" Background="{StaticResource HeroLeftShade}" />
-                    <Border Background="{StaticResource HeroBottomShade}" />
+                    <Border x:Name="HeroBottomShadeLayer" Background="{StaticResource HeroBottomShade}" />
                     <Border VerticalAlignment="Bottom" Height="1" Background="{DynamicResource T_26F2A488}" />
                 </Grid>
 
@@ -325,6 +340,26 @@
             <!-- ===== Continue Playing banner (optional; off reclaims its space) ===== -->
             <Border x:Name="ContinueStrip" Margin="40,14,40,0" Height="56" CornerRadius="12" Background="{DynamicResource T_B3221A1D}" BorderBrush="#24FFFFFF" BorderThickness="1"
                     DataContext="{Binding Featured}" Visibility="{Binding DataContext.ShowContinueStrip, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
+                <Grid>
+                <!-- v1.10: a faint view of the artwork of the edition this strip launches (not the selected one), fading toward the text -->
+                <Border x:Name="ContinueArt" CornerRadius="11" Opacity="0" IsHitTestVisible="False">
+                    <Border.OpacityMask>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#66000000" Offset="0" />
+                            <GradientStop Color="#99000000" Offset="0.45" />
+                            <GradientStop Color="#FF000000" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.OpacityMask>
+                </Border>
+                <Border x:Name="ContinueSheen" CornerRadius="11" IsHitTestVisible="False" Visibility="Collapsed">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#1FFFFFFF" Offset="0" />
+                            <GradientStop Color="#08FFFFFF" Offset="0.5" />
+                            <GradientStop Color="#00FFFFFF" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
                 <Grid Margin="10,0,14,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -351,6 +386,7 @@
                             </StackPanel>
                         </Button>
                     </StackPanel>
+                </Grid>
                 </Grid>
             </Border>
 
@@ -527,7 +563,7 @@
 
                 <TextBlock x:Name="AboutHeading" Text="About" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="28"
                            Effect="{DynamicResource TextHalo}" />
-                <TextBlock x:Name="DescriptionText" Text="{Binding Description}" FontSize="16" LineHeight="24" LineStackingStrategy="BlockLineHeight" MaxHeight="96"
+                <TextBlock x:Name="DescriptionText" Text="{Binding Description}" FontSize="17.5" LineHeight="27.5" LineStackingStrategy="BlockLineHeight" MaxHeight="96"
                            TextWrapping="Wrap" TextTrimming="WordEllipsis" Foreground="{DynamicResource T_FFF0E6E0}" Margin="0,6,0,0" Effect="{DynamicResource TextHalo}"
                            Visibility="{Binding HasDescription, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Description" />
                 <TextBlock Text="No description yet." Foreground="{DynamicResource T_B3EADFD9}" FontStyle="Italic" FontSize="15.5" Margin="0,6,0,0">
@@ -571,6 +607,32 @@
                 </StackPanel>
             </ScrollViewer>
 
+            <!-- v1.10 Back to selected: appears when the selected cover is scrolled out of view. Scrolls only; the selection, filters
+                 and gallery tab stay as they are. When a filter or search hides the selected edition, it says so and offers to
+                 clear it; nothing is cleared without that click. -->
+            <StackPanel x:Name="BackToSelectedHost" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16" Visibility="Collapsed">
+                <Border x:Name="HiddenNotice" CornerRadius="12" Padding="16,12" Margin="0,0,0,10" Background="{DynamicResource T_F51D1518}" BorderBrush="{DynamicResource T_33F2A488}"
+                        BorderThickness="1" Visibility="Collapsed" MaxWidth="560" AutomationProperties.Name="Selected edition is hidden">
+                    <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="4" Direction="270" Opacity="0.5" Color="Black" /></Border.Effect>
+                    <StackPanel>
+                        <TextBlock x:Name="HiddenNoticeText" TextWrapping="Wrap" FontSize="14" Foreground="{DynamicResource T_FFF0E6E0}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <Button x:Name="HiddenShowButton" Style="{StaticResource AccentButton}" Padding="12,5" Click="HiddenShow_Click" AutomationProperties.Name="Show the selected edition" />
+                            <Button x:Name="HiddenKeepButton" Style="{StaticResource OutlineButton}" Padding="12,5" Margin="8,0,0,0" FontSize="13.5" Click="HiddenKeep_Click"
+                                    AutomationProperties.Name="Keep the filter" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Button x:Name="BackToSelectedButton" HorizontalAlignment="Center" Style="{StaticResource OutlineButton}" Padding="14,6" FontSize="13.5" Height="36"
+                        Background="{DynamicResource T_F51D1518}" Click="BackToSelected_Click" AutomationProperties.Name="Back to selected" ToolTip="Scroll back to the selected cover">
+                    <Button.Effect><DropShadowEffect BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.45" Color="Black" /></Button.Effect>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="BackToSelectedGlyph" Style="{StaticResource Icon}" Text="&#xE74A;" FontSize="11" Margin="0,1,8,0" />
+                        <TextBlock x:Name="BackToSelectedText" Text="Back to selected" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
             <!-- Status line -->
             <TextBlock x:Name="StatusText" Grid.Row="1" Margin="42,4,40,8" Text="{Binding Status}" FontSize="12" TextTrimming="CharacterEllipsis" Effect="{DynamicResource TextHalo}">
                 <TextBlock.Style>
@@ -602,6 +664,15 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Rectangle x:Name="TopBarFill" Grid.ColumnSpan="10" Fill="{DynamicResource BgBrush}" Opacity="0.95" IsHitTestVisible="False" />
+                <Rectangle x:Name="TopBarSheen" Grid.ColumnSpan="10" IsHitTestVisible="False" Visibility="Collapsed">
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#16FFFFFF" Offset="0" />
+                            <GradientStop Color="#05FFFFFF" Offset="0.6" />
+                            <GradientStop Color="#00FFFFFF" Offset="1" />
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
                 <StackPanel Orientation="Horizontal" Margin="18,0,0,0" VerticalAlignment="Center">
                     <Image Source="Assets/app.ico" Width="26" Height="26" RenderOptions.BitmapScalingMode="HighQuality" />
                     <TextBlock Text="VN Library" FontSize="16" FontWeight="SemiBold" Margin="11,0,0,1" VerticalAlignment="Center" />
@@ -708,7 +779,7 @@
                         </Button>
                     </Grid>
                     <ScrollViewer x:Name="DescriptionScroll" Grid.Row="1" Margin="0,16,0,0" VerticalScrollBarVisibility="Auto" Padding="0,0,14,0" Focusable="False">
-                        <TextBlock x:Name="FullDescriptionText" Text="{Binding Description}" TextWrapping="Wrap" FontSize="16" LineHeight="26" Foreground="{DynamicResource T_FFF0E6E0}"
+                        <TextBlock x:Name="FullDescriptionText" Text="{Binding Description}" TextWrapping="Wrap" FontSize="17.5" LineHeight="28" Foreground="{DynamicResource T_FFF0E6E0}"
                                    AutomationProperties.Name="Full description text" />
                     </ScrollViewer>
                     <TextBlock Grid.Row="2" Style="{StaticResource Hint}" Margin="0,14,0,0" Visibility="{Binding DescriptionFromVndb, Converter={StaticResource BoolVis}}"
@@ -777,6 +848,14 @@
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="14" />
             </Button>
             <TextBlock x:Name="ViewerCaption" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,26" FontSize="14" Foreground="{DynamicResource T_FFD8CCC6}" />
+            <!-- v1.10: use this picture (the full image, not its thumbnail) as the edition's banner; the framing preview opens first -->
+            <Button x:Name="ViewerSetBanner" Style="{StaticResource OutlineButton}" Height="40" Padding="14,0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="22,16,0,0"
+                    Click="ViewerSetBanner_Click" AutomationProperties.Name="Set as banner" ToolTip="Use this screenshot as the banner (you can frame it before saving)">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="14" Margin="0,0,9,0" />
+                    <TextBlock Text="Set as banner" />
+                </StackPanel>
+            </Button>
         </Grid>
     </Grid>
 </Window>

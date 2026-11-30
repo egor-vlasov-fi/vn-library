@@ -7,6 +7,11 @@ public sealed class AppSettings
     public bool BackgroundEnabled { get; set; } = true;
     /// <summary>Blur what shows through a transparent window (Windows 11 acrylic). Only applies when transparency is above 0%.</summary>
     public bool AcrylicEnabled { get; set; }
+    /// <summary>
+    /// v1.10 frosted glass: the selected novel's artwork, blurred and tinted, behind the library and details, with light glass
+    /// highlights on the bars and a few controls. Drawn inside VN Library only; independent of <see cref="WindowTransparency"/>.
+    /// </summary>
+    public bool GlassEnabled { get; set; }
     /// <summary>Colours: the fixed warm theme, or a palette that follows the selected novel's artwork (v1.6).</summary>
     public AppThemeMode Theme { get; set; } = AppThemeMode.Warm;
     /// <summary>Show the slim Continue Playing banner under the featured artwork. Off reclaims its space.</summary>

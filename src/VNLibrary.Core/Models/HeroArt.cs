@@ -35,21 +35,54 @@ public static class HeroArt
 
     public static bool IsWide(ImageSize s) => s.Width >= MinWideWidth && s.Aspect >= MinWideAspect;
 
+    /// <summary>Smallest banner shown when the user chose it explicitly (anything smaller is an icon, not artwork).</summary>
+    public const int MinExplicitWidth = 320, MinExplicitHeight = 160;
+
+    /// <summary>
+    /// v1.10: a banner the user chose (or set from a screenshot) is shown whatever its size or shape, 4:3 included, with
+    /// its saved framing; automatic banners (Steam artwork) still have to be <see cref="IsWide"/>.
+    /// </summary>
+    public static bool BannerEligible(ImageSize s, bool explicitChoice) =>
+        explicitChoice ? s.Width >= MinExplicitWidth && s.Height >= MinExplicitHeight : IsWide(s);
+
     public static HeroArtChoice Pick(
         string? background, ImageSize? backgroundSize, ArtFraming? backgroundFraming,
         string? banner, ImageSize? bannerSize, ArtFraming? bannerFraming,
         IEnumerable<VndbImage>? screenshots,
-        string? cover, ImageSize? coverSize)
+        string? cover, ImageSize? coverSize, bool bannerExplicit = false)
     {
         if (background is not null && backgroundSize is { Width: > 0, Height: > 0 } bg)
             return new(HeroArtKind.Background, bg.Aspect >= WideDisplayAspect ? HeroDisplay.Wide : HeroDisplay.Portrait, background, null, bg, backgroundFraming);
-        if (banner is not null && bannerSize is { } bs && IsWide(bs))
+        if (banner is not null && bannerSize is { } bs && BannerEligible(bs, bannerExplicit))
             return new(HeroArtKind.Banner, HeroDisplay.Wide, banner, null, bs, bannerFraming);
         if (screenshots is not null && ScreenshotPicker.HeroCandidate(screenshots) is { } shot)
             return new(HeroArtKind.Screenshot, HeroDisplay.Wide, null, shot.Url, new ImageSize(shot.Width, shot.Height), null);
         if (cover is not null && coverSize is { Width: > 0, Height: > 0 } cs)
             return new(HeroArtKind.Cover, HeroDisplay.Portrait, cover, null, cs, null);
         return HeroArtChoice.None;
+    }
+}
+
+/// <summary>Plain-language names for what the featured area shows (Edit → Artwork).</summary>
+public static class HeroArtText
+{
+    public static string Source(HeroArtKind kind, bool bannerExplicit, EntrySource source) => kind switch
+    {
+        HeroArtKind.Background => "Custom background",
+        HeroArtKind.Banner => bannerExplicit ? "Custom banner" : source == EntrySource.Steam ? "Steam artwork" : "Banner",
+        HeroArtKind.Screenshot => "VNDB screenshot (automatic)",
+        HeroArtKind.Cover => "Cover fallback",
+        _ => "Gradient (no artwork)",
+    };
+
+    /// <summary>Why a saved banner isn't the one shown, or null when it is shown (or there is none).</summary>
+    public static string? BannerSkipped(ImageSize? banner, bool bannerExplicit, HeroArtKind shown)
+    {
+        if (banner is not { } s || shown == HeroArtKind.Banner || shown == HeroArtKind.Background) return null;
+        if (s.Width <= 0) return "The saved banner couldn't be read.";
+        if (bannerExplicit)
+            return $"The saved banner is {s.Width}×{s.Height}, below the {HeroArt.MinExplicitWidth}×{HeroArt.MinExplicitHeight} minimum.";
+        return $"The automatic banner is {s.Width}×{s.Height}; automatic artwork needs at least {HeroArt.MinWideWidth} px width and a 16:10 shape. Choose it yourself to show it anyway.";
     }
 }
 

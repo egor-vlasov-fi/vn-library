@@ -52,10 +52,13 @@ public partial class MainWindow : Window
         };
         // Columns beside the details follow the number of covers (a filter or a new edition changes it).
         ((System.Collections.Specialized.INotifyCollectionChanged)Library.Items).CollectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateMainLayout, DispatcherPriority.Loaded);
+        // Back to selected follows scrolling (cheap: one transform of the selected cover).
+        PageScroll.ScrollChanged += (_, _) => UpdateBackToSelected();
         _vm.SetStatus(_vm.IsEmpty ? $"Data folder: {S.Paths.Root}" : $"Loaded {_vm.CountText} from {S.Paths.Root}");
         if (S.Settings.LastSelectedEntry is Guid last)
             _vm.Selected = _vm.Entries.FirstOrDefault(x => x.Id == last);
         _vm.Selected ??= _vm.View.Cast<EntryViewModel>().FirstOrDefault();
+        foreach (var en in _vm.Entries) en.IsCurrent = ReferenceEquals(en, _vm.Selected);
 
         if (S.Settings.WindowWidth is double w && S.Settings.WindowHeight is double h && w >= MinWidth && h >= MinHeight)
         { Width = w; Height = h; }
@@ -71,8 +74,11 @@ public partial class MainWindow : Window
         {
             // The page opens at the top (banner first); focusing the shelf must not scroll it.
             Library.Focus();
+            _glassApplied = Glass;
+            if (Glass) { Log.Info("Glass appearance on"); ApplyGlassChrome(); }
             UpdateHero();
             UpdateMainLayout();
+            UpdateContinueArt();
         };
         SourceInitialized += (_, _) => { ApplyTransparency(); InitChrome(); };
         // "Played 5 min ago" labels stay current.
@@ -85,6 +91,7 @@ public partial class MainWindow : Window
             switch (e.PropertyName)
             {
                 case nameof(MainViewModel.Selected):
+                    foreach (var en in _vm.Entries) en.IsCurrent = ReferenceEquals(en, _vm.Selected);
                     // A search or filter hid the selected edition: show the first one still on the shelf instead of a blank area.
                     if (_vm.Selected is null && !_vm.IsEmpty)
                         Dispatcher.BeginInvoke(() => { if (_vm.Selected is null) _vm.Selected = _vm.View.Cast<EntryViewModel>().FirstOrDefault(); }, DispatcherPriority.Background);
@@ -96,6 +103,16 @@ public partial class MainWindow : Window
                     _vm.Selected?.EnsureShotsLoaded();
                     _vm.Selected?.RefreshPersonal();
                     UpdateGallery(selectionChanged: true);
+                    HiddenNotice.Visibility = Visibility.Collapsed;
+                    QueueBackToSelected();
+                    break;
+                case nameof(MainViewModel.Featured):
+                    UpdateContinueArt();
+                    break;
+                case nameof(MainViewModel.HasActiveFilter):
+                case nameof(MainViewModel.SearchText):
+                case nameof(MainViewModel.Page):
+                    QueueBackToSelected();
                     break;
                 case nameof(MainViewModel.PosterWidth):
                     S.Settings.PosterWidth = _vm.PosterWidth;
@@ -409,6 +426,7 @@ public partial class MainWindow : Window
         BannerTargetFraction = target;
         UpdateHeroShades(width, titleEnd);
         UpdateHeroText();
+        QueueBackToSelected();
     }
 
     /// <summary>Where (0..1 of the banner width) the banner's subject point is placed; the Edit preview uses the same value.</summary>
@@ -424,7 +442,7 @@ public partial class MainWindow : Window
         { l.GradientStops[1].Offset = e * 0.45; l.GradientStops[2].Offset = e * 0.80; l.GradientStops[3].Offset = Math.Min(0.92, e * 1.35); }
     }
 
-    private const double DescLineHeight = 24;
+    private const double DescLineHeight = 27.5;
     /// <summary>About shows this many lines; longer descriptions get Read more.</summary>
     private const int DescLines = 5;
     private const double TileGap = LibraryLayout.TileGap;
@@ -557,11 +575,17 @@ public partial class MainWindow : Window
     /// <summary>Re-apply background and transparency settings (called after Settings changes).</summary>
     public void ApplyVisualSettings()
     {
-        ApplyTransparency();
+        bool glassChanged = _glassApplied != Glass;
+        _glassApplied = Glass;
+        if (glassChanged) { Log.Info($"Glass appearance {(Glass ? "on" : "off")}"); ApplyGlassChrome(); }
+        else ApplyTransparency();
         if (!FollowArtwork) ThemeService.Apply(ThemePalette.Warm);
         _heroKey = null;
         UpdateHero();
+        UpdateContinueArt(force: true);
     }
+
+    private bool _glassApplied;
 
     private bool FollowArtwork => S.Settings.Theme == AppThemeMode.FollowArtwork;
 
@@ -621,7 +645,7 @@ public partial class MainWindow : Window
         BackdropHost.Opacity = 1 - t;
         HeroArtHost.Opacity = 1 - t * 0.6;
         // The bar takes the theme's base colour (BgBrush follows the theme) at the transparency's opacity.
-        TopBarFill.Opacity = 0.95 * (1 - t * 0.6);
+        TopBarFill.Opacity = (Glass ? 0.62 : 0.95) * (1 - t * 0.6);
         // Text drawn straight on the backdrop gets a soft dark halo while the window is see-through.
         Resources["TextHalo"] = t > 0 ? TextHalo : null;
     }
@@ -649,39 +673,29 @@ public partial class MainWindow : Window
             ShowHero(ThemedNeutral(), null, null);
             return;
         }
-        string? background = S.Paths.ResolveArt(entry.BackgroundFile), banner = S.Paths.ResolveArt(entry.BannerFile), cover = S.Paths.ResolveArt(entry.EffectiveCoverFile);
-        var bgFraming = entry.BackgroundFraming;
-        var bannerFraming = entry.BannerFraming;
-        var shots = entry.Vndb?.Screenshots?.ToList();
         var dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
         int decodeWidth = (int)Math.Clamp(Math.Max(ActualWidth, 1280) * dpi, 1280, 3840);
-        bool glow = S.Settings.BackgroundEnabled;
+        bool glass = Glass;
+        bool glow = S.Settings.BackgroundEnabled && !glass; // glass mode has its own artwork backdrop
         bool follow = FollowArtwork;
         string title = entry.Title;
+        var paths = S.Paths;
+        var screenshots = S.Screenshots;
         Task.Run(() =>
         {
             if (Art.DebugDelayMs > 0) Thread.Sleep(Art.DebugDelayMs);
             if (v != Volatile.Read(ref _heroVersion)) return null;
-            static ImageSize? Size(string? p) => Art.PixelSize(p) is { } s ? new ImageSize(s.Width, s.Height) : null;
-            var choice = HeroArt.Pick(background, Size(background), bgFraming, banner, Size(banner), bannerFraming, shots, cover, Size(cover));
+            var choice = ResolveHeroArt(entry, paths, screenshots);
             string? path = choice.Path;
-            if (choice.Kind == HeroArtKind.Screenshot)
-            {
-                path = S.Screenshots.GetAsync(choice.ScreenshotUrl!).GetAwaiter().GetResult();
-                if (path is null) // offline: fall back to the next choice
-                {
-                    choice = HeroArt.Pick(background, Size(background), bgFraming, banner, Size(banner), bannerFraming, null, cover, Size(cover));
-                    path = choice.Path;
-                }
-            }
             if (v != Volatile.Read(ref _heroVersion)) return null;
             BitmapSource? bmp = path is null ? null : LoadCached(path, choice.Display == HeroDisplay.Portrait ? 1000 : decodeWidth);
             var (left, mid, right) = Palette(path);
             // The soft shelf glow is for wide art only: a portrait cover is never repeated as a blurred wallpaper.
             BitmapSource? soft = glow && path is not null && choice.Display == HeroDisplay.Wide ? LoadCached(path, 0) : null;
+            var glassArt = glass ? GlassFor(bmp is null ? null : path, choice.Display, left, mid, right) : null;
             var theme = follow ? ThemeFor(bmp is null ? null : path) : null;
             double? subject = choice.Display == HeroDisplay.Wide ? SubjectFor(path) : null;
-            return new HeroLoad(choice with { Path = path }, bmp, left, mid, right, soft, theme, subject);
+            return new HeroLoad(choice, bmp, left, mid, right, soft, theme, subject, glassArt);
         }).ContinueWith(t =>
         {
             if (t.IsFaulted) { Log.Warn($"Artwork for '{title}' failed: {t.Exception?.GetBaseException().Message}"); return; }
@@ -696,10 +710,165 @@ public partial class MainWindow : Window
                 : new HeroVisual(c.Display, r.Image, c.Framing, r.Left, r.Mid, r.Right, $"{c.Path}|{c.Display}", r.Subject);
             Log.Info($"Artwork for '{title}': {c.Kind} {(c.Path is null ? "" : Path.GetFileName(c.Path))} ({c.Size.Width}x{c.Size.Height}, {c.Display}{(c.Framing?.Fit == ArtFit.Fit ? ", Fit" : "")})");
             ShowHero(visual, c.Aspect, r.Soft);
+            ShowGlass(r.Glass);
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
-    private sealed record HeroLoad(HeroArtChoice Choice, BitmapSource? Image, Color Left, Color Mid, Color Right, BitmapSource? Soft, ThemePalette? Theme, double? Subject);
+    private sealed record HeroLoad(HeroArtChoice Choice, BitmapSource? Image, Color Left, Color Mid, Color Right, BitmapSource? Soft, ThemePalette? Theme, double? Subject,
+        GlassArt? Glass = null);
+
+    /// <summary>
+    /// The featured artwork of one edition (<see cref="HeroArt.Pick"/>, with the path of a VNDB screenshot resolved through the
+    /// screenshot cache). Runs off the UI thread; shared by the banner and the Continue Playing strip.
+    /// </summary>
+    public static HeroArtChoice ResolveHeroArt(LibraryEntry entry, Core.Storage.AppPaths paths, ScreenshotCache screenshots, bool allowDownload = true)
+    {
+        string? background = paths.ResolveArt(entry.BackgroundFile), banner = paths.ResolveArt(entry.BannerFile), cover = paths.ResolveArt(entry.EffectiveCoverFile);
+        static ImageSize? Size(string? p) => Art.PixelSize(p) is { } s ? new ImageSize(s.Width, s.Height) : null;
+        bool explicitBanner = entry.BannerIsExplicit;
+        var shots = entry.Vndb?.Screenshots?.ToList();
+        var choice = HeroArt.Pick(background, Size(background), entry.BackgroundFraming, banner, Size(banner), entry.BannerFraming, shots, cover, Size(cover), explicitBanner);
+        if (choice.Kind == HeroArtKind.Screenshot)
+        {
+            var path = allowDownload ? screenshots.GetAsync(choice.ScreenshotUrl!).GetAwaiter().GetResult() : screenshots.TryGet(choice.ScreenshotUrl!);
+            if (path is null) // offline: fall back to the next choice
+                return HeroArt.Pick(background, Size(background), entry.BackgroundFraming, banner, Size(banner), entry.BannerFraming, null, cover, Size(cover), explicitBanner);
+            return choice with { Path = path };
+        }
+        return choice;
+    }
+
+    // ---------- Frosted glass (v1.10) ----------
+
+    /// <summary>The blurred backdrop of one artwork (or a soft gradient) and the tint that keeps text readable on it.</summary>
+    public sealed record GlassArt(string Key, BitmapSource? Image, Color A, Color B, Color C, double Tint);
+
+    private static readonly Dictionary<string, GlassArt> GlassCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool Glass => S.Settings.GlassEnabled;
+
+    /// <summary>
+    /// Wide artwork: decoded small and box-blurred once (the window scales the result up; nothing blurs per frame), with
+    /// the tint opacity measured on the blurred pixels (<see cref="GlassTint"/>). Covers and missing art: a soft gradient
+    /// from the artwork's colours (a portrait cover is never enlarged into a blurred wallpaper).
+    /// </summary>
+    private static GlassArt GlassFor(string? path, HeroDisplay display, Color left, Color mid, Color right)
+    {
+        static Color Lift(Color c, double k) => Color.FromRgb((byte)Math.Min(255, c.R * k + 10), (byte)Math.Min(255, c.G * k + 6), (byte)Math.Min(255, c.B * k + 8));
+        GlassArt Gradient() => new($"gradient|{left}|{mid}|{right}", null, Lift(left, 1.7), Lift(mid, 1.5), Lift(right, 1.7), GlassTint.MinOpacity);
+        if (path is null || display != HeroDisplay.Wide) return Gradient();
+        lock (GlassCache)
+            if (GlassCache.TryGetValue(path, out var hit)) return hit;
+        var sw = Stopwatch.StartNew();
+        GlassArt result;
+        var soft = Art.LoadSoft(path, 160, 6);
+        if (soft is null) result = Gradient();
+        else
+        {
+            int w = soft.PixelWidth, h = soft.PixelHeight;
+            var px = new byte[w * h * 4];
+            soft.CopyPixels(px, w * 4, 0);
+            // A little more colour than the raw blur (pale art otherwise turns grey under the tint).
+            for (int i = 0; i < px.Length; i += 4)
+            {
+                double l = 0.114 * px[i] + 0.587 * px[i + 1] + 0.299 * px[i + 2];
+                for (int c = 0; c < 3; c++) px[i + c] = (byte)Math.Clamp(Math.Round(l + (px[i + c] - l) * 1.3), 0, 255);
+            }
+            var boosted = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, px, w * 4);
+            boosted.Freeze();
+            double tint = GlassTint.RequiredOpacity(px, w, h, 0x15, 0x0F, 0x11);
+            result = new GlassArt(path, boosted, left, mid, right, tint);
+            Log.Info($"Glass backdrop for {Path.GetFileName(path)}: {w}x{h} blurred, tint {tint:0.00} ({sw.ElapsedMilliseconds} ms)");
+        }
+        lock (GlassCache)
+        {
+            if (GlassCache.Count > 24) GlassCache.Clear();
+            GlassCache[path] = result;
+        }
+        return result;
+    }
+
+    private bool _glassFrontIsA;
+    private string? _glassKey;
+
+    /// <summary>Cross-fades the glass backdrop to the selected edition's (static images; one opacity animation per switch).</summary>
+    private void ShowGlass(GlassArt? art)
+    {
+        if (!Glass || art is null) return;
+        if (art.Key == _glassKey) return;
+        _glassKey = art.Key;
+        var fade = new Duration(TimeSpan.FromMilliseconds(380));
+        var ease = new QuadraticEase { EasingMode = EasingMode.EaseInOut };
+        var front = _glassFrontIsA ? GlassA : GlassB;
+        var back = _glassFrontIsA ? GlassB : GlassA;
+        if (art.Image is { } img)
+        {
+            back.Source = img;
+            back.BeginAnimation(OpacityProperty, new DoubleAnimation(1, fade) { EasingFunction = ease });
+            front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade) { EasingFunction = ease });
+            _glassFrontIsA = !_glassFrontIsA;
+            GlassGradient.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
+        }
+        else
+        {
+            var g = new LinearGradientBrush(new GradientStopCollection { new(art.A, 0), new(art.B, 0.55), new(art.C, 1) }, new Point(0, 0), new Point(1, 1));
+            g.Freeze();
+            GlassGradient.Background = g;
+            GlassGradient.BeginAnimation(OpacityProperty, new DoubleAnimation(1, fade));
+            front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
+            back.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
+        }
+        GlassTintLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(art.Tint, fade) { EasingFunction = ease });
+        Log.Info($"Glass: {(art.Image is null ? "gradient" : Path.GetFileName(art.Key))}, tint {art.Tint:0.00}");
+    }
+
+    private static readonly Brush GlassFieldBrush = Frozen(new LinearGradientBrush(Color.FromArgb(0x2A, 255, 255, 255), Color.FromArgb(0x10, 255, 255, 255), 90));
+    private static readonly Brush GlassFieldHoverBrush = Frozen(new LinearGradientBrush(Color.FromArgb(0x38, 255, 255, 255), Color.FromArgb(0x18, 255, 255, 255), 90));
+    private static readonly Brush GlassEdgeBrush = Frozen(new LinearGradientBrush(Color.FromArgb(0x52, 255, 255, 255), Color.FromArgb(0x1A, 255, 255, 255), 90));
+    private static readonly Brush GlassButtonBrush = Frozen(new LinearGradientBrush(Color.FromArgb(0x24, 255, 255, 255), Color.FromArgb(0x0A, 255, 255, 255), 90));
+    private static readonly Brush StripEdgeBrush = Frozen(new SolidColorBrush(Color.FromArgb(0x24, 255, 255, 255)));
+    private static Brush Frozen(Brush b) { b.Freeze(); return b; }
+
+    /// <summary>
+    /// Glass on or off: the backdrop, the bar and strip highlights, and glass fills for the search field and outline buttons
+    /// (window-level overrides of the shared brushes, so dialogs keep the standard look). The banner, covers, screenshots,
+    /// text and Play stay as they are. Independent of window transparency (nothing outside the window shows through).
+    /// </summary>
+    private void ApplyGlassChrome()
+    {
+        bool on = Glass;
+        var fade = new Duration(TimeSpan.FromMilliseconds(300));
+        if (on)
+        {
+            GlassHost.Visibility = Visibility.Visible;
+            GlassHost.BeginAnimation(OpacityProperty, new DoubleAnimation(1, fade));
+            Resources["GlassBrush"] = GlassFieldBrush;
+            Resources["GlassHoverBrush"] = GlassFieldHoverBrush;
+            Resources["GlassBorderBrush"] = GlassEdgeBrush;
+            Resources["T_1A140F11"] = GlassButtonBrush; // outline buttons (Add, Filter, Controller, More, Artwork)
+            ContinueStrip.SetResourceReference(Border.BackgroundProperty, "T_99150F11");
+            ContinueStrip.BorderBrush = GlassEdgeBrush;
+        }
+        else
+        {
+            _glassKey = null;
+            var a = new DoubleAnimation(0, fade);
+            a.Completed += (_, _) => { if (!Glass) GlassHost.Visibility = Visibility.Collapsed; };
+            GlassHost.BeginAnimation(OpacityProperty, a);
+            foreach (var k in new[] { "GlassBrush", "GlassHoverBrush", "GlassBorderBrush", "T_1A140F11" }) Resources.Remove(k);
+            ContinueStrip.SetResourceReference(Border.BackgroundProperty, "T_B3221A1D");
+            ContinueStrip.BorderBrush = StripEdgeBrush;
+        }
+        TopBarSheen.Visibility = ContinueSheen.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        HeroBottomShadeLayer.Opacity = on ? 0.6 : 1; // the banner flows into the glass instead of a dark band
+        if (on)
+        {
+            // Glass replaces the soft shelf glow.
+            foreach (var g in new UIElement[] { BgA, BgB, BgShade }) { g.BeginAnimation(OpacityProperty, null); g.Opacity = 0; }
+            _glowShown = null;
+        }
+        ApplyTransparency();
+    }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, double?> SubjectCache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -814,6 +983,162 @@ public partial class MainWindow : Window
         BgShade.BeginAnimation(OpacityProperty, new DoubleAnimation(soft is null ? 0 : 1, fade));
     }
 
+    // ---------- Continue Playing strip artwork (v1.10) ----------
+
+    private string? _continueArtKey;
+    private int _continueArtVersion;
+
+    /// <summary>
+    /// A faint view of the artwork of the edition the strip launches (<see cref="MainViewModel.Featured"/>), which may differ from
+    /// the selected one: with SubaHibi selected and Tsui no Sora last played, the strip shows Tsui's art. Lightly blurred,
+    /// decoded small, loaded off the UI thread.
+    /// </summary>
+    private void UpdateContinueArt(bool force = false)
+    {
+        var entry = _vm.Featured?.Model;
+        int v = ++_continueArtVersion;
+        if (entry is null) { _continueArtKey = null; ContinueArt.Background = null; ContinueArt.Opacity = 0; return; }
+        string key = $"{entry.Id}|{entry.BackgroundFile}|{entry.BannerFile}|{entry.EffectiveCoverFile}|{entry.BannerOrigin}";
+        if (!force && key == _continueArtKey) return;
+        _continueArtKey = key;
+        var paths = S.Paths; var shots = S.Screenshots; string title = entry.Title;
+        Task.Run(() =>
+        {
+            var choice = ResolveHeroArt(entry, paths, shots, allowDownload: false);
+            if (choice.Path is null) return (null, choice);
+            // Wide art keeps some detail; a cover is only a soft wash of its colours.
+            var bmp = choice.Display == HeroDisplay.Wide ? Art.LoadSoft(choice.Path, 560, 1) : Art.LoadSoft(choice.Path, 96, 5);
+            return (bmp, choice);
+        }).ContinueWith(t =>
+        {
+            if (v != _continueArtVersion || t.IsFaulted) return;
+            var (bmp, choice) = t.Result;
+            if (bmp is null) { ContinueArt.Background = null; ContinueArt.Opacity = 0; return; }
+            var brush = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill, AlignmentY = AlignmentY.Center };
+            if (choice.Framing is { } f && choice.Display == HeroDisplay.Wide)
+                brush.AlignmentY = f.FocusY < 0.4 ? AlignmentY.Top : f.FocusY > 0.6 ? AlignmentY.Bottom : AlignmentY.Center;
+            brush.Freeze();
+            ContinueArt.Background = brush;
+            ContinueArt.BeginAnimation(OpacityProperty, new DoubleAnimation(choice.Display == HeroDisplay.Wide ? 0.5 : 0.4, new Duration(TimeSpan.FromMilliseconds(300))));
+            Log.Info($"Continue strip artwork: '{title}' {choice.Kind} {Path.GetFileName(choice.Path)}");
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    // ---------- Back to selected (v1.10) ----------
+
+    private ShelfReveal _reveal = ShelfReveal.Visible;
+
+    /// <summary>The selected cover's poster element on the shelf, if it has one.</summary>
+    private FrameworkElement? SelectedPoster()
+    {
+        if (_vm.Selected is not { } sel) return null;
+        if (Library.ItemContainerGenerator.ContainerFromItem(sel) is not ListBoxItem item || !item.IsVisible) return null;
+        return FindChild<TiltPoster>(item) ?? (FrameworkElement)item;
+    }
+
+    private static T? FindChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var c = VisualTreeHelper.GetChild(root, i);
+            if (c is T t) return t;
+            if (FindChild<T>(c) is { } deeper) return deeper;
+        }
+        return null;
+    }
+
+    /// <summary>Where the selected cover is now (diagnostics and the button).</summary>
+    public ShelfReveal SelectedReveal()
+    {
+        if (_vm.Selected is not { } sel || _vm.IsEmpty) return ShelfReveal.Visible;
+        if (!_vm.View.Contains(sel)) return ShelfReveal.Hidden;
+        if (SelectedPoster() is not { } poster || PageScroll.ViewportHeight <= 0) return ShelfReveal.Visible;
+        double top;
+        try { top = poster.TransformToAncestor(PageScroll).Transform(new Point()).Y; }
+        catch (InvalidOperationException) { return ShelfReveal.Visible; }
+        return ShelfRevealMath.Classify(top, poster.ActualHeight, PageScroll.ViewportHeight);
+    }
+
+    private void UpdateBackToSelected()
+    {
+        var r = SelectedReveal();
+        if (r != _reveal) Log.Info($"Selected cover: {r}");
+        _reveal = r;
+        bool show = r != ShelfReveal.Visible;
+        if (!show) HiddenNotice.Visibility = Visibility.Collapsed;
+        BackToSelectedHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        BackToSelectedGlyph.Text = r == ShelfReveal.Below ? "" : r == ShelfReveal.Hidden ? "" : "";
+        BackToSelectedText.Text = r == ShelfReveal.Hidden ? "Selected edition is hidden" : "Back to selected";
+        System.Windows.Automation.AutomationProperties.SetName(BackToSelectedButton, BackToSelectedText.Text);
+    }
+
+    private void QueueBackToSelected() => Dispatcher.BeginInvoke(UpdateBackToSelected, DispatcherPriority.Loaded);
+
+    /// <summary>Scrolls the page so the selected cover is in view. Selection, filters, search and the gallery tab stay as they are.</summary>
+    private void BackToSelected_Click(object sender, RoutedEventArgs e)
+    {
+        var r = SelectedReveal();
+        if (r == ShelfReveal.Hidden) { ShowHiddenNotice(); return; }
+        ScrollSelectedIntoView(focus: true);
+    }
+
+    private void ScrollSelectedIntoView(bool focus)
+    {
+        if (SelectedPoster() is not { } poster) return;
+        double top = poster.TransformToAncestor(PageScroll).Transform(new Point()).Y;
+        double target = ShelfRevealMath.TargetOffset(PageScroll.VerticalOffset, top, poster.ActualHeight, PageScroll.ViewportHeight, margin: 36);
+        Log.Info($"Back to selected: '{_vm.Selected}' scroll {PageScroll.VerticalOffset:0} -> {target:0}");
+        PageScroll.ScrollToVerticalOffset(target);
+        if (focus && Library.ItemContainerGenerator.ContainerFromItem(_vm.Selected!) is ListBoxItem item)
+            Dispatcher.BeginInvoke(() => item.Focus(), DispatcherPriority.Input); // arrow keys continue from the selected cover
+    }
+
+    /// <summary>The selected edition is filtered or searched away: say why and offer (never perform) the fix.</summary>
+    private void ShowHiddenNotice()
+    {
+        if (_vm.Selected is not { } sel) return;
+        string name = $"“{sel.Title}”";
+        if (!string.IsNullOrWhiteSpace(_vm.SearchText))
+        {
+            HiddenNoticeText.Text = $"{name} doesn't match the search “{_vm.SearchText.Trim()}”, so its cover isn't on the shelf.";
+            HiddenShowButton.Content = "Clear search";
+            HiddenKeepButton.Content = "Keep search";
+        }
+        else if (_vm.HasActiveFilter)
+        {
+            HiddenNoticeText.Text = $"{name} is hidden by the filter: {_vm.FilterLabel}. The filter stays on unless you clear it.";
+            HiddenShowButton.Content = "Clear filter";
+            HiddenKeepButton.Content = "Keep filter";
+        }
+        else
+        {
+            HiddenNoticeText.Text = $"{name} hasn't been played yet, so it isn't on Continue Playing.";
+            HiddenShowButton.Content = "Show in Library";
+            HiddenKeepButton.Content = "Stay here";
+        }
+        System.Windows.Automation.AutomationProperties.SetName(HiddenKeepButton, (string)HiddenKeepButton.Content);
+        HiddenNotice.Visibility = Visibility.Visible;
+        HiddenShowButton.Focus();
+        Log.Info($"Back to selected: '{sel}' is hidden ({(string.IsNullOrWhiteSpace(_vm.SearchText) ? _vm.HasActiveFilter ? $"filter {_vm.Filter.Describe()}" : "Continue page" : "search")}); asked the user");
+    }
+
+    private void HiddenShow_Click(object sender, RoutedEventArgs e)
+    {
+        var sel = _vm.Selected;
+        HiddenNotice.Visibility = Visibility.Collapsed;
+        if (!string.IsNullOrWhiteSpace(_vm.SearchText)) _vm.SearchText = "";
+        else if (_vm.HasActiveFilter) { _vm.Filter = LibraryFilter.None; Log.Info("Shelf filter cleared (to show the selected edition)"); }
+        else _vm.Page = LibraryPage.Library;
+        if (sel is not null && !ReferenceEquals(_vm.Selected, sel)) _vm.Selected = sel; // the selection is kept
+        Dispatcher.BeginInvoke(() => { ScrollSelectedIntoView(focus: true); UpdateBackToSelected(); }, DispatcherPriority.Loaded);
+    }
+
+    private void HiddenKeep_Click(object sender, RoutedEventArgs e)
+    {
+        HiddenNotice.Visibility = Visibility.Collapsed;
+        BackToSelectedButton.Focus();
+    }
+
     // ---------- Description and screenshot overlays ----------
 
     private void ReadMore_Click(object sender, RoutedEventArgs e)
@@ -847,6 +1172,7 @@ public partial class MainWindow : Window
             : sel.Gallery.Select(g => new ViewerItem(g, null)).ToList();
         if (items.Count == 0) return;
         _focusBeforeOverlay = Keyboard.FocusedElement;
+        _viewerEntryId = sel.Id;
         _viewerItems = items;
         _viewerIndex = Math.Clamp(index, 0, items.Count - 1);
         ViewerOverlay.Visibility = Visibility.Visible;
@@ -904,6 +1230,49 @@ public partial class MainWindow : Window
                 ViewerCaption.Text = $"{counter}   ·   {w}×{h}   ·   {(pp.FromSteam ? "Steam screenshot" : "VN Library capture")}   ·   {pp.TakenUtc.ToLocalTime():g}";
             }
         }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    /// <summary>The edition whose screenshots the viewer shows (Set as banner applies to this one only).</summary>
+    private Guid _viewerEntryId;
+
+    /// <summary>
+    /// Set as banner (v1.10): the full image (VNDB: the cached full-size file, never the thumbnail; mine: the file itself)
+    /// opens in the artwork editor's framing preview for the viewer's edition. Nothing changes until Save there; the
+    /// source picture is copied into the edition's artwork folder and left untouched.
+    /// </summary>
+    private async void ViewerSetBanner_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewerItems.Count == 0 || _vm.Entries.FirstOrDefault(x => x.Id == _viewerEntryId) is not { } vm) return;
+        var item = _viewerItems[_viewerIndex];
+        int index = _viewerIndex + 1, count = _viewerItems.Count;
+        string? path;
+        string label;
+        ViewerSetBanner.IsEnabled = false;
+        try
+        {
+            if (item.Vndb is { } shot)
+            {
+                ViewerLoading.Visibility = Visibility.Visible;
+                ViewerLoading.Text = "Getting the full-size screenshot…";
+                path = await S.Screenshots.GetAsync(shot.Url);
+                label = $"VNDB screenshot {index} of {count}";
+            }
+            else
+            {
+                path = item.Personal!.Path;
+                label = $"{(item.Personal.FromSteam ? "Steam screenshot" : "VN Library capture")} {index} of {count}";
+            }
+        }
+        finally { ViewerSetBanner.IsEnabled = true; }
+        if (path is null || !File.Exists(path) || Art.PixelSize(path) is not { } size)
+        {
+            ViewerLoading.Visibility = Visibility.Visible;
+            ViewerLoading.Text = "Couldn't get the full-size image. You may be offline.";
+            return;
+        }
+        Log.Info($"Set as banner: {label} ({size.Width}x{size.Height}) for {vm.Id} ('{vm}')");
+        CloseOverlays();
+        EditEntry(vm, EditSection.Artwork, new BannerPreset(path, $"{label} · {size.Width}×{size.Height}"));
     }
 
     private void ViewerPrev_Click(object sender, RoutedEventArgs e) => StepViewer(-1);
@@ -969,6 +1338,7 @@ public partial class MainWindow : Window
         vm.Update(updated);
         _vm.OnEntryChanged();
         if (ReferenceEquals(vm, _vm.Selected)) { _heroKey = null; UpdateHero(); UpdateHeroText(); vm.EnsureShotsLoaded(); }
+        if (ReferenceEquals(vm, _vm.Featured)) UpdateContinueArt();
         if (SaveLibrary()) _vm.SetStatus($"Linked \"{vm.Title}\" to VNDB: {VndbLink.Describe(updated)}.");
     }
 
@@ -1120,13 +1490,13 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Open the editor for one edition (not necessarily the selected one) at the given section.</summary>
-    private void EditEntry(EntryViewModel target, EditSection section)
+    private void EditEntry(EntryViewModel target, EditSection section, BannerPreset? preset = null)
     {
         // Resolve by id, never by title: two editions may share a title.
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == target.Id);
         if (vm is null) return;
-        Log.Info($"Edit {vm.Id} ('{vm}') at {section}{(ReferenceEquals(vm, _vm.Selected) ? "" : " (not the selected edition)")}");
-        var dlg = new EditEntryWindow(vm.Model.Clone(), isNew: false, section) { Owner = this };
+        Log.Info($"Edit {vm.Id} ('{vm}') at {section}{(ReferenceEquals(vm, _vm.Selected) ? "" : " (not the selected edition)")}{(preset is null ? "" : $" with banner preset {Path.GetFileName(preset.Path)}")}");
+        var dlg = new EditEntryWindow(vm.Model.Clone(), isNew: false, section, preset) { Owner = this };
         var ok = dlg.ShowDialog() == true;
         if (dlg.Deleted)
         {
@@ -1158,7 +1528,8 @@ public partial class MainWindow : Window
         }
         _vm.OnEntryChanged();
         RevealInShelf(vm);
-        if (SaveLibrary()) _vm.SetStatus($"Saved \"{vm.Title}\".");
+        if (ReferenceEquals(vm, _vm.Featured)) UpdateContinueArt();
+        if (SaveLibrary()) _vm.SetStatus(preset is null ? $"Saved \"{vm.Title}\"." : $"Banner set for \"{vm.Title}\" from {preset.Description.Split(" · ")[0]}.");
     }
 
     // ---------- Poster right-click menu ----------

@@ -20,7 +20,7 @@ public partial class MainWindow
     private int _capturesInFlight;
 
     /// <summary>Verification hook (VNLIBRARY_DEBUG_WINDOW only): WM_APP+0x51 feeds the shortcut key, WM_APP+0x52 a controller press.</summary>
-    private const int WM_APP_DEBUG_KEY = 0x8000 + 0x51, WM_APP_DEBUG_PAD = 0x8000 + 0x52;
+    private const int WM_APP_DEBUG_KEY = 0x8000 + 0x51, WM_APP_DEBUG_PAD = 0x8000 + 0x52, WM_APP_DEBUG_POINTER = 0x8000 + 0x53;
     private static readonly bool DebugHooks = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW"));
 
     private void InitCapture()
@@ -124,6 +124,16 @@ public partial class MainWindow
         else if (msg == WM_APP_DEBUG_PAD)
         {
             RequestCapture("controller (verification)", ignoreForeground: lParam == 1);
+            handled = true;
+        }
+        else if (msg == WM_APP_DEBUG_POINTER)
+        {
+            // v1.10 tilt check: wParam 1 = pointer over the selected poster at lParam (x | y << 16, thousandths of its width/height), 0 = leave.
+            if (SelectedPoster() is VNLibrary.Controls.TiltPoster tp)
+            {
+                double nx = (lParam & 0xFFFF) / 1000.0 * 2 - 1, ny = ((lParam >> 16) & 0xFFFF) / 1000.0 * 2 - 1;
+                tp.SetPointer(nx, ny, wParam != 0);
+            }
             handled = true;
         }
         return 0;

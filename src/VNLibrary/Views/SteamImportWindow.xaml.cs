@@ -166,7 +166,7 @@ public partial class SteamImportWindow : Window
                 try
                 {
                     if (cover is not null) entry.CoverFile = store.ImportArt(entry.Id, cover, ArtKind.Cover);
-                    if (banner is not null) entry.BannerFile = store.ImportArt(entry.Id, banner, ArtKind.Banner);
+                    if (banner is not null) { entry.BannerFile = store.ImportArt(entry.Id, banner, ArtKind.Banner); entry.BannerOrigin = BannerOrigin.Steam; }
                 }
                 catch (Exception ex) { Log.Warn($"Copying Steam art for {app.AppId} failed: {ex.Message}"); }
             }

@@ -82,6 +82,22 @@
                 <!-- Artwork -->
                 <TextBlock x:Name="ArtworkLabel" Text="Artwork" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
                 <TextBlock x:Name="CoverSourceHint" Style="{StaticResource Hint}" Margin="0,0,0,8" Visibility="Collapsed" />
+                <!-- v1.10 Set as banner (from the screenshot viewer): what is being applied; Save confirms, Cancel keeps the current banner -->
+                <Border x:Name="PresetNotice" Visibility="Collapsed" CornerRadius="10" Padding="14,10" Margin="0,0,0,12" Background="{DynamicResource T_1FF2A488}"
+                        BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" AutomationProperties.Name="Set as banner notice">
+                    <StackPanel>
+                        <TextBlock Text="Set as banner" FontWeight="SemiBold" />
+                        <TextBlock x:Name="PresetText" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <!-- v1.10: which picture the featured area actually shows, with the reason when a saved banner is skipped -->
+                <Border x:Name="HeroSourceChip" HorizontalAlignment="Left" CornerRadius="6" Padding="10,4" Margin="0,0,0,10" Background="{DynamicResource SurfaceBrush}">
+                    <TextBlock FontSize="13" AutomationProperties.Name="Featured area source">
+                        <Run Text="Featured area shows:" Foreground="{DynamicResource MutedBrush}" />
+                        <Run x:Name="HeroSourceRun" FontWeight="SemiBold" />
+                    </TextBlock>
+                </Border>
+                <TextBlock x:Name="HeroSourceWhy" Style="{StaticResource Hint}" Visibility="Collapsed" Margin="0,-4,0,10" TextWrapping="Wrap" />
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
