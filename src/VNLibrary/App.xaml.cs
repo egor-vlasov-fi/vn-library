@@ -33,6 +33,7 @@ public partial class App : Application
         SessionEnding += (_, _) => SafeShutdownInput();
 
         ThemeService.Init(this);
+        TextScale.Init(Services.Settings.TextScale);
         var w = new MainWindow();
         MainWindow = w;
         w.Show();

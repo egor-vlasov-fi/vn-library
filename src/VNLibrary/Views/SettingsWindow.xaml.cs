@@ -18,6 +18,10 @@ public partial class SettingsWindow : Window
         DarkWindow.Apply(this);
         TiltCheck.IsChecked = App.Services.Settings.TiltEnabled;
         GlassCheck.IsChecked = App.Services.Settings.GlassEnabled;
+        TextSizeSlider.Value = Math.Round(TextScale.UserScale * 100);
+        UpdateTextSizeUi();
+        // Never taller than the screen: the settings scroll instead (large text sizes).
+        MaxHeight = SystemParameters.WorkArea.Height - 40;
         ShutterCheck.IsChecked = App.Services.Settings.ShutterSound;
         (App.Services.Settings.Theme == Core.Models.AppThemeMode.FollowArtwork ? ThemeArtwork : ThemeWarm).IsChecked = true;
         BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
@@ -71,6 +75,28 @@ public partial class SettingsWindow : Window
         App.Services.SaveSettings();
         Core.Log.Info($"Settings: frosted glass {(App.Services.Settings.GlassEnabled ? "on" : "off")}");
         (Owner as MainWindow)?.ApplyVisualSettings();
+    }
+
+    /// <summary>Live: every VN Library window (this one included) resizes its text while the slider moves; saved shortly after.</summary>
+    private void TextSize_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (TextSizeValue is null) return;
+        UpdateTextSizeUi();
+        if (!_ready) return;
+        double v = Math.Round(TextSizeSlider.Value) / 100.0;
+        TextScale.Set(v);
+        App.Services.Settings.TextScale = TextScale.UserScale;
+        App.Services.SaveSettings();
+        Core.Log.Info($"Settings: text size {TextScale.UserScale:P0}");
+    }
+
+    private void TextSizeReset_Click(object sender, RoutedEventArgs e) => TextSizeSlider.Value = 100;
+
+    private void UpdateTextSizeUi()
+    {
+        int v = (int)Math.Round(TextSizeSlider.Value);
+        TextSizeValue.Text = $"{v}%";
+        TextSizeReset.IsEnabled = v != 100;
     }
 
     private void Shutter_Changed(object sender, RoutedEventArgs e)

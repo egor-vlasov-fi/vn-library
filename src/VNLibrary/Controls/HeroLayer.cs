@@ -117,6 +117,9 @@ public sealed class HeroLayer : FrameworkElement
 
     private static DateTime _lastRenderError = DateTime.MinValue;
 
+    /// <summary>Frame aspect beyond the art's aspect × this ratio shows the art whole (Fit) rather than cropping it.</summary>
+    public const double WideFrameFitRatio = 1.2;
+
     private void DrawArt(DrawingContext dc, HeroVisual v, double w, double h, double cx)
     {
         if (v.Image is { PixelWidth: > 0, PixelHeight: > 0 } img)
@@ -126,7 +129,11 @@ public sealed class HeroLayer : FrameworkElement
             else
             {
                 // v1.7: the layer is the artwork column; the subject point goes to the open area beside the title.
-                var (r, pillar) = ArtFramingMath.BannerLayout(iw, ih, w, h, v.Framing, v.AutoSubjectX, cx / w);
+                // v1.11: in a frame much wider than the art (full-screen 4K), keep the art's own proportions: full height, whole
+                // width, feathered sides, instead of zooming in and cropping the subject.
+                var framing = v.Framing;
+                if (w / h > iw / ih * WideFrameFitRatio) framing = (framing ?? ArtFraming.Default) with { Fit = ArtFit.Fit };
+                var (r, pillar) = ArtFramingMath.BannerLayout(iw, ih, w, h, framing, v.AutoSubjectX, cx / w);
                 var rect = new Rect(r.X, r.Y, r.Width, r.Height);
                 if (!pillar) dc.DrawImage(img, rect);
                 else

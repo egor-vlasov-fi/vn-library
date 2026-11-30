@@ -3,11 +3,35 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Settings" Width="640" SizeToContent="Height" ResizeMode="NoResize"
         Style="{StaticResource WindowBase}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
-    <StackPanel>
+    <!-- v1.11: the content scrolls (larger Text size); the Done bar stays visible -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
         <StackPanel Margin="28,20,28,20">
             <TextBlock Text="Settings" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" />
 
             <TextBlock Text="Appearance" Style="{StaticResource SectionLabel}" Margin="0,20,0,6" />
+            <!-- v1.11 Text size: applies live to every VN Library window and is saved -->
+            <Grid Margin="0,0,0,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Text size" VerticalAlignment="Center" Margin="0,0,16,0" />
+                <Slider x:Name="TextSizeSlider" Grid.Column="1" Minimum="90" Maximum="150" SmallChange="5" LargeChange="10" TickFrequency="5" IsSnapToTickEnabled="True"
+                        VerticalAlignment="Center" ValueChanged="TextSize_Changed" AutomationProperties.Name="Text size" />
+                <TextBlock x:Name="TextSizeValue" Grid.Column="2" Text="100%" MinWidth="52" TextAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"
+                           AutomationProperties.Name="Text size value" />
+                <Button x:Name="TextSizeReset" Grid.Column="3" Style="{StaticResource GhostButton}" Content="Reset" Padding="10,4" Margin="10,0,0,0" Click="TextSizeReset_Click"
+                        AutomationProperties.Name="Reset text size" ToolTip="Back to the default size (100%)" />
+            </Grid>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,14"
+                       Text="Body text, buttons, cover captions, play time and these settings. 100% is the default; changes apply at once and are saved." />
             <TextBlock Text="Colours" Margin="0,0,0,6" />
             <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
                 <RadioButton x:Name="ThemeWarm" GroupName="Theme" Content="Warm sunset (fixed)" Checked="Theme_Changed" AutomationProperties.Name="Theme: warm sunset" />
@@ -19,10 +43,11 @@
             <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,12"
                        Text="The selected novel's own artwork, softly blurred and tinted, behind the library and details, with light glass highlights on the bars and a few controls. A soft gradient is used when there's no suitable wide artwork. The banner, covers, screenshots and text stay sharp. This happens inside VN Library only: other windows don't show through (that is Window transparency, below)." />
             <CheckBox x:Name="TiltCheck" Content="Tilt covers toward the cursor (3D hover animation)" Checked="Tilt_Changed" Unchecked="Tilt_Changed" />
-            <CheckBox x:Name="BackgroundCheck" Content="Soft glow of the selected novel's artwork behind the shelf" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed" />
-            <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="A soft tint of the selected novel's wide artwork behind the shelf (never for portrait covers). The featured artwork itself is always shown." />
-            <CheckBox x:Name="ContinueBannerCheck" Content="Show Continue Playing banner" Margin="0,10,0,0" Checked="ContinueBanner_Changed" Unchecked="ContinueBanner_Changed"
-                      AutomationProperties.Name="Show Continue Playing banner (settings)" />
+            <CheckBox x:Name="BackgroundCheck" Content="Artwork colours behind the Library" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed"
+                      AutomationProperties.Name="Artwork colours behind the Library" />
+            <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="The selected game's main artwork, heavily blurred and subdued, behind the covers and Screenshots / About, continuing the colours of the banner. Off, or without artwork: the normal theme." />
+            <CheckBox x:Name="ContinueBannerCheck" Content="Show Continue in Library" Margin="0,10,0,0" Checked="ContinueBanner_Changed" Unchecked="ContinueBanner_Changed"
+                      AutomationProperties.Name="Show Continue in Library (settings)" />
 
             <Grid Margin="0,16,0,0">
                 <Grid.ColumnDefinitions>
@@ -68,8 +93,9 @@
 
             <TextBlock x:Name="AboutText" Style="{StaticResource Hint}" Margin="0,24,0,0" />
         </StackPanel>
-        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
+        </ScrollViewer>
+        <Border Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
             <Button Style="{StaticResource AccentButton}" Content="Done" IsDefault="True" IsCancel="True" HorizontalAlignment="Right" MinWidth="110" Click="Done_Click" />
         </Border>
-    </StackPanel>
+    </Grid>
 </Window>

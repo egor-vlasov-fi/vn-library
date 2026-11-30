@@ -1,7 +1,11 @@
 namespace VNLibrary.Core.Models;
 
 /// <summary>Result of <see cref="LibraryLayout.Compute"/>.</summary>
-public readonly record struct LibraryLayoutResult(double BannerHeight, bool Stacked, double LibraryWidth, double DetailsWidth, int Columns, double TileWidth, int Tiles);
+public readonly record struct LibraryLayoutResult(double BannerHeight, bool Stacked, double LibraryWidth, double DetailsWidth, int Columns, double TileWidth, int Tiles)
+{
+    /// <summary>v1.11: width of the centred content column (covers + gap + details, or the stacked column).</summary>
+    public double ContentWidth => Stacked ? LibraryWidth : LibraryWidth + LibraryLayout.ColumnGap + DetailsWidth;
+}
 
 /// <summary>
 /// v1.9 Library page: one full-width banner, then the covers (left) and the selected novel's details (right) in a single
@@ -23,6 +27,11 @@ public static class LibraryLayout
     public const double MaxBanner = 640;
     public const double MaxBannerFraction = 0.62;
     public const double MinDetails = 520;
+    /// <summary>
+    /// v1.11: the covers and Screenshots / About share one centred column at most this wide, so on a 4K screen the details
+    /// sit right beside a small library instead of at the far edge. The banner above stays full width.
+    /// </summary>
+    public const double MaxContentWidth = 1880;
     public const double MaxDetails = 760;
     public const double ColumnGap = 40;
     /// <summary>Horizontal space a cover takes besides its width (its right margin).</summary>
@@ -47,6 +56,7 @@ public static class LibraryLayout
     {
         double banner = BannerHeight(bannerWidth, viewportHeight);
         if (!(width > 0)) return new(banner, true, 0, 0, 1, MinTwoTileWidth, 1);
+        width = Math.Min(width, MaxContentWidth);
         double tile = posterWidth + TileSpacing;
         int fit = (int)Math.Floor((width - MinDetails - ColumnGap - ShelfPadding) / tile);
         int cols = Math.Min(fit, Math.Max(MinSideBySide, tileCount));
@@ -54,11 +64,14 @@ public static class LibraryLayout
         {
             // Stacked: covers use the full width, the details follow below.
             int all = Math.Max(1, (int)Math.Floor((width - ShelfPadding) / tile));
+            // (width is already capped at MaxContentWidth)
             var (tw, tn) = Gallery(width);
             return new(banner, true, width, width, all, tw, tn);
         }
         double details = Math.Min(MaxDetails, width - cols * tile - ShelfPadding - ColumnGap);
-        double library = width - details - ColumnGap;
+        // Few covers: the library column is exactly as wide as its covers and the details follow right after (the column is
+        // centred, nothing is pushed to the far edge). A full row absorbs the leftover width (less than one cover).
+        double library = cols < fit ? cols * tile + ShelfPadding : width - details - ColumnGap;
         var (w, n) = Gallery(details);
         return new(banner, false, library, details, cols, w, n);
     }

@@ -25,6 +25,12 @@ public sealed class AppSettings
     /// <summary>Poster width in the library grid, in device-independent pixels.</summary>
     public double PosterWidth { get; set; } = DefaultPosterWidth;
 
+    /// <summary>
+    /// v1.11 Text size (Settings → Appearance), relative to the default size: 1.0 = default. Applied live, saved here.
+    /// </summary>
+    public double TextScale { get; set; } = 1.0;
+    public const double MinTextScale = 0.9, MaxTextScale = 1.5;
+
     public const int MaxTransparency = 80;
     public const double MinPosterWidth = 110, MaxPosterWidth = 240, DefaultPosterWidth = 160;
 

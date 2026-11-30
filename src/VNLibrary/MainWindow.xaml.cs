@@ -37,7 +37,6 @@ public partial class MainWindow : Window
         foreach (var key in new[] { "HeroLeftShade", "HeroBottomShade" }) ThemeService.TrackGradient(Resources[key] as GradientBrush);
         ThemeService.TrackGradient(BaseLayer.Background as GradientBrush);
         ThemeService.TrackGradient(BgShade.Background as GradientBrush);
-        ThemeService.TrackGradient(ContinueShade.Background as GradientBrush);
         DataContext = _vm;
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
@@ -55,6 +54,7 @@ public partial class MainWindow : Window
         ((System.Collections.Specialized.INotifyCollectionChanged)Library.Items).CollectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateMainLayout, DispatcherPriority.Loaded);
         // Back to selected follows scrolling (cheap: one transform of the selected cover).
         PageScroll.ScrollChanged += (_, _) => UpdateBackToSelected();
+        SearchHost.SizeChanged += (_, _) => CtrlFHint.Opacity = SearchHost.ActualWidth >= 250 ? 1 : 0;
         _vm.SetStatus(_vm.IsEmpty ? $"Data folder: {S.Paths.Root}" : $"Loaded {_vm.CountText} from {S.Paths.Root}");
         if (S.Settings.LastSelectedEntry is Guid last)
             _vm.Selected = _vm.Entries.FirstOrDefault(x => x.Id == last);
@@ -79,7 +79,6 @@ public partial class MainWindow : Window
             if (Glass) { Log.Info("Glass appearance on"); ApplyGlassChrome(); }
             UpdateHero();
             UpdateMainLayout();
-            UpdateContinueArt();
         };
         SourceInitialized += (_, _) => { ApplyTransparency(); InitChrome(); };
         // "Played 5 min ago" labels stay current.
@@ -108,8 +107,7 @@ public partial class MainWindow : Window
                     QueueBackToSelected();
                     break;
                 case nameof(MainViewModel.Featured):
-                    UpdateContinueArt();
-                    break;
+                            break;
                 case nameof(MainViewModel.HasActiveFilter):
                 case nameof(MainViewModel.SearchText):
                 case nameof(MainViewModel.Page):
@@ -138,6 +136,17 @@ public partial class MainWindow : Window
         // Steam (or another tool) may have added screenshots while VN Library was in the background.
         Activated += (_, _) => _vm.Selected?.RefreshPersonal();
         InitCapture();
+        // Text size changes apply live: re-fit the banner title, the About excerpt and the languages line.
+        TextScale.Changed += OnTextScaleChanged;
+        Closed += (_, _) => TextScale.Changed -= OnTextScaleChanged;
+    }
+
+    private void OnTextScaleChanged()
+    {
+        _languagesKey = null;
+        UpdateMainLayout();
+        Dispatcher.BeginInvoke(FitTopBar, DispatcherPriority.Loaded);
+        Log.Info($"Text size {TextScale.UserScale:P0} applied");
     }
 
     private readonly DispatcherTimer _settingsSave;
@@ -368,7 +377,7 @@ public partial class MainWindow : Window
     {
         double width = ContentGrid.ActualWidth, height = ContentGrid.ActualHeight;
         if (width <= 0 || height <= 0) return;
-        double inner = width - BodyGrid.Margin.Left - BodyGrid.Margin.Right;
+        double inner = width - LibraryContent.Margin.Left - LibraryContent.Margin.Right;
         int tiles = _vm.View.Cast<object>().Count() + (_vm.ShowAddTile ? 1 : 0);
         var r = LibraryLayout.Compute(inner, height - StatusText.ActualHeight, width, _vm.PosterWidth, tiles);
         _layout = r;
@@ -386,7 +395,7 @@ public partial class MainWindow : Window
             DetailsPanel.Margin = new Thickness(0, 22, 0, 0);
             DetailsPanel.MaxWidth = 960;
             DetailsPanel.HorizontalAlignment = HorizontalAlignment.Left;
-            _detailsWidth = Math.Min(inner, DetailsPanel.MaxWidth);
+            _detailsWidth = Math.Min(r.LibraryWidth, DetailsPanel.MaxWidth);
         }
         else
         {
@@ -399,8 +408,10 @@ public partial class MainWindow : Window
             DetailsPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
             _detailsWidth = r.DetailsWidth;
         }
+        // v1.11: one centred column (covers + details close together), at most LibraryLayout.MaxContentWidth wide.
+        LibraryContent.Width = Math.Max(0, Math.Floor(r.ContentWidth));
         // The poster-size slider and Continue banner switch share the Library heading row when they fit, else go below it.
-        double libW = r.Stacked ? inner : r.LibraryWidth;
+        double libW = r.LibraryWidth;
         SectionTitleText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         ((UIElement)FilterButton.Parent).Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         ShelfTools.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -458,7 +469,10 @@ public partial class MainWindow : Window
 
         // Banner: the largest title size whose wrapped height leaves room for the actions and the play-time line.
         double leftW = HeroLeftColumn.Width.Value - HeroLeft.Margin.Left;
-        double fixedLeft = (vm.HasEditionSubtitle ? 40 : 0) + 24 + 50 + (vm.HasPlayLine ? 38 : 0) + (vm.IsRunning ? 30 : 0);
+        // The actions row may wrap with a larger Text size: use its real height (and scaled text lines) for the fit.
+        HeroActions.Measure(new Size(Math.Max(10, leftW), double.PositiveInfinity));
+        double f = TextScale.Factor;
+        double fixedLeft = (vm.HasEditionSubtitle ? 40 * f : 0) + 24 + HeroActions.DesiredSize.Height + (vm.HasPlayLine ? 38 * f : 0) + (vm.IsRunning ? 30 * f : 0);
         double chosen = 34;
         foreach (var size in new double[] { 62, 56, 50, 45, 40, 36, 34 })
         {
@@ -482,8 +496,9 @@ public partial class MainWindow : Window
         // The tabs carry the meaning; in a very narrow column the serif heading steps aside so View all (N) is never clipped.
         ScreenshotsHeading.Visibility = w >= 540 ? Visibility.Visible : Visibility.Collapsed;
         double fullTextH = vm.HasDescription ? MeasureText(vm.Description, w) : 0;
-        DescriptionText.MaxHeight = DescLines * DescLineHeight;
-        ReadMoreButton.Visibility = vm.HasDescription && fullTextH > DescLines * DescLineHeight + 1 ? Visibility.Visible : Visibility.Collapsed;
+        double lineH = DescriptionText.LineHeight is double l && l > 0 ? l : DescLineHeight; // follows Text size
+        DescriptionText.MaxHeight = DescLines * lineH;
+        ReadMoreButton.Visibility = vm.HasDescription && fullTextH > DescLines * lineH + 1 ? Visibility.Visible : Visibility.Collapsed;
         UpdateGalleryItems();
     }
 
@@ -500,7 +515,7 @@ public partial class MainWindow : Window
     private void BuildLanguages(EntryViewModel vm)
     {
         var lead = vm.WorkLanguagesLead; var rest = vm.WorkLanguagesRest; var edition = vm.EditionLanguages;
-        string key = $"{vm.Id}|{vm.WorkLanguagesPrefix}|{string.Join(",", lead)}|{string.Join(",", rest)}|{string.Join(",", edition)}|{_languagesExpanded}";
+        string key = $"{TextScale.Factor}|{vm.Id}|{vm.WorkLanguagesPrefix}|{string.Join(",", lead)}|{string.Join(",", rest)}|{string.Join(",", edition)}|{_languagesExpanded}";
         if (key == _languagesKey) return;
         bool hadFocus = LanguagesBlock.IsKeyboardFocusWithin;
         _languagesKey = key;
@@ -509,13 +524,13 @@ public partial class MainWindow : Window
         EditionLanguagesBlock.Inlines.Clear();
         if (edition.Count > 0)
         {
-            EditionLanguagesBlock.Inlines.Add(new System.Windows.Documents.Run("Installed edition:  ") { Foreground = muted, FontSize = 14 });
+            EditionLanguagesBlock.Inlines.Add(new System.Windows.Documents.Run("Installed edition:  ") { Foreground = muted, FontSize = TextScale.Scaled(14) });
             EditionLanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(string.Join("  ·  ", edition)) { FontWeight = FontWeights.SemiBold });
         }
 
         LanguagesBlock.Inlines.Clear();
         if (lead.Count == 0 && rest.Count == 0) return;
-        LanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(vm.WorkLanguagesPrefix + "  ") { Foreground = muted, FontSize = 14 });
+        LanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(vm.WorkLanguagesPrefix + "  ") { Foreground = muted, FontSize = TextScale.Scaled(14) });
         var shown = _languagesExpanded ? lead.Concat(rest) : lead;
         LanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(string.Join("  ·  ", shown)));
         if (rest.Count > 0)
@@ -551,7 +566,7 @@ public partial class MainWindow : Window
     private double MeasureText(string text, double width)
     {
         var ft = MakeText(text, DescriptionText.FontFamily, FontStyles.Normal, FontWeights.Normal, DescriptionText.FontSize, width);
-        ft.LineHeight = DescLineHeight;
+        ft.LineHeight = DescriptionText.LineHeight is double l && l > 0 ? l : DescLineHeight;
         return ft.Height;
     }
 
@@ -583,7 +598,6 @@ public partial class MainWindow : Window
         if (!FollowArtwork) ThemeService.Apply(ThemePalette.Warm);
         _heroKey = null;
         UpdateHero();
-        UpdateContinueArt(force: true);
     }
 
     private bool _glassApplied;
@@ -672,12 +686,14 @@ public partial class MainWindow : Window
         {
             if (FollowArtwork) ThemeService.Apply(ThemePalette.Neutral);
             ShowHero(ThemedNeutral(), null, null);
+            ShowAmbient(null);
             return;
         }
         var dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
         int decodeWidth = (int)Math.Clamp(Math.Max(ActualWidth, 1280) * dpi, 1280, 3840);
         bool glass = Glass;
-        bool glow = S.Settings.BackgroundEnabled && !glass; // glass mode has its own artwork backdrop
+        bool glow = false; // v1.11: the Library surface background replaces the window-wide glow
+        bool ambient = S.Settings.BackgroundEnabled && !glass;
         bool follow = FollowArtwork;
         string title = entry.Title;
         var paths = S.Paths;
@@ -694,9 +710,10 @@ public partial class MainWindow : Window
             // The soft shelf glow is for wide art only: a portrait cover is never repeated as a blurred wallpaper.
             BitmapSource? soft = glow && path is not null && choice.Display == HeroDisplay.Wide ? LoadCached(path, 0) : null;
             var glassArt = glass ? GlassFor(bmp is null ? null : path, choice.Display, left, mid, right) : null;
+            var ambientArt = ambient && bmp is not null ? AmbientFor(path, choice.Display, left, mid, right) : null;
             var theme = follow ? ThemeFor(bmp is null ? null : path) : null;
             double? subject = choice.Display == HeroDisplay.Wide ? SubjectFor(path) : null;
-            return new HeroLoad(choice, bmp, left, mid, right, soft, theme, subject, glassArt);
+            return new HeroLoad(choice, bmp, left, mid, right, soft, theme, subject, glassArt, ambientArt);
         }).ContinueWith(t =>
         {
             if (t.IsFaulted) { Log.Warn($"Artwork for '{title}' failed: {t.Exception?.GetBaseException().Message}"); return; }
@@ -712,11 +729,12 @@ public partial class MainWindow : Window
             Log.Info($"Artwork for '{title}': {c.Kind} {(c.Path is null ? "" : Path.GetFileName(c.Path))} ({c.Size.Width}x{c.Size.Height}, {c.Display}{(c.Framing?.Fit == ArtFit.Fit ? ", Fit" : "")})");
             ShowHero(visual, c.Aspect, r.Soft);
             ShowGlass(r.Glass);
+            ShowAmbient(r.Ambient);
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     private sealed record HeroLoad(HeroArtChoice Choice, BitmapSource? Image, Color Left, Color Mid, Color Right, BitmapSource? Soft, ThemePalette? Theme, double? Subject,
-        GlassArt? Glass = null);
+        GlassArt? Glass = null, AmbientArt? Ambient = null);
 
     /// <summary>
     /// The featured artwork of one edition (<see cref="HeroArt.Pick"/>, with the path of a VNDB screenshot resolved through the
@@ -979,94 +997,122 @@ public partial class MainWindow : Window
         BgShade.BeginAnimation(OpacityProperty, new DoubleAnimation(soft is null ? 0 : 1, fade));
     }
 
-    // ---------- Continue Playing artwork (v1.10.1) ----------
+    // ---------- Top bar fit (v1.11) ----------
 
-    private string? _continueArtKey;
-    private int _continueArtVersion;
-    private (ImageBrush Brush, double Aspect, double FocusX, double FocusY)? _continueBrush;
+    private void TopBar_SizeChanged(object sender, SizeChangedEventArgs e) { if (e.WidthChanged) FitTopBar(); }
+
+    private bool _topBarCompact;
 
     /// <summary>
-    /// The artwork of the edition the Continue block launches (<see cref="MainViewModel.Featured"/>, which may differ from the
-    /// selection), shown sharp behind the text with a soft lower-left fade. Wide art fills the block around its focus point;
-    /// a portrait-only edition shows its cover whole beside the text (never stretched across the width).
+    /// With a larger Text size or a narrow window, the bar's labels (title, Library/Continue, Add, Settings) collapse to their
+    /// icons before anything is pushed off the edge; tooltips and accessible names stay. The caption buttons always fit.
     /// </summary>
-    private void UpdateContinueArt(bool force = false)
+    private void FitTopBar()
     {
-        var entry = _vm.Featured?.Model;
-        int v = ++_continueArtVersion;
-        if (entry is null) { _continueArtKey = null; ShowContinueArt(null, null, default); return; }
-        string key = $"{entry.Id}|{entry.BackgroundFile}|{entry.BannerFile}|{entry.EffectiveCoverFile}|{entry.BannerOrigin}|{entry.BannerFraming}|{entry.BackgroundFraming}";
-        if (!force && key == _continueArtKey) return;
-        _continueArtKey = key;
-        var paths = S.Paths; var shots = S.Screenshots; string title = entry.Title;
-        var dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-        int decode = (int)Math.Clamp(Math.Max(ActualWidth, 1000) * dpi, 1000, 2560);
-        Task.Run(() =>
-        {
-            var choice = ResolveHeroArt(entry, paths, shots, allowDownload: false);
-            if (choice.Path is null) return (null, choice, (double?)null);
-            var bmp = choice.Display == HeroDisplay.Wide ? LoadCached(choice.Path, decode) : Art.Load(choice.Path, 400);
-            double? subject = choice.Display == HeroDisplay.Wide ? SubjectFor(choice.Path) : null;
-            return (bmp, choice, subject);
-        }).ContinueWith(t =>
-        {
-            if (v != _continueArtVersion || t.IsFaulted) return;
-            var (bmp, choice, subject) = t.Result;
-            ShowContinueArt(bmp, choice, subject);
-            Log.Info($"Continue Playing artwork: '{title}' {choice.Kind} {(choice.Path is null ? "none" : Path.GetFileName(choice.Path))} ({(bmp is null ? "nothing" : choice.Display == HeroDisplay.Wide ? "behind the text" : "cover beside the text")})");
-        }, TaskScheduler.FromCurrentSynchronizationContext());
+        double width = TopBar.ActualWidth;
+        if (width <= 0) return;
+        var labels = new FrameworkElement[] { AppTitleText, NavLibraryText, NavContinueText, AddText, SettingsText };
+        foreach (var l in labels) l.Visibility = Visibility.Visible;
+        // Room the fixed parts need: everything except the search box, plus the search box's minimum.
+        double need = 0;
+        if (TopBar.Child is Grid g)
+            foreach (UIElement c in g.Children)
+            {
+                if (c is System.Windows.Shapes.Rectangle { IsHitTestVisible: false } || ReferenceEquals(c, SearchHost)) continue;
+                c.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                need += c.DesiredSize.Width;
+            }
+        need += 170 + 24;
+        bool compact = need > width;
+        foreach (var l in labels) l.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        if (compact != _topBarCompact) { _topBarCompact = compact; Log.Info($"Top bar {(compact ? "compact (icons only)" : "full")} at {width:0} px, text {TextScale.UserScale:P0}"); }
+        // The Ctrl+F hint only while the search box is wide enough for it.
+        CtrlFHint.Opacity = SearchHost.ActualWidth >= 250 ? 1 : 0;
     }
 
-    private void ShowContinueArt(BitmapSource? bmp, HeroArtChoice? choice, double? subject)
-    {
-        var fade = new Duration(TimeSpan.FromMilliseconds(280));
-        bool wide = bmp is not null && choice?.Display == HeroDisplay.Wide;
-        bool portrait = bmp is not null && !wide;
-        if (wide)
-        {
-            var f = choice!.Framing ?? ArtFraming.Default;
-            double fx = f.IsCentered && subject is double sx ? sx : f.FocusX;
-            // Faces sit in the upper part of most key art: a centred focus looks slightly above the middle.
-            double fy = f.IsCentered ? 0.42 : f.FocusY;
-            _continueBrush = (new ImageBrush(bmp) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox }, bmp!.PixelWidth / (double)bmp.PixelHeight, fx, fy);
-            ApplyContinueViewbox();
-            ContinueArt.Background = _continueBrush.Value.Brush;
-        }
-        else { _continueBrush = null; ContinueArt.Background = null; }
-        ContinueArt.BeginAnimation(OpacityProperty, new DoubleAnimation(wide ? 1 : 0, fade));
-        ContinueShade.BeginAnimation(OpacityProperty, new DoubleAnimation(wide ? 1 : 0, fade));
+    // ---------- Library surface background (v1.11) ----------
 
-        if (portrait)
+    /// <summary>The blurred, subdued colours of one artwork for the Library surface, and the tint that keeps it quiet.</summary>
+    public sealed record AmbientArt(string Key, Brush Brush, double Tint);
+
+    private static readonly Dictionary<string, AmbientArt> AmbientCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// v1.11: the shared background of the Library grid and Screenshots / About. Wide artwork: the bottom of the picture,
+    /// decoded tiny, box-blurred, desaturated and mirrored so its top edge continues the banner's bottom edge. A portrait cover:
+    /// the same left/middle/right colours as the gradient around it in the banner. No artwork: null (the normal theme).
+    /// </summary>
+    private static AmbientArt? AmbientFor(string? path, HeroDisplay display, Color left, Color mid, Color right)
+    {
+        if (path is null) return null;
+        if (display != HeroDisplay.Wide)
         {
-            ContinueCover.Width = Math.Round(ContinueCover.Height * bmp!.PixelWidth / Math.Max(1, bmp.PixelHeight));
-            ContinueCover.Background = new ImageBrush(bmp) { Stretch = Stretch.Fill };
-            ContinueCover.Visibility = Visibility.Visible;
+            var g = new LinearGradientBrush(new GradientStopCollection { new(left, 0), new(mid, 0.5), new(right, 1) }, new Point(0, 0), new Point(1, 0));
+            g.Freeze();
+            return new AmbientArt($"gradient|{left}|{mid}|{right}", g, 0.25);
         }
-        else { ContinueCover.Visibility = Visibility.Collapsed; ContinueCover.Background = null; }
-        // Wide art: text starts inside the picture; beside a cover (or with no art) it starts at the block's edge.
-        ContinueText.Margin = new Thickness(wide ? 28 : 0, 0, 24, wide ? 20 : 14);
-        ContinueText.VerticalAlignment = wide ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        lock (AmbientCache)
+            if (AmbientCache.TryGetValue(path, out var hit)) return hit;
+        var soft = Art.LoadSoft(path, 96, 5);
+        if (soft is null) return null;
+        int w = soft.PixelWidth, h = soft.PixelHeight, top = (int)(h * 0.5), bh = h - top;
+        var px = new byte[w * h * 4];
+        soft.CopyPixels(px, w * 4, 0);
+        // Bottom half, mirrored (row 0 = the picture's bottom edge), saturation and brightness toned down.
+        var outPx = new byte[w * bh * 4];
+        for (int y = 0; y < bh; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int si = ((h - 1 - y) * w + x) * 4, di = (y * w + x) * 4;
+                double l = 0.114 * px[si] + 0.587 * px[si + 1] + 0.299 * px[si + 2];
+                for (int c = 0; c < 3; c++) outPx[di + c] = (byte)Math.Clamp(Math.Round((l + (px[si + c] - l) * 0.8) * 0.85), 0, 255);
+                outPx[di + 3] = 255;
+            }
+        Core.Models.BoxBlur.Apply(outPx, w, bh, 4);
+        var bmp = BitmapSource.Create(w, bh, 96, 96, PixelFormats.Bgra32, null, outPx, w * 4);
+        bmp.Freeze();
+        // Subdued: darker than the glass mode, so covers and text keep full contrast.
+        double tint = GlassTint.RequiredOpacity(outPx, w, bh, 0x15, 0x0F, 0x11, maxLuminance: 0.06);
+        var brush = new ImageBrush(bmp) { Stretch = Stretch.Fill };
+        brush.Freeze();
+        var result = new AmbientArt(path, brush, tint);
+        lock (AmbientCache)
+        {
+            if (AmbientCache.Count > 24) AmbientCache.Clear();
+            AmbientCache[path] = result;
+        }
+        return result;
     }
 
-    private void ContinueStrip_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyContinueViewbox();
+    private bool _ambientFrontIsA;
+    private string? _ambientKey = "";
 
-    /// <summary>Crops the wide picture to the block's shape around its focus point (no stretching).</summary>
-    private void ApplyContinueViewbox()
+    /// <summary>Cross-fades the Library surface background (two static layers; one opacity animation per switch).</summary>
+    private void ShowAmbient(AmbientArt? art)
     {
-        if (_continueBrush is not { } c || ContinueStrip.ActualWidth <= 0 || ContinueStrip.ActualHeight <= 0) return;
-        double frame = ContinueStrip.ActualWidth / ContinueStrip.ActualHeight;
-        Rect vb;
-        if (c.Aspect < frame)
+        bool enabled = S.Settings.BackgroundEnabled && !Glass;
+        if (!enabled) art = null;
+        string key = art?.Key ?? "";
+        if (key == _ambientKey) return;
+        _ambientKey = key;
+        var fade = new Duration(TimeSpan.FromMilliseconds(380));
+        var ease = new QuadraticEase { EasingMode = EasingMode.EaseInOut };
+        var front = _ambientFrontIsA ? AmbientA : AmbientB;
+        var back = _ambientFrontIsA ? AmbientB : AmbientA;
+        if (art is null)
         {
-            double hf = c.Aspect / frame; // visible share of the picture's height
-            vb = new Rect(0, Math.Clamp(c.FocusY - hf / 2, 0, 1 - hf), 1, hf);
+            front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
+            back.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
+            AmbientTint.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade));
+            Log.Info("Library surface: theme background (no artwork)");
+            return;
         }
-        else
-        {
-            double wf = frame / c.Aspect;
-            vb = new Rect(Math.Clamp(c.FocusX - wf / 2, 0, 1 - wf), 0, wf, 1);
-        }
-        c.Brush.Viewbox = vb;
+        back.Background = art.Brush;
+        back.BeginAnimation(OpacityProperty, new DoubleAnimation(1, fade) { EasingFunction = ease });
+        front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, fade) { EasingFunction = ease });
+        _ambientFrontIsA = !_ambientFrontIsA;
+        AmbientTint.BeginAnimation(OpacityProperty, new DoubleAnimation(art.Tint, fade) { EasingFunction = ease });
+        Log.Info($"Library surface: {(art.Key.StartsWith("gradient|") ? "cover colours" : Path.GetFileName(art.Key))}, tint {art.Tint:0.00}");
     }
 
     // ---------- Back to selected (v1.10) ----------
@@ -1383,7 +1429,6 @@ public partial class MainWindow : Window
         vm.Update(updated);
         _vm.OnEntryChanged();
         if (ReferenceEquals(vm, _vm.Selected)) { _heroKey = null; UpdateHero(); UpdateHeroText(); vm.EnsureShotsLoaded(); }
-        if (ReferenceEquals(vm, _vm.Featured)) UpdateContinueArt();
         if (SaveLibrary()) _vm.SetStatus($"Linked \"{vm.Title}\" to VNDB: {VndbLink.Describe(updated)}.");
     }
 
@@ -1573,7 +1618,6 @@ public partial class MainWindow : Window
         }
         _vm.OnEntryChanged();
         RevealInShelf(vm);
-        if (ReferenceEquals(vm, _vm.Featured)) UpdateContinueArt();
         if (SaveLibrary()) _vm.SetStatus(preset is null ? $"Saved \"{vm.Title}\"." : $"Banner set for \"{vm.Title}\" from {preset.Description.Split(" · ")[0]}.");
     }
 
