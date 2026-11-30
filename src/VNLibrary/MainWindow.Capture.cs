@@ -62,18 +62,25 @@ public partial class MainWindow
     private void RequestCapture(string origin, bool ignoreForeground)
     {
         var s = S.ActiveSession;
-        if (s is null || s.HasEnded) { Log.Info($"Screenshot ({origin}) ignored: no game running"); return; }
-        var vm = _vm.Entries.FirstOrDefault(x => x.Id == s.Entry.Id);
-        if (vm is null || !vm.Model.EffectiveCapture) { Log.Info($"Screenshot ({origin}) ignored: VN Library capture is off for this edition"); return; }
-        bool inFront = s.Tracker.IsForeground();
-        if (!inFront && !ignoreForeground)
+        bool pad = origin.StartsWith("controller", StringComparison.Ordinal);
+        // v1.7: a press that reaches the capture action but is blocked says why (log + status line; a toast over the game
+        // for controller presses, since nothing else would be visible while playing).
+        void Blocked(string why, bool toast)
         {
-            Log.Info($"Screenshot ({origin}) ignored: '{vm}' isn't in the foreground");
-            return;
+            Log.Info($"Screenshot ({origin}) not taken: {why}");
+            if (!pad) return;
+            _vm.SetStatus($"Screenshot ({origin}) not taken: {why}", error: true);
+            if (toast && s?.FindGameWindow() is nint h && h != 0) CaptureToast.Show($"Screenshot not taken: {why}", false, WindowRect(h));
         }
+        if (s is null || s.HasEnded) { Blocked("no game is running", false); return; }
+        var vm = _vm.Entries.FirstOrDefault(x => x.Id == s.Entry.Id);
+        if (vm is null || !vm.Model.EffectiveCapture) { Blocked("VN Library screenshots are off for this edition (Controller → VN Library screenshots)", true); return; }
+        bool inFront = s.Tracker.IsForeground();
+        if (!inFront && !ignoreForeground) { Blocked($"\"{vm.Title}\" isn't the window in front", false); return; }
         var hwnd = s.FindGameWindow();
         if (hwnd == 0)
         {
+            Blocked($"the window of \"{vm.Title}\" couldn't be found", false);
             _vm.SetStatus($"Screenshot not taken: the window of \"{vm.Title}\" couldn't be found.", error: true);
             return;
         }
@@ -86,8 +93,10 @@ public partial class MainWindow
             Interlocked.Decrement(ref _capturesInFlight);
             var r = t.IsFaulted ? new CaptureResult(false, null, 0, 0, "", t.Exception?.GetBaseException().Message ?? "Capture failed.") : t.Result;
             CaptureToast.Show(r.Ok ? $"{r.Message} · {vm.Title}" : r.Message, r.Ok, target);
-            _vm.SetStatus(r.Ok ? $"Screenshot saved for \"{vm.Title}\" ({r.Width}×{r.Height}): {r.Path}" : $"Screenshot not taken: {r.Message}", error: !r.Ok);
+            _vm.SetStatus(r.Ok ? $"Screenshot saved ({origin}) for \"{vm.Title}\" ({r.Width}×{r.Height}): {r.Path}" : $"Screenshot ({origin}) not taken: {r.Message}", error: !r.Ok);
+            Log.Info(r.Ok ? $"Screenshot saved ({origin}) for '{vm}': {r.Path}" : $"Screenshot ({origin}) failed for '{vm}': {r.Message}");
             if (!r.Ok) return;
+            if (S.Settings.ShutterSound) Shutter.Play();
             vm.RefreshPersonal();
             if (ReferenceEquals(vm, _vm.Selected)) { _galleryTab = GalleryTab.Mine; _userPickedMine = true; }
         }, TaskScheduler.FromCurrentSynchronizationContext());

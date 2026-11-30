@@ -53,6 +53,9 @@ public sealed class RemapEngine
     public event Action? ScreenshotRequested;
     public int HeldCount { get { lock (_gate) return _held.Count; } }
 
+    /// <summary>The binding the running profile has for a button (diagnostics).</summary>
+    public ButtonBinding? BindingFor(PadButton b) { lock (_gate) return _map.TryGetValue(b, out var x) ? x : null; }
+
     /// <summary>Swap in an edited profile. Held outputs are released and a fresh press is required.</summary>
     public void SetProfile(ControllerProfile profile)
     {

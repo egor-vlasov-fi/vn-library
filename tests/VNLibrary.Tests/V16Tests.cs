@@ -17,7 +17,7 @@ public class V16Tests
         Assert.Equal(3, p.Version);
         ButtonBinding? B(PadButton b) => p.Bindings.LastOrDefault(x => x.Button == b);
         Assert.Equal(BindingAction.MouseLeft, B(PadButton.South)!.Action);
-        Assert.Equal((BindingAction.KeyTap, ControllerProfile.VK_ESCAPE), (B(PadButton.East)!.Action, B(PadButton.East)!.VirtualKey));
+        Assert.Equal(BindingAction.MouseRight, B(PadButton.East)!.Action); // v1.7: B = right click
         Assert.Equal((BindingAction.KeyTap, ControllerProfile.VK_ESCAPE), (B(PadButton.Start)!.Action, B(PadButton.Start)!.VirtualKey)); // Menu
         Assert.Equal(BindingAction.TakeScreenshot, B(PadButton.Back)!.Action);                                                           // View
         Assert.Null(B(PadButton.West));   // X unbound
@@ -32,9 +32,9 @@ public class V16Tests
     }
 
     [Fact]
-    public void Menu_and_B_send_the_identical_escape_tap_held_long_enough_for_polling_games()
+    public void Menu_sends_an_escape_tap_held_long_enough_for_polling_games()
     {
-        foreach (var button in new[] { PadButton.East, PadButton.Start })
+        foreach (var button in new[] { PadButton.Start })
         {
             var sink = new FakeSink();
             var e = new RemapEngine(sink, ControllerProfile.CreateStarter());

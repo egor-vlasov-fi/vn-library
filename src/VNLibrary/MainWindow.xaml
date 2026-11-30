@@ -241,14 +241,18 @@
 
             <!-- ===== Featured novel: one panoramic artwork composition ===== -->
             <Grid x:Name="HeroHost" ClipToBounds="True" DataContext="{Binding Selected}">
-                <Grid x:Name="HeroArtHost" IsHitTestVisible="False">
+                <!-- v1.7: the artwork has its own column (about 60 %); the details column beside it is a separate opaque surface. -->
+                <Grid x:Name="HeroArtHost" IsHitTestVisible="False" HorizontalAlignment="Left" ClipToBounds="True">
                     <c:HeroLayer x:Name="HeroA" />
                     <c:HeroLayer x:Name="HeroB" Opacity="0" />
                     <Border x:Name="HeroLeftShadeLayer" Background="{StaticResource HeroLeftShade}" />
-                    <Border x:Name="HeroRightShadeLayer" Background="{StaticResource HeroRightShade}" />
+                    <Border x:Name="HeroRightShadeLayer" Background="{StaticResource HeroRightShade}" Visibility="Collapsed" />
                     <Border Background="{StaticResource HeroBottomShade}" />
                     <Border VerticalAlignment="Bottom" Height="1" Background="{DynamicResource T_26F2A488}" />
                 </Grid>
+
+                <Border x:Name="DetailsSurface" HorizontalAlignment="Right" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1,0,0,1"
+                        IsHitTestVisible="False" Visibility="{Binding DataContext.HasSelection, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}" />
 
                 <!-- Nothing selected (empty library) -->
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460"
@@ -262,7 +266,7 @@
                     </StackPanel>
                 </StackPanel>
 
-                <Grid x:Name="HeroContent" Margin="56,0,40,0"
+                <Grid x:Name="HeroContent" Margin="0"
                       Visibility="{Binding DataContext.HasSelection, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="HeroLeftColumn" Width="460" />
@@ -271,7 +275,7 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Left: title, edition, actions, play time -->
-                    <StackPanel x:Name="HeroLeft" VerticalAlignment="Center" Margin="0,8,0,4">
+                    <StackPanel x:Name="HeroLeft" VerticalAlignment="Center" Margin="52,8,0,4">
                         <TextBlock x:Name="HeroTitle" Text="{Binding Title}" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold"
                                    FontSize="62" LineHeight="60" LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="180"
                                    Foreground="{DynamicResource T_FFF8F1EC}" Effect="{StaticResource TitleShadow}" AutomationProperties.Name="Featured title" />
@@ -317,8 +321,8 @@
                     </StackPanel>
 
                     <!-- Hover: change artwork (kept in the open middle, out of the text columns) -->
-                    <Button x:Name="ArtworkButton" Grid.Column="1" Style="{StaticResource OutlineButton}" Padding="12,6" Margin="0,0,0,18" FontSize="13"
-                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Click="DetailArtwork_Click" ToolTip="Change artwork and framing" AutomationProperties.Name="Change artwork">
+                    <Button x:Name="ArtworkButton" Grid.Column="1" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="0,0,14,14" FontSize="12.5" Opacity="0.8"
+                            HorizontalAlignment="Right" VerticalAlignment="Bottom" Click="DetailArtwork_Click" ToolTip="Change artwork and framing" AutomationProperties.Name="Change artwork">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="13" Margin="0,0,8,0" />
                             <TextBlock Text="Artwork" />
@@ -326,7 +330,7 @@
                     </Button>
 
                     <!-- Right: description, languages, VNDB, screenshots -->
-                    <StackPanel x:Name="HeroRight" Grid.Column="2" VerticalAlignment="Center" Margin="0,4,0,4">
+                    <StackPanel x:Name="HeroRight" Grid.Column="2" VerticalAlignment="Center" Margin="30,4,32,4">
                         <TextBlock x:Name="AboutHeading" Text="About" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="27" Effect="{StaticResource SoftTextShadow}" />
                         <TextBlock x:Name="DescriptionText" Text="{Binding Description}" FontSize="16" LineHeight="24" LineStackingStrategy="BlockLineHeight" MaxHeight="92"
                                    TextWrapping="Wrap" TextTrimming="WordEllipsis" Foreground="{DynamicResource T_FFF0E6E0}" Margin="0,4,0,0" Effect="{StaticResource SoftTextShadow}"
@@ -336,16 +340,18 @@
                         </TextBlock>
 
                         <!-- One row: Read more · VNDB (or the lookup) -->
+                        <!-- v1.7: in short windows the work languages share this line (LanguagesBlock.Width = NaN) -->
+                        <WrapPanel x:Name="LinksLangRow" Orientation="Horizontal">
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Height="26">
                             <Button x:Name="ReadMoreButton" Style="{StaticResource LinkButton}" VerticalAlignment="Center" Click="ReadMore_Click"
                                     AutomationProperties.Name="Read more" Visibility="Collapsed">
-                                <TextBlock Text="Read more" FontSize="15.5" FontWeight="SemiBold" />
+                                <TextBlock x:Name="ReadMoreText" Text="Read more" FontSize="15.5" FontWeight="SemiBold" />
                             </Button>
-                            <TextBlock x:Name="ReadMoreDot" Text="·" Foreground="{DynamicResource T_80EADFD9}" Margin="12,0" VerticalAlignment="Center" Visibility="{Binding Visibility, ElementName=ReadMoreButton}" />
+                            <TextBlock x:Name="ReadMoreDot" Text="·" Foreground="{DynamicResource T_80EADFD9}" Margin="10,0" VerticalAlignment="Center" Visibility="{Binding Visibility, ElementName=ReadMoreButton}" />
                             <Button x:Name="VndbLinkButton" Style="{StaticResource LinkButton}" VerticalAlignment="Center" Click="OpenVndb_Click"
                                     ToolTip="{Binding VndbUrl}" AutomationProperties.Name="Open on VNDB" Visibility="{Binding HasVndb, Converter={StaticResource BoolVis}}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="VNDB" FontSize="15.5" TextDecorations="Underline" />
+                                    <TextBlock x:Name="VndbText" Text="VNDB" FontSize="15.5" TextDecorations="Underline" />
                                     <TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="12" Margin="6,2,0,0" />
                                 </StackPanel>
                             </Button>
@@ -358,16 +364,16 @@
                                 </StackPanel>
                             </Button>
                         </StackPanel>
-
                         <!-- Languages (v1.6): the installed edition's languages (when known) on their own line, then the work's VNDB
                              availability with English and Russian first and the rest behind a keyboard-accessible "+N" (built in code). -->
+                        <TextBlock x:Name="LanguagesBlock" Margin="0,6,0,0" FontSize="15.5" Foreground="{DynamicResource T_FFF0E6E0}" TextWrapping="Wrap"
+                                   LineHeight="26" LineStackingStrategy="BlockLineHeight" Effect="{StaticResource SoftTextShadow}"
+                                   AutomationProperties.Name="Languages available for this work" Visibility="{Binding HasWorkLanguages, Converter={StaticResource BoolVis}}" />
+                        </WrapPanel>
                         <TextBlock x:Name="EditionLanguagesBlock" Margin="0,8,0,0" FontSize="15.5" Foreground="{DynamicResource T_FFF0E6E0}" TextWrapping="Wrap" TextTrimming="WordEllipsis"
                                    MaxHeight="24" LineHeight="24" LineStackingStrategy="BlockLineHeight" Effect="{StaticResource SoftTextShadow}"
                                    ToolTip="Languages of your installed edition (Edit → Languages)" AutomationProperties.Name="Installed edition languages"
                                    Visibility="{Binding HasEditionLanguages, Converter={StaticResource BoolVis}}" />
-                        <TextBlock x:Name="LanguagesBlock" Margin="0,6,0,0" FontSize="15.5" Foreground="{DynamicResource T_FFF0E6E0}" TextWrapping="Wrap"
-                                   LineHeight="26" LineStackingStrategy="BlockLineHeight" Effect="{StaticResource SoftTextShadow}"
-                                   AutomationProperties.Name="Languages available for this work" Visibility="{Binding HasWorkLanguages, Converter={StaticResource BoolVis}}" />
                         <TextBlock Text="{Binding LanguageNote}" FontSize="14" Foreground="{DynamicResource AccentHoverBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
                                    Visibility="{Binding HasLanguageNote, Converter={StaticResource BoolVis}}" />
 

@@ -24,6 +24,14 @@ public sealed class FramedImage : FrameworkElement
     public static readonly DependencyProperty AllowPanProperty = DependencyProperty.Register(nameof(AllowPan), typeof(bool), typeof(FramedImage),
         new FrameworkPropertyMetadata(false, (d, _) => ((FramedImage)d).UpdateCursor()));
 
+    /// <summary>
+    /// v1.7 banner mode (the Edit preview): when set, the picture is placed exactly like the library's artwork column
+    /// (<see cref="ArtFramingMath.BannerLayout"/>): the subject point goes to this fraction of the width.
+    /// </summary>
+    public double? BannerTarget { get; set; }
+    /// <summary>Automatic subject position used while the focus point is centred (banner mode).</summary>
+    public double? AutoSubjectX { get; set; }
+
     public ImageSource? Source { get => (ImageSource?)GetValue(SourceProperty); set => SetValue(SourceProperty, value); }
     public ArtFraming? Framing { get => (ArtFraming?)GetValue(FramingProperty); set => SetValue(FramingProperty, value); }
     public ArtFit? ForceFit { get => (ArtFit?)GetValue(ForceFitProperty); set => SetValue(ForceFitProperty, value); }
@@ -31,7 +39,9 @@ public sealed class FramedImage : FrameworkElement
 
     /// <summary>True when the image is cropped here and can be dragged.</summary>
     public bool CanPan => AllowPan && Source is { Width: > 0, Height: > 0 } s
-                          && ArtFramingMath.CanPan(s.Width, s.Height, ActualWidth, ActualHeight, EffectiveFraming);
+                          && (BannerTarget is double t
+                              ? ArtFramingMath.BannerCanPan(s.Width, s.Height, ActualWidth, ActualHeight, EffectiveFraming, AutoSubjectX, t)
+                              : ArtFramingMath.CanPan(s.Width, s.Height, ActualWidth, ActualHeight, EffectiveFraming));
 
     private ArtFraming EffectiveFraming
     {
@@ -68,9 +78,22 @@ public sealed class FramedImage : FrameworkElement
         double w = ActualWidth, h = ActualHeight;
         if (AllowPan) dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // whole frame is draggable
         if (Source is not { Width: > 0, Height: > 0 } src || w <= 0 || h <= 0) return;
-        var r = ArtFramingMath.Layout(src.Width, src.Height, w, h, EffectiveFraming);
         dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h)));
-        dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
+        if (BannerTarget is double t)
+        {
+            var (r, pillar) = ArtFramingMath.BannerLayout(src.Width, src.Height, w, h, EffectiveFraming, AutoSubjectX, t);
+            if (pillar) dc.PushOpacityMask(new LinearGradientBrush(new GradientStopCollection { new(Colors.Transparent, 0), new(Colors.Black, 0.12), new(Colors.Black, 0.88), new(Colors.Transparent, 1) }, new Point(0, 0), new Point(1, 0)));
+            dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
+            if (pillar) dc.Pop();
+            // Where the library puts the subject: a faint marker, so the preview explains itself.
+            var pen = new Pen(new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)), 1) { DashStyle = DashStyles.Dash };
+            dc.DrawLine(pen, new Point(Math.Round(t * w) + 0.5, 0), new Point(Math.Round(t * w) + 0.5, h));
+        }
+        else
+        {
+            var r = ArtFramingMath.Layout(src.Width, src.Height, w, h, EffectiveFraming);
+            dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
+        }
         dc.Pop();
     }
 
@@ -90,8 +113,7 @@ public sealed class FramedImage : FrameworkElement
         base.OnMouseMove(e);
         if (_dragFrom is not { } from || Source is not { } src) return;
         var p = e.GetPosition(this);
-        Framing = ArtFramingMath.Pan(EffectiveFraming, src.Width, src.Height, ActualWidth, ActualHeight, p.X - from.X, p.Y - from.Y)
-                  with { Fit = (Framing ?? ArtFraming.Default).Fit };
+        Framing = PanBy(src, p.X - from.X, p.Y - from.Y);
         _dragFrom = p;
     }
 
@@ -118,9 +140,14 @@ public sealed class FramedImage : FrameworkElement
     public void Nudge(double fx, double fy)
     {
         if (!CanPan || Source is not { } src) return;
-        Framing = ArtFramingMath.Pan(EffectiveFraming, src.Width, src.Height, ActualWidth, ActualHeight, -fx * ActualWidth, -fy * ActualHeight)
-                  with { Fit = (Framing ?? ArtFraming.Default).Fit };
+        Framing = PanBy(src, -fx * ActualWidth, -fy * ActualHeight);
     }
+
+    private ArtFraming PanBy(ImageSource src, double dx, double dy) =>
+        (BannerTarget is double t
+            ? ArtFramingMath.BannerPan(EffectiveFraming, src.Width, src.Height, ActualWidth, ActualHeight, dx, dy, AutoSubjectX, t)
+            : ArtFramingMath.Pan(EffectiveFraming, src.Width, src.Height, ActualWidth, ActualHeight, dx, dy))
+        with { Fit = (Framing ?? ArtFraming.Default).Fit };
 }
 
 /// <summary>Gives its child a height of width / <see cref="Aspect"/>, so a frame keeps one aspect ratio at every width.</summary>

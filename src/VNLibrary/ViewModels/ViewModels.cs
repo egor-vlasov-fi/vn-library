@@ -41,6 +41,14 @@ public sealed class ShotItem : ObservableObject
     private ImageSource? _thumb;
     public ImageSource? Thumb { get => _thumb; set => Set(ref _thumb, value); }
     public string Name => $"Screenshot {Index + 1}";
+    /// <summary>Diagnostics: which file was decoded for the tile and at what size (e.g. "full 1280x720, decoded 960x540").</summary>
+    public string? Decoded { get; set; }
+
+    /// <summary>
+    /// Tiles are decoded at up to this many pixels wide: enough for the widest tile (about 350-700 DIP) at 150 % scaling,
+    /// and never above the source's own width, so small sources aren't blown up during decoding.
+    /// </summary>
+    public const int TileDecodeWidth = 960;
 }
 
 public sealed class EntryViewModel : ObservableObject
@@ -159,8 +167,12 @@ public sealed class EntryViewModel : ObservableObject
             });
             foreach (var t in thumbs)
             {
-                var bmp = Art.Load(t.Personal!.Path, 520);
-                if (bmp is not null) dispatcher.BeginInvoke(() => t.Thumb = bmp);
+                var size = Art.PixelSize(t.Personal!.Path);
+                var bmp = Art.Load(t.Personal.Path, Math.Min(ShotItem.TileDecodeWidth, size?.Width ?? ShotItem.TileDecodeWidth));
+                if (bmp is null) continue;
+                t.Decoded = $"{t.Personal.SourceLabel} {size?.Width}x{size?.Height}, decoded {bmp.PixelWidth}x{bmp.PixelHeight}";
+                Core.Log.Info($"Gallery tile mine {t.Index + 1} for '{Title}': {t.Decoded}");
+                dispatcher.BeginInvoke(() => t.Thumb = bmp);
             }
         });
     }
@@ -196,12 +208,25 @@ public sealed class EntryViewModel : ObservableObject
         var dispatcher = Application.Current?.Dispatcher;
         foreach (var item in ShotThumbs)
         {
-            var url = item.Image.Thumbnail ?? item.Image.Url;
+            var img = item.Image!;
             _ = Task.Run(async () =>
             {
-                var path = await App.Services.Screenshots.GetAsync(url);
-                var bmp = Art.Load(path, 480);
-                if (bmp is not null) dispatcher?.BeginInvoke(() => item.Thumb = bmp);
+                // v1.7: VNDB's thumbnail (about 256 px wide) shows at once, then the full screenshot (same cache) replaces
+                // it, decoded for the tile size. Offline: the thumbnail stays, never enlarged beyond its own pixels in decode.
+                if (img.Thumbnail is { } tu && App.Services.Screenshots.TryGet(tu) is { } cachedThumb && item.Thumb is null)
+                {
+                    var quick = Art.Load(cachedThumb, 480);
+                    if (quick is not null) dispatcher?.BeginInvoke(() => { if (item.Thumb is null) item.Thumb = quick; });
+                }
+                var full = await App.Services.Screenshots.GetAsync(img.Url);
+                string? path = full ?? (img.Thumbnail is { } t ? await App.Services.Screenshots.GetAsync(t) : null);
+                var size = Art.PixelSize(path);
+                int decode = Math.Min(ShotItem.TileDecodeWidth, size?.Width ?? ShotItem.TileDecodeWidth);
+                var bmp = Art.Load(path, decode);
+                if (bmp is null) return;
+                item.Decoded = $"{(full is null ? "thumbnail" : "full")} {size?.Width}x{size?.Height}, decoded {bmp.PixelWidth}x{bmp.PixelHeight}";
+                Core.Log.Info($"Gallery tile VNDB {item.Index + 1} for '{Title}': {item.Decoded}");
+                dispatcher?.BeginInvoke(() => item.Thumb = bmp);
             });
         }
     }

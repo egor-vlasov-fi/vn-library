@@ -68,7 +68,7 @@ public sealed class ControllerProfile
     public const ushort VK_ESCAPE = 0x1B, VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27, VK_DOWN = 0x28;
 
     /// <summary>
-    /// Default profile for new editions and for "Reset to defaults" (v1.6): A = left click, B = Esc tap, Menu (three lines,
+    /// Default profile for new editions and for "Reset to defaults" (v1.7): A = left click, B = right click, Menu (three lines,
     /// SDL Start) = Esc tap, View (two rectangles, SDL Back) = VN Library's Take screenshot, D-pad = arrow keys (hold),
     /// LB/RB = wheel, both sticks = cursor. X, Y and Share stay unbound.
     /// </summary>
@@ -80,7 +80,7 @@ public sealed class ControllerProfile
         Bindings =
         {
             new(PadButton.South, BindingAction.MouseLeft),
-            new(PadButton.East, BindingAction.KeyTap, VK_ESCAPE),
+            new(PadButton.East, BindingAction.MouseRight),          // v1.7: B = one right click per press
             new(PadButton.DpadUp, BindingAction.KeyHold, VK_UP),
             new(PadButton.DpadDown, BindingAction.KeyHold, VK_DOWN),
             new(PadButton.DpadLeft, BindingAction.KeyHold, VK_LEFT),

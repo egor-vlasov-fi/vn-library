@@ -50,6 +50,65 @@ public static class ArtFramingMath
         return new FrameRect(Offset(frameW, w, f.FocusX), Offset(frameH, h, f.FocusY), w, h);
     }
 
+    /// <summary>
+    /// v1.7 banner placement in the artwork column (shared by the library and the Edit preview, so the preview is exact).
+    /// The subject point (the saved focus, or <paramref name="autoSubjectX"/> while the focus is still centred) is placed at
+    /// <paramref name="targetFraction"/> of the frame width, clamped so the image always covers the frame.
+    /// Fill covers the frame. Fit keeps the artwork's full height (no vertical crop); only when even that leaves the frame
+    /// partly empty is the whole image shown, leaning toward the target (<c>Pillar</c> = true; the caller feathers the sides).
+    /// Nothing is ever stretched.
+    /// </summary>
+    public static (FrameRect Rect, bool Pillar) BannerLayout(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing,
+        double? autoSubjectX = null, double targetFraction = 0.5)
+    {
+        if (imageW <= 0 || imageH <= 0 || frameW <= 0 || frameH <= 0) return (new FrameRect(0, 0, 0, 0), false);
+        var f = (framing ?? ArtFraming.Default).Normalize();
+        double fx = SubjectX(f, autoSubjectX);
+        double tx = Math.Clamp(targetFraction, 0, 1) * frameW;
+        double s = f.Fit == ArtFit.Fit ? frameH / imageH : Math.Max(frameW / imageW, frameH / imageH);
+        double w = imageW * s, h = imageH * s;
+        if (w < frameW - 0.5)
+        {
+            // Fit and too narrow at full height: show it whole, as large as fits, near the target.
+            s = Math.Min(frameW / imageW, frameH / imageH);
+            w = imageW * s; h = imageH * s;
+            return (new FrameRect(Math.Clamp(tx - w / 2, 0, frameW - w), (frameH - h) / 2, w, h), w < frameW - 0.5);
+        }
+        double x = Math.Clamp(tx - fx * w, frameW - w, 0);
+        double y = h <= frameH ? (frameH - h) / 2 : Math.Clamp(frameH / 2 - f.FocusY * h, frameH - h, 0);
+        return (new FrameRect(x, y, w, h), false);
+    }
+
+    /// <summary>The horizontal subject point used for placement: the saved focus, or the automatic estimate while centred.</summary>
+    public static double SubjectX(ArtFraming f, double? autoSubjectX) =>
+        f.IsCentered && autoSubjectX is double a && double.IsFinite(a) ? Math.Clamp(a, 0, 1) : f.FocusX;
+
+    /// <summary>Drag in <see cref="BannerLayout"/> terms: returns framing whose focus is the subject point now shown.</summary>
+    public static ArtFraming BannerPan(ArtFraming framing, double imageW, double imageH, double frameW, double frameH, double dx, double dy,
+        double? autoSubjectX, double targetFraction)
+    {
+        var f = framing.Normalize();
+        var (r, pillar) = BannerLayout(imageW, imageH, frameW, frameH, f, autoSubjectX, targetFraction);
+        if (pillar || r.Width <= 0) return f;
+        double tx = Math.Clamp(targetFraction, 0, 1) * frameW;
+        double cx = (tx - r.X) / r.Width;
+        double x0 = tx / r.Width, x1 = (tx - frameW + r.Width) / r.Width;
+        double nx = r.Width > frameW + 0.5 ? Math.Clamp(cx - dx / r.Width, Math.Min(x0, x1), Math.Max(x0, x1)) : cx;
+        double cy = (frameH / 2 - r.Y) / r.Height;
+        var (y0, y1) = FocusRange(frameH, r.Height);
+        double ny = r.Height > frameH + 0.5 ? Math.Clamp(cy - dy / r.Height, y0, y1) : f.FocusY;
+        // Never store exactly the centre after a drag (that would mean "automatic" again).
+        if (Math.Abs(nx - 0.5) < 1e-4 && Math.Abs(ny - 0.5) < 1e-4) nx += 0.0002;
+        return f with { FocusX = Math.Round(nx, 4), FocusY = Math.Round(ny, 4) };
+    }
+
+    /// <summary>True when the banner can be reframed by dragging in this frame.</summary>
+    public static bool BannerCanPan(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing, double? autoSubjectX, double targetFraction)
+    {
+        var (r, pillar) = BannerLayout(imageW, imageH, frameW, frameH, framing, autoSubjectX, targetFraction);
+        return !pillar && (r.Width > frameW + 0.5 || r.Height > frameH + 0.5);
+    }
+
     /// <summary>Largest extra zoom <see cref="LayoutAt"/> uses to move the focus point toward its target.</summary>
     public const double MaxFocusZoom = 1.12;
 

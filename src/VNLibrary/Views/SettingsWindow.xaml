@@ -45,6 +45,9 @@
             <TextBlock x:Name="ShotKeyHint" Style="{StaticResource Hint}" Margin="0,4,0,0"
                        Text="Captures the game's picture (no window frame or other windows) while a standalone edition, or a Steam edition with VN Library screenshots turned on, is in front. Elsewhere the key works as usual. A controller button can also be set to Take screenshot under Controller." />
 
+            <CheckBox x:Name="ShutterCheck" Content="Play a short shutter sound when a screenshot is saved" Margin="0,10,0,0" Checked="Shutter_Changed" Unchecked="Shutter_Changed"
+                      AutomationProperties.Name="Shutter sound" />
+
             <TextBlock Text="Steam" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
             <TextBlock x:Name="SteamText" TextWrapping="Wrap" FontSize="13" />
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">

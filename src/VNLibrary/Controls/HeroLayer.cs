@@ -6,7 +6,7 @@ using VNLibrary.Core.Models;
 namespace VNLibrary.Controls;
 
 /// <summary>What one hero layer shows.</summary>
-public sealed record HeroVisual(HeroDisplay Display, BitmapSource? Image, ArtFraming? Framing, Color Left, Color Mid, Color Right, string Key)
+public sealed record HeroVisual(HeroDisplay Display, BitmapSource? Image, ArtFraming? Framing, Color Left, Color Mid, Color Right, string Key, double? AutoSubjectX = null)
 {
     /// <summary>The warm-dark composition used when an edition has no artwork (recoloured by the theme; neutral grey when following artwork).</summary>
     public static HeroVisual Neutral { get; } = new(HeroDisplay.Gradient, null, null,
@@ -107,23 +107,13 @@ public sealed class HeroLayer : FrameworkElement
             if (v.Display == HeroDisplay.Portrait) DrawPortrait(dc, img, iw, ih, w, h, cx);
             else
             {
-                bool fill = (v.Framing?.Fit ?? ArtFit.Fill) == ArtFit.Fill;
-                if (!fill)
-                {
-                    // Fit: identical to Fill when the area has the art's shape; otherwise drawn whole and feathered.
-                    fill = Math.Abs(w / h - iw / ih) / (iw / ih) < 0.02;
-                }
-                if (fill) dc.DrawImage(img, WideRect(iw, ih, w, h, v.Framing ?? ArtFraming.Default, cx));
+                // v1.7: the layer is the artwork column; the subject point goes to the open area beside the title.
+                var (r, pillar) = ArtFramingMath.BannerLayout(iw, ih, w, h, v.Framing, v.AutoSubjectX, cx / w);
+                var rect = new Rect(r.X, r.Y, r.Width, r.Height);
+                if (!pillar) dc.DrawImage(img, rect);
                 else
                 {
-                    double s = Math.Min(w / iw, h / ih);
-                    double dw = iw * s, dh = ih * s;
-                    bool pillar = dw < w - 1;
-                    // Shown whole and narrower than the area: lean toward the open middle (never past the edges).
-                    var rect = new Rect(pillar ? Math.Clamp(cx - dw / 2, 0, w - dw) : (w - dw) / 2, (h - dh) / 2, dw, dh);
-                    var mask = pillar
-                        ? new LinearGradientBrush(new GradientStopCollection { new(Colors.Transparent, 0), new(Colors.Black, 0.16), new(Colors.Black, 0.84), new(Colors.Transparent, 1) }, new Point(0, 0), new Point(1, 0))
-                        : new LinearGradientBrush(new GradientStopCollection { new(Colors.Transparent, 0), new(Colors.Black, 0.12), new(Colors.Black, 0.88), new(Colors.Transparent, 1) }, new Point(0, 0), new Point(0, 1));
+                    var mask = new LinearGradientBrush(new GradientStopCollection { new(Colors.Transparent, 0), new(Colors.Black, 0.12), new(Colors.Black, 0.88), new(Colors.Transparent, 1) }, new Point(0, 0), new Point(1, 0));
                     dc.PushOpacityMask(mask);
                     dc.DrawImage(img, rect);
                     dc.Pop();

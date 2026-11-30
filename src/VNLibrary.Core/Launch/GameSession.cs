@@ -120,11 +120,34 @@ public sealed class GameSession : IDisposable
         return new GameSession(entry, tracker, 0, elevated: false, steam: true, profile, sink, gamepads);
     }
 
+    private ulong _diagPrev;
+    private static readonly PadButton[] DiagButtons = [PadButton.Back, PadButton.Start, PadButton.Misc1, PadButton.Guide];
+
+    /// <summary>
+    /// v1.7 diagnostics: presses of the centre buttons (View, Menu, Share, Xbox) are logged with the binding the running
+    /// profile has and whether the game was in front, so "nothing happened" can be traced to the binding or the foreground check.
+    /// </summary>
+    private void LogCenterPresses(in GamepadSnapshot snap, bool fg)
+    {
+        ulong mask = snap.Connected ? snap.Buttons : 0;
+        ulong down = mask & ~_diagPrev;
+        _diagPrev = mask;
+        if (down == 0 || _engine is null) return;
+        foreach (var b in DiagButtons)
+        {
+            if ((down & GamepadSnapshot.Bit(b)) == 0) continue;
+            var bind = _engine.BindingFor(b);
+            string what = bind is null ? "not bound in this profile" : bind.Action is BindingAction.KeyTap or BindingAction.KeyHold ? $"{bind.Action} 0x{bind.VirtualKey:X2}" : bind.Action.ToString();
+            Log.Info($"Pad: {PadNames.Label(b, GamepadService.Shared.Status.Layout)} pressed (SDL {b}) -> {what}; game in front: {(fg ? "yes" : "no")}{(_guidePaused ? " (paused: Xbox button)" : "")}");
+        }
+    }
+
     private void OnTick(in GamepadSnapshot snap, double dt)
     {
         bool fg = _tracker.IsForeground();
         _foreground = fg;
         _connected = snap.Connected;
+        LogCenterPresses(snap, fg);
         if (!IsSteam)
         {
             _engine!.Update(snap, fg, dt);

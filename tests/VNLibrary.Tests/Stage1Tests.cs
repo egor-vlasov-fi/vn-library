@@ -22,7 +22,7 @@ public class StarterProfileV2Tests
         Assert.Equal(ControllerProfile.VK_ESCAPE, menu.VirtualKey);
         // v1 starter bindings are unchanged
         Assert.Contains(p.Bindings, b => b.Button == PadButton.South && b.Action == BindingAction.MouseLeft);
-        Assert.Contains(p.Bindings, b => b.Button == PadButton.East && b.Action == BindingAction.KeyTap && b.VirtualKey == ControllerProfile.VK_ESCAPE);
+        Assert.Contains(p.Bindings, b => b.Button == PadButton.East && b.Action == BindingAction.MouseRight); // v1.7
         Assert.Contains(p.Bindings, b => b.Button == PadButton.DpadUp && b.Action == BindingAction.KeyHold && b.VirtualKey == ControllerProfile.VK_UP);
 
         var sink = new FakeSink();

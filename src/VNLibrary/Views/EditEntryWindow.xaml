@@ -125,7 +125,7 @@
                                          Checked="BannerFit_Changed" ToolTip="Show the entire image, even very wide Steam banners" AutomationProperties.Name="Fit" />
                             <Button x:Name="BannerResetButton" Style="{StaticResource GhostButton}" Padding="8,5" Click="ResetBanner_Click" Margin="0,0,0,6"
                                     AutomationProperties.Name="Reset banner to center">
-                                <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE72C;" FontSize="13" Margin="0,0,6,0" /><TextBlock Text="Reset to center" /></StackPanel>
+                                <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE72C;" FontSize="13" Margin="0,0,6,0" /><TextBlock Text="Reset framing (automatic)" /></StackPanel>
                             </Button>
                         </WrapPanel>
                     </StackPanel>
@@ -163,7 +163,7 @@
                             <Button Style="{StaticResource GhostButton}" Content="Use automatic" Padding="8,5" Click="ClearBackground_Click" Margin="0,0,4,6" />
                             <Button x:Name="BackgroundResetButton" Style="{StaticResource GhostButton}" Padding="8,5" Click="ResetBackground_Click" Margin="0,0,0,6"
                                     AutomationProperties.Name="Reset background to center">
-                                <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE72C;" FontSize="13" Margin="0,0,6,0" /><TextBlock Text="Reset to center" /></StackPanel>
+                                <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE72C;" FontSize="13" Margin="0,0,6,0" /><TextBlock Text="Reset framing (automatic)" /></StackPanel>
                             </Button>
                         </WrapPanel>
                     </StackPanel>

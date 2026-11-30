@@ -13,6 +13,8 @@ public sealed class AppSettings
     public bool ShowContinueBanner { get; set; } = true;
     /// <summary>Virtual-key code of the screenshot shortcut (F12 by default); 0 = disabled. Applies while a capture-enabled game is in front.</summary>
     public int ScreenshotKey { get; set; } = 0x7B;
+    /// <summary>Short, quiet shutter sound after a successful VN Library screenshot (v1.7).</summary>
+    public bool ShutterSound { get; set; } = true;
     /// <summary>Window transparency in percent (0 = solid). Null in settings saved before 1.2.</summary>
     public int? WindowTransparency { get; set; }
     /// <summary>Poster width in the library grid, in device-independent pixels.</summary>

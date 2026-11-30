@@ -77,9 +77,12 @@ public partial class EditEntryWindow : Window
         // The background preview has the library window's current shape, so the crop shown is the crop you get.
         if (Application.Current.MainWindow is MainWindow mw && mw.IsLoaded)
         {
+            // v1.7: the previews have the artwork column's shape and place the subject exactly like the library.
             var vp = mw.HeroViewport;
             BackgroundBox.Aspect = Math.Clamp(vp.Width / Math.Max(1, vp.Height), 0.5, 6);
             BannerBox.Aspect = BackgroundBox.Aspect;
+            BannerPreview.BannerTarget = BackgroundPreview.BannerTarget = mw.BannerTargetFraction;
+            BannerPreview.AutoSubjectX = MainWindow.SubjectFor(App.Services.Paths.ResolveArt(entry.BannerFile));
             _viewportText = $"{vp.Width:0}×{vp.Height:0}";
         }
         RefreshBackgroundPreview();
@@ -147,6 +150,7 @@ public partial class EditEntryWindow : Window
         var f = PickImage("Choose a banner image");
         if (f is null) return;
         _pendingBanner = f;
+        BannerPreview.AutoSubjectX = MainWindow.SubjectFor(f);
         BannerPreview.Source = Art.Load(f, BannerDecodeWidth);
         BannerPreview.Framing = (BannerPreview.Framing ?? ArtFraming.Default).Centered(); // new picture: start centred, keep Fit/Fill
         RefreshBackgroundPreview(); // the automatic background may follow the banner
@@ -200,6 +204,7 @@ public partial class EditEntryWindow : Window
             var size = Art.PixelSize(banner);
             if (Art.IsBackgroundSize(size) && size!.Value.Width > size.Value.Height) { path = banner; auto = true; }
         }
+        BackgroundPreview.AutoSubjectX = MainWindow.SubjectFor(path);
         BackgroundPreview.Source = Art.Load(path, BackgroundDecodeWidth);
         BackgroundEmpty.Visibility = BackgroundPreview.Source is null ? Visibility.Visible : Visibility.Collapsed;
         BackgroundAutoTag.Visibility = auto && BackgroundPreview.Source is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -221,9 +226,11 @@ public partial class EditEntryWindow : Window
         BannerUnderlayPreview.Visibility = Visibility.Collapsed; // v1.4: Fit art is feathered over its own colours, not a blurred copy
         BannerResetButton.IsEnabled = hasBanner && !bf.IsCentered;
         BannerHint.Text = !hasBanner ? "Banner (wide). If empty, the cover is shown at its own shape."
-            : bf.Fit == ArtFit.Fit ? "Fit: the entire image is always shown; when the area is shorter, its sides fade into colours from the art."
-            : BannerPreview.CanPan ? "Fill: the featured area takes the banner's proportions when there's room. Drag to choose what stays in view when it's cropped."
-            : "Fill: the featured area matches this banner's shape, so nothing is cropped.";
+            : (bf.Fit == ArtFit.Fit ? "Fit: the banner keeps its full height in the artwork column. " : "Fill: the banner covers the artwork column. ")
+              + (BannerPreview.CanPan
+                  ? (bf.IsCentered ? "The subject is placed automatically at the dashed line; drag (or use the arrow keys) to choose the point yourself."
+                                   : "Your chosen point sits at the dashed line. Reset framing returns to automatic placement.")
+                  : "The whole banner is visible at this size, so there's nothing to reframe.");
 
         var gf = BackgroundPreview.Framing ?? ArtFraming.Default;
         bool hasBg = BackgroundPreview.Source is not null;

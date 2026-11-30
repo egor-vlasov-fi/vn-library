@@ -17,6 +17,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         DarkWindow.Apply(this);
         TiltCheck.IsChecked = App.Services.Settings.TiltEnabled;
+        ShutterCheck.IsChecked = App.Services.Settings.ShutterSound;
         (App.Services.Settings.Theme == Core.Models.AppThemeMode.FollowArtwork ? ThemeArtwork : ThemeWarm).IsChecked = true;
         BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
         ContinueBannerCheck.IsChecked = App.Services.Settings.ShowContinueBanner;
@@ -59,6 +60,14 @@ public partial class SettingsWindow : Window
         App.Services.SaveSettings();
         Core.Log.Info($"Theme: {mode}");
         (Owner as MainWindow)?.ApplyVisualSettings();
+    }
+
+    private void Shutter_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        App.Services.Settings.ShutterSound = ShutterCheck.IsChecked == true;
+        App.Services.SaveSettings();
+        if (App.Services.Settings.ShutterSound) Shutter.Play(); // preview
     }
 
     private void Tilt_Changed(object sender, RoutedEventArgs e)

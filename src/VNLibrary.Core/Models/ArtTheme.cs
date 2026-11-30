@@ -190,3 +190,51 @@ public static class ThemeColors
         return new ThemePalette(Math.Round(accentHue, 1), Math.Round(accentSat, 3), Math.Round(baseHue, 1), Math.Round(baseScale, 3), "artwork");
     }
 }
+
+/// <summary>
+/// Where the main subject of a wide banner probably is (v1.7), for banners whose focus point was never moved. Columns are
+/// scored by edge detail (flat sky and blank white score little) plus skin-like light warm tones (faces); the smoothed
+/// peak wins. Returns 0..1 of the width, or null when the picture is too flat to tell.
+/// </summary>
+public static class ArtSubject
+{
+    public static double? EstimateX(byte[] bgra, int width, int height)
+    {
+        if (width < 8 || height < 4 || bgra.Length < width * height * 4) return null;
+        var lum = new double[width * height];
+        var weight = new double[width * height];
+        for (int i = 0; i < width * height; i++)
+        {
+            double b = bgra[i * 4] / 255.0, g = bgra[i * 4 + 1] / 255.0, r = bgra[i * 4 + 2] / 255.0;
+            lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+            bool sky = b > r + 0.1 && b > g;                      // blue sky / water
+            bool blank = r > 0.93 && g > 0.93 && b > 0.93;        // white background
+            bool skin = r > g && g > b && r - b > 0.08 && r - b < 0.45 && lum[i] > 0.45 && lum[i] < 0.97;
+            weight[i] = (sky ? 0.25 : blank ? 0.1 : 1.0) + (skin ? 1.5 : 0);
+        }
+        var col = new double[width];
+        for (int y = 0; y < height - 1; y++)
+            for (int x = 0; x < width - 1; x++)
+            {
+                int i = y * width + x;
+                double grad = Math.Abs(lum[i + 1] - lum[i]) + Math.Abs(lum[i + width] - lum[i]);
+                col[x] += grad * weight[i] + (weight[i] > 2 ? 0.02 : 0);
+            }
+        double total = col.Sum();
+        if (total < width * 0.05) return null;
+        double sigma = width / 14.0;
+        int reach = (int)(sigma * 2.5);
+        int best = 0; double bestV = -1;
+        for (int x = 0; x < width; x++)
+        {
+            double v = 0;
+            for (int k = -reach; k <= reach; k++)
+            {
+                int j = x + k;
+                if (j >= 0 && j < width) v += col[j] * Math.Exp(-(k * k) / (2 * sigma * sigma));
+            }
+            if (v > bestV) { bestV = v; best = x; }
+        }
+        return Math.Round((best + 0.5) / width, 3);
+    }
+}

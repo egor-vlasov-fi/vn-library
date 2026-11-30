@@ -348,7 +348,8 @@ public partial class MainWindow : Window
         if (width <= 0 || height <= 0) return;
         double strip = _vm.WantsContinueStrip ? ContinueStrip.Height + ContinueStrip.Margin.Top : 0;
         double status = 24, shelfMargins = ShelfArea.Margin.Top;
-        var r = MainLayout.ComputeWithBanner(width, height - status - shelfMargins, _heroAspect, _vm.PosterWidth, strip);
+        // v1.7: the artwork column crops wide art by height, so the area no longer takes the banner's shape.
+        var r = MainLayout.ComputeWithBanner(width, height - status - shelfMargins, null, _vm.PosterWidth, strip);
         _vm.ContinueStripFits = r.BannerFits;
         var sig = (Math.Round(width), Math.Round(height), r.HeroHeight, r.PosterWidth, r.BannerFits, _vm.WantsContinueStrip);
         if (sig != _lastLayout) { _lastLayout = sig; Log.Info($"Layout {sig.Item1}x{sig.Item2}: hero {r.HeroHeight}{(r.HeroCropped ? " (cropped)" : "")}, posters {r.PosterWidth}, banner {(_vm.WantsContinueStrip ? (r.BannerFits ? "shown" : "hidden: too short") : "off")}"); }
@@ -356,34 +357,35 @@ public partial class MainWindow : Window
         if (Math.Abs(HeroRow.Height.Value - r.HeroHeight) > 0.5) HeroRow.Height = new GridLength(r.HeroHeight);
         _vm.ShelfPosterWidth = r.PosterWidth;
 
-        // v1.6: the details column gets roughly 40 % of the upper section; the title column keeps about 30 %.
-        double margins = HeroContent.Margin.Left + HeroContent.Margin.Right;
-        // The title column never drops below 340 so Play, Controller and ⋯ always fit on one row.
-        double leftW = Math.Round(Math.Clamp(width * 0.30, 340, 520));
-        double rightW = Math.Round(Math.Clamp(width * 0.40, 360, 760));
-        double middle = width - margins - leftW - rightW;
-        if (middle < 120) { rightW = Math.Max(340, rightW - (120 - middle)); middle = width - margins - leftW - rightW; }
-        HeroLeftColumn.Width = new GridLength(leftW);
-        HeroRightColumn.Width = new GridLength(rightW);
-        // The artwork button lives in the open middle; hide it when the middle is too narrow.
+        // v1.7: two real columns. Artwork + title/Play/Controller ~60 %, details ~40 % on their own opaque surface.
+        double detailsW = Math.Round(Math.Clamp(width * 0.40, 380, 760));
+        double artW = width - detailsW;
+        double leftW = Math.Round(Math.Clamp(artW * 0.42, 360, 500));
+        HeroArtHost.Width = artW;
+        DetailsSurface.Width = detailsW;
+        HeroLeftColumn.Width = new GridLength(leftW + HeroLeft.Margin.Left);
+        HeroRightColumn.Width = new GridLength(detailsW);
+        double middle = artW - leftW - HeroLeft.Margin.Left;
         ArtworkButton.Visibility = middle > 140 ? Visibility.Visible : Visibility.Collapsed;
-        // Artwork framing follows the open middle: wide art puts its focus point there, a portrait cover is centred there.
-        double centerX = HeroContent.Margin.Left + leftW + middle / 2;
-        HeroA.ContentCenterX = HeroB.ContentCenterX = centerX;
-        UpdateHeroShades(width, HeroContent.Margin.Left + leftW, width - HeroContent.Margin.Right - rightW);
+        // The subject point goes to the middle of the open part of the artwork column, with room before the divider.
+        double titleEnd = HeroLeft.Margin.Left + leftW;
+        double target = Math.Clamp((titleEnd + artW) / 2 / artW, 0.5, 0.85);
+        HeroA.ContentCenterX = HeroB.ContentCenterX = target * artW;
+        BannerTargetFraction = target;
+        UpdateHeroShades(artW, titleEnd);
         UpdateHeroText();
     }
 
-    /// <summary>Readability shades end/start at the text columns, so the art in the open middle stays clear.</summary>
-    private void UpdateHeroShades(double width, double leftEdge, double rightEdge)
+    /// <summary>Where (0..1 of the artwork column) the banner's subject point is placed; the Edit preview uses the same value.</summary>
+    public double BannerTargetFraction { get; private set; } = 0.72;
+
+    /// <summary>The title shade covers the title column only (the details column never darkens the art).</summary>
+    private void UpdateHeroShades(double artW, double titleEnd)
     {
-        if (width <= 0) return;
-        double e = Math.Clamp((leftEdge + 30) / width, 0.2, 0.6);
+        if (artW <= 0) return;
+        double e = Math.Clamp((titleEnd + 10) / artW, 0.3, 0.75);
         if (FindResource("HeroLeftShade") is LinearGradientBrush l && !l.IsFrozen && l.GradientStops.Count == 4)
-        { l.GradientStops[1].Offset = e * 0.44; l.GradientStops[2].Offset = e * 0.72; l.GradientStops[3].Offset = e; }
-        double r = Math.Clamp((rightEdge - 10) / width, 0.4, 0.8);
-        if (FindResource("HeroRightShade") is LinearGradientBrush rs && !rs.IsFrozen && rs.GradientStops.Count == 4)
-        { rs.GradientStops[0].Offset = Math.Max(0, r - 0.2); rs.GradientStops[1].Offset = Math.Max(0, r - 0.08); rs.GradientStops[2].Offset = r; }
+        { l.GradientStops[1].Offset = e * 0.40; l.GradientStops[2].Offset = e * 0.70; l.GradientStops[3].Offset = e; }
     }
 
     private const double DescLineHeight = 24;
@@ -400,10 +402,17 @@ public partial class MainWindow : Window
         var vm = _vm.Selected;
         double heroH = HeroRow.Height.Value, avail = heroH - 18;
         if (vm is null || avail <= 0) return;
+        // Short window: the work languages share the Read more · VNDB line (their label moves to the tooltip).
+        _langCompact = avail < 280;
+        double innerW = HeroRightColumn.Width.Value - HeroRight.Margin.Left - HeroRight.Margin.Right;
+        LanguagesBlock.Width = _langCompact ? double.NaN : innerW;
+        LanguagesBlock.Margin = _langCompact ? new Thickness(14, 6, 0, 0) : new Thickness(0, 6, 0, 0);
+        LanguagesBlock.ToolTip = _langCompact ? vm.WorkLanguagesPrefix.TrimEnd(':') : null;
+        ReadMoreText.FontSize = VndbText.FontSize = LanguagesBlock.FontSize = _langCompact ? 14 : 15.5;
         BuildLanguages(vm);
 
         // Left: the largest title size whose wrapped height leaves room for the actions and the play-time line.
-        double leftW = HeroLeftColumn.Width.Value;
+        double leftW = HeroLeftColumn.Width.Value - HeroLeft.Margin.Left;
         double fixedLeft = (vm.HasEditionSubtitle ? 40 : 0) + 24 + 50 + (vm.HasPlayLine ? 38 : 0) + (vm.IsRunning ? 30 : 0);
         double chosen = 34;
         foreach (var size in new double[] { 62, 56, 50, 45, 40, 36, 34 })
@@ -418,14 +427,19 @@ public partial class MainWindow : Window
 
         // Right: the excerpt gets shorter first, then the About heading goes, then the thumbnails get smaller; when two
         // thumbnails would be too small, one larger preview is shown with View all (N).
-        double rightW = HeroRightColumn.Width.Value;
+        double rightW = HeroRightColumn.Width.Value - HeroRight.Margin.Left - HeroRight.Margin.Right;
         bool gallery = vm.HasScreenshots || vm.HasPersonal;
         double fullTextH = vm.HasDescription ? MeasureText(vm.Description, rightW) : 0;
-        double workLines = Math.Max(1, Math.Round(LanguagesBlock.DesiredSize.Height / LangLineHeight));
-        double langH = (vm.HasEditionLanguages ? 8 + 24 : 0) + (vm.HasWorkLanguages ? 6 + LangLineHeight * workLines : 0) + (vm.HasLanguageNote ? 24 : 0);
-        double TextH(int lines, bool about) => (about ? 40 : 0)
+        // The Read more · VNDB line and the work languages share a wrap panel: measure what it really needs.
+        ReadMoreButton.Visibility = vm.HasDescription && fullTextH > DescLineHeight * 2 + 1 ? Visibility.Visible : Visibility.Collapsed;
+        LinksLangRow.Measure(new Size(rightW, double.PositiveInfinity));
+        double linksH = Math.Max(32, LinksLangRow.DesiredSize.Height);
+        double langH = (vm.HasEditionLanguages ? 8 + 24 : 0) + (vm.HasLanguageNote ? 24 : 0);
+        AboutHeading.FontSize = avail < 280 ? 21 : 27;
+        double aboutH = avail < 280 ? 30 : 40;
+        double TextH(int lines, bool about) => (about ? aboutH : 0)
                        + (vm.HasDescription ? Math.Min(lines * DescLineHeight, fullTextH) + 4 : 28)
-                       + 32 /* Read more · VNDB */ + langH;
+                       + linksH + langH;
         // Short hero (minimum window): a tighter gallery header leaves more room for the preview.
         bool compactGallery = avail < 280;
         GalleryHeader.Height = compactGallery ? 30 : 36;
@@ -435,7 +449,8 @@ public partial class MainWindow : Window
 
         (int Lines, bool About, int Tiles, double TileW) pick = (1, false, 1, 80);
         bool found = false;
-        var ladder = new (int Lines, bool About)[] { (4, true), (3, true), (3, false), (2, false) };
+        // v1.7: the About heading always stays; the excerpt gets shorter instead (compact heading in short windows).
+        var ladder = new (int Lines, bool About)[] { (4, true), (3, true), (2, true) };
         // 1) Two full-width thumbnails; 2) two smaller ones (never below MinTwoTileWidth); 3) one larger preview.
         foreach (double scale in new[] { 1.0, 0.85 })
         {
@@ -449,7 +464,7 @@ public partial class MainWindow : Window
         }
         if (!found && gallery)
         {
-            foreach (var (lines, about) in ladder.Append((1, false)))
+            foreach (var (lines, about) in ladder.Append((1, true)))
             {
                 double room = avail - TextH(lines, about) - galleryChrome;
                 double tileW = Math.Min(rightW, room * TileAspect);
@@ -458,8 +473,15 @@ public partial class MainWindow : Window
         }
         if (!found)
         {
-            foreach (var (lines, about) in ladder.Append((1, false)))
-                if (TextH(lines, about) <= avail || lines == 1) { pick = (lines, about, gallery ? 1 : 2, 80); break; }
+            if (gallery)
+            {
+                // Very short: one-line excerpt and the largest preview that still fits (never below 80 px wide).
+                double room = avail - TextH(1, true) - galleryChrome;
+                pick = (1, true, 1, Math.Clamp(room * TileAspect, 80, rightW));
+            }
+            else
+                foreach (var (lines, about) in ladder.Append((1, true)))
+                    if (TextH(lines, about) <= avail || lines == 1) { pick = (lines, about, 2, 80); break; }
         }
 
         AboutHeading.Visibility = pick.About ? Visibility.Visible : Visibility.Collapsed;
@@ -479,6 +501,7 @@ public partial class MainWindow : Window
     /// <summary>1 or 2 thumbnails beside the description (see <see cref="UpdateHeroText"/>).</summary>
     private int _galleryTiles = 2;
     private string? _languagesKey;
+    private bool _langCompact;
     private bool _languagesExpanded;
 
     /// <summary>
@@ -489,7 +512,7 @@ public partial class MainWindow : Window
     private void BuildLanguages(EntryViewModel vm)
     {
         var lead = vm.WorkLanguagesLead; var rest = vm.WorkLanguagesRest; var edition = vm.EditionLanguages;
-        string key = $"{vm.Id}|{vm.WorkLanguagesPrefix}|{string.Join(",", lead)}|{string.Join(",", rest)}|{string.Join(",", edition)}|{_languagesExpanded}";
+        string key = $"{vm.Id}|{_langCompact}|{vm.WorkLanguagesPrefix}|{string.Join(",", lead)}|{string.Join(",", rest)}|{string.Join(",", edition)}|{_languagesExpanded}";
         if (key == _languagesKey) return;
         bool hadFocus = LanguagesBlock.IsKeyboardFocusWithin;
         _languagesKey = key;
@@ -504,7 +527,7 @@ public partial class MainWindow : Window
 
         LanguagesBlock.Inlines.Clear();
         if (lead.Count == 0 && rest.Count == 0) return;
-        LanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(vm.WorkLanguagesPrefix + "  ") { Foreground = muted, FontSize = 14 });
+        if (!_langCompact) LanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(vm.WorkLanguagesPrefix + "  ") { Foreground = muted, FontSize = 14 });
         var shown = _languagesExpanded ? lead.Concat(rest) : lead;
         LanguagesBlock.Inlines.Add(new System.Windows.Documents.Run(string.Join("  ·  ", shown)));
         if (rest.Count > 0)
@@ -528,7 +551,7 @@ public partial class MainWindow : Window
             LanguagesBlock.Inlines.Add(new System.Windows.Documents.InlineUIContainer(more) { BaselineAlignment = BaselineAlignment.Center });
             if (hadFocus) Dispatcher.BeginInvoke(() => more.Focus(), DispatcherPriority.Input);
         }
-        LanguagesBlock.Measure(new Size(HeroRightColumn.Width.Value, double.PositiveInfinity));
+        LanguagesBlock.Measure(new Size(HeroRightColumn.Width.Value - HeroRight.Margin.Left - HeroRight.Margin.Right, double.PositiveInfinity));
     }
 
     private int TitleLines(string text, double size, double width)
@@ -557,7 +580,7 @@ public partial class MainWindow : Window
             VisualTreeHelper.GetDpi(this).PixelsPerDip) { MaxTextWidth = Math.Max(10, width), Trimming = TextTrimming.None };
 
     /// <summary>Size of the featured artwork area, so the Edit window's crop previews match what the library shows.</summary>
-    public Size HeroViewport => HeroHost.ActualWidth > 0 ? new Size(HeroHost.ActualWidth, HeroHost.ActualHeight) : new Size(3, 1);
+    public Size HeroViewport => HeroArtHost.ActualWidth > 0 ? new Size(HeroArtHost.ActualWidth, HeroArtHost.ActualHeight) : new Size(2, 1);
     /// <summary>Kept for the Edit window: the background is now shown in the featured artwork area.</summary>
     public Size BackgroundViewport => HeroViewport;
 
@@ -689,7 +712,8 @@ public partial class MainWindow : Window
             // The soft shelf glow is for wide art only: a portrait cover is never repeated as a blurred wallpaper.
             BitmapSource? soft = glow && path is not null && choice.Display == HeroDisplay.Wide ? LoadCached(path, 0) : null;
             var theme = follow ? ThemeFor(bmp is null ? null : path) : null;
-            return new HeroLoad(choice with { Path = path }, bmp, left, mid, right, soft, theme);
+            double? subject = choice.Display == HeroDisplay.Wide ? SubjectFor(path) : null;
+            return new HeroLoad(choice with { Path = path }, bmp, left, mid, right, soft, theme, subject);
         }).ContinueWith(t =>
         {
             if (t.IsFaulted) { Log.Warn($"Artwork for '{title}' failed: {t.Exception?.GetBaseException().Message}"); return; }
@@ -701,13 +725,39 @@ public partial class MainWindow : Window
             }
             var visual = r.Image is null
                 ? ThemedNeutral()
-                : new HeroVisual(c.Display, r.Image, c.Framing, r.Left, r.Mid, r.Right, $"{c.Path}|{c.Display}");
+                : new HeroVisual(c.Display, r.Image, c.Framing, r.Left, r.Mid, r.Right, $"{c.Path}|{c.Display}", r.Subject);
             Log.Info($"Artwork for '{title}': {c.Kind} {(c.Path is null ? "" : Path.GetFileName(c.Path))} ({c.Size.Width}x{c.Size.Height}, {c.Display}{(c.Framing?.Fit == ArtFit.Fit ? ", Fit" : "")})");
             ShowHero(visual, c.Aspect, r.Soft);
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
-    private sealed record HeroLoad(HeroArtChoice Choice, BitmapSource? Image, Color Left, Color Mid, Color Right, BitmapSource? Soft, ThemePalette? Theme);
+    private sealed record HeroLoad(HeroArtChoice Choice, BitmapSource? Image, Color Left, Color Mid, Color Right, BitmapSource? Soft, ThemePalette? Theme, double? Subject);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, double?> SubjectCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Automatic subject position of a wide picture (0..1 of its width), used while its focus point is still centred.
+    /// Computed once per file from a small decode; the Edit preview uses the same value.
+    /// </summary>
+    public static double? SubjectFor(string? path)
+    {
+        if (path is null) return null;
+        return SubjectCache.GetOrAdd(path, p =>
+        {
+            try
+            {
+                if (Art.Load(p, 192) is not { } small) return null;
+                var bgra = new FormatConvertedBitmap(small, PixelFormats.Bgra32, null, 0);
+                int w = bgra.PixelWidth, h = bgra.PixelHeight;
+                var px = new byte[w * h * 4];
+                bgra.CopyPixels(px, w * 4, 0);
+                var x = ArtSubject.EstimateX(px, w, h);
+                Log.Info($"Artwork subject for {Path.GetFileName(p)}: {(x is double v ? $"{v:0.00} of the width" : "unclear (centre)")}");
+                return x;
+            }
+            catch (Exception ex) { Log.Warn($"Subject estimate failed for {Path.GetFileName(p)}: {ex.Message}"); return null; }
+        });
+    }
 
     /// <summary>The no-artwork gradient in the current theme (warm-dark, or neutral grey when following artwork).</summary>
     private static HeroVisual ThemedNeutral()

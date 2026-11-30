@@ -48,7 +48,7 @@ public class RemapEngineTests
         e.Update(Pad(), true, Dt);
         Assert.Empty(s.MouseDown);
 
-        e.Update(Pad(PadButton.East), true, Dt);
+        e.Update(Pad(PadButton.Start), true, Dt); // Menu = Esc tap (B is a right click since v1.7)
         Assert.Equal(["key 1B down"], s.Events.Skip(2).ToList());
         e.Update(Pad(), true, RemapEngine.TapHoldSeconds);
         Assert.Equal(["key 1B down", "key 1B up"], s.Events.Skip(2).ToList());
