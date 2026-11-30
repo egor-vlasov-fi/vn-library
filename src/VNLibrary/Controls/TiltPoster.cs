@@ -41,6 +41,15 @@ public sealed class TiltPoster : Panel
     public static readonly DependencyProperty GlowOpacityProperty = DependencyProperty.Register(nameof(GlowOpacity), typeof(double), typeof(TiltPoster),
         new FrameworkPropertyMetadata(0.0, (d, _) => ((TiltPoster)d).OnCardChanged()));
 
+    /// <summary>
+    /// v1.15: the controller focus is on this cover. Drawn as the cover's only outline (a bright white ring, flush with the edge,
+    /// with the accent glow), replacing the selection ring, so a selected and focused cover never shows two outlines. The cover's
+    /// size and position don't change.
+    /// </summary>
+    public static readonly DependencyProperty FocusRingProperty = DependencyProperty.Register(nameof(FocusRing), typeof(bool), typeof(TiltPoster),
+        new FrameworkPropertyMetadata(false, (d, _) => ((TiltPoster)d).OnCardChanged()));
+    public bool FocusRing { get => (bool)GetValue(FocusRingProperty); set => SetValue(FocusRingProperty, value); }
+
     public ImageSource? Source { get => (ImageSource?)GetValue(SourceProperty); set => SetValue(SourceProperty, value); }
     public bool TiltEnabled { get => (bool)GetValue(TiltEnabledProperty); set => SetValue(TiltEnabledProperty, value); }
     public double AspectRatio { get => (double)GetValue(AspectRatioProperty); set => SetValue(AspectRatioProperty, value); }
@@ -58,6 +67,9 @@ public sealed class TiltPoster : Panel
     /// <summary>Cursor highlight position (0..1 of the cover) and strength (diagnostics).</summary>
     public Point HighlightCenter => _glareCur;
     public double HighlightStrength => _glareAlpha;
+
+    private static readonly Brush FocusRingBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF)));
+    private static Brush Freeze(Brush b) { b.Freeze(); return b; }
 
     /// <summary>Room around the cover for the glow (its offset plus the blur radius).</summary>
     private const double GlowSpread = 6, GlowBlur = 16, CardPad = GlowSpread + GlowBlur + 2;
@@ -311,15 +323,19 @@ public sealed class TiltPoster : Panel
         // Fixes the drawing's bounds to the full glow area (flat and 3D map the same rectangle).
         card.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(full)));
 
-        bool ring = RingBrush is not null;
-        var glowBrush = GlowBrush ?? RingBrush;
+        bool focus = FocusRing;
+        var ringBrush = focus ? FocusRingBrush : RingBrush;
+        double ringWidth = focus ? 4 : 3;
+        bool ring = ringBrush is not null;
+        var glowBrush = GlowBrush ?? ringBrush;
+        double glowOpacity = focus ? Math.Max(GlowOpacity, 0.34) : GlowOpacity;
         _glowHot = null; _glowHotMask = null; _ringHotBrush = null;
         if (glowBrush is not null)
         {
             var mask = GlowMask(w, h, r);
-            if (GlowOpacity > 0)
+            if (glowOpacity > 0)
             {
-                var rest = new DrawingGroup { Opacity = GlowOpacity, OpacityMask = mask };
+                var rest = new DrawingGroup { Opacity = glowOpacity, OpacityMask = mask };
                 rest.Children.Add(new GeometryDrawing(glowBrush, null, new RectangleGeometry(full)));
                 card.Children.Add(rest);
             }
@@ -353,12 +369,12 @@ public sealed class TiltPoster : Panel
         if (ring)
         {
             var edge = new RectangleGeometry(cover, r, r);
-            card.Children.Add(new GeometryDrawing(null, new Pen(RingBrush, 3), edge));
+            card.Children.Add(new GeometryDrawing(null, new Pen(ringBrush, ringWidth), edge));
             _ringHotBrush = new RadialGradientBrush { MappingMode = BrushMappingMode.Absolute, RadiusX = w * 0.55, RadiusY = w * 0.55 };
             _ringHotBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0));
             _ringHotBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.45));
             _ringHotBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 1));
-            card.Children.Add(new GeometryDrawing(null, new Pen(_ringHotBrush, 3), edge));
+            card.Children.Add(new GeometryDrawing(null, new Pen(_ringHotBrush, ringWidth), edge));
         }
         _card = card;
         ApplyHighlight();

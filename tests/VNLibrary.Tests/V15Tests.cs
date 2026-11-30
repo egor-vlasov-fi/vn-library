@@ -73,12 +73,12 @@ public class LibraryOrganizeTests
     {
         using var t = new TempDir();
         var store = new LibraryStore(new AppPaths(t.Path));
-        var a = new LibraryEntry { Title = "SubaHibi", Edition = "Steam", Source = EntrySource.Steam, Favorite = true, ReadingStatus = ReadingStatus.Completed, Aliases = ["Suba"], CaptureWithVnLibrary = true, PlayTimeSeconds = 60 };
+        var a = new LibraryEntry { Title = "SubaHibi", Edition = "Steam", Source = EntrySource.Steam, Favorite = true, ReadingStatus = ReadingStatus.Finished, Aliases = ["Suba"], CaptureWithVnLibrary = true, PlayTimeSeconds = 60 };
         var b = new LibraryEntry { Title = "SubaHibi", Edition = "10th Anniversary", Source = EntrySource.Local }; // same title, independent edition
         store.Save([a, b]);
         var back = new LibraryStore(new AppPaths(t.Path)).Load();
         var ra = back.Single(x => x.Id == a.Id); var rb = back.Single(x => x.Id == b.Id);
-        Assert.True(ra.Favorite); Assert.Equal(ReadingStatus.Completed, ra.ReadingStatus); Assert.Equal(["Suba"], ra.Aliases);
+        Assert.True(ra.Favorite); Assert.Equal(ReadingStatus.Finished, ra.ReadingStatus); Assert.Equal(["Suba"], ra.Aliases);
         Assert.True(ra.EffectiveCapture); Assert.Equal(60, ra.PlayTimeSeconds);
         Assert.False(rb.Favorite); Assert.Null(rb.ReadingStatus); Assert.Null(rb.Aliases);
         Assert.True(rb.EffectiveCapture); // standalone default

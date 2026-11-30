@@ -186,6 +186,15 @@ public sealed class EntryViewModel : ObservableObject
     public ReadingStatus? Status => Model.ReadingStatus;
     public bool HasStatus => Model.ReadingStatus is not null;
     public string StatusText => ReadingStatusText.Name(Model.ReadingStatus);
+    /// <summary>v1.15 Continue row: the status with its label, or a prompt to set one.</summary>
+    public string StatusLabel => HasStatus ? StatusText : "Set status";
+
+    // ---- v1.15: "Where I left off" note (the text is shown only in the editor) ----
+    public string? ReadingNote => Model.ReadingNote;
+    public bool HasNote => ReadingNotes.Has(Model);
+    public string NoteActionText => HasNote ? "Edit note" : "Add note";
+    /// <summary>v1.15 Continue row: "Yesterday · 1 h 20 min session", or "Played 3 days ago" when the session wasn't timed.</summary>
+    public string? RecentMeta => RecentPlays.Meta(Model, DateTime.UtcNow);
     /// <summary>Line under the poster title: edition (when meaningful) and reading status.</summary>
     public string ShelfMeta => string.Join(" · ", new[] { EditionSubtitle, HasStatus ? StatusText : null }.Where(x => x is not null));
     public bool HasShelfMeta => ShelfMeta.Length > 0;
@@ -276,7 +285,7 @@ public sealed class EntryViewModel : ObservableObject
         : Model.RemapperEnabled ? "VN Library mapping" : "Remapper off";
 
     /// <summary>Called every minute so "5 min ago" labels stay current.</summary>
-    public void RefreshTimes() { Raise(nameof(LastPlayedText)); Raise(nameof(CardMeta)); Raise(nameof(LastPlayedLong)); Raise(nameof(ContinueMeta)); }
+    public void RefreshTimes() { Raise(nameof(LastPlayedText)); Raise(nameof(CardMeta)); Raise(nameof(LastPlayedLong)); Raise(nameof(ContinueMeta)); Raise(nameof(RecentMeta)); }
 
     public bool IsSteam => Model.Source == EntrySource.Steam;
     public bool IsLocal => Model.Source == EntrySource.Local;
@@ -378,7 +387,8 @@ public sealed class EntryViewModel : ObservableObject
                                   nameof(LastPlayedUtc), nameof(LastPlayedSort), nameof(HasBeenPlayed), nameof(LastPlayedText), nameof(EditionSourceText), nameof(CardMeta), nameof(ControllerShort),
                                   nameof(EditionSubtitle), nameof(HasEditionSubtitle), nameof(PlayedText), nameof(HasPlayedText), nameof(LastPlayedLong), nameof(HasLastPlayed),
                                   nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(ContinueMeta), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix), nameof(WorkLanguagesLead), nameof(WorkLanguagesRest), nameof(HasWorkLanguages), nameof(WorkLanguagesPrefix), nameof(EditionLanguages), nameof(HasEditionLanguages),
-                                  nameof(IsFavorite), nameof(IsPinned), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip) })
+                                  nameof(IsFavorite), nameof(IsPinned), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip),
+                                  nameof(StatusLabel), nameof(ReadingNote), nameof(HasNote), nameof(NoteActionText), nameof(RecentMeta) })
             Raise(n);
         if (!ReferenceEquals(_galleryFrom, Model.Vndb))
         {
@@ -430,6 +440,8 @@ public sealed class MainViewModel : ObservableObject
 {
     public ObservableCollection<EntryViewModel> Entries { get; } = new();
     public ICollectionView View { get; }
+    /// <summary>v1.15 Continue tab: up to five recently played editions, newest first (see <see cref="RecentPlays"/>).</summary>
+    public ObservableCollection<EntryViewModel> Recent { get; } = new();
 
     public MainViewModel()
     {
@@ -457,9 +469,9 @@ public sealed class MainViewModel : ObservableObject
         Entries.CollectionChanged += (_, _) => { Raise(nameof(IsEmpty)); UpdateFeatured(); };
     }
 
+    /// <summary>The Library shelf (v1.15: the Continue tab has its own recent list, so the shelf no longer depends on the page).</summary>
     private bool Matches(EntryViewModel e)
     {
-        if (Page == LibraryPage.Continue && !e.HasBeenPlayed) return false;
         if (!_filter.Matches(e.Model)) return false;
         return LibrarySearch.Matches(e.Model, SearchText);
     }
@@ -474,10 +486,12 @@ public sealed class MainViewModel : ObservableObject
             if (!Set(ref _filter, value ?? LibraryFilter.None)) return;
             View.Refresh();
             RaiseCounts();
-            Raise(nameof(HasActiveFilter)); Raise(nameof(FilterLabel));
+            Raise(nameof(HasActiveFilter)); Raise(nameof(FilterLabel)); Raise(nameof(ShowClearFilter));
         }
     }
     public bool HasActiveFilter => _filter.IsActive;
+    /// <summary>Filters belong to the Library shelf; the Continue tab doesn't show them.</summary>
+    public bool ShowClearFilter => _filter.IsActive && Page == LibraryPage.Library;
     public string FilterLabel => _filter.IsActive ? _filter.Describe() : "Filter";
 
     private void ApplySort()
@@ -486,9 +500,8 @@ public sealed class MainViewModel : ObservableObject
         {
             View.SortDescriptions.Clear();
             // Library: pinned first (true sorts after false, hence descending), then the chosen order.
-            if (Page == LibraryPage.Library)
-                View.SortDescriptions.Add(new SortDescription(nameof(EntryViewModel.IsPinned), ListSortDirection.Descending));
-            if (Page == LibraryPage.Continue || _sort == LibrarySort.LastPlayed)
+            View.SortDescriptions.Add(new SortDescription(nameof(EntryViewModel.IsPinned), ListSortDirection.Descending));
+            if (_sort == LibrarySort.LastPlayed)
                 View.SortDescriptions.Add(new SortDescription(nameof(EntryViewModel.LastPlayedSort), ListSortDirection.Descending));
             View.SortDescriptions.Add(new SortDescription(nameof(EntryViewModel.Title), ListSortDirection.Ascending));
             View.SortDescriptions.Add(new SortDescription(nameof(EntryViewModel.Edition), ListSortDirection.Ascending));
@@ -512,7 +525,7 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!Set(ref _page, value)) return;
             ApplySort();
-            Raise(nameof(IsLibraryPage)); Raise(nameof(IsContinuePage)); Raise(nameof(PageTitle)); Raise(nameof(SectionTitle)); Raise(nameof(ShowContinueStrip));
+            Raise(nameof(IsLibraryPage)); Raise(nameof(IsContinuePage)); Raise(nameof(PageTitle)); Raise(nameof(SectionTitle)); Raise(nameof(ShowContinueStrip)); Raise(nameof(ShowClearFilter));
             RaiseCounts();
         }
     }
@@ -526,7 +539,7 @@ public sealed class MainViewModel : ObservableObject
     public string SearchText
     {
         get => _searchText;
-        set { if (Set(ref _searchText, value)) { View.Refresh(); RaiseCounts(); Raise(nameof(ShowFeature)); Raise(nameof(ShowContinueStrip)); } }
+        set { if (Set(ref _searchText, value)) { View.Refresh(); UpdateRecent(); RaiseCounts(); Raise(nameof(ShowFeature)); Raise(nameof(ShowContinueStrip)); } }
     }
 
     private EntryViewModel? _featured;
@@ -562,8 +575,25 @@ public sealed class MainViewModel : ObservableObject
     {
         var pick = ContinuePlaying.Pick(Entries.Select(e => e.Model));
         Featured = pick is null ? null : Entries.FirstOrDefault(e => e.Id == pick.Id);
+        UpdateRecent();
         RaiseCounts();
     }
+
+    /// <summary>Rebuild the Continue list when its order or members changed (a confirmed launch moves an entry to the top).</summary>
+    public void UpdateRecent()
+    {
+        var picks = RecentPlays.Pick(Entries.Where(e => LibrarySearch.Matches(e.Model, SearchText)).Select(e => e.Model))
+            .Select(m => Entries.First(e => e.Id == m.Id)).ToList();
+        if (picks.SequenceEqual(Recent)) return;
+        RecentChanging?.Invoke();
+        Recent.Clear();
+        foreach (var e in picks) Recent.Add(e);
+        Raise(nameof(HasRecent));
+        RecentChanged?.Invoke();
+    }
+    /// <summary>Raised around a rebuild of the Continue list (the window keeps controller focus on the same game).</summary>
+    public event Action? RecentChanging, RecentChanged;
+    public bool HasRecent => Recent.Count > 0;
 
     /// <summary>Call after an edition's data changed (played, edited) so filters, sorting and counts follow.</summary>
     public void OnEntryChanged()
@@ -575,25 +605,29 @@ public sealed class MainViewModel : ObservableObject
     private void RaiseCounts()
     {
         Raise(nameof(CountText)); Raise(nameof(NoResults)); Raise(nameof(NoResultsText)); Raise(nameof(PlayedCount)); Raise(nameof(ContinueEmpty));
-        Raise(nameof(LibraryCountBadge)); Raise(nameof(ContinueCountBadge));
+        Raise(nameof(LibraryCountBadge)); Raise(nameof(ContinueCountBadge)); Raise(nameof(ContinueEmptyTitle)); Raise(nameof(ContinueEmptyText));
     }
 
     public bool IsEmpty => Entries.Count == 0;
-    public bool NoResults => !IsEmpty && View.IsEmpty && !ContinueEmpty;
+    public bool NoResults => !IsEmpty && Page == LibraryPage.Library && View.IsEmpty;
     public string NoResultsText => HasActiveFilter && string.IsNullOrWhiteSpace(SearchText) ? "No editions match the current filter."
         : HasActiveFilter ? "No editions match your search and filter." : "No editions match your search.";
     public int PlayedCount => Entries.Count(e => e.HasBeenPlayed);
     public string LibraryCountBadge => Entries.Count.ToString();
     public string ContinueCountBadge => PlayedCount.ToString();
-    /// <summary>Continue Playing page with nothing launched yet.</summary>
-    public bool ContinueEmpty => Page == LibraryPage.Continue && !IsEmpty && PlayedCount == 0;
+    /// <summary>Continue tab with nothing to show: nothing launched yet, or nothing played matches the search.</summary>
+    public bool ContinueEmpty => Page == LibraryPage.Continue && !IsEmpty && Recent.Count == 0;
+    public string ContinueEmptyTitle => PlayedCount == 0 ? "Nothing played yet" : "No recent games match your search";
+    public string ContinueEmptyText => PlayedCount == 0 ? "Launch a novel from the Library and it will wait for you here." : "Clear the search to see your five most recent games.";
     public string CountText
     {
         get
         {
+            if (Page == LibraryPage.Continue)
+                return Recent.Count == 0 ? "" : PlayedCount > Recent.Count ? $"{Recent.Count} most recent of {PlayedCount} played" : $"{Recent.Count} recent";
             int shown = View.Cast<object>().Count();
-            int total = Page == LibraryPage.Continue ? PlayedCount : Entries.Count;
-            string noun = Page == LibraryPage.Continue ? "played" : total == 1 ? "edition" : "editions";
+            int total = Entries.Count;
+            string noun = total == 1 ? "edition" : "editions";
             return shown == total ? $"{total} {noun}" : $"{shown} of {total}";
         }
     }

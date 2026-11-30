@@ -4,8 +4,12 @@ namespace VNLibrary.Core.Models;
 
 public enum EntrySource { Local, Steam }
 
-/// <summary>Optional, manual reading status (v1.5). Independent of launch history.</summary>
-public enum ReadingStatus { NotStarted, Reading, OnHold, Completed }
+/// <summary>
+/// Optional, manual reading status (v1.5; v1.15 set: Reading, On hold, Finished, Plan to read). Independent of launch history,
+/// pinning and sorting: launching or closing a game never changes it. Stored with the v1.5 names (Plan to read = "NotStarted",
+/// Finished = "Completed") so files stay readable by older versions; see <see cref="ReadingStatusJson"/>.
+/// </summary>
+public enum ReadingStatus { PlanToRead = 0, Reading = 1, OnHold = 2, Finished = 3 }
 
 /// <summary>Where an edition's banner came from (v1.10). Explicit choices are shown even when small or 4:3.</summary>
 public enum BannerOrigin
@@ -96,7 +100,16 @@ public sealed class LibraryEntry
     /// <summary>v1.13: pinned editions stay first on the Library shelf, whatever the sort.</summary>
     public bool Pinned { get; set; }
     /// <summary>Manual reading status; null = not set.</summary>
+    [System.Text.Json.Serialization.JsonConverter(typeof(ReadingStatusJson))]
     public ReadingStatus? ReadingStatus { get; set; }
+    /// <summary>v1.15 "Where I left off": one short, optional, multiline note (chapter, route, save slot). Null = none.</summary>
+    public string? ReadingNote { get; set; }
+    /// <summary>
+    /// v1.15: length in seconds of the session that started at <see cref="LastPlayedUtc"/>, once it was timed and counted.
+    /// Null while that session runs, when it was too short to count, and for launches recorded before v1.15 (the UI then shows
+    /// the time of the launch only, never an invented duration).
+    /// </summary>
+    public long? LastSessionSeconds { get; set; }
     /// <summary>The user's own alternative names ("Also known as"), searched like the title.</summary>
     public List<string>? Aliases { get; set; }
     /// <summary>The title the edition was first added with (Steam name, or the first saved title), so search still finds it after a rename.</summary>

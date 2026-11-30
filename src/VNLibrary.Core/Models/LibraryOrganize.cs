@@ -73,21 +73,27 @@ public sealed record LibraryFilter(bool FavoritesOnly = false, IReadOnlySet<Read
         var parts = new List<string>();
         if (FavoritesOnly) parts.Add("Favorites");
         if (Statuses is { Count: > 0 } s)
-            parts.Add(string.Join(", ", s.OrderBy(x => x is null ? 99 : (int)x).Select(ReadingStatusText.Name)));
+            parts.Add(string.Join(", ", s.OrderBy(ReadingStatusText.Order).Select(ReadingStatusText.Name)));
         return parts.Count == 0 ? "All" : string.Join(" · ", parts);
     }
 }
 
 public static class ReadingStatusText
 {
+    /// <summary>v1.15 menu and filter order: Reading, On hold, Finished, Plan to read.</summary>
+    public static readonly IReadOnlyList<ReadingStatus> All = [ReadingStatus.Reading, ReadingStatus.OnHold, ReadingStatus.Finished, ReadingStatus.PlanToRead];
+
     public static string Name(ReadingStatus? s) => s switch
     {
-        ReadingStatus.NotStarted => "Not started",
         ReadingStatus.Reading => "Reading",
         ReadingStatus.OnHold => "On hold",
-        ReadingStatus.Completed => "Completed",
+        ReadingStatus.Finished => "Finished",
+        ReadingStatus.PlanToRead => "Plan to read",
         _ => "No status",
     };
+
+    /// <summary>Position in <see cref="All"/>; "no status" last.</summary>
+    public static int Order(ReadingStatus? s) => s is { } v ? ((IList<ReadingStatus>)All).IndexOf(v) : 99;
 }
 
 /// <summary>

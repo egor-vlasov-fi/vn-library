@@ -41,12 +41,16 @@
             <MenuItem Tag="fav" Header="Add to favorites" Click="MenuFavorite_Click" AutomationProperties.Name="Favorite">
                 <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE734;" FontSize="14" /></MenuItem.Icon>
             </MenuItem>
-            <MenuItem Style="{StaticResource VnMenuTitle}" Header="Reading status" Tag="Manual; independent of play history" />
-            <MenuItem Tag="status:NotStarted" Header="Not started" Click="MenuStatus_Click" AutomationProperties.Name="Status: Not started" />
+            <!-- v1.15 "Where I left off" note -->
+            <MenuItem Tag="note" Header="Where I left off…" Click="MenuNote_Click" AutomationProperties.Name="Where I left off">
+                <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE70B;" FontSize="14" /></MenuItem.Icon>
+            </MenuItem>
+            <MenuItem Style="{StaticResource VnMenuTitle}" Header="Reading status" Tag="Manual; launching never changes it" />
             <MenuItem Tag="status:Reading" Header="Reading" Click="MenuStatus_Click" AutomationProperties.Name="Status: Reading" />
             <MenuItem Tag="status:OnHold" Header="On hold" Click="MenuStatus_Click" AutomationProperties.Name="Status: On hold" />
-            <MenuItem Tag="status:Completed" Header="Completed" Click="MenuStatus_Click" AutomationProperties.Name="Status: Completed" />
-            <MenuItem Tag="status:" Header="No status" Click="MenuStatus_Click" AutomationProperties.Name="Status: none" />
+            <MenuItem Tag="status:Finished" Header="Finished" Click="MenuStatus_Click" AutomationProperties.Name="Status: Finished" />
+            <MenuItem Tag="status:PlanToRead" Header="Plan to read" Click="MenuStatus_Click" AutomationProperties.Name="Status: Plan to read" />
+            <MenuItem Tag="status:" Header="Clear status" Click="MenuStatus_Click" AutomationProperties.Name="Status: Clear status" />
             <Separator />
             <MenuItem Header="Open screenshot folder" Click="MenuShotsFolder_Click" AutomationProperties.Name="Open screenshot folder">
                 <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE838;" FontSize="14" /></MenuItem.Icon>
@@ -104,6 +108,10 @@
                                         <TextBlock Style="{StaticResource Icon}" Text="&#xE735;" FontSize="12" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" Margin="0,0,0,1" />
                                     </Border>
                                 </StackPanel>
+                                <!-- v1.15 reading status: a small app icon (vector, not an emoji) -->
+                                <c:StatusIcon Badge="True" Width="30" Height="30" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="7"
+                                              Status="{Binding Status}" ToolTip="{Binding StatusText}" AutomationProperties.Name="{Binding StatusText}"
+                                              Visibility="{Binding HasStatus, Converter={StaticResource BoolVis}}" />
                                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" CornerRadius="6" Padding="7,2,8,3" Background="{DynamicResource T_D9150F11}"
                                         IsHitTestVisible="False" Visibility="{Binding IsRunning, Converter={StaticResource BoolVis}}">
                                     <StackPanel Orientation="Horizontal">
@@ -140,6 +148,51 @@
             </Setter>
         </Style>
 
+
+        <!-- v1.15 Continue row: the cover and title area is one plain button (selects the game; the controller can land on it) -->
+        <Style x:Key="RowButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="8">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- v1.15 "Where I left off" editor: a multiline box in the app's dark style -->
+        <Style x:Key="NoteBox" TargetType="TextBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}" />
+            <Setter Property="SelectionBrush" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Background" Value="{DynamicResource T_B30E0A0B}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource T_40F4ECE7}" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="AcceptsReturn" Value="True" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="10">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" HorizontalScrollBarVisibility="Disabled" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
         <!-- Readability gradients over the artwork -->
         <LinearGradientBrush x:Key="HeroLeftShade" StartPoint="0,0" EndPoint="1,0">
@@ -386,7 +439,8 @@
                         <TextBlock Text="{Binding CountText}" Foreground="{DynamicResource MutedBrush}" FontSize="13" VerticalAlignment="Center" />
                         <!-- One control for all shelf filters (favorites, reading status) -->
                         <Button x:Name="FilterButton" Margin="16,0,0,0" Height="30" Padding="11,0" FontSize="13" Click="FilterButton_Click"
-                                AutomationProperties.Name="Filter shelf" ToolTip="Filter the shelf by favorites and reading status">
+                                AutomationProperties.Name="Filter shelf" ToolTip="Filter the shelf by favorites and reading status"
+                                Visibility="{Binding IsLibraryPage, Converter={StaticResource BoolVis}}">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource OutlineButton}">
                                     <Setter Property="BorderBrush" Value="{DynamicResource T_40F4ECE7}" />
@@ -407,7 +461,7 @@
                         </Button>
                         <Button x:Name="ClearFilterButton" Style="{StaticResource BarButton}" Margin="4,0,0,0" Padding="8,5" FontSize="13" Click="ClearFilter_Click"
                                 AutomationProperties.Name="Clear filters" ToolTip="Clear filters (show every edition)"
-                                Visibility="{Binding HasActiveFilter, Converter={StaticResource BoolVis}}">
+                                Visibility="{Binding ShowClearFilter, Converter={StaticResource BoolVis}}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="10" Margin="0,1,6,0" />
                                 <TextBlock Text="Clear" />
@@ -425,7 +479,7 @@
                         </Button>
                     </StackPanel>
                     <Rectangle Grid.Column="2" Height="1" Fill="{DynamicResource T_2EF2A488}" Margin="20,6,24,0" VerticalAlignment="Center" />
-                    <StackPanel x:Name="ShelfTools" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel x:Name="ShelfTools" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Visibility="{Binding IsLibraryPage, Converter={StaticResource BoolVis}}">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="Poster size" Margin="0,4,22,0">
                         <TextBlock Style="{StaticResource Icon}" Text="&#xE80A;" FontSize="10" Foreground="{DynamicResource MutedBrush}" />
                         <Slider x:Name="PosterSizeSlider" Style="{StaticResource VnSlider}" Width="110" Margin="8,0" VerticalAlignment="Center" Minimum="110" Maximum="240" SmallChange="5" LargeChange="20"
@@ -439,7 +493,7 @@
                 </Grid>
 
                 <!-- Portrait covers that wrap onto more rows; the page scrolls vertically (no inner scroll area) -->
-                <ListBox x:Name="Library" Grid.Row="1" SelectedItem="{Binding Selected}"
+                <ListBox x:Name="Library" Grid.Row="1" SelectedItem="{Binding Selected}" Visibility="{Binding IsLibraryPage, Converter={StaticResource BoolVis}}"
                          ItemContainerStyle="{StaticResource CardItem}" SelectionMode="Single" FocusVisualStyle="{x:Null}"
                          Background="Transparent" BorderThickness="0" Padding="0" AutomationProperties.Name="Library shelf" VerticalAlignment="Top"
                          KeyboardNavigation.DirectionalNavigation="Contained" MouseDoubleClick="Library_DoubleClick" RequestBringIntoView="Library_RequestBringIntoView">
@@ -462,9 +516,87 @@
                             Visibility="{Binding HasActiveFilter, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Clear filters (no results)" />
                 </StackPanel>
                 <StackPanel Grid.Row="1" HorizontalAlignment="Left" Margin="12,30,0,0" Visibility="{Binding ContinueEmpty, Converter={StaticResource BoolVis}}">
-                    <TextBlock Text="Nothing played yet" FontSize="17" FontWeight="SemiBold" />
-                    <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="Launch a novel from the Library and it will wait for you here." />
+                    <TextBlock Text="{Binding ContinueEmptyTitle}" FontSize="17" FontWeight="SemiBold" />
+                    <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="{Binding ContinueEmptyText}" />
                 </StackPanel>
+
+                <!-- ===== v1.15 Continue tab: up to five recently played games, newest first. Each row: cover, title, when it was last
+                     played (and the session length when it was timed), Play, the "Where I left off" note and the reading status. ===== -->
+                <ItemsControl x:Name="RecentList" Grid.Row="1" ItemsSource="{Binding Recent}" Margin="12,14,12,0" Focusable="False"
+                              AutomationProperties.Name="Recently played" Visibility="{Binding IsContinuePage, Converter={StaticResource BoolVis}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border x:Name="RowCard" CornerRadius="14" Padding="14,14,16,14" Margin="0,0,0,14" Background="{DynamicResource T_8C150F11}"
+                                    BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1" AutomationProperties.Name="{Binding Title}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Button x:Name="RowShow" Grid.ColumnSpan="2" Style="{StaticResource RowButton}" Tag="show" Click="RecentShow_Click"
+                                            ToolTip="Show this game above" AutomationProperties.Name="{Binding Title, StringFormat=Show {0}}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="64" Height="96" CornerRadius="7" ClipToBounds="True" Background="{DynamicResource T_B30E0A0B}">
+                                                <Border.Clip><RectangleGeometry Rect="0,0,64,96" RadiusX="7" RadiusY="7" /></Border.Clip>
+                                                <Image Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" Margin="16,2,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="RowTitle" Text="{Binding Title}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="21"
+                                                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                                <TextBlock Text="{Binding EditionSubtitle}" FontSize="13.5" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"
+                                                           Visibility="{Binding HasEditionSubtitle, Converter={StaticResource BoolVis}}" />
+                                                <TextBlock Text="{Binding RecentMeta}" ToolTip="{Binding LastPlayedExact}" FontSize="14.5" Foreground="{DynamicResource T_FFEADFD9}" Margin="0,6,0,0"
+                                                           TextTrimming="CharacterEllipsis" AutomationProperties.Name="Last played" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+                                    <WrapPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="80,10,0,0" Orientation="Horizontal">
+                                        <Button Tag="play" Style="{StaticResource AccentButton}" Padding="16,6" Margin="0,4,10,0" Click="RecentPlay_Click"
+                                                ToolTip="Launch this edition (doesn't load a save)" AutomationProperties.Name="{Binding Title, StringFormat=Play {0}}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path Data="M0,0 L9,5.5 L0,11 Z" Fill="{DynamicResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,0,9,0" />
+                                                <TextBlock Text="Play" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Tag="note" Style="{StaticResource OutlineButton}" Height="34" Padding="12,0" Margin="0,4,10,0" FontSize="13.5" Click="RecentNote_Click"
+                                                ToolTip="Where I left off: a short note for this game (chapter, route, save slot)"
+                                                AutomationProperties.Name="{Binding NoteActionText}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70B;" FontSize="13" Margin="0,1,8,0" />
+                                                <TextBlock Text="{Binding NoteActionText}" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Tag="status" Style="{StaticResource OutlineButton}" Height="34" Padding="10,0,12,0" Margin="0,4,0,0" FontSize="13.5" Click="RecentStatus_Click"
+                                                ToolTip="Reading status (manual; launching never changes it)" AutomationProperties.Name="{Binding StatusLabel, StringFormat=Reading status: {0}}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <c:StatusIcon Status="{Binding Status}" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding StatusLabel}" VerticalAlignment="Center" />
+                                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="9,1,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                </Grid>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                    <Setter TargetName="RowCard" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                    <Setter TargetName="RowCard" Property="Background" Value="{DynamicResource T_B3150F11}" />
+                                </DataTrigger>
+                                <Trigger SourceName="RowShow" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="RowTitle" Property="Foreground" Value="White" />
+                                </Trigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
             </Grid>
 
             <!-- Details of the selected novel: Screenshots first, then About, languages and VNDB. Directly on the shared gradient. -->
@@ -797,6 +929,33 @@
                         </ItemsControl>
                     </ScrollViewer>
                 </Grid>
+            </Border>
+        </Grid>
+
+        <!-- ===== v1.15 "Where I left off" note editor. Opened only on request (never on return from a game); Save / Cancel,
+             Ctrl+Enter saves, Esc or the controller's B cancels. Notes are stored with the library on this PC. ===== -->
+        <Grid x:Name="NoteOverlay" Grid.Row="1" Visibility="Collapsed" AutomationProperties.Name="Where I left off editor">
+            <Rectangle Fill="{DynamicResource T_B30A0607}" />
+            <Border MaxWidth="640" Width="640" Margin="60,40" VerticalAlignment="Center" HorizontalAlignment="Center" CornerRadius="16"
+                    Background="{DynamicResource T_F51D1518}" BorderBrush="{DynamicResource T_33F2A488}" BorderThickness="1">
+                <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="10" Direction="270" Opacity="0.6" Color="Black" /></Border.Effect>
+                <StackPanel Margin="34,26,34,26">
+                    <TextBlock Text="WHERE I LEFT OFF" Style="{StaticResource Eyebrow}" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
+                    <TextBlock x:Name="NoteTitle" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="30" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,12" TextWrapping="Wrap" FontSize="13.5"
+                               Text="A few lines for next time: chapter, route, save slot. Saved only on this PC. Leave it empty and save to remove the note." />
+                    <TextBox x:Name="NoteBox" Style="{StaticResource NoteBox}" MinHeight="132" MaxHeight="240" MaxLength="600"
+                             AutomationProperties.Name="Note text" TextChanged="NoteBox_TextChanged" />
+                    <Grid Margin="0,14,0,0">
+                        <TextBlock x:Name="NoteCount" Style="{StaticResource Hint}" VerticalAlignment="Center" FontSize="12.5" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="NoteCancelButton" Style="{StaticResource OutlineButton}" Padding="16,6" FontSize="14" Click="NoteCancel_Click"
+                                    AutomationProperties.Name="Cancel note" ToolTip="Close without saving (Esc, or B on the controller)" Content="Cancel" />
+                            <Button x:Name="NoteSaveButton" Style="{StaticResource AccentButton}" Padding="20,6" Margin="10,0,0,0" FontSize="14" Click="NoteSave_Click"
+                                    AutomationProperties.Name="Save note" ToolTip="Save (Ctrl+Enter)" Content="Save" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
             </Border>
         </Grid>
 

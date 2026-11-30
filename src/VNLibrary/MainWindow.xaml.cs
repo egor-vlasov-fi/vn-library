@@ -27,6 +27,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<int, DispatcherTimer> _steamWatches = new();
     /// <summary>Times confirmed sessions; see <see cref="PlaySessionClock"/>.</summary>
     private readonly PlaySessionClock _playClock = new();
+    /// <summary>v1.15 smooth wheel and controller scrolling of the page.</summary>
+    private SmoothScroller _smooth = null!;
     private AppServices S => App.Services;
 
     public MainWindow()
@@ -55,6 +57,10 @@ public partial class MainWindow : Window
         ((System.Collections.Specialized.INotifyCollectionChanged)Library.Items).CollectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateMainLayout, DispatcherPriority.Loaded);
         // Back to selected follows scrolling (cheap: one transform of the selected cover).
         PageScroll.ScrollChanged += (_, _) => UpdateBackToSelected();
+        _smooth = new SmoothScroller(PageScroll);
+        // v1.15: controller moves reveal the focused control with the same smooth motion (EnsureVisibleInPage), so the page's
+        // own instant bring-into-view is skipped while the controller is in use.
+        PageStack.RequestBringIntoView += (_, e) => { if (_pad is { PadMode: true }) e.Handled = true; };
         SearchHost.SizeChanged += (_, _) => CtrlFHint.Opacity = SearchHost.ActualWidth >= 250 ? 1 : 0;
         _vm.SetStatus(_vm.IsEmpty ? $"Data folder: {S.Paths.Root}" : $"Loaded {_vm.CountText} from {S.Paths.Root}");
         if (S.Settings.LastSelectedEntry is Guid last)
@@ -111,8 +117,11 @@ public partial class MainWindow : Window
                             break;
                 case nameof(MainViewModel.HasActiveFilter):
                 case nameof(MainViewModel.SearchText):
+                    QueueBackToSelected();
+                    break;
                 case nameof(MainViewModel.Page):
                     QueueBackToSelected();
+                    Dispatcher.BeginInvoke(UpdateMainLayout, DispatcherPriority.Loaded);
                     break;
                 case nameof(MainViewModel.PosterWidth):
                     S.Settings.PosterWidth = _vm.PosterWidth;
@@ -273,18 +282,60 @@ public partial class MainWindow : Window
                 item.Header = vm.IsFavorite ? "Remove from favorites" : "Add to favorites";
                 if (item.Icon is TextBlock star) { star.Text = vm.IsFavorite ? "\uE735" : "\uE734"; star.Foreground = vm.IsFavorite ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("MutedBrush"); }
             }
+            else if (item.Tag is "note")
+                item.Header = vm.HasNote ? "Edit note: where I left off…" : "Add note: where I left off…";
             else if (item.Tag is string t && t.StartsWith("status:"))
-            {
-                var status = ParseStatus(t);
-                bool current = vm.Status == status;
-                item.Icon = current ? new TextBlock { Style = (Style)FindResource("Icon"), Text = "\uE73E", FontSize = 13, Foreground = (Brush)FindResource("AccentBrush") } : null;
-                item.FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal;
-            }
+                PaintStatusItem(item, ParseStatus(t), vm.Status);
         }
     }
 
     private static ReadingStatus? ParseStatus(string tag) =>
         Enum.TryParse<ReadingStatus>(tag["status:".Length..], out var s) ? s : null;
+
+    /// <summary>v1.15: a status menu item shows the status icon with its label; the current one is marked "Current".</summary>
+    private void PaintStatusItem(MenuItem item, ReadingStatus? status, ReadingStatus? current)
+    {
+        bool isCurrent = status is not null && status == current;
+        item.Icon = new StatusIcon { Status = status, Width = 18, Height = 18 };
+        var label = new StackPanel { Orientation = Orientation.Horizontal };
+        label.Children.Add(new TextBlock { Text = status is null ? "Clear status" : ReadingStatusText.Name(status) });
+        if (isCurrent)
+            label.Children.Add(new TextBlock { Text = "Current", FontSize = 11.5, Margin = new Thickness(10, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = StatusIcon.BrushOf(status) });
+        item.Header = label;
+        item.FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal;
+        item.IsEnabled = status is not null || current is not null; // nothing to clear
+    }
+
+    /// <summary>v1.15: set or clear an edition's reading status (manual only; launches never change it). Saved at once.</summary>
+    private void SetReadingStatus(EntryViewModel target, ReadingStatus? status)
+    {
+        if (_vm.Entries.FirstOrDefault(x => x.Id == target.Id) is not { } vm) return;
+        if (vm.Model.ReadingStatus == status) return;
+        vm.Model.ReadingStatus = status;
+        vm.Refresh();
+        _vm.OnEntryChanged();
+        Log.Info($"Reading status for '{vm}': {ReadingStatusText.Name(status)}");
+        if (SaveLibrary()) _vm.SetStatus(status is null ? $"Cleared the reading status of \"{vm.Title}\"." : $"\"{vm.Title}\": {ReadingStatusText.Name(status)}.");
+    }
+
+    /// <summary>The status menu for a Continue row's status button (same choices as the cover menu).</summary>
+    private void OpenStatusMenu(EntryViewModel vm, FrameworkElement anchor)
+    {
+        var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "Reading status", Tag = "Manual; launching never changes it" });
+        foreach (ReadingStatus? st in ReadingStatusText.All.Cast<ReadingStatus?>().Append(null))
+        {
+            var status = st;
+            var mi = new MenuItem { Style = (Style)FindResource("VnMenuItem") };
+            PaintStatusItem(mi, status, vm.Status);
+            mi.Click += (_, _) => SetReadingStatus(vm, status);
+            System.Windows.Automation.AutomationProperties.SetName(mi, $"Status: {(status is null ? "Clear status" : ReadingStatusText.Name(status))}");
+            menu.Items.Add(mi);
+        }
+        menu.IsOpen = true;
+        if (_pad.PadMode)
+            Dispatcher.BeginInvoke(() => menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsEnabled)?.Focus(), DispatcherPriority.Loaded);
+    }
 
     private void MenuFavorite_Click(object sender, RoutedEventArgs e)
     {
@@ -325,12 +376,11 @@ public partial class MainWindow : Window
 
     private void MenuStatus_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not MenuItem { Tag: string tag } || MenuTarget(sender) is not { } target || _vm.Entries.FirstOrDefault(x => x.Id == target.Id) is not { } vm) return;
-        vm.Model.ReadingStatus = ParseStatus(tag);
-        vm.Refresh();
-        _vm.OnEntryChanged();
-        if (SaveLibrary()) _vm.SetStatus($"\"{vm.Title}\": {ReadingStatusText.Name(vm.Model.ReadingStatus)}.");
+        if (sender is not MenuItem { Tag: string tag } || MenuTarget(sender) is not { } target) return;
+        SetReadingStatus(target, ParseStatus(tag));
     }
+
+    private void MenuNote_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) OpenNoteEditor(vm, null); }
 
     private void MenuShotsFolder_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) OpenShotsFolder(vm); }
 
@@ -338,9 +388,18 @@ public partial class MainWindow : Window
     private void FilterButton_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = FilterButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-        MenuItem Item(string header, bool on, Action toggle, string? auto = null)
+        MenuItem Item(string header, bool on, Action toggle, string? auto = null, bool statusRow = false, ReadingStatus? status = null)
         {
-            var mi = new MenuItem { Header = header, Style = (Style)FindResource("VnMenuItem"), StaysOpenOnClick = true };
+            object content = header;
+            if (statusRow)
+            {
+                // v1.15: the status icon with its label (no icon for "No status")
+                var sp = new StackPanel { Orientation = Orientation.Horizontal };
+                if (status is not null) sp.Children.Add(new StatusIcon { Status = status, Width = 17, Height = 17, Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center });
+                sp.Children.Add(new TextBlock { Text = header, VerticalAlignment = VerticalAlignment.Center });
+                content = sp;
+            }
+            var mi = new MenuItem { Header = content, Style = (Style)FindResource("VnMenuItem"), StaysOpenOnClick = true };
             void Paint(bool v)
             {
                 mi.Icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = v ? "\uE73E" : "", FontSize = 13, Foreground = (Brush)FindResource("AccentBrush") };
@@ -354,7 +413,7 @@ public partial class MainWindow : Window
         var f = _vm.Filter;
         menu.Items.Add(Item("Favorites only", f.FavoritesOnly, () => _vm.Filter = _vm.Filter with { FavoritesOnly = !_vm.Filter.FavoritesOnly }, "Filter: Favorites only"));
         menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "Reading status", Tag = "Shows editions with any ticked status" });
-        foreach (ReadingStatus? st in new ReadingStatus?[] { ReadingStatus.NotStarted, ReadingStatus.Reading, ReadingStatus.OnHold, ReadingStatus.Completed, null })
+        foreach (ReadingStatus? st in ReadingStatusText.All.Cast<ReadingStatus?>().Append(null))
         {
             var status = st;
             bool on = f.Statuses?.Contains(status) == true;
@@ -363,7 +422,7 @@ public partial class MainWindow : Window
                 var set = new HashSet<ReadingStatus?>(_vm.Filter.Statuses ?? new HashSet<ReadingStatus?>());
                 if (!set.Remove(status)) set.Add(status);
                 _vm.Filter = _vm.Filter with { Statuses = set.Count == 0 ? null : set };
-            }, $"Filter: {ReadingStatusText.Name(status)}"));
+            }, $"Filter: {ReadingStatusText.Name(status)}", statusRow: true, status: status));
         }
         menu.Items.Add(new Separator());
         var clear = new MenuItem { Header = "Clear filters", Style = (Style)FindResource("VnMenuItem") };
@@ -420,7 +479,8 @@ public partial class MainWindow : Window
     {
         double width = ContentGrid.ActualWidth, height = ContentGrid.ActualHeight;
         if (width <= 0 || height <= 0) return;
-        int covers = _vm.View.Cast<object>().Count();
+        // v1.15: the Continue tab's rows take the widest Library column (as a full shelf would).
+        int covers = _vm.Page == LibraryPage.Continue ? 99 : _vm.View.Cast<object>().Count();
         var r = LibraryLayout.Compute(width, height - StatusText.ActualHeight, _vm.PosterWidth, covers);
         _layout = r;
         // The page scrolls, so the Continue Playing banner always has room when it is switched on.
@@ -1222,7 +1282,7 @@ public partial class MainWindow : Window
     /// <summary>Where the selected cover is now (diagnostics and the button).</summary>
     public ShelfReveal SelectedReveal()
     {
-        if (_vm.Selected is not { } sel || _vm.IsEmpty) return ShelfReveal.Visible;
+        if (_vm.Selected is not { } sel || _vm.IsEmpty || _vm.Page != LibraryPage.Library) return ShelfReveal.Visible;
         if (!_vm.View.Contains(sel)) return ShelfReveal.Hidden;
         if (SelectedPoster() is not { } poster || PageScroll.ViewportHeight <= 0) return ShelfReveal.Visible;
         double top;
@@ -1260,7 +1320,7 @@ public partial class MainWindow : Window
         double top = poster.TransformToAncestor(PageScroll).Transform(new Point()).Y;
         double target = ShelfRevealMath.TargetOffset(PageScroll.VerticalOffset, top, poster.ActualHeight, PageScroll.ViewportHeight, margin: 36);
         Log.Info($"Back to selected: '{_vm.Selected}' scroll {PageScroll.VerticalOffset:0} -> {target:0}");
-        PageScroll.ScrollToVerticalOffset(target);
+        _smooth.ScrollTo(target);
         if (focus && Library.ItemContainerGenerator.ContainerFromItem(_vm.Selected!) is ListBoxItem item)
             Dispatcher.BeginInvoke(() => item.Focus(), DispatcherPriority.Input); // arrow keys continue from the selected cover
     }
@@ -1544,6 +1604,12 @@ public partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (NoteOverlay.Visibility == Visibility.Visible)
+        {
+            if (e.Key == Key.Escape) { CloseNoteEditor(save: false); e.Handled = true; }
+            else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { CloseNoteEditor(save: true); e.Handled = true; }
+            return; // typing goes to the note
+        }
         if (ViewerOverlay.Visibility == Visibility.Visible)
         {
             if (e.Key == Key.Escape) { CloseOverlays(); e.Handled = true; }
@@ -1688,6 +1754,7 @@ public partial class MainWindow : Window
         // Play history is owned by the library (a session may have ended while the dialog was open).
         dlg.Result.LastPlayedUtc = vm.Model.LastPlayedUtc;
         dlg.Result.PlayTimeSeconds = vm.Model.PlayTimeSeconds;
+        dlg.Result.LastSessionSeconds = vm.Model.LastSessionSeconds;
         vm.Update(dlg.Result);
         if (ReferenceEquals(vm, _vm.Selected))
         {
@@ -1816,7 +1883,82 @@ public partial class MainWindow : Window
     {
         if (_vm.Featured is not { } f) return;
         _vm.Selected = f;
-        PageScroll.ScrollToVerticalOffset(0); // "Show this edition above": bring the banner into view
+        _smooth.ScrollTo(0); // "Show this edition above": bring the banner into view
+    }
+
+    // ---------- v1.15 Continue tab rows ----------
+
+    private static EntryViewModel? RowEntry(object sender) => (sender as FrameworkElement)?.DataContext as EntryViewModel;
+
+    /// <summary>The cover and title of a row: select the game (the banner and details show it).</summary>
+    private void RecentShow_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowEntry(sender) is not { } vm) return;
+        if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm;
+        Log.Info($"Continue: showing '{vm}'");
+    }
+
+    private void RecentPlay_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm) Launch(vm, "Continue list"); }
+    private void RecentNote_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm) OpenNoteEditor(vm, sender as FrameworkElement); }
+    private void RecentStatus_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm && sender is FrameworkElement fe) OpenStatusMenu(vm, fe); }
+
+    // ---------- v1.15 "Where I left off" note editor ----------
+
+    private Guid? _noteEntryId;
+    private FrameworkElement? _noteOpener;
+    private (Guid Id, string? Part)? _noteReturn;
+
+    /// <summary>Open the note editor for one edition. Only ever opened by the user (Continue row or the game's menu).</summary>
+    private void OpenNoteEditor(EntryViewModel target, FrameworkElement? opener)
+    {
+        if (_vm.Entries.FirstOrDefault(x => x.Id == target.Id) is not { } vm) return;
+        _noteEntryId = vm.Id;
+        _noteOpener = opener;
+        _noteReturn = opener is { Tag: string part } && RecentList.IsAncestorOf(opener) ? (vm.Id, part) : null;
+        NoteTitle.Text = vm.Title;
+        NoteBox.Text = vm.Model.ReadingNote ?? "";
+        NoteBox.CaretIndex = NoteBox.Text.Length;
+        UpdateNoteCount();
+        NoteOverlay.Visibility = Visibility.Visible;
+        Dispatcher.BeginInvoke(() => { PadNavigator.SetFocus(NoteBox); NoteBox.CaretIndex = NoteBox.Text.Length; }, DispatcherPriority.Loaded);
+        Log.Info($"Note editor opened for '{vm}' ({(vm.HasNote ? "existing note" : "new note")})");
+    }
+
+    private void NoteBox_TextChanged(object sender, TextChangedEventArgs e) => UpdateNoteCount();
+    private void UpdateNoteCount() => NoteCount.Text = $"{NoteBox.Text.Length} / {ReadingNotes.MaxLength}";
+
+    private void NoteSave_Click(object sender, RoutedEventArgs e) => CloseNoteEditor(save: true);
+    private void NoteCancel_Click(object sender, RoutedEventArgs e) => CloseNoteEditor(save: false);
+
+    private void CloseNoteEditor(bool save)
+    {
+        if (NoteOverlay.Visibility != Visibility.Visible) return;
+        var vm = _noteEntryId is Guid id ? _vm.Entries.FirstOrDefault(x => x.Id == id) : null;
+        NoteOverlay.Visibility = Visibility.Collapsed;
+        if (save && vm is not null)
+        {
+            var note = ReadingNotes.Normalize(NoteBox.Text);
+            if (note != vm.Model.ReadingNote)
+            {
+                vm.Model.ReadingNote = note;
+                vm.Refresh();
+                Log.Info($"Note for '{vm}' {(note is null ? "removed" : $"saved ({note.Length} characters)")}");
+                if (SaveLibrary()) _vm.SetStatus(note is null ? $"Removed the note for \"{vm.Title}\"." : $"Saved your note for \"{vm.Title}\".");
+            }
+        }
+        else Log.Info($"Note editor for '{vm}' closed without saving");
+        _noteEntryId = null;
+        // Focus goes back to where the editor was opened from (the same Continue row button, or the game's cover).
+        var opener = _noteOpener; _noteOpener = null;
+        var ret = _noteReturn; _noteReturn = null;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (ret is { } r && FocusRecent(_vm.Entries.FirstOrDefault(x => x.Id == r.Id), r.Part)) return;
+            if (opener is { IsVisible: true }) { PadNavigator.SetFocus(opener); return; }
+            if (!_pad.PadMode) return; // mouse and keyboard: leave the selection and focus as they are
+            if (vm is not null && _vm.Page == LibraryPage.Library && _vm.View.Contains(vm)) FocusCover(vm);
+            else FocusCover(null);
+        }, DispatcherPriority.Loaded);
     }
 
     /// <summary>Start one edition, resolved by id (two editions may share a title).</summary>
@@ -2071,6 +2213,7 @@ public partial class MainWindow : Window
     private void MarkPlayed(EntryViewModel vm)
     {
         vm.Model.LastPlayedUtc = DateTime.UtcNow;
+        vm.Model.LastSessionSeconds = null; // v1.15: this launch's length is recorded when its session is counted
         vm.Refresh();
         _vm.OnEntryChanged();
         SaveLibrary();
@@ -2098,6 +2241,7 @@ public partial class MainWindow : Window
             return;
         }
         PlaySessionClock.Record(vm.Model, d);
+        vm.Model.LastSessionSeconds = (long)Math.Round(d.TotalSeconds); // v1.15: shown in Continue
         Log.Info($"Play time: +{d.TotalMinutes:0.0} min for '{vm}' ({why}); total {vm.Model.PlayTimeSeconds} s");
         vm.Refresh();
         SaveLibrary();

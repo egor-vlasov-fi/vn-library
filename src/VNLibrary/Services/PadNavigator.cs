@@ -300,7 +300,8 @@ public sealed class PadNavigator
     }
 
     /// <summary>Spatial move from the focused control to the nearest one in <paramref name="dir"/>; returns the new focus.</summary>
-    public static FrameworkElement? Move(FrameworkElement root, NavCommand dir, Func<FrameworkElement, bool>? exclude)
+    /// <param name="edgeScroll">Called instead of a line scroll when nothing lies further up or down (v1.15: the main page glides).</param>
+    public static FrameworkElement? Move(FrameworkElement root, NavCommand dir, Func<FrameworkElement, bool>? exclude, Action<ScrollViewer, NavCommand>? edgeScroll = null)
     {
         var focused = FocusOf(root) as FrameworkElement;
         if (focused is Slider s && dir is NavCommand.Left or NavCommand.Right && IsWithin(root, s))
@@ -326,13 +327,16 @@ public sealed class PadNavigator
             {
                 // Nothing further that way: scroll the surrounding list or page instead, so long text stays readable.
                 if (FindAncestor<ScrollViewer>(focused) is { } sv && dir is NavCommand.Up or NavCommand.Down)
-                { if (dir == NavCommand.Up) sv.LineUp(); else sv.LineDown(); }
+                {
+                    if (edgeScroll is not null) edgeScroll(sv, dir);
+                    else if (dir == NavCommand.Up) sv.LineUp(); else sv.LineDown();
+                }
                 return null;
             }
         }
         if (target is null) return null;
         SetFocus(target);
-        target.BringIntoView();
+        if (edgeScroll is null) target.BringIntoView(); // the main window reveals it itself (smoothly)
         return target;
     }
 
@@ -456,9 +460,23 @@ public sealed class PadNavigator
         _main.Dispatcher.BeginInvoke(() => { _haloQueued = false; UpdateHalo(); }, DispatcherPriority.Loaded);
     }
 
+    /// <summary>v1.15: the cover whose own outline shows the controller focus (covers get no separate halo).</summary>
+    private Controls.TiltPoster? _ringPoster;
+
+    /// <summary>The cover that currently shows the controller focus ring (diagnostics).</summary>
+    public Controls.TiltPoster? FocusRingPoster => _ringPoster;
+
     private void UpdateHalo()
     {
-        UIElement? target = PadMode ? HaloTarget(FocusOf(_main) as FrameworkElement) : null;
+        var focused = PadMode ? FocusOf(_main) as FrameworkElement : null;
+        var poster = focused is ListBoxItem li && PresentationSource.FromVisual(li)?.RootVisual is Window ? FindDescendantPoster(li) as Controls.TiltPoster : null;
+        if (!ReferenceEquals(_ringPoster, poster))
+        {
+            if (_ringPoster is not null) _ringPoster.FocusRing = false; // back to the normal selected / unselected look
+            _ringPoster = poster;
+            if (poster is not null) poster.FocusRing = true;
+        }
+        UIElement? target = poster is null ? HaloTarget(focused) : null;
         if (_halo is not null && ReferenceEquals(_halo.AdornedElement, target)) { _halo.InvalidateVisual(); return; }
         if (_halo is not null)
         {
