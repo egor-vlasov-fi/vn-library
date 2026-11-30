@@ -20,7 +20,9 @@ public sealed class ImportItem : ObservableObject
     public ImportItem(SteamApp app, bool already) { App = app; AlreadyInLibrary = already; }
 
     private bool _isChecked;
-    public bool IsChecked { get => _isChecked; set => Set(ref _isChecked, value); }
+    /// <summary>v1.19: an edition already in the library can't be ticked (no active checkbox; never counted).</summary>
+    public bool IsChecked { get => _isChecked; set => Set(ref _isChecked, value && !AlreadyInLibrary); }
+    public bool CanImport => !AlreadyInLibrary;
     public string Name => App.Name;
     public string Detail => $"AppID {App.AppId} · {App.LibraryPath}";
     public string Status =>
@@ -109,7 +111,7 @@ public partial class SteamImportWindow : Window
 
     private void UpdateButtons()
     {
-        int n = _items.Count(i => i.IsChecked);
+        int n = _items.Count(i => i.IsChecked && i.CanImport);
         ImportButton.Content = n == 0 ? "Import" : $"Import {n}";
         ImportButton.IsEnabled = n > 0;
     }
@@ -119,7 +121,7 @@ public partial class SteamImportWindow : Window
 
     private void SelectAll_Click(object sender, RoutedEventArgs e)
     {
-        foreach (ImportItem i in _view) if (!i.AlreadyInLibrary) i.IsChecked = true;
+        foreach (ImportItem i in _view) if (i.CanImport) i.IsChecked = true;
     }
 
     private void SelectNone_Click(object sender, RoutedEventArgs e)
@@ -146,7 +148,7 @@ public partial class SteamImportWindow : Window
     private void Import_Click(object sender, RoutedEventArgs e)
     {
         var store = App.Services.Store;
-        foreach (var item in _items.Where(i => i.IsChecked))
+        foreach (var item in _items.Where(i => i.IsChecked && i.CanImport && !_existing.Contains(i.App.AppId)).DistinctBy(i => i.App.AppId))
         {
             var app = item.App;
             var entry = new LibraryEntry

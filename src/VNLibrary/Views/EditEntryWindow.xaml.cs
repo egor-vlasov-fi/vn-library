@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using Microsoft.Win32;
 using VNLibrary.Core;
 using VNLibrary.Core.Models;
@@ -172,10 +173,12 @@ public partial class EditEntryWindow : Window
 
     private void ChooseBanner_Click(object sender, RoutedEventArgs e)
     {
-        var f = PickImage("Choose a banner image");
-        if (f is null) return;
+        // v1.19: the same picker as Featured background (VNDB screenshots or a local image), in banner mode.
+        var dlg = new BackgroundPickerWindow(CurrentVndbView(), banner: true, bannerAspect: BannerBox.Aspect, bannerTarget: BannerPreview.BannerTarget ?? 0.5) { Owner = this };
+        if (dlg.ShowDialog() != true || dlg.ChosenFile is null) return;
+        var f = dlg.ChosenFile;
         _pendingBanner = f;
-        _pendingBannerOrigin = BannerOrigin.Custom;
+        _pendingBannerOrigin = dlg.ChosenFromVndb ? BannerOrigin.Screenshot : BannerOrigin.Custom;
         BannerPreview.AutoSubjectX = MainWindow.SubjectFor(f);
         BannerPreview.Source = Art.Load(f, BannerDecodeWidth);
         BannerPreview.Framing = (BannerPreview.Framing ?? ArtFraming.Default).Centered(); // new picture: start centred, keep Fit/Fill
@@ -240,10 +243,33 @@ public partial class EditEntryWindow : Window
 
     private bool _syncingFit;
 
+    private readonly List<FramedImage> _bannerMinis = new();
+
+    /// <summary>v1.19: small read-only previews of the banner framing at 1280×800, 1920×1080 and 2560×1440 windows.</summary>
+    private void BuildBannerSizes()
+    {
+        if (_bannerMinis.Count > 0) return;
+        foreach (var (w, h) in new[] { (1280.0, 800.0), (1920.0, 1080.0), (2560.0, 1440.0) })
+        {
+            double bh = LibraryLayout.Compute(w, h - 52, App.Services.Settings.EffectivePosterWidth, 99).BannerHeight;
+            var img = new FramedImage { BannerTarget = BannerPreview.BannerTarget, IsHitTestVisible = false };
+            _bannerMinis.Add(img);
+            var box = new AspectBox { Aspect = Math.Clamp(w / Math.Max(1, bh), 0.5, 6), Child = new Border { ClipToBounds = true, CornerRadius = new CornerRadius(5), Background = (System.Windows.Media.Brush)FindResource("SurfaceBrush"), Child = img } };
+            var panel = new StackPanel { Margin = new Thickness(3, 0, 3, 0) };
+            panel.Children.Add(box);
+            panel.Children.Add(new TextBlock { Text = $"{w:0} × {h:0}", Style = (Style)FindResource("Hint"), HorizontalAlignment = HorizontalAlignment.Center });
+            System.Windows.Automation.AutomationProperties.SetName(img, $"Banner at a {w:0} by {h:0} window");
+            BannerSizes.Children.Add(panel);
+        }
+    }
+
     private void UpdateFramingUi()
     {
         var bf = BannerPreview.Framing ?? ArtFraming.Default;
         bool hasBanner = BannerPreview.Source is not null;
+        BuildBannerSizes();
+        foreach (var m in _bannerMinis) { m.Source = BannerPreview.Source; m.Framing = bf; m.AutoSubjectX = BannerPreview.AutoSubjectX; m.BannerTarget = BannerPreview.BannerTarget; }
+        BannerSizes.Visibility = BannerSizesLabel.Visibility = hasBanner ? Visibility.Visible : Visibility.Collapsed;
         _syncingFit = true;
         (bf.Fit == ArtFit.Fit ? BannerFitRadio : BannerFillRadio).IsChecked = true;
         _syncingFit = false;

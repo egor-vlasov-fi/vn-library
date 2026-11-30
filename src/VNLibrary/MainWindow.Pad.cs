@@ -85,6 +85,14 @@ public partial class MainWindow : IPadHost
             Dispatcher.BeginInvoke(() => _smooth.Wheel(delta), DispatcherPriority.Input);
             return IntPtr.Zero;
         }
+        if (msg == WM_COPYDATA && System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam) is { dwData: 2 } shot)
+        {
+            // v1.19 verification hook: render the window (and open popups) offscreen to the given PNG path.
+            string path = System.Runtime.InteropServices.Marshal.PtrToStringUni(shot.lpData, shot.cbData / 2);
+            Dispatcher.BeginInvoke(() => DebugCapture.Capture(this, path), DispatcherPriority.ApplicationIdle);
+            handled = true;
+            return 1;
+        }
         if (msg == WM_COPYDATA && System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam) is { dwData: 1 } search)
         {
             // v1.17 verification hook: the search text (Desktop and TV share it), as if typed.

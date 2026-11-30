@@ -132,6 +132,9 @@
                             </c:AspectBox>
                         </Border>
                         <TextBlock x:Name="BannerHint" Style="{StaticResource Hint}" Text="Banner (wide), shown as in the featured artwork area." />
+                        <!-- v1.19: the same framing at common window sizes (the banner's shape changes with the window) -->
+                        <TextBlock x:Name="BannerSizesLabel" Text="At common window sizes" Style="{StaticResource Hint}" Margin="0,8,0,4" />
+                        <UniformGrid x:Name="BannerSizes" Rows="1" Columns="3" Margin="-3,0,-3,0" />
                         <WrapPanel Margin="0,6,0,0">
                             <Button Style="{StaticResource SecondaryButton}" Content="Choose…" Padding="10,5" Click="ChooseBanner_Click" AutomationProperties.Name="Choose banner" Margin="0,0,4,6" />
                             <Button Style="{StaticResource GhostButton}" Content="Clear" Padding="8,5" Click="ClearBanner_Click" Margin="0,0,14,6" AutomationProperties.Name="Clear banner" />

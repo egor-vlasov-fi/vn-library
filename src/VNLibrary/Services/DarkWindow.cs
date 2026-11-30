@@ -15,7 +15,9 @@ public static class DarkWindow
         w.Style ??= (Style)Application.Current.FindResource("WindowBase");
         ThemeService.Attach(w); // the window's own animatable copies of the themable brushes
         // Verification hook (see MainWindow.ApplyDebugPlacement): UI checks never take focus from the user's other windows.
+        // v1.19: plus WS_EX_NOACTIVATE, activation tracing and handing the foreground back (ActivationGuard).
         if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW"))) w.ShowActivated = false;
+        ActivationGuard.Attach(w);
         w.SourceInitialized += (_, _) =>
         {
             var hwnd = new WindowInteropHelper(w).Handle;

@@ -300,7 +300,7 @@ public partial class MainWindow
         TvLibraryEmpty.Visibility = !cont && !any ? Visibility.Visible : Visibility.Collapsed;
         TvNoResults.Visibility = !cont && any && _tvLibrary.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         TvFilterBar.Visibility = !cont && any ? Visibility.Visible : Visibility.Collapsed;
-        Grid.SetColumnSpan(TvLibraryScroll, details ? 1 : 2); // the covers make room for the details panel
+        // v1.19: the covers keep both columns; the details panel slides over the space beside them (no reflow, no jump).
         TvTabContinue.Tag = cont ? "active" : "";
         TvTabLibrary.Tag = cont ? "" : "active";
     }
@@ -316,7 +316,18 @@ public partial class MainWindow
 
     private void TvSwitch(LibraryPage page, string how)
     {
-        if (_tvPage != page) Log.Info($"TV Mode: {page} ({how})");
+        if (_tvPage != page)
+        {
+            Log.Info($"TV Mode: {page} ({how})");
+            // v1.19: a short fade-in of the new page (navigation itself is immediate; repeated presses never wait for it).
+            if (Animate)
+            {
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                TvPages.BeginAnimation(OpacityProperty, new DoubleAnimation(0.3, 1, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
+                if (TvPages.RenderTransform is not TranslateTransform tt) TvPages.RenderTransform = tt = new TranslateTransform();
+                tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
+            }
+        }
         ShowTvPage(page);
         Dispatcher.BeginInvoke(() =>
         {
@@ -421,6 +432,17 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>v1.19 Details panel: the actions bring the top (artwork and title) back; anything lower scrolls just into view.</summary>
+    private void TvDetailsReveal(FrameworkElement el)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!el.IsVisible) return;
+            if (TvDetailsActions.IsAncestorOf(el)) { TvDetailsScroll.ScrollToTop(); return; }
+            el.BringIntoView(new Rect(-20, -34, el.ActualWidth + 40, el.ActualHeight + 68));
+        }, DispatcherPriority.Loaded);
+    }
+
     /// <summary>Nothing further up or down: scroll the page a little (long lists), never past its ends.</summary>
     private static void TvEdgeScroll(ScrollViewer sv, NavCommand dir) => sv.ScrollToVerticalOffset(sv.VerticalOffset + (dir == NavCommand.Up ? -160 : 160));
 
@@ -456,7 +478,7 @@ public partial class MainWindow
             if (p == "pick" && _tvPage == LibraryPage.Continue && FocusPickButton()) return;
             FrameworkElement? el = p switch
             {
-                "browse" => TvBrowseButton, "add" => TvAddButton, "search" => TvSearchBox, "statusfilter" => TvStatusButton,
+                "browse" => TvBrowseButton, "add" => TvAddButton, "search" => TvSearchBox, "statusfilter" => TvStatusButton, "collections" => TvCollectionButton,
                 "clearfilter" => TvClearFilterButton.IsVisible ? TvClearFilterButton : TvNoResultsClear, _ => null,
             };
             if (el is { IsVisible: true }) { PadNavigator.SetFocus(el); OnTvFocus(el); return; }
@@ -489,7 +511,8 @@ public partial class MainWindow
                     break;
                 default:
                     if (!inPanel) { PadNavigator.SetFocus(TvDetailsPlay); break; }
-                    PadNavigator.Move(TvDetails, cmd, null, (sv, d) => sv.ScrollToVerticalOffset(sv.VerticalOffset + (d == NavCommand.Up ? -120 : 120)));
+                    var next = PadNavigator.Move(TvDetails, cmd, null, (sv, d) => sv.ScrollToVerticalOffset(sv.VerticalOffset + (d == NavCommand.Up ? -160 : 160)));
+                    if (next is not null) TvDetailsReveal(next);
                     break;
             }
             QueueTvHints();
@@ -526,8 +549,8 @@ public partial class MainWindow
         if (!inTv) { EnsureTvFocus(); return; }
         if (f!.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "play"); return; }
         if (f.Tag is "qup" or "qdown" or "qremove" && f.DataContext is PlayNextRowViewModel { CanPlay: true } qrow) { FocusQueue(qrow.Id, "qplay"); return; }
-        if (f.Tag is "pick") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
-        if (f.Tag is "search" or "statusfilter" or "clearfilter") { FocusTvGame(null, "cover"); return; }
+        if (f.Tag is "pick" or "discover") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
+        if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections") { FocusTvGame(null, "cover"); return; }
         if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue))
         {
             RestoreTvFocus(_tvFocus is { Part: not "desktop" } k ? k : null);
@@ -627,7 +650,11 @@ public partial class MainWindow
         {
             if (entry is null) return (Choice: (HeroArtChoice?)null, Bmp: (BitmapSource?)null, Colors: Palette(null));
             var choice = ResolveHeroArt(entry, paths, shots, allowDownload: false);
-            var bmp = choice.Display == HeroDisplay.Wide && choice.Path is not null ? LoadCached(choice.Path, (int)Math.Min(3840, w)) : null;
+            // v1.19: never decode above the file's own width (DecodePixelWidth would upscale it, hiding how small it is).
+            int native = choice.Path is not null && Art.PixelSize(choice.Path) is { } px ? px.Width : 0;
+            int decode = (int)Math.Min(3840, w);
+            if (native > 0) decode = Math.Min(decode, native);
+            var bmp = choice.Display == HeroDisplay.Wide && choice.Path is not null ? LoadCached(choice.Path, decode) : null;
             return (Choice: (HeroArtChoice?)choice, Bmp: bmp, Colors: Palette(choice.Path));
         }).ContinueWith(t =>
         {
@@ -644,6 +671,8 @@ public partial class MainWindow
             CrossFade(back, bmp is null ? 0 : 1);
             CrossFade(front, 0);
             _tvArtFrontA = !_tvArtFrontA;
+            if (bmp is not null)
+                Dispatcher.BeginInvoke(() => Log.Info($"TV Mode: backdrop {bmp.PixelWidth}x{bmp.PixelHeight} on {TvArtHost.ActualWidth * VisualTreeHelperDpi():0}px: {(back.LastLimited ? "kept sharp (limited enlargement, colour gradient around it)" : "fills the screen")}"), DispatcherPriority.Background);
         }, TaskScheduler.FromCurrentSynchronizationContext());
 
         static Color Darken(Color c) => Color.FromRgb((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55));

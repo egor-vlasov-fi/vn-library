@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
 using VNLibrary.Core.Models;
+using VNLibrary.Core.Steam;
 using VNLibrary.Core.Vndb;
 using VNLibrary.Services;
 
@@ -77,10 +78,31 @@ public sealed class EntryViewModel : ObservableObject
     public bool HasEditionSubtitle => EditionSubtitle is not null;
 
     // Play time line (plain text under Play). Unknown parts are omitted.
-    public string? PlayedText => Model.PlayTimeSeconds is long s && s > 0 ? $"{PlayTimeText.Duration(TimeSpan.FromSeconds(s))} played" : null;
+    // v1.19: Steam editions use Steam's own cumulative time when the local Steam client has it (it already includes the
+    // sessions VN Library started, so it replaces VN Library's count instead of adding to it).
+    public string? PlayedText => EffectivePlay.Seconds is long s && s > 0 ? $"{PlayTimeText.Duration(TimeSpan.FromSeconds(s))} played" : null;
     public bool HasPlayedText => PlayedText is not null;
-    public string? LastPlayedLong => Model.LastPlayedUtc is DateTime lp ? $"Last played {RelativeTime.FormatLong(lp, DateTime.UtcNow)}" : null;
-    public bool HasLastPlayed => Model.LastPlayedUtc is not null;
+    public string? LastPlayedLong => EffectivePlay.Last is DateTime lp ? $"Last played {RelativeTime.FormatLong(lp, DateTime.UtcNow)}" : null;
+    public bool HasLastPlayed => EffectivePlay.Last is not null;
+
+    /// <summary>v1.19: the Steam client's local play records (set by the window; null when unavailable).</summary>
+    public static Func<int, SteamAppPlay?>? SteamPlay { get; set; }
+    /// <summary>When the Steam figures were last written by the Steam client (for the source line).</summary>
+    public static DateTime? SteamPlayWrittenUtc { get; set; }
+    private (long? Seconds, DateTime? Last, bool FromSteam) EffectivePlay =>
+        IsSteam && Model.SteamAppId is int app && SteamPlay?.Invoke(app) is { } sp
+            ? SteamPlaytime.Effective(Model.PlayTimeSeconds, Model.LastPlayedUtc, sp)
+            : (Model.PlayTimeSeconds, Model.LastPlayedUtc, false);
+    public bool PlayFromSteam => EffectivePlay.FromSteam;
+    /// <summary>Under a cover: "12 h 40 min · Yesterday".</summary>
+    public string? CoverPlayText => PlayTimeText.Short(EffectivePlay.Seconds, EffectivePlay.Last, DateTime.UtcNow);
+    public bool HasCoverPlayText => CoverPlayText is not null;
+    /// <summary>Where the play figures come from, and how fresh they are.</summary>
+    public string PlaySourceText => PlayFromSteam
+        ? $"Play time from Steam on this PC{(SteamPlayWrittenUtc is DateTime w ? $" (updated {RelativeTime.FormatLong(w, DateTime.UtcNow)})" : "")}"
+        : HasPlayInfo ? "Play time tracked by VN Library" : "Not played yet";
+    /// <summary>Tooltip for the play line: the exact last launch and the source.</summary>
+    public string PlayInfoTooltip => EffectivePlay.Last is DateTime lp ? $"Last played {PlayTimeText.Exact(lp)}\n{PlaySourceText}" : PlaySourceText;
     public bool HasPlayLineSeparator => HasPlayedText && HasLastPlayed;
     public bool HasPlayLine => HasPlayedText || HasLastPlayed;
     /// <summary>Exact local date and time for the Last played tooltip.</summary>
@@ -193,23 +215,33 @@ public sealed class EntryViewModel : ObservableObject
     public string? ReadingNote => Model.ReadingNote;
     public bool HasNote => ReadingNotes.Has(Model);
     public string NoteActionText => HasNote ? "Edit note" : "Add note";
+
+    private bool _titleShared;
+    /// <summary>v1.19: another edition in the library has the same title (set by the main view model).</summary>
+    public bool TitleShared { get => _titleShared; set { if (_titleShared == value) return; _titleShared = value; Raise(nameof(EditionCue)); Raise(nameof(HasEditionCue)); } }
+    /// <summary>
+    /// v1.19 line under a cover: a real edition name ("Full Voice"), or, only when two copies share a title, the platform
+    /// ("Steam" / "Standalone") so they can be told apart. Generic platform labels otherwise live in Details.
+    /// </summary>
+    public string? EditionCue => EditionIsGeneric ? (TitleShared ? PlatformText : null) : Edition;
+    public bool HasEditionCue => EditionCue is not null;
+
+    /// <summary>v1.19: "Steam" or "Standalone". Shown in Details (and as a cue under a cover only when two copies share a title).</summary>
+    public string PlatformText => IsSteam ? "Steam" : "Standalone";
+    /// <summary>The edition name says nothing beyond the platform ("Steam", "Standalone", "Local", empty).</summary>
+    public bool EditionIsGeneric => EditionLabels.IsGeneric(Model.Edition);
+    /// <summary>Details line: "Steam", "Standalone", or "Full Voice · Steam".</summary>
+    public string DetailsEditionText => EditionIsGeneric ? PlatformText : $"{Edition} · {PlatformText}";
+    /// <summary>v1.19 play information: cumulative time and last launch ("12 h 40 min · Last played yesterday").</summary>
+    public string? PlayInfoText => PlayTimeText.Info(EffectivePlay.Seconds, EffectivePlay.Last, DateTime.UtcNow);
+    public bool HasPlayInfo => PlayInfoText is not null;
     /// <summary>v1.15 Continue row: "Yesterday · 1 h 20 min session", or "Played 3 days ago" when the session wasn't timed.</summary>
     public string? RecentMeta => RecentPlays.Meta(Model, DateTime.UtcNow);
     /// <summary>Line under the poster title: edition (when meaningful) and reading status.</summary>
     public string ShelfMeta => string.Join(" · ", new[] { EditionSubtitle, HasStatus ? StatusText : null }.Where(x => x is not null));
     public bool HasShelfMeta => ShelfMeta.Length > 0;
-    /// <summary>Full name list for the poster tooltip (title, edition, aliases).</summary>
-    public string ShelfTooltip
-    {
-        get
-        {
-            var t = ToString();
-            if (Model.Aliases is { Count: > 0 } a) t += $"\nAlso known as: {string.Join(", ", a)}";
-            if (Model.Favorite) t += "\n★ Favorite";
-            if (HasStatus) t += $"\n{StatusText}";
-            return t;
-        }
-    }
+    /// <summary>v1.19 poster tooltip: only what the cover doesn't already say (other names); none otherwise.</summary>
+    public string? ShelfTooltip => Model.Aliases is { Count: > 0 } a ? $"Also known as: {string.Join(", ", a)}" : null;
     private List<ShotItem>? _shotThumbs;
     private bool _shotsRequested;
 
@@ -285,7 +317,8 @@ public sealed class EntryViewModel : ObservableObject
         : Model.RemapperEnabled ? "VN Library mapping" : "Remapper off";
 
     /// <summary>Called every minute so "5 min ago" labels stay current.</summary>
-    public void RefreshTimes() { Raise(nameof(LastPlayedText)); Raise(nameof(CardMeta)); Raise(nameof(LastPlayedLong)); Raise(nameof(ContinueMeta)); Raise(nameof(RecentMeta)); }
+    public void RefreshTimes() { Raise(nameof(PlayInfoText)); Raise(nameof(CoverPlayText)); Raise(nameof(HasCoverPlayText)); Raise(nameof(PlaySourceText)); Raise(nameof(PlayInfoTooltip));
+        Raise(nameof(PlayedText)); Raise(nameof(HasPlayedText)); Raise(nameof(HasLastPlayed)); Raise(nameof(PlayFromSteam)); Raise(nameof(HasPlayInfo)); Raise(nameof(LastPlayedText)); Raise(nameof(CardMeta)); Raise(nameof(LastPlayedLong)); Raise(nameof(ContinueMeta)); Raise(nameof(RecentMeta)); }
 
     public bool IsSteam => Model.Source == EntrySource.Steam;
     public bool IsLocal => Model.Source == EntrySource.Local;
@@ -388,7 +421,10 @@ public sealed class EntryViewModel : ObservableObject
                                   nameof(EditionSubtitle), nameof(HasEditionSubtitle), nameof(PlayedText), nameof(HasPlayedText), nameof(LastPlayedLong), nameof(HasLastPlayed),
                                   nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(ContinueMeta), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix), nameof(WorkLanguagesLead), nameof(WorkLanguagesRest), nameof(HasWorkLanguages), nameof(WorkLanguagesPrefix), nameof(EditionLanguages), nameof(HasEditionLanguages),
                                   nameof(IsFavorite), nameof(IsPinned), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip),
-                                  nameof(StatusLabel), nameof(ReadingNote), nameof(HasNote), nameof(NoteActionText), nameof(RecentMeta) })
+                                  nameof(StatusLabel), nameof(ReadingNote), nameof(HasNote), nameof(NoteActionText), nameof(RecentMeta),
+                                  nameof(PlatformText), nameof(EditionIsGeneric), nameof(DetailsEditionText), nameof(PlayInfoText), nameof(HasPlayInfo),
+                                  nameof(CoverPlayText), nameof(HasCoverPlayText), nameof(PlaySourceText), nameof(PlayInfoTooltip), nameof(PlayFromSteam),
+                                  nameof(EditionCue), nameof(HasEditionCue) })
             Raise(n);
         if (!ReferenceEquals(_galleryFrom, Model.Vndb))
         {
@@ -466,15 +502,58 @@ public sealed class MainViewModel : ObservableObject
             }
         }
         ApplySort();
-        Entries.CollectionChanged += (_, _) => { Raise(nameof(IsEmpty)); UpdateFeatured(); };
+        Entries.CollectionChanged += (_, _) => { Raise(nameof(IsEmpty)); UpdateFeatured(); UpdateSharedTitles(); };
+    }
+
+    /// <summary>v1.19: mark editions whose title another edition shares (their covers show a platform cue).</summary>
+    public void UpdateSharedTitles()
+    {
+        var counts = Entries.GroupBy(e => e.Title.Trim(), StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        foreach (var e in Entries) e.TitleShared = counts.TryGetValue(e.Title.Trim(), out var n) && n > 1;
     }
 
     /// <summary>The Library shelf (v1.15: the Continue tab has its own recent list, so the shelf no longer depends on the page).</summary>
     private bool Matches(EntryViewModel e)
     {
         if (!_filter.Matches(e.Model)) return false;
+        if (_activeCollection is Guid c && !Collections.Contains(c, e.Id)) return false; // v1.19
         return LibrarySearch.Matches(e.Model, SearchText);
     }
+
+    // ---------- v1.19 collections ----------
+
+    public CollectionSet Collections { get; private set; } = new();
+    private Guid? _activeCollection;
+
+    public void LoadCollections(CollectionSet set, Guid? active)
+    {
+        Collections = set;
+        _activeCollection = active is Guid a && set.Get(a) is not null ? a : null;
+        RaiseCollection();
+    }
+
+    /// <summary>The collection the shelf shows (null = all games). Works together with the search and the status filter.</summary>
+    public Guid? ActiveCollectionId
+    {
+        get => _activeCollection;
+        set
+        {
+            var v = value is Guid g && Collections.Get(g) is not null ? value : null;
+            if (_activeCollection == v) return;
+            _activeCollection = v;
+            RaiseCollection();
+        }
+    }
+
+    public void RaiseCollection()
+    {
+        View.Refresh();
+        RaiseCounts();
+        Raise(nameof(ActiveCollectionId)); Raise(nameof(HasActiveCollection)); Raise(nameof(CollectionLabel));
+    }
+
+    public bool HasActiveCollection => _activeCollection is not null;
+    public string CollectionLabel => _activeCollection is Guid g && Collections.Get(g) is { } c ? c.Name : "All games";
 
     private LibraryFilter _filter = LibraryFilter.None;
     /// <summary>Favorites / reading-status filter for the shelf (not saved; cleared with one click).</summary>
@@ -620,6 +699,7 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>Call after an edition's data changed (played, edited) so filters, sorting and counts follow.</summary>
     public void OnEntryChanged()
     {
+        UpdateSharedTitles();
         View.Refresh();
         UpdateFeatured();
         EntryDataChanged?.Invoke();
@@ -636,7 +716,9 @@ public sealed class MainViewModel : ObservableObject
 
     public bool IsEmpty => Entries.Count == 0;
     public bool NoResults => !IsEmpty && Page == LibraryPage.Library && View.IsEmpty;
-    public string NoResultsText => HasActiveFilter && string.IsNullOrWhiteSpace(SearchText) ? "No editions match the current filter."
+    public string NoResultsText => HasActiveCollection && !HasActiveFilter && string.IsNullOrWhiteSpace(SearchText)
+        ? $"“{CollectionLabel}” is empty. Add games from their menu (Collections)."
+        : HasActiveFilter && string.IsNullOrWhiteSpace(SearchText) ? "No editions match the current filter."
         : HasActiveFilter ? "No editions match your search and filter." : "No editions match your search.";
     public int PlayedCount => Entries.Count(e => e.HasBeenPlayed);
     public string LibraryCountBadge => Entries.Count.ToString();

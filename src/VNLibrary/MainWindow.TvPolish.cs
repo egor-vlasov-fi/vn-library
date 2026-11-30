@@ -35,6 +35,8 @@ public partial class MainWindow
 
     private void InitTvPolish()
     {
+        // v1.19: the Details panel's contents (artwork, scrolled text) follow its rounded corners.
+        TvDetailsScroll.SizeChanged += (_, e) => TvDetailsScroll.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 20.5, 20.5);
         _pad.CommandReceived += (cmd, source) => { if (_tv) SetTvPrompts(true, $"controller {cmd} ({source})"); };
         AddHandler(PreviewKeyDownEvent, new KeyEventHandler((_, e) => { if (_tv && !IsModifierOnly(e)) SetTvPrompts(false, $"key {e.Key}"); }), true);
         AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler((_, _) => { if (_tv) SetTvPrompts(false, "mouse button"); }), true);
@@ -192,8 +194,13 @@ public partial class MainWindow
         }
         else if (TvDetailsOpen)
         {
-            if (ReferenceEquals(f, TvDetailsPlay)) Add("A", "Enter", "Play", Cmd(NavCommand.Accept));
-            else if (ReferenceEquals(f, TvDetailsClose)) Add("A", "Enter", "Close details", Cmd(NavCommand.Accept));
+            string? da = (f?.Tag as string) switch
+            {
+                "dplay" => "Play", "dclose" => "Close details", "dmore" => "Read more", "dshot" => "View screenshot", "dstatus" => "Set status",
+                "dnote" => (TvDetails.DataContext as EntryViewModel)?.NoteActionText ?? "Note",
+                _ => null,
+            };
+            if (da is not null) Add("A", "Enter", da, Cmd(NavCommand.Accept));
             Add("X", "Menu", "Game menu", Cmd(NavCommand.Menu));
             Add("B", "Esc", "Close details", () => CloseTvDetails("footer"));
         }
@@ -209,12 +216,14 @@ public partial class MainWindow
                 "qdown" => "Move down",
                 "qremove" => "Remove from Play Next",
                 "pick" => "Pick from my library",
+                "discover" => "Discover on VNDB",
                 "note" => (f!.DataContext as EntryViewModel)?.NoteActionText ?? "Note",
                 "status" => "Set status",
                 "details" => "Details",
                 "browse" => "Browse Library",
                 "add" => "Add a novel",
                 "statusfilter" => "Choose status",
+                "collections" => "Choose collection",
                 "clearfilter" => "Clear search and status",
                 "search" => pad ? "Search (keyboard)" : null,
                 _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
@@ -225,15 +234,15 @@ public partial class MainWindow
             if (a is not null) Add("A", "Enter", a, Cmd(NavCommand.Accept));
             if (onGame && tag != "details") Add("Y", "I", "Details", Cmd(NavCommand.Details));
             if (onGame) Add("X", "Menu", "Game menu", Cmd(NavCommand.Menu));
-            if (!pad) Add("", "Ctrl+Tab", _tvPage == LibraryPage.Library ? "Continue" : "Library", Cmd(_tvPage == LibraryPage.Library ? NavCommand.NextTab : NavCommand.PrevTab));
+            if (!pad) Add("", "Ctrl+Tab", "Switch tabs", Cmd(_tvPage == LibraryPage.Library ? NavCommand.NextTab : NavCommand.PrevTab));
             // (Controller: the tabs already show LB / RB, so the footer doesn't repeat them.)
             if (!pad && qrow is not null && tag != "qremove") Add("", "Del", "Remove", () => RemoveFromPlayNext(qrow.Id, "footer", refocus: true, tag));
             string back = tag switch
             {
                 "note" or "status" or "details" => "Back to Play",
                 "qup" or "qdown" or "qremove" when qrow is { CanPlay: true } => "Back to Play",
-                "pick" => "Back to games",
-                "search" or "statusfilter" or "clearfilter" => "Back to games",
+                "pick" or "discover" => "Back to games",
+                "search" or "statusfilter" or "clearfilter" or "collections" => "Back to games",
                 _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) => "Back to games",
                 _ => "Exit TV Mode…",
             };
@@ -294,6 +303,13 @@ public partial class MainWindow
         OpenTvDetails(vm, f!.Tag as string ?? "play", how);
     }
 
+    /// <summary>One screenshot tile in the TV Details panel (opens the shared viewer at its index).</summary>
+    public sealed record TvShot(ImageSource Image, string Name, int Index, bool Personal);
+
+    private EntryViewModel? _tvDetailsWatched;
+    /// <summary>Library: how far the covers slid left so the opening cover stays visible beside the panel.</summary>
+    private double _tvGridShift;
+
     private void OpenTvDetails(EntryViewModel vm, string part, string how)
     {
         if (TvDetailsOpen) CloseTvDetails("replaced", refocus: false, animate: false);
@@ -302,34 +318,120 @@ public partial class MainWindow
         double offset = scroll.VerticalOffset;
         if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm;
         TvDetails.DataContext = vm;
-        TvDetailsStatus.Text = vm.HasStatus ? vm.StatusText : "No status";
+        WatchTvDetails(vm);
+        FillTvDetailsText(vm);
         TvDetailsDescription.Text = vm.HasDescription ? vm.Description : "No description yet.";
         TvDetailsDescription.FontStyle = vm.HasDescription ? FontStyles.Normal : FontStyles.Italic;
-        TvDetailsWide.Visibility = TvDetailsCover.Visibility = Visibility.Collapsed;
-        TvDetailsShots.Visibility = Visibility.Collapsed;
-        TvDetailsShot1.Source = TvDetailsShot2.Source = null;
+        TvDetailsMore.Visibility = Visibility.Collapsed;
+        TvDetailsWide.Visibility = TvDetailsCoverHost.Visibility = Visibility.Collapsed;
+        TvDetailsArtHost.Height = 236;
+        TvDetailsShots.ItemsSource = null;
+        TvDetailsShotsCount.Text = "";
+        TvDetailsNoShots.Visibility = Visibility.Collapsed;
+        TvDetailsShotsHeader.Visibility = Visibility.Visible;
         LoadTvDetailsArt(vm);
         TvDetailsScroll.ScrollToTop();
         TvDetails.Visibility = Visibility.Visible;
-        UpdateTvEmptyStates(); // Library: the covers make room; Continue: the panel replaces the large poster
+        UpdateTvEmptyStates(); // Continue: the panel replaces the large poster (the rows keep their width)
         TvRoot.UpdateLayout();
+        UpdateTvDetailsMore();
         scroll.ScrollToVerticalOffset(Math.Min(offset, scroll.ScrollableHeight)); // keep the page where it was
+        // Library: the covers stay where they are; if the opening cover would sit under the panel, the grid slides left by
+        // whole columns so it stays in view (and slides back on close).
+        double shift = _tvPage == LibraryPage.Library ? TvGridShiftFor(vm) : 0;
+        SlideTvGrid(shift);
         if (Animate)
         {
-            var dur = TimeSpan.FromMilliseconds(220);
+            var dur = TimeSpan.FromMilliseconds(200);
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(48, 0, dur) { EasingFunction = ease });
+            TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(56, 0, dur) { EasingFunction = ease });
             TvDetails.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
         }
         else { TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, null); TvDetails.BeginAnimation(OpacityProperty, null); TvDetails.Opacity = 1; }
         Dispatcher.BeginInvoke(() =>
         {
-            if (TvPart(_tvPage == LibraryPage.Library ? TvLibraryList : TvRecentList, vm, part) is { } opener) TvReveal(opener);
+            if (TvPart(_tvPage == LibraryPage.Library ? TvLibraryList : TvRecentList, vm, part) is { } opener && _tvPage == LibraryPage.Continue) TvReveal(opener);
             PadNavigator.SetFocus(TvDetailsPlay);
-            TvDetailsPlay.BringIntoView();
             QueueTvHints();
-            Log.Info($"TV Mode: details for '{vm}' opened ({how}) from {part} on {_tvPage}; focus {PadNavigator.DescribeFocus(this)}");
+            Log.Info($"TV Mode: details for '{vm}' opened ({how}) from {part} on {_tvPage}; grid shift {shift:0}; focus {PadNavigator.DescribeFocus(this)}");
         }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Status, edition and play information (refreshed when they change while the panel is open).</summary>
+    private void FillTvDetailsText(EntryViewModel vm)
+    {
+        TvDetailsStatus.Text = vm.HasStatus ? vm.StatusText : "No status";
+        TvDetailsEdition.Text = vm.DetailsEditionText;
+        TvDetailsPlayInfo.Text = vm.PlayInfoText ?? "Not played yet";
+        System.Windows.Automation.AutomationProperties.SetName(TvDetailsPlayRow, $"Play information: {TvDetailsPlayInfo.Text}");
+    }
+
+    private void WatchTvDetails(EntryViewModel? vm)
+    {
+        if (_tvDetailsWatched is not null) _tvDetailsWatched.PropertyChanged -= OnTvDetailsVmChanged;
+        _tvDetailsWatched = vm;
+        if (vm is not null) vm.PropertyChanged += OnTvDetailsVmChanged;
+    }
+
+    private void OnTvDetailsVmChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (sender is EntryViewModel vm && TvDetailsOpen && ReferenceEquals(TvDetails.DataContext, vm)) FillTvDetailsText(vm);
+    }
+
+    /// <summary>Read more appears only when the description doesn't fit the default view.</summary>
+    private void UpdateTvDetailsMore()
+    {
+        if (TvDetails.DataContext is not EntryViewModel { HasDescription: true }) { TvDetailsMore.Visibility = Visibility.Collapsed; return; }
+        var tb = TvDetailsDescription;
+        tb.Measure(new Size(Math.Max(1, tb.ActualWidth > 0 ? tb.ActualWidth : 612), double.PositiveInfinity));
+        // Measure ignores MaxHeight's trimming when asked for the natural height: compare with an unconstrained copy.
+        var probe = new TextBlock { Text = tb.Text, FontSize = tb.FontSize, FontFamily = tb.FontFamily, LineHeight = tb.LineHeight,
+            LineStackingStrategy = tb.LineStackingStrategy, TextWrapping = TextWrapping.Wrap };
+        probe.Measure(new Size(tb.ActualWidth > 0 ? tb.ActualWidth : 612, double.PositiveInfinity));
+        bool trimmed = probe.DesiredSize.Height > tb.MaxHeight + 1;
+        TvDetailsMore.Visibility = trimmed ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void TvDetailsMore_Click(object sender, RoutedEventArgs e)
+    {
+        if (TvDetails.DataContext is not EntryViewModel vm) return;
+        if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm;
+        _focusBeforeOverlay = TvDetailsMore;
+        DescriptionScroll.ScrollToTop();
+        DescriptionOverlay.Visibility = Visibility.Visible;
+        PadNavigator.SetFocus(DescriptionCloseButton);
+        QueueTvHints();
+        Log.Info($"TV Mode: Read more for '{vm}'");
+    }
+
+    private void TvDetailsShot_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not TvShot shot || TvDetails.DataContext is not EntryViewModel vm) return;
+        if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm;
+        OpenViewer(shot.Index, shot.Personal);
+        _focusBeforeOverlay = sender as IInputElement;
+        PadNavigator.SetFocus(ViewerClose);
+        QueueTvHints();
+    }
+
+    /// <summary>Columns (whole cover widths) the Library grid slides left so <paramref name="vm"/>'s cover isn't under the panel.</summary>
+    private double TvGridShiftFor(EntryViewModel vm)
+    {
+        if (TvPart(TvLibraryList, vm, "cover") is not { } cover || !cover.IsVisible) return 0;
+        var at = cover.TransformToAncestor(TvPages).Transform(new Point(_tvGridShift, 0)); // position without the current slide
+        double right = at.X + cover.ActualWidth + 30; // room for the focus outline
+        double panelLeft = TvPages.ActualWidth - TvDetails.Width - TvDetails.Margin.Left;
+        if (right <= panelLeft) return 0;
+        const double column = 272; // cover 232 + gap 40
+        return Math.Ceiling((right - panelLeft) / column) * column;
+    }
+
+    private void SlideTvGrid(double shift)
+    {
+        if (TvLibraryList.RenderTransform is not TranslateTransform t) TvLibraryList.RenderTransform = t = new TranslateTransform();
+        _tvGridShift = shift;
+        if (!Animate || Math.Abs(t.X + shift) < 0.5) { t.BeginAnimation(TranslateTransform.XProperty, null); t.X = -shift; return; }
+        t.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-shift, TimeSpan.FromMilliseconds(200)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
     }
 
     private void CloseTvDetails(string how, bool refocus = true, bool animate = true)
@@ -338,14 +440,17 @@ public partial class MainWindow
         var from = _tvDetailsFrom;
         _tvDetailsFrom = null;
         ++_tvDetailsVersion;
+        WatchTvDetails(null);
         var scroll = _tvPage == LibraryPage.Library ? TvLibraryScroll : TvContinueScroll;
         double offset = scroll.VerticalOffset;
+        if (_tvGridShift != 0) SlideTvGrid(0);
         void Finish()
         {
             TvDetails.BeginAnimation(OpacityProperty, null);
             TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, null);
             TvDetails.Visibility = Visibility.Collapsed;
             TvDetails.DataContext = null;
+            TvDetailsShots.ItemsSource = null;
             UpdateTvEmptyStates();
             TvRoot.UpdateLayout();
             scroll.ScrollToVerticalOffset(Math.Min(offset, scroll.ScrollableHeight));
@@ -359,42 +464,70 @@ public partial class MainWindow
         }
         if (animate && Animate)
         {
-            var a = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+            var dur = TimeSpan.FromMilliseconds(150);
+            var a = new DoubleAnimation(1, 0, dur) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
             a.Completed += (_, _) => Finish();
-            TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, 32, TimeSpan.FromMilliseconds(150)));
+            TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, 40, dur));
             TvDetails.BeginAnimation(OpacityProperty, a);
         }
         else Finish();
     }
 
-    /// <summary>Wide artwork as the banner; otherwise the cover at its own proportions. Up to two screenshots already on disk.</summary>
+    /// <summary>
+    /// Wide artwork as the header; otherwise the cover at its own proportions over its colours. Up to four screenshots (the
+    /// library's filtered VNDB gallery first, then personal ones): the cached full image when there is one, else the thumbnail.
+    /// </summary>
     private void LoadTvDetailsArt(EntryViewModel vm)
     {
         int v = ++_tvDetailsVersion;
         var entry = vm.Model;
         var paths = S.Paths; var shots = S.Screenshots;
-        var personal = vm.Personal.Select(p => p.Path).ToList();
-        Task.Run(() =>
+        var gallery = vm.Gallery.ToList();
+        var personal = vm.Personal.ToList();
+        Task.Run(async () =>
         {
             var choice = ResolveHeroArt(entry, paths, shots, allowDownload: false);
-            BitmapSource? wide = choice.Display == HeroDisplay.Wide && choice.Path is not null ? LoadCached(choice.Path, 1100) : null;
-            BitmapSource? cover = wide is null && paths.ResolveArt(entry.EffectiveCoverFile) is { } cp && System.IO.File.Exists(cp) ? Art.Load(cp, 640) : null;
-            var cached = ScreenshotPicker.Gallery(entry.Vndb?.Screenshots).Select(s => shots.TryGet(s.Url)).Where(p => p is not null).Cast<string>();
-            var pics = cached.Concat(personal).Where(System.IO.File.Exists).Take(2).Select(p => Art.Load(p, 520)).Where(b => b is not null).Cast<BitmapSource>().ToList();
-            return (Wide: wide, Cover: cover, Shots: pics, Kind: choice.Kind);
+            BitmapSource? wide = choice.Display == HeroDisplay.Wide && choice.Path is not null ? LoadCached(choice.Path, 1400) : null;
+            string? coverPath = paths.ResolveArt(entry.EffectiveCoverFile) is { } cp && System.IO.File.Exists(cp) ? cp : null;
+            BitmapSource? cover = wide is null && coverPath is not null ? Art.Load(coverPath, 520) : null;
+            var colors = Palette(choice.Path ?? coverPath);
+            var pics = new List<(BitmapSource Bmp, int Index, bool Personal, string Name)>();
+            for (int i = 0; i < gallery.Count && pics.Count < 4; i++)
+            {
+                var g = gallery[i];
+                string? p = shots.TryGet(g.Url);
+                if (p is null && g.Thumbnail is { } tu) p = shots.TryGet(tu) ?? await shots.GetAsync(tu);
+                if (p is not null && System.IO.File.Exists(p) && Art.Load(p, 640) is { } b) pics.Add((b, i, false, $"Screenshot {i + 1} from VNDB"));
+            }
+            for (int i = 0; i < personal.Count && pics.Count < 4; i++)
+                if (System.IO.File.Exists(personal[i].Path) && Art.Load(personal[i].Path, 640) is { } b) pics.Add((b, i, true, $"My screenshot {i + 1}"));
+            return (Wide: wide, Cover: cover, Shots: pics, Kind: choice.Kind, Colors: colors, Total: gallery.Count + personal.Count);
         }).ContinueWith(t =>
         {
             if (t.IsFaulted) { Log.Warn($"Details art for '{vm}' failed: {t.Exception?.GetBaseException().Message}"); return; }
             if (v != _tvDetailsVersion || !TvDetailsOpen) return;
             var r = t.Result;
+            var (l, m, rr) = r.Colors;
+            TvDetailsArtTint.Background = new LinearGradientBrush(new GradientStopCollection
+            {
+                new(ThemeService.Map(Scale(l, 0.6)), 0), new(ThemeService.Map(Scale(m, 0.45)), 0.5), new(ThemeService.Map(Scale(rr, 0.6)), 1),
+            }, 0);
             if (r.Wide is not null) { TvDetailsWide.Source = r.Wide; TvDetailsWide.Visibility = Visibility.Visible; }
-            else { TvDetailsCover.Source = (ImageSource?)r.Cover ?? vm.Cover; TvDetailsCover.Visibility = Visibility.Visible; }
-            TvDetailsShot1.Source = r.Shots.ElementAtOrDefault(0);
-            TvDetailsShot2.Source = r.Shots.ElementAtOrDefault(1);
-            TvDetailsShots.Visibility = r.Shots.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            TvDetailsShots.Columns = Math.Max(1, r.Shots.Count);
-            Log.Info($"TV Mode: details art for '{vm}': {(r.Wide is not null ? $"wide {r.Kind}" : r.Cover is not null ? "cover (own proportions)" : "generated cover")}, {r.Shots.Count} screenshot(s)");
+            else
+            {
+                TvDetailsCover.Source = (ImageSource?)r.Cover ?? vm.Cover;
+                TvDetailsCover.Height = 236 - 24;
+                TvDetailsCoverHost.Visibility = Visibility.Visible;
+            }
+            var items = r.Shots.Select(s => new TvShot(s.Bmp, s.Name, s.Index, s.Personal)).ToList();
+            TvDetailsShots.ItemsSource = items;
+            TvDetailsShots.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            TvDetailsNoShots.Visibility = items.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+            TvDetailsShotsCount.Text = r.Total > items.Count ? $"{items.Count} of {r.Total}" : "";
+            Log.Info($"TV Mode: details art for '{vm}': {(r.Wide is not null ? $"wide {r.Kind}" : r.Cover is not null ? "cover (own proportions)" : "generated cover")}, {items.Count} screenshot(s) of {r.Total}");
         }, TaskScheduler.FromCurrentSynchronizationContext());
+
+        static Color Scale(Color c, double k) => Color.FromRgb((byte)(c.R * k), (byte)(c.G * k), (byte)(c.B * k));
     }
 
     // ---------- Search and status filter ----------

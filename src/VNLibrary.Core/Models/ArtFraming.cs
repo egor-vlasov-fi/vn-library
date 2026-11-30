@@ -116,6 +116,30 @@ public static class ArtFramingMath
         return !pillar && (r.Width > frameW + 0.5 || r.Height > frameH + 0.5);
     }
 
+    /// <summary>
+    /// v1.19 TV backdrop: the normal placement (<see cref="Layout"/>, focus point respected), unless covering the frame would
+    /// enlarge the picture by more than <paramref name="maxUpscale"/> in device pixels. Then it is drawn at that enlargement
+    /// (sharp, aspect ratio kept) with its focus point where the full-size placement would put it, kept inside the frame
+    /// where it fits; <c>Limited</c> tells the caller to feather its edges into a colour-matched gradient.
+    /// </summary>
+    public static (FrameRect Rect, bool Limited) BackdropLayout(double imageW, double imageH, double imagePixelW, double frameW, double frameH,
+        double devicePixelsPerUnit, ArtFraming? framing, double maxUpscale, double maxOverflow = double.PositiveInfinity)
+    {
+        var full = Layout(imageW, imageH, frameW, frameH, framing);
+        if (full.Width <= 0 || imagePixelW <= 0 || !double.IsFinite(imagePixelW) || !(maxUpscale > 0) || !(devicePixelsPerUnit > 0)) return (full, false);
+        double up = full.Width * devicePixelsPerUnit / imagePixelW;
+        // maxOverflow: a very wide banner isn't cropped to a sliver either (at most this multiple of the frame is drawn).
+        double k = Math.Min(1, Math.Min(maxUpscale / up, maxOverflow > 0 ? Math.Min(maxOverflow * frameW / full.Width, maxOverflow * frameH / full.Height) : 1));
+        if (k >= 1 - 1e-6) return (full, false);
+        var f = (framing ?? ArtFraming.Default).Normalize();
+        double w = full.Width * k, h = full.Height * k;
+        double fx = full.X + f.FocusX * full.Width, fy = full.Y + f.FocusY * full.Height;
+        double x = Keep(fx - f.FocusX * w, w, frameW), y = Keep(fy - f.FocusY * h, h, frameH);
+        return (new FrameRect(x, y, w, h), true);
+
+        static double Keep(double v, double size, double frame) => size <= frame ? Math.Clamp(v, 0, frame - size) : Math.Clamp(v, frame - size, 0);
+    }
+
     /// <summary>Largest extra zoom <see cref="LayoutAt"/> uses to move the focus point toward its target.</summary>
     public const double MaxFocusZoom = 1.12;
 

@@ -32,6 +32,7 @@ public partial class App : Application
         AppDomain.CurrentDomain.ProcessExit += (_, _) => SafeShutdownInput();
         SessionEnding += (_, _) => SafeShutdownInput();
 
+        ActivationGuard.Start();
         ThemeService.Init(this);
         TextScale.Init(Services.Settings.TextScale);
         var w = new MainWindow();

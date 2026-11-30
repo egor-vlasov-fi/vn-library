@@ -119,6 +119,39 @@ public sealed class PreviewSidecar
         _root[PlayNextSection] = new JsonObject { ["items"] = arr, ["savedUtc"] = DateTime.UtcNow };
     }
 
+    // ---- v1.19 collections: also only here ----
+
+    public const string CollectionsSection = "collections";
+
+    public (List<Models.LibraryCollection> Items, Guid? Active) ReadCollections()
+    {
+        var list = new List<Models.LibraryCollection>();
+        var sec = _root[CollectionsSection] as JsonObject;
+        if (sec?["items"] is JsonArray items)
+            foreach (var o in items.OfType<JsonObject>())
+            {
+                if (Key(o["id"]) is not { } id) continue;
+                string name = o["name"] is JsonValue n && n.TryGetValue(out string? ns) ? ns ?? "" : "";
+                DateTime created = o["createdUtc"] is JsonValue cv && cv.TryGetValue(out DateTime cd) ? cd : default;
+                var entries = (o["entries"] as JsonArray)?.Select(Key).Where(k => k is not null).Select(k => Guid.Parse(k!)).ToList() ?? new List<Guid>();
+                list.Add(new Models.LibraryCollection { Id = Guid.Parse(id), Name = name, Entries = entries, CreatedUtc = created });
+            }
+        Guid? active = Key(sec?["active"]) is { } a ? Guid.Parse(a) : null;
+        return (list, active);
+    }
+
+    public void WriteCollections(IEnumerable<Models.LibraryCollection> items, Guid? active)
+    {
+        var arr = new JsonArray();
+        foreach (var c in items)
+        {
+            var e = new JsonArray();
+            foreach (var id in c.Entries) e.Add(id.ToString());
+            arr.Add(new JsonObject { ["id"] = c.Id.ToString(), ["name"] = c.Name, ["entries"] = e, ["createdUtc"] = c.CreatedUtc });
+        }
+        _root[CollectionsSection] = new JsonObject { ["items"] = arr, ["active"] = active?.ToString(), ["savedUtc"] = DateTime.UtcNow };
+    }
+
     private static bool Merge(JsonObject target, JsonObject rec, string[] fields, bool anchorSession)
     {
         bool adopted = false;

@@ -1,0 +1,122 @@
+namespace VNLibrary.Core.Models;
+
+/// <summary>v1.19 a user-made collection inside VN Library (Steam's own collections are never read or changed).</summary>
+public sealed class LibraryCollection
+{
+    public Guid Id { get; init; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    /// <summary>Library entry ids, in the order they were added. An edition can be in several collections.</summary>
+    public List<Guid> Entries { get; init; } = new();
+    public DateTime CreatedUtc { get; init; } = DateTime.UtcNow;
+}
+
+/// <summary>
+/// v1.19 collections. Persisted only in preview-data.json (like Play Next), so a save by the stable build — which knows nothing
+/// about them — leaves them intact. Deleting a collection never removes its games from the library.
+/// </summary>
+public sealed class CollectionSet
+{
+    public const int MaxNameLength = 60;
+    private readonly List<LibraryCollection> _items = new();
+
+    public IReadOnlyList<LibraryCollection> Items => _items;
+    public event Action? Changed;
+
+    public CollectionSet() { }
+    public CollectionSet(IEnumerable<LibraryCollection> items)
+    {
+        foreach (var c in items)
+        {
+            var name = CleanName(c.Name);
+            if (name.Length == 0 || _items.Any(x => x.Id == c.Id)) continue;
+            _items.Add(new LibraryCollection { Id = c.Id, Name = name, Entries = c.Entries.Distinct().ToList(), CreatedUtc = c.CreatedUtc });
+        }
+    }
+
+    /// <summary>Trimmed, single-line, at most <see cref="MaxNameLength"/> characters.</summary>
+    public static string CleanName(string? name)
+    {
+        var s = string.Join(' ', (name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return s.Length > MaxNameLength ? s[..MaxNameLength].TrimEnd() : s;
+    }
+
+    public LibraryCollection? Get(Guid id) => _items.FirstOrDefault(c => c.Id == id);
+
+    /// <summary>A name not used yet ("Favorites", "Favorites 2", …), case-insensitively.</summary>
+    public string UniqueName(string name, Guid? except = null)
+    {
+        var baseName = CleanName(name);
+        if (baseName.Length == 0) baseName = "Collection";
+        string candidate = baseName;
+        for (int n = 2; _items.Any(c => c.Id != except && string.Equals(c.Name, candidate, StringComparison.CurrentCultureIgnoreCase)); n++)
+            candidate = $"{baseName} {n}";
+        return candidate;
+    }
+
+    public LibraryCollection? Create(string name)
+    {
+        if (CleanName(name).Length == 0) return null;
+        var c = new LibraryCollection { Name = UniqueName(name) };
+        _items.Add(c);
+        Changed?.Invoke();
+        return c;
+    }
+
+    public bool Rename(Guid id, string name)
+    {
+        if (Get(id) is not { } c || CleanName(name).Length == 0) return false;
+        var unique = UniqueName(name, id);
+        if (unique == c.Name) return false;
+        c.Name = unique;
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>Removes the collection only; its games stay in the library.</summary>
+    public bool Delete(Guid id)
+    {
+        if (_items.RemoveAll(c => c.Id == id) == 0) return false;
+        Changed?.Invoke();
+        return true;
+    }
+
+    public bool Contains(Guid collectionId, Guid entryId) => Get(collectionId)?.Entries.Contains(entryId) == true;
+
+    public bool Add(Guid collectionId, Guid entryId)
+    {
+        if (Get(collectionId) is not { } c || c.Entries.Contains(entryId)) return false;
+        c.Entries.Add(entryId);
+        Changed?.Invoke();
+        return true;
+    }
+
+    public bool Remove(Guid collectionId, Guid entryId)
+    {
+        if (Get(collectionId) is not { } c || !c.Entries.Remove(entryId)) return false;
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>Adds or removes; returns whether the edition is now in the collection.</summary>
+    public bool Toggle(Guid collectionId, Guid entryId)
+    {
+        if (Contains(collectionId, entryId)) { Remove(collectionId, entryId); return false; }
+        return Add(collectionId, entryId);
+    }
+
+    /// <summary>Collections the edition belongs to.</summary>
+    public IEnumerable<LibraryCollection> Of(Guid entryId) => _items.Where(c => c.Entries.Contains(entryId));
+
+    /// <summary>Drops ids of editions that are no longer in the library (e.g. removed). Returns how many were dropped.</summary>
+    public int Prune(IEnumerable<Guid> libraryIds)
+    {
+        var live = libraryIds.ToHashSet();
+        int n = 0;
+        foreach (var c in _items) n += c.Entries.RemoveAll(id => !live.Contains(id));
+        if (n > 0) Changed?.Invoke();
+        return n;
+    }
+
+    /// <summary>Live entry count of a collection (ids still in the library).</summary>
+    public int Count(Guid collectionId, IReadOnlySet<Guid> libraryIds) => Get(collectionId)?.Entries.Count(libraryIds.Contains) ?? 0;
+}

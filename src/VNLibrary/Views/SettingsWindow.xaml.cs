@@ -20,8 +20,10 @@ public partial class SettingsWindow : Window
         GlassCheck.IsChecked = App.Services.Settings.GlassEnabled;
         TextSizeSlider.Value = Math.Round(TextScale.UserScale * 100);
         UpdateTextSizeUi();
-        // Never taller than the screen: the settings scroll instead (large text sizes).
-        MaxHeight = SystemParameters.WorkArea.Height - 40;
+        // v1.19: a compact categorized window; larger text sizes get a larger window, never beyond the screen (the section scrolls).
+        double k = Math.Max(1, TextScale.UserScale);
+        Height = Math.Min(SystemParameters.WorkArea.Height - 40, 600 * k);
+        Width = Math.Min(SystemParameters.WorkArea.Width - 40, 880 * Math.Max(1, k * 0.94));
         ShutterCheck.IsChecked = App.Services.Settings.ShutterSound;
         PadNavCheck.IsChecked = App.Services.Settings.ControllerNavigation;
         ReturnCheck.IsChecked = App.Services.Settings.ReturnToLauncherOnExit;
@@ -44,7 +46,40 @@ public partial class SettingsWindow : Window
         var v = typeof(App).Assembly.GetName().Version;
         AboutText.Text = $"VN Library {v?.ToString(3)} · .NET {Environment.Version} · {(Environment.Is64BitProcess ? "x64" : "x86")}";
         UpdateSteamText();
+        SteamPlayText.Text = ViewModels.EntryViewModel.SteamPlay is null
+            ? "Play time for Steam editions: Steam's local records weren't found for one clear account, so VN Library's own tracked time is shown."
+            : $"Play time for Steam editions comes from Steam on this PC (read only){(ViewModels.EntryViewModel.SteamPlayWrittenUtc is DateTime w ? $", last written {w.ToLocalTime():g}" : "")}. VN Library doesn't add its own sessions on top.";
         _ready = true;
+        (_lastSection switch { "Screenshots" => NavScreenshots, "Controller" => NavController, "Steam" => NavSteam, "Data" => NavData, _ => NavAppearance }).IsChecked = true;
+        Loaded += (_, _) => Services.PadNavigator.SetFocus(SelectedNav());
+    }
+
+    /// <summary>The section shown last (kept while VN Library runs).</summary>
+    private static string _lastSection = "Appearance";
+
+    private System.Windows.Controls.RadioButton SelectedNav() =>
+        new[] { NavAppearance, NavScreenshots, NavController, NavSteam, NavData }.FirstOrDefault(r => r.IsChecked == true) ?? NavAppearance;
+
+    private void Section_Checked(object sender, RoutedEventArgs e)
+    {
+        var map = new (System.Windows.Controls.RadioButton Nav, FrameworkElement Sec, string Name)[]
+        {
+            (NavAppearance, SecAppearance, "Appearance"), (NavScreenshots, SecScreenshots, "Screenshots"), (NavController, SecController, "Controller"),
+            (NavSteam, SecSteam, "Steam"), (NavData, SecData, "Data"),
+        };
+        foreach (var (nav, sec, name) in map)
+        {
+            bool on = ReferenceEquals(nav, sender);
+            sec.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            if (on) _lastSection = name;
+        }
+        SettingsScroll?.ScrollToTop();
+    }
+
+    /// <summary>Moving through the sidebar (arrow keys, Tab, controller) shows each section at once.</summary>
+    private void Section_Focused(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.RadioButton { IsChecked: not true } r) r.IsChecked = true;
     }
 
     private void UpdateSteamText()

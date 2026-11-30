@@ -82,6 +82,35 @@ public static class PlayTimeText
         return parts.Count == 0 ? null : string.Join("  ·  ", parts);
     }
 
+    /// <summary>
+    /// v1.19 play information under a title or in Details: cumulative play time and the last launch, e.g.
+    /// "12 h 40 min · Last played yesterday", "45 min · Last played on 3 Mar", "Last played today". Null when both are unknown.
+    /// Cumulative time only: the most recent session's length is a different figure (Continue rows show that one).
+    /// </summary>
+    public static string? Info(long? playSeconds, DateTime? lastPlayedUtc, DateTime nowUtc)
+    {
+        var parts = new List<string>(2);
+        if (playSeconds is long s && s > 0) parts.Add(Duration(TimeSpan.FromSeconds(s)));
+        if (lastPlayedUtc is DateTime lp) parts.Add($"Last played {DayPhrase(lp, nowUtc)}");
+        return parts.Count == 0 ? null : string.Join(" · ", parts);
+    }
+
+    /// <summary>v1.19 line under a cover (narrow): "12 h 40 min · Yesterday", "Today", "45 min". Null when both are unknown.</summary>
+    public static string? Short(long? playSeconds, DateTime? lastPlayedUtc, DateTime nowUtc)
+    {
+        var parts = new List<string>(2);
+        if (playSeconds is long s && s > 0) parts.Add(s < 60 ? "< 1 min" : Duration(TimeSpan.FromSeconds(s)));
+        if (lastPlayedUtc is DateTime lp) parts.Add(Day(lp, nowUtc));
+        return parts.Count == 0 ? null : string.Join(" · ", parts);
+    }
+
+    /// <summary>"today", "yesterday", "3 days ago", "on 3 Mar", "on 3 Mar 2025" (to follow "Last played").</summary>
+    public static string DayPhrase(DateTime utc, DateTime nowUtc)
+    {
+        var d = Day(utc, nowUtc);
+        return d switch { "Today" => "today", "Yesterday" => "yesterday", _ when d.EndsWith(" ago") => d, _ => $"on {d}" };
+    }
+
     /// <summary>"Today", "Yesterday", "3 days ago", "3 Mar", "3 Mar 2025" (local calendar days).</summary>
     public static string Day(DateTime utc, DateTime nowUtc)
     {

@@ -60,7 +60,9 @@ public sealed class StatusIcon : FrameworkElement
         var brush = BrushOf(Status);
         double ox = (ActualWidth - size) / 2, oy = (ActualHeight - size) / 2;
         var center = new Point(ox + size / 2, oy + size / 2);
-        double inner = size;
+        // v1.19: the shapes use about two thirds of their 24-unit grid; without the disc they are drawn larger so the icon
+        // reads at a glance (covers, TV Mode), still inside its box.
+        double inner = size * 1.3;
         if (Badge)
         {
             // Dark disc with a thin ring in the status colour: readable on light and dark artwork alike.

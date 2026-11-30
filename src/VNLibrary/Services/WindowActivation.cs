@@ -55,6 +55,8 @@ public static class WindowActivation
     {
         var h = new WindowInteropHelper(w).Handle;
         if (h == 0) return false;
+        // v1.19: unattended test launches never take the user's foreground, not even for the return from a game.
+        if (ActivationGuard.Enabled) { Log.Info($"Activation guard: bringing \"{w.Title}\" to the front was skipped (test launch)"); return true; }
         if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
         if (SetForegroundWindow(h) && Win32.GetForegroundWindow() == h) return true;
         // Windows limits background processes; joining the foreground thread's input queue for the call is the standard way.
@@ -76,6 +78,7 @@ public static class WindowActivation
     /// <summary>Bring another window of a game VN Library started to the front (VN Library is in front, so Windows allows it).</summary>
     public static void BringForward(nint h)
     {
+        if (ActivationGuard.Enabled) { Log.Info("Activation guard: bringing a game window forward was skipped (test launch)"); return; }
         if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
         SetForegroundWindow(h);
     }

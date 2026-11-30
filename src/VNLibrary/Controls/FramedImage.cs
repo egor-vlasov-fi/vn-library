@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using VNLibrary.Core.Models;
 
 namespace VNLibrary.Controls;
@@ -21,6 +22,17 @@ public sealed class FramedImage : FrameworkElement
     /// <summary>Overrides the framing's fit (e.g. a blurred Fill underlay behind a Fit banner).</summary>
     public static readonly DependencyProperty ForceFitProperty = DependencyProperty.Register(nameof(ForceFit), typeof(ArtFit?), typeof(FramedImage),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+    /// <summary>v1.19: largest enlargement (device pixels per source pixel) before the picture stops covering the frame; 0 = off.</summary>
+    public static readonly DependencyProperty MaxUpscaleProperty = DependencyProperty.Register(nameof(MaxUpscale), typeof(double), typeof(FramedImage),
+        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+    public double MaxUpscale { get => (double)GetValue(MaxUpscaleProperty); set => SetValue(MaxUpscaleProperty, value); }
+    /// <summary>v1.19: with <see cref="MaxUpscale"/>, at most this multiple of the frame's width or height is drawn (0 = no limit).</summary>
+    public static readonly DependencyProperty MaxOverflowProperty = DependencyProperty.Register(nameof(MaxOverflow), typeof(double), typeof(FramedImage),
+        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+    public double MaxOverflow { get => (double)GetValue(MaxOverflowProperty); set => SetValue(MaxOverflowProperty, value); }
+    /// <summary>Whether the last render was limited by <see cref="MaxUpscale"/> (diagnostics).</summary>
+    public bool LastLimited { get; private set; }
+
     public static readonly DependencyProperty AllowPanProperty = DependencyProperty.Register(nameof(AllowPan), typeof(bool), typeof(FramedImage),
         new FrameworkPropertyMetadata(false, (d, _) => ((FramedImage)d).UpdateCursor()));
 
@@ -89,12 +101,40 @@ public sealed class FramedImage : FrameworkElement
             var pen = new Pen(new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)), 1) { DashStyle = DashStyles.Dash };
             dc.DrawLine(pen, new Point(Math.Round(t * w) + 0.5, 0), new Point(Math.Round(t * w) + 0.5, h));
         }
+        else if (MaxUpscale > 0 && src is BitmapSource bs)
+        {
+            double dpp = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            var (r, limited) = ArtFramingMath.BackdropLayout(src.Width, src.Height, bs.PixelWidth, w, h, dpp, EffectiveFraming, MaxUpscale,
+                MaxOverflow > 0 ? MaxOverflow : double.PositiveInfinity);
+            LastLimited = limited;
+            int masks = 0;
+            if (limited)
+            {
+                // Feather only the sides that end inside the frame, so the picture melts into the gradient behind it.
+                const double feather = 0.16;
+                bool fl = r.X > 0.5, fr = r.X + r.Width < w - 0.5, ft = r.Y > 0.5, fb = r.Y + r.Height < h - 0.5;
+                if (fl || fr) { dc.PushOpacityMask(Feather(new Point(r.X, 0), new Point(r.X + r.Width, 0), fl, fr, feather)); masks++; }
+                if (ft || fb) { dc.PushOpacityMask(Feather(new Point(0, r.Y), new Point(0, r.Y + r.Height), ft, fb, feather)); masks++; }
+            }
+            dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
+            for (int i = 0; i < masks; i++) dc.Pop();
+        }
         else
         {
             var r = ArtFramingMath.Layout(src.Width, src.Height, w, h, EffectiveFraming);
             dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
         }
         dc.Pop();
+    }
+
+    private static LinearGradientBrush Feather(Point a, Point b, bool fadeStart, bool fadeEnd, double f)
+    {
+        var stops = new GradientStopCollection
+        {
+            new(fadeStart ? Colors.Transparent : Colors.Black, 0), new(Colors.Black, fadeStart ? f : 0),
+            new(Colors.Black, fadeEnd ? 1 - f : 1), new(fadeEnd ? Colors.Transparent : Colors.Black, 1),
+        };
+        return new LinearGradientBrush(stops, a, b) { MappingMode = BrushMappingMode.Absolute };
     }
 
     private void UpdateCursor() => Cursor = CanPan ? Cursors.SizeAll : null;

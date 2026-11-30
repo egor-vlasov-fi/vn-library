@@ -79,6 +79,18 @@ public sealed class LibraryStore
         lock (_sidecarLock) { Sidecar.WritePlayNext(items); Sidecar.Save(); }
     }
 
+    // ---- v1.19 collections (preview-data.json only) ----
+
+    public (List<LibraryCollection> Items, Guid? Active) LoadCollections()
+    {
+        lock (_sidecarLock) return Sidecar.ReadCollections();
+    }
+
+    public void SaveCollections(IEnumerable<LibraryCollection> items, Guid? active)
+    {
+        lock (_sidecarLock) { Sidecar.WriteCollections(items, active); Sidecar.Save(); }
+    }
+
     private void TrySaveSidecar()
     {
         try { Sidecar.Save(); }

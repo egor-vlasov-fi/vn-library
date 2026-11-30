@@ -154,3 +154,13 @@ public sealed class LibraryEntry
         !string.IsNullOrWhiteSpace(WorkingDirectory) ? WorkingDirectory!
         : (Path.GetDirectoryName(ExePath ?? "") ?? "");
 }
+
+/// <summary>v1.19 edition wording.</summary>
+public static class EditionLabels
+{
+    private static readonly string[] Generic = ["Steam", "Standalone", "Local", "Local copy", "Default", "PC"];
+
+    /// <summary>True when the edition name only repeats the platform (or is empty), so it isn't worth a label under the cover.</summary>
+    public static bool IsGeneric(string? edition) =>
+        string.IsNullOrWhiteSpace(edition) || Generic.Any(g => string.Equals(g, edition.Trim(), StringComparison.OrdinalIgnoreCase));
+}

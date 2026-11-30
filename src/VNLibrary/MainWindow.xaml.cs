@@ -157,6 +157,9 @@ public partial class MainWindow : Window
         InitTv();
         InitPlayNext();
         InitPicker();
+        InitPlayInfo();
+        InitCollections();
+        _vm.UpdateSharedTitles();
         // Text size changes apply live: re-fit the banner title, the About excerpt and the languages line.
         TextScale.Changed += OnTextScaleChanged;
         Closed += (_, _) => TextScale.Changed -= OnTextScaleChanged;
@@ -274,9 +277,25 @@ public partial class MainWindow : Window
         if (sender is not ContextMenu menu) return;
         var vm = menu.DataContext as EntryViewModel ?? (menu.PlacementTarget as FrameworkElement)?.DataContext as EntryViewModel;
         if (vm is null) return;
-        foreach (var item in menu.Items.OfType<MenuItem>())
+        foreach (var item in menu.Items.OfType<MenuItem>().SelectMany(i => i.Tag is "statusmenu" ? i.Items.OfType<MenuItem>().Prepend(i) : [i]))
         {
-            if (item.Tag is "pin")
+            if (item.Tag is "statusmenu")
+            {
+                // v1.19: the submenu row shows the current status with its icon ("Reading status · On hold").
+                item.Icon = new StatusIcon { Status = vm.Status, Width = 18, Height = 18 };
+                var head = new StackPanel { Orientation = Orientation.Horizontal };
+                head.Children.Add(new TextBlock { Text = "Reading status" });
+                if (vm.HasStatus) head.Children.Add(new TextBlock { Text = vm.StatusText, FontSize = 12, Margin = new Thickness(10, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = StatusIcon.BrushOf(vm.Status) });
+                item.Header = head;
+                System.Windows.Automation.AutomationProperties.SetName(item, vm.HasStatus ? $"Reading status: {vm.StatusText}" : "Reading status");
+            }
+            else if (item.Tag is "collections") FillCollectionsMenu(item, vm);
+            else if (item.Tag is "more" && item.Items.OfType<MenuItem>().FirstOrDefault(m => m.Tag is "morelike") is { } ml)
+            {
+                ml.IsEnabled = !string.IsNullOrWhiteSpace(vm.Model.VndbId);
+                ml.ToolTip = ml.IsEnabled ? null : "Link this edition to VNDB first (Find on VNDB)";
+            }
+            else if (item.Tag is "pin")
             {
                 item.Header = vm.IsPinned ? "Unpin" : "Pin to top";
                 System.Windows.Automation.AutomationProperties.SetName(item, vm.IsPinned ? "Unpin" : "Pin to top");
@@ -1257,9 +1276,23 @@ public partial class MainWindow : Window
         Log.Info($"Library surface: {(art.Strong is null ? "cover colours" : "artwork continued")}, tint {art.Tint:0.00}, edge {Junction(art):0.00}");
     }
 
+    private static readonly LinearGradientBrush GlassHeroMask = MakeGlassHeroMask();
+    private static LinearGradientBrush MakeGlassHeroMask()
+    {
+        var b = new LinearGradientBrush(new GradientStopCollection
+        {
+            new(Colors.Black, 0), new(Colors.Black, 0.5), new(Color.FromArgb(0xB0, 0, 0, 0), 0.72), new(Color.FromArgb(0x40, 0, 0, 0), 0.9), new(Colors.Transparent, 1),
+        }, new Point(0, 0), new Point(0, 1));
+        b.Freeze();
+        return b;
+    }
+
     private void ApplyHeroFade()
     {
-        double target = _heroFade * (Glass ? 0.6 : 1); // glass: the banner flows into the glass instead of a dark band
+        // v1.19 glass: the banner's artwork itself fades out over its lower part (opacity mask), so the frosted surface, made
+        // from the same artwork, shows through gradually; only a light darkening remains for the title. No seam, no dark band.
+        HeroArtHost.OpacityMask = Glass ? GlassHeroMask : null;
+        double target = _heroFade * (Glass ? 0.22 : 1);
         HeroBottomFadeLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(target, new Duration(TimeSpan.FromMilliseconds(380))));
     }
 
@@ -1540,7 +1573,9 @@ public partial class MainWindow : Window
         ViewerOverlay.Visibility = Visibility.Collapsed;
         ++_viewerVersion;
         ViewerImage.Source = null;
-        if (wasDescription && ReadMoreButton.IsVisible) ReadMoreButton.Focus();
+        // v1.19 TV Details: Read more and the screenshots return to the control that opened them.
+        if (_tv && TvDetailsOpen && _focusBeforeOverlay is FrameworkElement { IsVisible: true } tvf && TvDetails.IsAncestorOf(tvf)) { PadNavigator.SetFocus(tvf); TvDetailsReveal(tvf); QueueTvHints(); }
+        else if (wasDescription && ReadMoreButton.IsVisible) ReadMoreButton.Focus();
         else if ((wasViewer || wasDetails) && _focusBeforeOverlay is UIElement { IsVisible: true } f) f.Focus();
         else if (_tv) EnsureTvFocus();
         else Library.Focus();
@@ -1723,11 +1758,15 @@ public partial class MainWindow : Window
 
     private void ImportSteam_Click(object sender, RoutedEventArgs e)
     {
-        var existing = _vm.Entries.Where(x => x.IsSteam && x.Model.SteamAppId is not null).Select(x => x.Model.SteamAppId!.Value).ToHashSet();
+        var existing = SteamImportRules.SteamAppIds(_vm.Entries.Select(x => x.Model));
         var dlg = new SteamImportWindow(existing) { Owner = this };
         if (dlg.ShowDialog() != true || dlg.Imported.Count == 0) return;
+        // v1.19: enforced here too (the library may have changed while the window was open).
+        var imports = SteamImportRules.WithoutDuplicates(_vm.Entries.Select(x => x.Model), dlg.Imported, out var skipped);
+        foreach (var d in skipped) Log.Info($"Steam import: AppID {d.SteamAppId} ('{d.Title}') is already in the library; skipped");
+        if (imports.Count == 0) { _vm.SetStatus("Those Steam titles are already in your library."); return; }
         EntryViewModel? first = null;
-        foreach (var entry in dlg.Imported)
+        foreach (var entry in imports)
         {
             entry.ImportedTitle ??= entry.Title; // the Steam name stays searchable after a rename
             var vm = new EntryViewModel(entry);
@@ -1735,7 +1774,7 @@ public partial class MainWindow : Window
             first ??= vm;
         }
         if (first is not null) ShowInLibrary(first);
-        if (SaveLibrary()) _vm.SetStatus($"Imported {dlg.Imported.Count} Steam {(dlg.Imported.Count == 1 ? "title" : "titles")}.");
+        if (SaveLibrary()) _vm.SetStatus($"Imported {imports.Count} Steam {(imports.Count == 1 ? "title" : "titles")}.{(skipped.Count > 0 ? $" {skipped.Count} already in your library were skipped." : "")}");
     }
 
     private void Edit_Click(object sender, RoutedEventArgs e)
@@ -1811,10 +1850,15 @@ public partial class MainWindow : Window
     }
 
     /// <summary>The edition whose poster (or the hero's ⋯ button) the menu was opened on.</summary>
-    private static EntryViewModel? MenuTarget(object sender) =>
-        sender is MenuItem { Parent: ContextMenu menu }
+    private static EntryViewModel? MenuTarget(object sender)
+    {
+        // v1.19: items may sit in a submenu (Reading status, More, Collections): walk up to the context menu.
+        DependencyObject? d = sender as MenuItem;
+        while (d is MenuItem mi) d = mi.Parent;
+        return d is ContextMenu menu
             ? (menu.DataContext as EntryViewModel ?? (menu.PlacementTarget as FrameworkElement)?.DataContext as EntryViewModel)
             : null;
+    }
 
     private void MenuPlay_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) Launch(vm, "poster menu"); }
     private void MenuEdit_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } vm) EditEntry(vm, EditSection.Details); }

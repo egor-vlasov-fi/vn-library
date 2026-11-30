@@ -27,3 +27,26 @@ public sealed class NotNullToVisibility : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
+
+/// <summary>v1.19: a reading status as its colour; ConverterParameter = alpha as two hex digits (e.g. "A0").</summary>
+public sealed class StatusBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
+    {
+        var c = StatusIcon.ColorOf(value as VNLibrary.Core.Models.ReadingStatus?);
+        byte a = parameter is string s && byte.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out var v) ? v : (byte)0xFF;
+        var b = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(a, c.R, c.G, c.B));
+        b.Freeze();
+        return b;
+    }
+    public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) => Binding.DoNothing;
+}
+
+/// <summary>v1.19: Visible when a number (e.g. the cover width) is at least ConverterParameter.</summary>
+public sealed class AtLeastToVisibility : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) =>
+        value is double d && double.TryParse(parameter as string, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var min) && d >= min
+            ? Visibility.Visible : Visibility.Collapsed;
+    public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) => Binding.DoNothing;
+}

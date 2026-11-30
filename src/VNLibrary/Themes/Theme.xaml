@@ -112,6 +112,9 @@
     <!-- Display serif for the featured title and section headings (Sitka ships with Windows 10/11; Georgia as fallback) -->
     <FontFamily x:Key="SerifDisplayFont">Sitka Banner, Georgia</FontFamily>
     <FontFamily x:Key="SerifHeadingFont">Sitka Display, Georgia</FontFamily>
+    <!-- v1.19: Sitka's small-size optical cuts for titles under covers (sturdier strokes, more open spacing than Display) -->
+    <FontFamily x:Key="SerifTextFont">Sitka Text, Georgia</FontFamily>
+    <FontFamily x:Key="SerifSubheadingFont">Sitka Subheading, Georgia</FontFamily>
     <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
     <Style x:Key="WindowBase" TargetType="Window">
@@ -393,18 +396,40 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
+                    <Grid>
                     <Border x:Name="Bd" Background="Transparent" CornerRadius="7" Padding="10,8,18,8" Margin="5,1" SnapsToDevicePixels="True">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="28" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <ContentPresenter x:Name="IconHost" ContentSource="Icon" VerticalAlignment="Center" HorizontalAlignment="Left"
                                               TextElement.Foreground="{DynamicResource MutedBrush}" />
                             <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" />
+                            <!-- v1.19 submenu (e.g. Reading status): a chevron; the items open beside the row -->
+                            <TextBlock x:Name="Chevron" Grid.Column="2" Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="11" Margin="14,1,-6,0" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource MutedBrush}" Visibility="Collapsed" />
                         </Grid>
                     </Border>
+                    <Popup x:Name="PART_Popup" Placement="Right" HorizontalOffset="-4" VerticalOffset="-12" AllowsTransparency="True" Focusable="False"
+                           IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}" PopupAnimation="Fade">
+                        <Border x:Name="SubmenuHost" Margin="10,6,10,14" Background="{DynamicResource T_F2221A1D}" BorderBrush="#2EFFFFFF" BorderThickness="1" CornerRadius="12"
+                                Padding="0,5" MinWidth="200">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.55" Color="Black" />
+                            </Border.Effect>
+                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                        </Border>
+                    </Popup>
+                    </Grid>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="Role" Value="SubmenuHeader">
+                            <Setter TargetName="Chevron" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsSubmenuOpen" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource GlassHoverBrush}" />
+                        </Trigger>
                         <Trigger Property="IsHighlighted" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource GlassHoverBrush}" />
                             <Setter TargetName="IconHost" Property="TextElement.Foreground" Value="{DynamicResource AccentHoverBrush}" />

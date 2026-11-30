@@ -76,6 +76,53 @@ public sealed class VndbClient : IDisposable
     public async Task<VndbRelease?> GetReleaseAsync(string id, CancellationToken ct = default) =>
         (await QueryAsync("release", new JsonArray("id", "=", id), ReleaseFields, 1, ct)).Select(ParseRelease).FirstOrDefault();
 
+    // ---------- v1.19 discovery ----------
+
+    /// <summary>Works matching a filter, with the discovery fields (best rated first by default).</summary>
+    public async Task<List<DiscoverVn>> DiscoverAsync(JsonNode filters, string fields, int results, CancellationToken ct, string? sort = "rating", bool reverse = true) =>
+        (await QueryAsync("vn", filters, fields, Math.Clamp(results, 1, 100), ct, sort, reverse)).Select(ParseDiscover).Where(v => v.Id.Length > 0).ToList();
+
+    /// <summary>Works by id (at most 100), with the given fields.</summary>
+    public async Task<List<DiscoverVn>> DiscoverByIdsAsync(IEnumerable<string> ids, string fields, CancellationToken ct)
+    {
+        var list = ids.Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToList();
+        if (list.Count == 0) return new();
+        JsonNode filter = list.Count == 1 ? new JsonArray("id", "=", list[0]) : new JsonArray(new JsonNode[] { "or" }.Concat(list.Select(i => (JsonNode)new JsonArray("id", "=", i))).ToArray());
+        return (await QueryAsync("vn", filter, fields, list.Count, ct)).Select(ParseDiscover).ToList();
+    }
+
+    /// <summary>Tags by name (for the discovery tag box).</summary>
+    public async Task<List<DiscoverTag>> SearchTagsAsync(string query, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return new();
+        var res = await QueryAsync("tag", new JsonArray("search", "=", query.Trim()), "id,name,category,searchable", 10, ct, sort: "searchrank");
+        return res.Where(n => Bool(n["searchable"]) != false)
+            .Select(n => new DiscoverTag(Str(n["id"]) ?? "", Str(n["name"]) ?? "", 0, 0, false, Str(n["category"]) ?? "")).Where(t => t.Id.Length > 0).ToList();
+    }
+
+    internal static DiscoverVn ParseDiscover(JsonNode n) => new(Str(n["id"]) ?? "", Str(n["title"]) ?? "")
+    {
+        AltTitle = Str(n["alttitle"]),
+        Released = Str(n["released"]),
+        Languages = (n["languages"] as JsonArray)?.Select(x => Str(x)).Where(x => x is not null).Select(x => x!).ToList() ?? new List<string>(),
+        ImageUrl = Str(n["image"]?["url"]),
+        ThumbnailUrl = Str(n["image"]?["thumbnail"]),
+        ImageSexual = Num(n["image"]?["sexual"]),
+        ImageViolence = Num(n["image"]?["violence"]),
+        LengthCategory = Int(n["length"]),
+        LengthMinutes = Int(n["length_minutes"]),
+        LengthVotes = Int(n["length_votes"]) ?? 0,
+        Rating = n["rating"] is JsonValue rv && rv.TryGetValue<double>(out var rr) ? rr : null,
+        VoteCount = Int(n["votecount"]) ?? 0,
+        Tags = (n["tags"] as JsonArray)?.OfType<JsonObject>()
+            .Select(t => new DiscoverTag(Str(t["id"]) ?? "", Str(t["name"]) ?? "", Num(t["rating"]), (int)Num(t["spoiler"]), Bool(t["lie"]) ?? false, Str(t["category"]) ?? ""))
+            .Where(t => t.Id.Length > 0).ToList() ?? new List<DiscoverTag>(),
+        Developers = (n["developers"] as JsonArray)?.OfType<JsonObject>().Select(d => (Str(d["id"]) ?? "", Str(d["name"]) ?? "")).Where(d => d.Item1.Length > 0).ToList() ?? new List<(string, string)>(),
+        Relations = (n["relations"] as JsonArray)?.OfType<JsonObject>()
+            .Select(r => (Str(r["id"]) ?? "", Str(r["title"]) ?? "", Str(r["relation"]) ?? "", Bool(r["relation_official"]) ?? true)).Where(r => r.Item1.Length > 0).ToList()
+            ?? new List<(string, string, string, bool)>(),
+    };
+
     /// <summary>Download an image (cover/screenshot) to <paramref name="path"/>. Max 30 MB.</summary>
     public async Task DownloadAsync(string url, string path, CancellationToken ct = default)
     {
@@ -109,10 +156,11 @@ public sealed class VndbClient : IDisposable
 
     // ---------- Transport ----------
 
-    private async Task<List<JsonNode>> QueryAsync(string endpoint, JsonNode filters, string fields, int results, CancellationToken ct, string? sort = null)
+    private async Task<List<JsonNode>> QueryAsync(string endpoint, JsonNode filters, string fields, int results, CancellationToken ct, string? sort = null, bool reverse = false)
     {
         var body = new JsonObject { ["filters"] = filters, ["fields"] = fields, ["results"] = results };
         if (sort is not null) body["sort"] = sort;
+        if (reverse) body["reverse"] = true;
         var json = body.ToJsonString();
 
         await _gate.WaitAsync(ct);
