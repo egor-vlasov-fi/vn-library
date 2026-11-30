@@ -46,14 +46,11 @@ public partial class MainWindow : Window
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
         _vm.ShelfPosterWidth = _vm.PosterWidth;
         _vm.ShowContinueBanner = S.Settings.ShowContinueBanner;
+        _vm.Sort = S.Settings.LibrarySort;
 
         foreach (var e in S.Store.Load()) _vm.Entries.Add(new EntryViewModel(e));
-        // The shelf shows the filtered, sorted editions followed by the Add tile.
-        Library.ItemsSource = new System.Windows.Data.CompositeCollection
-        {
-            new System.Windows.Data.CollectionContainer { Collection = _vm.View },
-            _vm.AddTile,
-        };
+        // v1.13: the shelf shows only the games (filtered, sorted); adding is the top bar's + Add.
+        Library.ItemsSource = _vm.View;
         // Columns beside the details follow the number of covers (a filter or a new edition changes it).
         ((System.Collections.Specialized.INotifyCollectionChanged)Library.Items).CollectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateMainLayout, DispatcherPriority.Loaded);
         // Back to selected follows scrolling (cheap: one transform of the selected cover).
@@ -127,7 +124,12 @@ public partial class MainWindow : Window
                     S.SaveSettings();
                     Log.Info($"Continue Playing banner {(_vm.ShowContinueBanner ? "shown" : "hidden")}");
                     break;
-                case nameof(MainViewModel.ShowAddTile):
+                case nameof(MainViewModel.Sort):
+                    S.Settings.LibrarySort = _vm.Sort;
+                    S.SaveSettings();
+                    Log.Info($"Library sort: {_vm.SortLabel}");
+                    QueueBackToSelected();
+                    break;
                 case nameof(MainViewModel.ShowContinueStrip):
                     Dispatcher.BeginInvoke(UpdateMainLayout, DispatcherPriority.Loaded);
                     break;
@@ -210,6 +212,7 @@ public partial class MainWindow : Window
         ShotsFolderButton.Visibility = mine ? Visibility.Visible : Visibility.Collapsed;
         ViewAllButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ViewAllText.Text = count > 1 ? $"View all ({count})" : "View all";
+        FitGalleryHeader();
     }
 
     private object? _shotSourceKey;
@@ -258,7 +261,13 @@ public partial class MainWindow : Window
         if (vm is null) return;
         foreach (var item in menu.Items.OfType<MenuItem>())
         {
-            if (item.Tag is "fav")
+            if (item.Tag is "pin")
+            {
+                item.Header = vm.IsPinned ? "Unpin" : "Pin to top";
+                System.Windows.Automation.AutomationProperties.SetName(item, vm.IsPinned ? "Unpin" : "Pin to top");
+                if (item.Icon is TextBlock pin) pin.Text = vm.IsPinned ? "" : "";
+            }
+            else if (item.Tag is "fav")
             {
                 item.Header = vm.IsFavorite ? "Remove from favorites" : "Add to favorites";
                 if (item.Icon is TextBlock star) { star.Text = vm.IsFavorite ? "\uE735" : "\uE734"; star.Foreground = vm.IsFavorite ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("MutedBrush"); }
@@ -283,6 +292,34 @@ public partial class MainWindow : Window
         vm.Refresh();
         _vm.OnEntryChanged();
         if (SaveLibrary()) _vm.SetStatus(vm.Model.Favorite ? $"Added \"{vm.Title}\" to favorites." : $"Removed \"{vm.Title}\" from favorites.");
+    }
+
+    /// <summary>v1.13 Pin to top / Unpin (saved with the edition). Pinned editions stay first on the Library shelf.</summary>
+    private void MenuPin_Click(object sender, RoutedEventArgs e)
+    {
+        if (MenuTarget(sender) is not { } target || _vm.Entries.FirstOrDefault(x => x.Id == target.Id) is not { } vm) return;
+        vm.Model.Pinned = !vm.Model.Pinned;
+        vm.Refresh();
+        _vm.OnEntryChanged();
+        if (SaveLibrary()) _vm.SetStatus(vm.Model.Pinned ? $"Pinned \"{vm.Title}\" to the top." : $"Unpinned \"{vm.Title}\".");
+        QueueBackToSelected();
+    }
+
+    /// <summary>v1.13: Library order, Title or Last played (pinned first in both).</summary>
+    private void SortButton_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = SortButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "Sort", Tag = "Pinned games stay first" });
+        foreach (var (sort, header) in new[] { (LibrarySort.Title, "Title"), (LibrarySort.LastPlayed, "Last played") })
+        {
+            bool on = _vm.Sort == sort;
+            var mi = new MenuItem { Header = header, Style = (Style)FindResource("VnMenuItem"), FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal };
+            mi.Icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = on ? "" : "", FontSize = 13, Foreground = (Brush)FindResource("AccentBrush") };
+            mi.Click += (_, _) => _vm.Sort = sort;
+            System.Windows.Automation.AutomationProperties.SetName(mi, $"Sort: {header}");
+            menu.Items.Add(mi);
+        }
+        menu.IsOpen = true;
     }
 
     private void MenuStatus_Click(object sender, RoutedEventArgs e)
@@ -370,6 +407,7 @@ public partial class MainWindow : Window
     private (double, double, double, bool, double, int) _lastLayout;
     private double _detailsWidth = 560;
     private LibraryLayoutResult _layout;
+    private readonly ScaleTransform _contentScale = new(1, 1);
 
     private void ContentGrid_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateMainLayout();
 
@@ -381,19 +419,22 @@ public partial class MainWindow : Window
     {
         double width = ContentGrid.ActualWidth, height = ContentGrid.ActualHeight;
         if (width <= 0 || height <= 0) return;
-        double inner = width - LibraryContent.Margin.Left - LibraryContent.Margin.Right;
-        int tiles = _vm.View.Cast<object>().Count() + (_vm.ShowAddTile ? 1 : 0);
-        var r = LibraryLayout.Compute(inner, height - StatusText.ActualHeight, width, _vm.PosterWidth, tiles);
+        int covers = _vm.View.Cast<object>().Count();
+        var r = LibraryLayout.Compute(width, height - StatusText.ActualHeight, _vm.PosterWidth, covers);
         _layout = r;
         // The page scrolls, so the Continue Playing banner always has room when it is switched on.
         _vm.ContinueStripFits = true;
-        _vm.ShelfPosterWidth = _vm.PosterWidth;
+        // v1.13: the cover-size setting is the minimum; a short row grows its covers (LibraryLayout).
+        _vm.ShelfPosterWidth = r.CoverWidth;
         if (Math.Abs(HeroHost.Height - r.BannerHeight) > 0.5) HeroHost.Height = r.BannerHeight;
         AmbientA.HeroHeight = AmbientB.HeroHeight = HeroHost.Height;
         // v1.12: the page runs under the status line; the Library surface reaches at least the window's bottom edge.
         double statusH = StatusText.ActualHeight;
-        if (Math.Abs(LibraryContent.Margin.Bottom - statusH) > 0.5) LibraryContent.Margin = new Thickness(LibraryContent.Margin.Left, 0, LibraryContent.Margin.Right, statusH);
+        if (Math.Abs(LibraryContent.Margin.Bottom - statusH) > 0.5) LibraryContent.Margin = new Thickness(0, 0, 0, statusH);
         LibrarySurface.MinHeight = Math.Max(0, height - HeroHost.Height);
+        // v1.13: the content area (covers, captions, previews, text) is scaled as a whole on large screens.
+        if (Math.Abs(_contentScale.ScaleX - r.Scale) > 0.001) { _contentScale.ScaleX = _contentScale.ScaleY = r.Scale; }
+        if (!ReferenceEquals(LibraryContent.LayoutTransform, _contentScale)) LibraryContent.LayoutTransform = _contentScale;
 
         if (r.Stacked)
         {
@@ -402,14 +443,14 @@ public partial class MainWindow : Window
             DetailsColumn.Width = new GridLength(0);
             Grid.SetColumn(DetailsPanel, 0); Grid.SetRow(DetailsPanel, 1);
             DetailsPanel.Margin = new Thickness(0, 22, 0, 0);
-            DetailsPanel.MaxWidth = 960;
+            DetailsPanel.MaxWidth = r.DetailsWidth;
             DetailsPanel.HorizontalAlignment = HorizontalAlignment.Left;
-            _detailsWidth = Math.Min(r.LibraryWidth, DetailsPanel.MaxWidth);
+            _detailsWidth = r.DetailsWidth;
         }
         else
         {
             LibraryColumn.Width = new GridLength(r.LibraryWidth);
-            BodyGapColumn.Width = new GridLength(LibraryLayout.ColumnGap);
+            BodyGapColumn.Width = new GridLength(r.Gap);
             DetailsColumn.Width = new GridLength(1, GridUnitType.Star);
             Grid.SetColumn(DetailsPanel, 2); Grid.SetRow(DetailsPanel, 0);
             DetailsPanel.Margin = new Thickness(0);
@@ -417,7 +458,6 @@ public partial class MainWindow : Window
             DetailsPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
             _detailsWidth = r.DetailsWidth;
         }
-        // v1.11: one centred column (covers + details close together), at most LibraryLayout.MaxContentWidth wide.
         LibraryContent.Width = Math.Max(0, Math.Floor(r.ContentWidth));
         // The poster-size slider and Continue banner switch share the Library heading row when they fit, else go below it.
         double libW = r.LibraryWidth;
@@ -435,7 +475,7 @@ public partial class MainWindow : Window
         if (sig != _lastLayout)
         {
             _lastLayout = sig;
-            Log.Info($"Layout {sig.Item1}x{sig.Item2}: banner {r.BannerHeight}, {(r.Stacked ? "details below the covers" : $"library {r.LibraryWidth} ({r.Columns} columns) | details {r.DetailsWidth}")}, gallery {r.Tiles}×{r.TileWidth}");
+            Log.Info($"Layout {sig.Item1}x{sig.Item2}: banner {r.BannerHeight}, scale {r.Scale}, content {r.ContentWidth} ({Math.Round(r.ScreenWidth)} on screen), covers {r.CoverWidth} × {r.Columns} columns, {(r.Stacked ? "details below the covers" : $"library {r.LibraryWidth} | gap {r.Gap} | details {r.DetailsWidth}")}, gallery {r.Tiles}×{r.TileWidth}");
         }
 
         // The title column sits on the banner's left; the subject point goes near the window's centre, clear of the title.
@@ -504,12 +544,29 @@ public partial class MainWindow : Window
         GalleryHeader.Width = ShotStrip.Width - TileGap; // View all (N) lines up with the last preview
         GalleryEmpty.MaxWidth = w;
         // The tabs carry the meaning; in a very narrow column the serif heading steps aside so View all (N) is never clipped.
-        ScreenshotsHeading.Visibility = w >= 540 ? Visibility.Visible : Visibility.Collapsed;
         double fullTextH = vm.HasDescription ? MeasureText(vm.Description, w) : 0;
         double lineH = DescriptionText.LineHeight is double l && l > 0 ? l : DescLineHeight; // follows Text size
         DescriptionText.MaxHeight = DescLines * lineH;
         ReadMoreButton.Visibility = vm.HasDescription && fullTextH > DescLines * lineH + 1 ? Visibility.Visible : Visibility.Collapsed;
         UpdateGalleryItems();
+        FitGalleryHeader();
+    }
+
+    /// <summary>The Screenshots heading shows only when the tabs, folder button and View all (N) still fit beside it.</summary>
+    private void FitGalleryHeader()
+    {
+        if (!(GalleryHeader.Width > 0)) return;
+        // v1.13: measured, so a larger Text size steps the heading aside too (the tabs and View all (N) always fit).
+        double need = 0;
+        foreach (UIElement c in GalleryHeader.Children)
+        {
+            if (c == ScreenshotsHeading || c.Visibility == Visibility.Collapsed) continue;
+            c.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            need += c.DesiredSize.Width;
+        }
+        ScreenshotsHeading.Visibility = Visibility.Visible;
+        ScreenshotsHeading.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        ScreenshotsHeading.Visibility = need + ScreenshotsHeading.DesiredSize.Width + 16 <= GalleryHeader.Width ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>1 or 2 gallery previews (see <see cref="UpdateHeroText"/>).</summary>
@@ -1540,7 +1597,6 @@ public partial class MainWindow : Window
     }
 
     private void AddButton_Click(object sender, RoutedEventArgs e) => OpenAddMenu((FrameworkElement)sender);
-    private void AddTile_Click(object sender, RoutedEventArgs e) => OpenAddMenu((FrameworkElement)sender);
 
     private void OpenAddMenu(FrameworkElement target)
     {
@@ -1707,6 +1763,7 @@ public partial class MainWindow : Window
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
         _vm.ShowContinueBanner = S.Settings.ShowContinueBanner;
+        _vm.Sort = S.Settings.LibrarySort;
         ApplyVisualSettings();
         ApplyCaptureSettings();
     }

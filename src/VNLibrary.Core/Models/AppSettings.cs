@@ -1,5 +1,8 @@
 namespace VNLibrary.Core.Models;
 
+/// <summary>v1.13 Library shelf order. Pinned editions come first in both.</summary>
+public enum LibrarySort { Title = 0, LastPlayed = 1 }
+
 public sealed class AppSettings
 {
     public bool TiltEnabled { get; set; } = true;
@@ -24,6 +27,8 @@ public sealed class AppSettings
     public int? WindowTransparency { get; set; }
     /// <summary>Poster width in the library grid, in device-independent pixels.</summary>
     public double PosterWidth { get; set; } = DefaultPosterWidth;
+    /// <summary>v1.13 Library shelf order (pinned first, then by title or by most recent launch).</summary>
+    public LibrarySort LibrarySort { get; set; } = LibrarySort.Title;
 
     /// <summary>
     /// v1.11 Text size (Settings → Appearance), relative to the default size: 1.0 = default. Applied live, saved here.

@@ -35,6 +35,9 @@
                 <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="14" /></MenuItem.Icon>
             </MenuItem>
             <Separator />
+            <MenuItem Tag="pin" Header="Pin to top" Click="MenuPin_Click" AutomationProperties.Name="Pin to top">
+                <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE718;" FontSize="14" /></MenuItem.Icon>
+            </MenuItem>
             <MenuItem Tag="fav" Header="Add to favorites" Click="MenuFavorite_Click" AutomationProperties.Name="Favorite">
                 <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE734;" FontSize="14" /></MenuItem.Icon>
             </MenuItem>
@@ -53,7 +56,7 @@
             </MenuItem>
         </ContextMenu>
 
-        <!-- One Add action for both import paths (top bar and the shelf's Add tile) -->
+        <!-- The top bar's + Add menu (both import paths) -->
         <ContextMenu x:Key="AddMenu" x:Shared="False" Style="{StaticResource VnContextMenu}">
             <MenuItem Header="Import from Steam…" Click="ImportSteam_Click" AutomationProperties.Name="Import from Steam">
                 <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE896;" FontSize="14" /></MenuItem.Icon>
@@ -70,7 +73,7 @@
             <Setter Property="ContextMenu" Value="{StaticResource PosterMenu}" />
             <Setter Property="AutomationProperties.Name" Value="{Binding}" />
             <Setter Property="Width" Value="{Binding DataContext.ShelfPosterWidth, RelativeSource={RelativeSource AncestorType=Window}}" />
-            <Setter Property="Margin" Value="0,0,28,0" />
+            <Setter Property="Margin" Value="0,0,28,28" /><!-- right = LibraryLayout.TileSpacing; bottom separates wrapped rows -->
             <Setter Property="VerticalAlignment" Value="Top" />
             <Setter Property="ToolTip" Value="{Binding ShelfTooltip}" />
             <Setter Property="ToolTipService.InitialShowDelay" Value="450" />
@@ -90,11 +93,17 @@
                                 <c:TiltPoster x:Name="Poster" Source="{Binding Cover}" CornerRadius="10" GlowBrush="{DynamicResource AccentBrush}"
                                               AutomationProperties.AutomationId="Poster"
                                               TiltEnabled="{Binding DataContext.TiltEnabled, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                <!-- Favorites only: a small star -->
-                                <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,7,0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource T_D9150F11}"
-                                        IsHitTestVisible="False" Visibility="{Binding IsFavorite, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Favorite">
-                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE735;" FontSize="12" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" Margin="0,0,0,1" />
-                                </Border>
+                                <!-- Small badges: pinned (v1.13), then favorite -->
+                                <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,7,0" Orientation="Horizontal" IsHitTestVisible="False">
+                                    <Border Width="24" Height="24" CornerRadius="12" Background="{DynamicResource T_D9150F11}" Margin="0,0,5,0"
+                                            Visibility="{Binding IsPinned, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Pinned">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE842;" FontSize="12" Foreground="{DynamicResource T_FFF8F1EC}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <Border Width="24" Height="24" CornerRadius="12" Background="{DynamicResource T_D9150F11}"
+                                            Visibility="{Binding IsFavorite, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Favorite">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE735;" FontSize="12" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" Margin="0,0,0,1" />
+                                    </Border>
+                                </StackPanel>
                                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" CornerRadius="6" Padding="7,2,8,3" Background="{DynamicResource T_D9150F11}"
                                         IsHitTestVisible="False" Visibility="{Binding IsRunning, Converter={StaticResource BoolVis}}">
                                     <StackPanel Orientation="Horizontal">
@@ -103,9 +112,9 @@
                                     </StackPanel>
                                 </Border>
                             </Grid>
-                            <!-- Up to two lines; the full title is in the tooltip -->
-                            <TextBlock x:Name="TitleText" Text="{Binding Title}" Margin="0,12,0,0" FontFamily="{StaticResource SerifHeadingFont}" FontSize="16.5" FontWeight="SemiBold"
-                                       LineHeight="20" LineStackingStrategy="BlockLineHeight" MaxHeight="40" TextWrapping="Wrap" TextTrimming="WordEllipsis" TextAlignment="Center"
+                            <!-- v1.13: long titles wrap (up to three lines); the full title is in the tooltip -->
+                            <TextBlock x:Name="TitleText" Text="{Binding Title}" Margin="2,12,2,0" FontFamily="{StaticResource SerifHeadingFont}" FontSize="16.5" FontWeight="SemiBold"
+                                       LineHeight="20" LineStackingStrategy="BlockLineHeight" MaxHeight="60" TextWrapping="Wrap" TextTrimming="WordEllipsis" TextAlignment="Center"
                                        Foreground="{DynamicResource T_FFE8DDD8}" Effect="{DynamicResource TextHalo}" />
                             <TextBlock x:Name="MetaText" Text="{Binding ShelfMeta}" Margin="0,2,0,0" FontSize="12" TextAlignment="Center" TextTrimming="CharacterEllipsis"
                                        Foreground="{DynamicResource MutedBrush}" Visibility="{Binding HasShelfMeta, Converter={StaticResource BoolVis}}" />
@@ -131,48 +140,6 @@
             </Setter>
         </Style>
 
-        <!-- Closes the shelf so a small library still reads as a deliberate row -->
-        <Style x:Key="AddTileItem" TargetType="ListBoxItem">
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="VerticalAlignment" Value="Top" />
-            <Setter Property="Width" Value="{Binding DataContext.ShelfPosterWidth, RelativeSource={RelativeSource AncestorType=Window}}" />
-            <Setter Property="Visibility" Value="{Binding DataContext.ShowAddTile, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ListBoxItem">
-                        <Button x:Name="AddTileButton" Click="AddTile_Click" Cursor="Hand" FocusVisualStyle="{x:Null}" VerticalAlignment="Top"
-                                AutomationProperties.Name="Add a novel" ToolTip="Import from Steam or add a local .exe">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <c:AspectBox Aspect="0.6667">
-                                        <Grid Background="Transparent">
-                                            <Rectangle x:Name="Frame" RadiusX="10" RadiusY="10" Stroke="#38FFFFFF" StrokeThickness="1.5" StrokeDashArray="4 3" Fill="#08FFFFFF" />
-                                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                                                <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource GlassBrush}" HorizontalAlignment="Center">
-                                                    <TextBlock x:Name="Plus" Style="{StaticResource Icon}" Text="&#xE710;" FontSize="17" HorizontalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
-                                                </Border>
-                                                <TextBlock Text="Add novel" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,0" Foreground="{DynamicResource T_FFD8CCC6}" />
-                                                <TextBlock Text="Steam or local .exe" FontSize="11.5" HorizontalAlignment="Center" Margin="0,3,0,0" Foreground="{DynamicResource MutedBrush}" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </c:AspectBox>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Frame" Property="Stroke" Value="{DynamicResource AccentBrush}" />
-                                            <Setter TargetName="Frame" Property="Fill" Value="#10FFFFFF" />
-                                            <Setter TargetName="Plus" Property="Foreground" Value="{DynamicResource AccentHoverBrush}" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
-                        </Button>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <c:LibraryItemStyleSelector x:Key="LibraryItemStyles" EntryStyle="{StaticResource CardItem}" AddTileStyle="{StaticResource AddTileItem}" />
 
         <!-- Readability gradients over the artwork -->
         <LinearGradientBrush x:Key="HeroLeftShade" StartPoint="0,0" EndPoint="1,0">
@@ -361,7 +328,8 @@
                     <c:ArtBackdrop x:Name="AmbientB" Opacity="0" />
                 </Grid>
 
-                <StackPanel x:Name="LibraryContent" HorizontalAlignment="Center" Margin="40,0,40,0">
+                <!-- v1.13: a shared, centred content area; scaled as a whole on large screens (LibraryLayout.ScaleFor, set in code) -->
+                <StackPanel x:Name="LibraryContent" HorizontalAlignment="Center" Margin="0">
             <!-- ===== Continue (v1.11): a compact inline row on the Library surface; no artwork, image, gradient or fill.
                  "Show Continue in Library" (shelf header) collapses the row and its spacing. -->
             <WrapPanel x:Name="ContinueStrip" Margin="0,18,0,0" DataContext="{Binding Featured}" AutomationProperties.Name="Continue playing"
@@ -445,6 +413,16 @@
                                 <TextBlock Text="Clear" />
                             </StackPanel>
                         </Button>
+                        <!-- v1.13 order: Title or Last played; pinned editions always first (saved) -->
+                        <Button x:Name="SortButton" Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Height="30" Padding="11,0" FontSize="13" Click="SortButton_Click"
+                                BorderBrush="{DynamicResource T_40F4ECE7}" AutomationProperties.Name="Sort shelf" ToolTip="Sort the Library (pinned games stay first)"
+                                Visibility="{Binding IsLibraryPage, Converter={StaticResource BoolVis}}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE8CB;" FontSize="12" Margin="0,1,8,0" />
+                                <TextBlock x:Name="SortLabelText" Text="{Binding SortLabel}" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="9,1,0,0" Foreground="{DynamicResource MutedBrush}" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                     <Rectangle Grid.Column="2" Height="1" Fill="{DynamicResource T_2EF2A488}" Margin="20,6,24,0" VerticalAlignment="Center" />
                     <StackPanel x:Name="ShelfTools" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
@@ -462,13 +440,13 @@
 
                 <!-- Portrait covers that wrap onto more rows; the page scrolls vertically (no inner scroll area) -->
                 <ListBox x:Name="Library" Grid.Row="1" SelectedItem="{Binding Selected}"
-                         ItemContainerStyleSelector="{StaticResource LibraryItemStyles}" SelectionMode="Single" FocusVisualStyle="{x:Null}"
+                         ItemContainerStyle="{StaticResource CardItem}" SelectionMode="Single" FocusVisualStyle="{x:Null}"
                          Background="Transparent" BorderThickness="0" Padding="0" AutomationProperties.Name="Library shelf" VerticalAlignment="Top"
                          KeyboardNavigation.DirectionalNavigation="Contained" MouseDoubleClick="Library_DoubleClick" RequestBringIntoView="Library_RequestBringIntoView">
                     <ListBox.Template>
                         <ControlTemplate TargetType="ListBox">
                             <!-- Room around the posters for the selection glow, ring and hover tilt -->
-                            <ItemsPresenter Margin="12,14,12,12" />
+                            <ItemsPresenter Margin="12,14,12,0" />
                         </ControlTemplate>
                     </ListBox.Template>
                     <ListBox.ItemsPanel>

@@ -93,6 +93,8 @@ public sealed class LibraryEntry
 
     // v1.5 library organisation. All optional, so older files load unchanged.
     public bool Favorite { get; set; }
+    /// <summary>v1.13: pinned editions stay first on the Library shelf, whatever the sort.</summary>
+    public bool Pinned { get; set; }
     /// <summary>Manual reading status; null = not set.</summary>
     public ReadingStatus? ReadingStatus { get; set; }
     /// <summary>The user's own alternative names ("Also known as"), searched like the title.</summary>

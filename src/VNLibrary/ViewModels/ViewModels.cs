@@ -181,6 +181,8 @@ public sealed class EntryViewModel : ObservableObject
 
     // ---- v1.5: favorites and reading status ----
     public bool IsFavorite => Model.Favorite;
+    /// <summary>v1.13: pinned editions stay first on the Library shelf.</summary>
+    public bool IsPinned => Model.Pinned;
     public ReadingStatus? Status => Model.ReadingStatus;
     public bool HasStatus => Model.ReadingStatus is not null;
     public string StatusText => ReadingStatusText.Name(Model.ReadingStatus);
@@ -376,7 +378,7 @@ public sealed class EntryViewModel : ObservableObject
                                   nameof(LastPlayedUtc), nameof(LastPlayedSort), nameof(HasBeenPlayed), nameof(LastPlayedText), nameof(EditionSourceText), nameof(CardMeta), nameof(ControllerShort),
                                   nameof(EditionSubtitle), nameof(HasEditionSubtitle), nameof(PlayedText), nameof(HasPlayedText), nameof(LastPlayedLong), nameof(HasLastPlayed),
                                   nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(ContinueMeta), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix), nameof(WorkLanguagesLead), nameof(WorkLanguagesRest), nameof(HasWorkLanguages), nameof(WorkLanguagesPrefix), nameof(EditionLanguages), nameof(HasEditionLanguages),
-                                  nameof(IsFavorite), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip) })
+                                  nameof(IsFavorite), nameof(IsPinned), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip) })
             Raise(n);
         if (!ReferenceEquals(_galleryFrom, Model.Vndb))
         {
@@ -424,17 +426,10 @@ public sealed class EntryViewModel : ObservableObject
 /// <summary>Rail destinations that change the center column. Settings opens its own window.</summary>
 public enum LibraryPage { Library, Continue }
 
-/// <summary>Grid placeholder at the end of the library: opens the Add menu.</summary>
-public sealed class AddTileItem
-{
-    public override string ToString() => "Add a novel";
-}
-
 public sealed class MainViewModel : ObservableObject
 {
     public ObservableCollection<EntryViewModel> Entries { get; } = new();
     public ICollectionView View { get; }
-    public AddTileItem AddTile { get; } = new();
 
     public MainViewModel()
     {
@@ -447,6 +442,7 @@ public sealed class MainViewModel : ObservableObject
                 live.LiveSortingProperties.Add(nameof(EntryViewModel.Title));
                 live.LiveSortingProperties.Add(nameof(EntryViewModel.Edition));
                 live.LiveSortingProperties.Add(nameof(EntryViewModel.LastPlayedSort));
+                live.LiveSortingProperties.Add(nameof(EntryViewModel.IsPinned));
                 live.IsLiveSorting = true;
             }
             if (live.CanChangeLiveFiltering)
@@ -489,12 +485,24 @@ public sealed class MainViewModel : ObservableObject
         using (View.DeferRefresh())
         {
             View.SortDescriptions.Clear();
-            if (Page == LibraryPage.Continue)
+            // Library: pinned first (true sorts after false, hence descending), then the chosen order.
+            if (Page == LibraryPage.Library)
+                View.SortDescriptions.Add(new SortDescription(nameof(EntryViewModel.IsPinned), ListSortDirection.Descending));
+            if (Page == LibraryPage.Continue || _sort == LibrarySort.LastPlayed)
                 View.SortDescriptions.Add(new SortDescription(nameof(EntryViewModel.LastPlayedSort), ListSortDirection.Descending));
             View.SortDescriptions.Add(new SortDescription(nameof(EntryViewModel.Title), ListSortDirection.Ascending));
             View.SortDescriptions.Add(new SortDescription(nameof(EntryViewModel.Edition), ListSortDirection.Ascending));
         }
     }
+
+    private LibrarySort _sort = LibrarySort.Title;
+    /// <summary>v1.13 Library order (saved): Title or Last played. Pinned editions always come first.</summary>
+    public LibrarySort Sort
+    {
+        get => _sort;
+        set { if (Set(ref _sort, value)) { ApplySort(); Raise(nameof(SortLabel)); } }
+    }
+    public string SortLabel => _sort == LibrarySort.LastPlayed ? "Last played" : "Title";
 
     private LibraryPage _page = LibraryPage.Library;
     public LibraryPage Page
@@ -566,7 +574,7 @@ public sealed class MainViewModel : ObservableObject
 
     private void RaiseCounts()
     {
-        Raise(nameof(CountText)); Raise(nameof(NoResults)); Raise(nameof(NoResultsText)); Raise(nameof(ShowAddTile)); Raise(nameof(PlayedCount)); Raise(nameof(ContinueEmpty));
+        Raise(nameof(CountText)); Raise(nameof(NoResults)); Raise(nameof(NoResultsText)); Raise(nameof(PlayedCount)); Raise(nameof(ContinueEmpty));
         Raise(nameof(LibraryCountBadge)); Raise(nameof(ContinueCountBadge));
     }
 
@@ -579,8 +587,6 @@ public sealed class MainViewModel : ObservableObject
     public string ContinueCountBadge => PlayedCount.ToString();
     /// <summary>Continue Playing page with nothing launched yet.</summary>
     public bool ContinueEmpty => Page == LibraryPage.Continue && !IsEmpty && PlayedCount == 0;
-    /// <summary>The Add tile closes the library grid (not on Continue Playing, not in search results).</summary>
-    public bool ShowAddTile => Page == LibraryPage.Library && !IsEmpty && string.IsNullOrWhiteSpace(SearchText);
     public string CountText
     {
         get

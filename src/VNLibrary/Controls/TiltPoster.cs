@@ -353,12 +353,12 @@ public sealed class TiltPoster : Panel
         if (ring)
         {
             var edge = new RectangleGeometry(cover, r, r);
-            card.Children.Add(new GeometryDrawing(null, new Pen(RingBrush, 2), edge));
+            card.Children.Add(new GeometryDrawing(null, new Pen(RingBrush, 3), edge));
             _ringHotBrush = new RadialGradientBrush { MappingMode = BrushMappingMode.Absolute, RadiusX = w * 0.55, RadiusY = w * 0.55 };
             _ringHotBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0));
             _ringHotBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.45));
             _ringHotBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 1));
-            card.Children.Add(new GeometryDrawing(null, new Pen(_ringHotBrush, 2), edge));
+            card.Children.Add(new GeometryDrawing(null, new Pen(_ringHotBrush, 3), edge));
         }
         _card = card;
         ApplyHighlight();
