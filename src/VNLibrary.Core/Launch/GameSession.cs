@@ -46,6 +46,11 @@ public sealed class GameSession : IDisposable
     public bool PausedForOverlay => _guidePaused;
 
     public event Action<GameSession>? Ended;
+    /// <summary>The game is evidently running (window seen, or alive for a while); raised once on a pool thread. See <see cref="IsConfirmed"/>.</summary>
+    public event Action<GameSession>? Confirmed;
+    public bool IsConfirmed => _tracker.IsConfirmed;
+    /// <summary>How the session ended (valid after <see cref="Ended"/>).</summary>
+    public GameExitKind ExitKind => _tracker.ExitKind;
     /// <summary>The controller's Take screenshot binding was pressed while the game was in front (input thread).</summary>
     public event Action<GameSession>? ScreenshotRequested;
 
@@ -70,6 +75,7 @@ public sealed class GameSession : IDisposable
         IsSteam = steam;
         _tracker = tracker;
         _tracker.Exited += OnExited;
+        _tracker.Confirmed += OnConfirmed;
 
         if (profile is not null && sink is not null && gamepads is not null)
         {
@@ -163,6 +169,8 @@ public sealed class GameSession : IDisposable
 
     public void UpdateProfile(ControllerProfile profile) => _engine?.SetProfile(profile);
 
+    private void OnConfirmed() => Confirmed?.Invoke(this);
+
     private void OnExited()
     {
         StopRemapper();
@@ -183,6 +191,7 @@ public sealed class GameSession : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         StopRemapper();
         _tracker.Exited -= OnExited;
+        _tracker.Confirmed -= OnConfirmed;
         _tracker.Dispose();
     }
 }

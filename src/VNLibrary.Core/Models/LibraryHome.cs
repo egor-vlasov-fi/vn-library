@@ -4,8 +4,9 @@ namespace VNLibrary.Core.Models;
 public static class ContinuePlaying
 {
     /// <summary>
-    /// The edition launched most recently. <see cref="LibraryEntry.LastPlayedUtc"/> is written only after a launch was
-    /// handed off successfully (Steam accepted steam://run, or the standalone process started), so it is the launch history.
+    /// The edition launched most recently. <see cref="LibraryEntry.LastPlayedUtc"/> is written only once a launched game is
+    /// evidently running (v1.14: Steam reports the AppID or the game window appears; a standalone game shows a window or runs for
+    /// 10 s), so it is the play history, not a record of launch requests.
     /// Null when nothing has been launched yet.
     /// </summary>
     public static LibraryEntry? Pick(IEnumerable<LibraryEntry> entries) =>

@@ -48,6 +48,17 @@ public sealed class AppSettings
 
     [System.Text.Json.Serialization.JsonIgnore]
     public double EffectivePosterWidth => double.IsFinite(PosterWidth) ? Math.Clamp(PosterWidth, MinPosterWidth, MaxPosterWidth) : DefaultPosterWidth;
+    /// <summary>
+    /// v1.14: navigate VN Library with a controller (D-pad / left stick, A, B, X, LB/RB) while one of its windows is in front.
+    /// The controller is read only then; once a game is in front VN Library lets go of it.
+    /// </summary>
+    public bool ControllerNavigation { get; set; } = true;
+    /// <summary>
+    /// v1.14 "Return to launcher when the game closes": after a confirmed game exit, bring VN Library back to the front with the
+    /// same page, scroll position, selected game and focus (unless you're using another app).
+    /// </summary>
+    public bool ReturnToLauncherOnExit { get; set; } = true;
+
     /// <summary>User-chosen Steam folder, used when automatic detection fails or is wrong.</summary>
     public string? SteamPathOverride { get; set; }
     public Guid? LastSelectedEntry { get; set; }

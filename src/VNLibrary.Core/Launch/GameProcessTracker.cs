@@ -37,6 +37,13 @@ public sealed class GameProcessTracker : IDisposable
     private readonly Dictionary<(uint Pid, string Exe), bool> _decisions = new();
     private bool _everAlive;
     private volatile bool _hasWindow;
+    private volatile bool _everWindow;
+    private DateTime? _aliveSince;
+    private int _confirmed;
+    private bool _gaveUp;
+    private DateTime _exitedUtc;
+    /// <summary>Every process ever tracked (tree scope): creation time, and when it was seen gone (file time, 0 = alive).</summary>
+    private readonly Dictionary<uint, (long Created, long GoneAt)> _known = new();
     private volatile string? _windowDescription;
 
     private readonly Dictionary<uint, long> _tracked = new(); // pid -> creation time
@@ -48,6 +55,11 @@ public sealed class GameProcessTracker : IDisposable
     private int _exited;
 
     public event Action? Exited;
+    /// <summary>
+    /// Raised once (thread pool) when the game is evidently running: a visible window of a tracked process appeared, or tracked
+    /// processes have been alive for <see cref="GameExit.ShortLived"/>. Launch history is recorded from this, not from the request.
+    /// </summary>
+    public event Action? Confirmed;
 
     /// <summary>Process-tree scope: the launched process and its descendants (standalone editions).</summary>
     public GameProcessTracker(int rootPid, string? overrideExe, TimeSpan? overrideWait = null)
@@ -57,6 +69,7 @@ public sealed class GameProcessTracker : IDisposable
         _overrideWait = overrideWait ?? TimeSpan.FromSeconds(60);
         var ct = Win32.GetProcessCreationTime(_rootPid);
         _tracked[_rootPid] = ct;
+        _known[_rootPid] = (ct, 0);
         _pids = new[] { _rootPid }.ToFrozenSet();
         Refresh();
         _timer = new Timer(_ => Refresh(), null, 500, 500);
@@ -90,6 +103,13 @@ public sealed class GameProcessTracker : IDisposable
     /// <summary>Install-folder scope: a visible top-level window of a tracked process has been seen.</summary>
     public bool HasGameWindow => !_folderScope || _hasWindow;
     public string? GameWindowDescription => _windowDescription;
+    /// <summary>A visible top-level window of a tracked process was seen at some point in the session.</summary>
+    public bool EverHadWindow => _everWindow;
+    public bool IsConfirmed => _confirmed != 0;
+    public DateTime StartedUtc => _started;
+    /// <summary>How the session ended; meaningful once <see cref="HasExited"/> is true (after <see cref="Exited"/>).</summary>
+    public GameExitKind ExitKind => GameExit.Classify(_gaveUp, _everWindow, _exitedUtc - _started);
+    public TimeSpan Lifetime => (_exited != 0 && _exitedUtc != default ? _exitedUtc : DateTime.UtcNow) - _started;
 
     /// <summary>Cheap check suitable for every input tick.</summary>
     public bool IsForeground()
@@ -112,36 +132,48 @@ public sealed class GameProcessTracker : IDisposable
             var procs = Win32.SnapshotProcesses();
             var alive = procs.ToDictionary(p => p.Pid, p => p);
 
-            // Drop dead processes, and PIDs that were reused by an unrelated process.
+            // Drop dead processes, and PIDs that were reused by an unrelated process. Tree scope remembers when each was
+            // seen gone, so a child started by a launcher that has already exited is still followed (v1.14).
+            long nowFt = DateTime.UtcNow.ToFileTimeUtc();
             foreach (var pid in _tracked.Keys.ToList())
             {
-                if (!alive.ContainsKey(pid)) { _tracked.Remove(pid); continue; }
-                var ct = Win32.GetProcessCreationTime(pid);
-                if (ct != 0 && _tracked[pid] != 0 && ct != _tracked[pid]) _tracked.Remove(pid);
+                bool gone = !alive.ContainsKey(pid);
+                if (!gone)
+                {
+                    var ct = Win32.GetProcessCreationTime(pid);
+                    gone = ct != 0 && _tracked[pid] != 0 && ct != _tracked[pid];
+                }
+                if (!gone) continue;
+                if (_known.TryGetValue(pid, out var k) && k.GoneAt == 0) _known[pid] = (k.Created, nowFt);
+                _tracked.Remove(pid);
             }
 
             if (_folderScope) AddFolderScoped(procs);
             else AddTreeScoped(procs);
 
             _pids = _tracked.Keys.ToFrozenSet();
-            if (_folderScope) UpdateWindow();
+            UpdateWindow();
+            CheckConfirmed();
             CheckExit();
         }
     }
 
     private void AddTreeScoped(List<Win32.ProcInfo> procs)
     {
-        // Add descendants (children created after their tracked parent).
+        // Add descendants (children created after their tracked parent), including children of a tracked process that has
+        // already exited (a launcher stub that starts the game and quits within one poll).
         bool added;
         do
         {
             added = false;
             foreach (var p in procs)
             {
-                if (_tracked.ContainsKey(p.Pid) || !_tracked.TryGetValue(p.ParentPid, out var parentCt)) continue;
+                if (_tracked.ContainsKey(p.Pid) || p.Pid == p.ParentPid || !_known.TryGetValue(p.ParentPid, out var parent)) continue;
+                if (_known.TryGetValue(p.Pid, out var self) && self.GoneAt != 0) continue; // a gone process' reused pid
                 var ct = Win32.GetProcessCreationTime(p.Pid);
-                if (ct != 0 && parentCt != 0 && ct < parentCt) continue; // parent PID was reused
+                if (!IsChildOf(ct, parent.Created, parent.GoneAt)) continue;
                 _tracked[p.Pid] = ct;
+                _known[p.Pid] = (ct, 0);
                 added = true;
             }
         } while (added);
@@ -157,9 +189,22 @@ public sealed class GameProcessTracker : IDisposable
                     var full = Win32.GetProcessImagePath(p.Pid);
                     if (full is null || !string.Equals(Path.GetFullPath(full), _overridePath, StringComparison.OrdinalIgnoreCase)) continue;
                 }
-                _tracked[p.Pid] = Win32.GetProcessCreationTime(p.Pid);
+                var oct = Win32.GetProcessCreationTime(p.Pid);
+                _tracked[p.Pid] = oct;
+                _known[p.Pid] = (oct, 0);
             }
         }
+    }
+
+    /// <summary>
+    /// Tree scope: a process whose parent pid is a known (possibly exited) game process is its child only if it was created after
+    /// that parent and, for an exited parent, no later than shortly after it was seen gone (so a reused pid's children aren't adopted).
+    /// </summary>
+    internal static bool IsChildOf(long childCreated, long parentCreated, long parentGoneAt)
+    {
+        if (childCreated != 0 && parentCreated != 0 && childCreated < parentCreated) return false; // parent PID was reused
+        if (parentGoneAt != 0 && (childCreated == 0 || childCreated > parentGoneAt + TimeSpan.FromSeconds(1).Ticks)) return false;
+        return true;
     }
 
     private void AddFolderScoped(List<Win32.ProcInfo> procs)
@@ -196,8 +241,10 @@ public sealed class GameProcessTracker : IDisposable
     private void UpdateWindow()
     {
         if (_pids.Count == 0) { _hasWindow = false; return; }
+        if (!_folderScope && _everWindow) return; // tree scope only needs to know a window appeared once
         var w = Win32.FindVisibleTopLevelWindow(_pids);
         _hasWindow = w != 0;
+        if (w != 0) _everWindow = true;
         if (w != 0 && _windowDescription is null)
         {
             Win32.GetWindowThreadProcessId(w, out var pid);
@@ -205,6 +252,16 @@ public sealed class GameProcessTracker : IDisposable
             _windowDescription = $"\"{Win32.GetWindowTitle(w)}\" ({(path is null ? "?" : Path.GetFileName(path))}, pid {pid})";
             Log.Info($"Game window identified: {_windowDescription}");
         }
+    }
+
+    private void CheckConfirmed()
+    {
+        if (_confirmed != 0) return;
+        if (_tracked.Count > 0) _aliveSince ??= DateTime.UtcNow; else _aliveSince = null;
+        bool running = _everWindow || (_aliveSince is { } since && DateTime.UtcNow - since >= GameExit.ShortLived);
+        if (!running || Interlocked.Exchange(ref _confirmed, 1) != 0) return;
+        Log.Info(_everWindow ? $"Game confirmed running: window {_windowDescription ?? "seen"}" : $"Game confirmed running: processes alive for {GameExit.ShortLived.TotalSeconds:0} s");
+        ThreadPool.QueueUserWorkItem(_ => Confirmed?.Invoke());
     }
 
     private void CheckExit()
@@ -217,7 +274,11 @@ public sealed class GameProcessTracker : IDisposable
             if (alive) { _everAlive = true; _emptySince = null; return; }
             _emptySince ??= DateTime.UtcNow;
             bool ended = _everAlive ? DateTime.UtcNow - _emptySince.Value >= _exitGrace : DateTime.UtcNow - _started >= _giveUpAfter;
-            if (ended) SignalExit(_everAlive ? "Steam game has exited" : "Steam game never appeared; giving up");
+            if (ended)
+            {
+                _gaveUp = !_everAlive;
+                SignalExit(_everAlive ? "Steam game has exited" : "Steam game never appeared; giving up");
+            }
             return;
         }
 
@@ -235,9 +296,10 @@ public sealed class GameProcessTracker : IDisposable
     private void SignalExit(string why)
     {
         if (Interlocked.Exchange(ref _exited, 1) != 0) return;
+        _exitedUtc = DateTime.UtcNow;
         _timer?.Change(Timeout.Infinite, Timeout.Infinite);
         _hasWindow = false;
-        Log.Info(why);
+        Log.Info($"{why} ({ExitKind}; ran {(_exitedUtc - _started).TotalSeconds:0} s, window {(_everWindow ? "seen" : "never seen")})");
         ThreadPool.QueueUserWorkItem(_ => Exited?.Invoke());
     }
 

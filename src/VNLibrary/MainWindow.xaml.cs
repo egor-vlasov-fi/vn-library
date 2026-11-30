@@ -71,7 +71,7 @@ public partial class MainWindow : Window
         S.SessionChanged += () => Dispatcher.BeginInvoke(UpdateSessionUi);
 
         PreviewKeyDown += OnPreviewKeyDown;
-        Closing += (_, _) => { CloseOpenClocks("VN Library closed"); SaveWindowState(); };
+        Closing += (_, _) => { CloseOpenClocks("VN Library closed"); SaveWindowState(); Interlocked.Exchange(ref _trackOnly, null)?.Dispose(); };
         Loaded += (_, _) =>
         {
             // The page opens at the top (banner first); focusing the shelf must not scroll it.
@@ -142,6 +142,7 @@ public partial class MainWindow : Window
         // Steam (or another tool) may have added screenshots while VN Library was in the background.
         Activated += (_, _) => _vm.Selected?.RefreshPersonal();
         InitCapture();
+        InitPad();
         // Text size changes apply live: re-fit the banner title, the About excerpt and the languages line.
         TextScale.Changed += OnTextScaleChanged;
         Closed += (_, _) => TextScale.Changed -= OnTextScaleChanged;
@@ -1766,6 +1767,7 @@ public partial class MainWindow : Window
         _vm.Sort = S.Settings.LibrarySort;
         ApplyVisualSettings();
         ApplyCaptureSettings();
+        ApplyControllerSettings();
     }
 
     private void Controller_Click(object sender, RoutedEventArgs e)
@@ -1823,21 +1825,40 @@ public partial class MainWindow : Window
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == target.Id);
         if (vm is null) return;
         Log.Info($"Play {vm.Id} ('{vm}') from {origin}{(ReferenceEquals(vm, _vm.Selected) ? "" : " (not the selected edition)")}");
+        var ctx = CaptureReturnContext(vm, origin);
         if (DryRunLaunch)
         {
             MarkPlayed(vm); // dry runs record the launch history only; no play time is ever counted
             _vm.SetStatus($"Dry run: \"{vm.Title}\" ({vm.Edition}) would start {(vm.IsSteam ? $"through Steam (steam://run/{vm.Model.SteamAppId})" : "directly")}.");
+            _pad.Disarm();
             return;
         }
-        if (vm.IsSteam) PlaySteam(vm); else PlayLocal(vm);
+        // v1.14: a standalone game that is already running is brought forward instead of starting a second copy.
+        if (!vm.IsSteam && S.ActiveSession is { HasEnded: false, IsSteam: false } running && running.Entry.Id == vm.Id)
+        {
+            var h = running.FindGameWindow();
+            Log.Info($"'{vm}' is already running (pid {running.RootPid}); bringing its window forward instead of starting it again");
+            if (h != 0) WindowActivation.BringForward(h);
+            _vm.SetStatus($"\"{vm.Title}\" is already running.");
+            return;
+        }
+        bool ok = vm.IsSteam ? PlaySteam(vm, out bool tracked) : PlayLocal(vm, out tracked);
+        if (ok) BeginAwaitReturn(ctx, tracked);
+        else RestoreAfterFailedLaunch(ctx);
     }
 
-    private void PlaySteam(EntryViewModel vm)
+    /// <summary>
+    /// Hand a Steam edition to Steam. Returns false when it wasn't handed off. <paramref name="tracked"/>: the game's processes are
+    /// tracked (install folder + Steam's RunningAppID), so its exit can be confirmed; otherwise only RunningAppID is watched.
+    /// Launch history is written when Steam (or the tracker) confirms the game is running, not when Steam accepts the request.
+    /// </summary>
+    private bool PlaySteam(EntryViewModel vm, out bool tracked)
     {
+        tracked = false;
         var entry = vm.Model;
         var appId = entry.SteamAppId ?? 0;
         bool remap = entry.SteamControllerMode == SteamControllerMode.VnLibrary;
-        if (remap && !entry.SteamInputDisabledConfirmed && !ConfirmSteamInputDisabled(vm)) return;
+        if (remap && !entry.SteamInputDisabledConfirmed && !ConfirmSteamInputDisabled(vm)) return false;
 
         var launched = DateTime.UtcNow;
         try
@@ -1850,9 +1871,9 @@ public partial class MainWindow : Window
             Log.Warn(ex.Message);
             _vm.SetStatus(ex.Message, error: true);
             MessageBox.Show(this, ex.Message, "Steam unavailable", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return false;
         }
-        MarkPlayed(vm);
+        var played = new LaunchRecord();
 
         if (remap)
         {
@@ -1865,11 +1886,13 @@ public partial class MainWindow : Window
             {
                 _vm.SetStatus(ex.Message, error: true);
                 MessageBox.Show(this, ex.Message, "Controller mapping unavailable", MessageBoxButton.OK, MessageBoxImage.Warning);
-                WatchSteam(vm, appId, remap: false);
-                return;
+                WatchSteam(vm, appId, remap: false, tracked: false, played);
+                return true;
             }
             CloseReplacedSessionClock(entry.Id);
             WireSession(session);
+            WireSteamSession(session, vm, played);
+            tracked = true;
             S.SetSession(session);
             _sessionTimer.Start();
             UpdateSessionUi();
@@ -1881,22 +1904,55 @@ public partial class MainWindow : Window
             _vm.SetStatus(running
                 ? $"Handed \"{vm.Title}\" to Steam (steam://run/{appId}). Steam manages the session and controller input."
                 : $"Starting Steam for \"{vm.Title}\" (steam://run/{appId})…");
-            if (entry.EffectiveCapture)
+            // v1.14: always track the game's processes (install folder + RunningAppID) so its exit can be confirmed; VN Library
+            // screenshots use the same session. Steam Input keeps the controller: no remapper, VN Library never opens the pad.
+            try
             {
-                // VN Library screenshots for this Steam edition: track the game window only; Steam Input keeps the controller.
-                try
+                var tracking = GameSession.AttachSteam(entry, null, launched, () => SteamLauncher.GetRunningAppId() == appId);
+                WireSteamSession(tracking, vm, played);
+                tracked = true;
+                if (entry.EffectiveCapture)
                 {
-                    var tracking = GameSession.AttachSteam(entry, null, launched, () => SteamLauncher.GetRunningAppId() == appId);
+                    // VN Library screenshots use this session: it becomes the active one (as before v1.14).
                     CloseReplacedSessionClock(entry.Id);
                     WireSession(tracking);
                     S.SetSession(tracking);
                     _sessionTimer.Start();
                     UpdateSessionUi();
                 }
-                catch (LaunchException ex) { Log.Warn($"VN Library screenshots unavailable for this Steam launch: {ex.Message}"); }
+                else
+                {
+                    // Exit tracking only: kept aside, so a standalone game's remapper session that is still running isn't replaced.
+                    Interlocked.Exchange(ref _trackOnly, tracking)?.Dispose();
+                    tracking.Ended += s => Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_trackOnly, s)) _trackOnly = null; s.Dispose(); });
+                }
             }
+            catch (LaunchException ex) { Log.Warn($"Steam game processes can't be tracked for this launch (only Steam's RunningAppID is watched): {ex.Message}"); }
         }
-        WatchSteam(vm, appId, remap);
+        WatchSteam(vm, appId, remap, tracked, played);
+        return true;
+    }
+
+    /// <summary>v1.14: a Steam Input edition's exit tracking (no remapper, no screenshots), separate from <see cref="AppServices.ActiveSession"/>.</summary>
+    private GameSession? _trackOnly;
+
+    /// <summary>One launch's history entry is written once, by whichever confirmation comes first.</summary>
+    private sealed class LaunchRecord { public bool Played; }
+
+    private void MarkPlayedOnce(EntryViewModel vm, LaunchRecord record, string why)
+    {
+        if (record.Played) return;
+        record.Played = true;
+        Log.Info($"Launch history: '{vm}' recorded as played ({why})");
+        MarkPlayed(vm);
+    }
+
+    /// <summary>A tracked Steam session: history on confirmation, the return to VN Library on a confirmed exit.</summary>
+    private void WireSteamSession(GameSession session, EntryViewModel vm, LaunchRecord played)
+    {
+        var id = vm.Id;
+        session.Confirmed += _ => Dispatcher.BeginInvoke(() => MarkPlayedOnce(vm, played, "game window or processes seen"));
+        session.Ended += s => Dispatcher.BeginInvoke(() => OnGameEnded(id, s.ExitKind, "Steam game processes and RunningAppID gone"));
     }
 
     /// <summary>Asked once before the first launch in VN Library mode; the answer is saved per edition.</summary>
@@ -1926,7 +1982,7 @@ public partial class MainWindow : Window
     /// Report when the Steam client confirms the AppID is running (or doesn't). The play-time clock runs from Steam's
     /// confirmation to the moment Steam stops reporting the AppID; a launch Steam never confirms is not counted.
     /// </summary>
-    private void WatchSteam(EntryViewModel vm, int appId, bool remap)
+    private void WatchSteam(EntryViewModel vm, int appId, bool remap, bool tracked, LaunchRecord played)
     {
         if (_steamWatches.Remove(appId, out var old)) old.Stop();
         var started = DateTime.UtcNow;
@@ -1940,6 +1996,7 @@ public partial class MainWindow : Window
             {
                 confirmed = true;
                 StartClock(vm, "Steam confirmed RunningAppID");
+                MarkPlayedOnce(vm, played, "Steam reports the AppID running");
                 _vm.SetStatus(remap
                     ? $"Steam reports \"{vm.Title}\" (AppID {appId}) is running. Steam manages playtime and presence; VN Library maps the controller."
                     : $"Steam reports \"{vm.Title}\" (AppID {appId}) is running. Steam manages playtime, presence and Steam Input.");
@@ -1951,20 +2008,25 @@ public partial class MainWindow : Window
                 _vm.SetStatus($"\"{vm.Title}\" closed.");
                 timer!.Stop();
                 _steamWatches.Remove(appId);
+                // Without process tracking, Steam's own report is the only exit signal; with it, the tracker decides.
+                if (!tracked) OnGameEnded(vm.Id, GameExitKind.Confirmed, "Steam no longer reports the AppID");
             }
             else if (!confirmed && elapsed > TimeSpan.FromSeconds(90))
             {
                 _vm.SetStatus($"Steam hasn't reported AppID {appId} as running yet. Check the Steam window for prompts (updates, launch options, sign-in).", error: true);
                 timer!.Stop();
                 _steamWatches.Remove(appId);
+                if (!tracked) OnGameEnded(vm.Id, GameExitKind.NeverStarted, "Steam never reported the AppID");
             }
         }, Dispatcher);
         _steamWatches[appId] = timer;
         timer.Start();
     }
 
-    private void PlayLocal(EntryViewModel vm)
+    /// <summary>Start a standalone edition. Returns false when it couldn't be started (the error is shown).</summary>
+    private bool PlayLocal(EntryViewModel vm, out bool tracked)
     {
+        tracked = false;
         var entry = vm.Model;
         ControllerProfile? profile = entry.RemapperEnabled ? S.Store.LoadProfile(entry.Id) : null;
         GameSession session;
@@ -1977,15 +2039,23 @@ public partial class MainWindow : Window
             // Failed launches are never timed.
             _vm.SetStatus(ex.Message.Replace("\n", " "), error: true);
             MessageBox.Show(this, ex.Message, "Couldn't start the game", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return false;
         }
         CloseReplacedSessionClock(entry.Id);
         WireSession(session);
         S.SetSession(session);
-        MarkPlayed(vm);
+        tracked = true;
+        // v1.14: launch history is written once the game is evidently running (a window, or 10 s alive), not at process start.
+        var played = new LaunchRecord();
+        session.Confirmed += _ => Dispatcher.BeginInvoke(() => MarkPlayedOnce(vm, played, "game window or processes seen"));
+        if (session.IsConfirmed) MarkPlayedOnce(vm, played, "already confirmed");
         StartClock(vm, $"process {session.RootPid} started");
         var id = vm.Id;
-        session.Ended += _ => Dispatcher.BeginInvoke(() => StopClock(id, "game processes exited"));
+        session.Ended += s => Dispatcher.BeginInvoke(() =>
+        {
+            StopClock(id, "game processes exited");
+            OnGameEnded(id, s.ExitKind, "game processes exited");
+        });
         if (session.Elevated && profile is not null && !DarkWindow.IsProcessElevated())
             _vm.SetStatus("This game runs as administrator. Windows blocks VN Library's controller input unless VN Library is also run as administrator.", error: true);
         else
@@ -1994,6 +2064,7 @@ public partial class MainWindow : Window
                 : $"Started \"{vm.Title}\" directly. Controller mapping applies while its window is in the foreground.");
         _sessionTimer.Start();
         UpdateSessionUi();
+        return true;
     }
 
     /// <summary>Records a successful launch; this is the history Continue Playing reads.</summary>
@@ -2057,7 +2128,9 @@ public partial class MainWindow : Window
             if (!mine) continue;
             string text;
             if (!session!.RemapperEnabled)
-                text = session.IsSteam ? "Running through Steam · Steam Input manages the controller" : "Running · remapper off";
+                text = session.IsSteam
+                    ? session.GameWindowFound ? "Running through Steam · Steam Input manages the controller" : "Starting through Steam · waiting for the game window"
+                    : "Running · remapper off";
             else if (session.IsSteam && !session.GameWindowFound)
                 text = "Waiting for the game window · the remapper stays idle until Steam has started the game";
             else if (session.IsSteam && session.PausedForOverlay)

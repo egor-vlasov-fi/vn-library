@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="VNLibrary.Tests" />
+    <InternalsVisibleTo Include="VNLibrary" />
   </ItemGroup>
   <ItemGroup>
     <!-- Official SDL3 runtime (libsdl-org release 3.4.20, zlib license). Copied next to every consumer. -->

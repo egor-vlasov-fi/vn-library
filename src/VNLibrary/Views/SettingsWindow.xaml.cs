@@ -23,6 +23,8 @@ public partial class SettingsWindow : Window
         // Never taller than the screen: the settings scroll instead (large text sizes).
         MaxHeight = SystemParameters.WorkArea.Height - 40;
         ShutterCheck.IsChecked = App.Services.Settings.ShutterSound;
+        PadNavCheck.IsChecked = App.Services.Settings.ControllerNavigation;
+        ReturnCheck.IsChecked = App.Services.Settings.ReturnToLauncherOnExit;
         (App.Services.Settings.Theme == Core.Models.AppThemeMode.FollowArtwork ? ThemeArtwork : ThemeWarm).IsChecked = true;
         BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
         ContinueBannerCheck.IsChecked = App.Services.Settings.ShowContinueBanner;
@@ -187,6 +189,14 @@ public partial class SettingsWindow : Window
         var log = Log.FilePath;
         if (log is not null && File.Exists(log))
             Process.Start(new ProcessStartInfo(log) { UseShellExecute = true })?.Dispose();
+    }
+
+    /// <summary>v1.14 controller navigation and Return to launcher (applied when Settings closes).</summary>
+    private void Controller_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        App.Services.Settings.ControllerNavigation = PadNavCheck.IsChecked == true;
+        App.Services.Settings.ReturnToLauncherOnExit = ReturnCheck.IsChecked == true;
     }
 
     private void Done_Click(object sender, RoutedEventArgs e) => Close();

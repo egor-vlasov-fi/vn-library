@@ -76,6 +76,14 @@
             <CheckBox x:Name="ShutterCheck" Content="Play a short shutter sound when a screenshot is saved" Margin="0,10,0,0" Checked="Shutter_Changed" Unchecked="Shutter_Changed"
                       AutomationProperties.Name="Shutter sound" />
 
+            <TextBlock Text="Controller and games" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
+            <CheckBox x:Name="PadNavCheck" Content="Navigate VN Library with a controller" Checked="Controller_Changed" Unchecked="Controller_Changed"
+                      AutomationProperties.Name="Navigate VN Library with a controller" />
+            <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="D-pad or left stick moves, A selects or plays, B goes back, X opens the game's menu, LB / RB switch Library and Continue. The controller is read only while VN Library is in front; games keep Steam Input or their own controller profile." />
+            <CheckBox x:Name="ReturnCheck" Content="Return to launcher when the game closes" Margin="0,10,0,0" Checked="Controller_Changed" Unchecked="Controller_Changed"
+                      AutomationProperties.Name="Return to launcher when the game closes" />
+            <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="After the game has really closed, VN Library comes back with the same page, scroll position and game selected. It stays in the background if you were using another app." />
+
             <TextBlock Text="Steam" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
             <TextBlock x:Name="SteamText" TextWrapping="Wrap" FontSize="13" />
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
