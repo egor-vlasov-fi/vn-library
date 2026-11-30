@@ -70,6 +70,30 @@ public static class PlayTimeText
         return parts.Count == 0 ? null : string.Join(" · ", parts);
     }
 
+    /// <summary>
+    /// v1.10.1 Continue Playing line: "12 h 40 min · Yesterday", "45 min · Today", "3 days ago". Unknown parts are left out;
+    /// null when both are unknown.
+    /// </summary>
+    public static string? Compact(long? playSeconds, DateTime? lastPlayedUtc, DateTime nowUtc)
+    {
+        var parts = new List<string>(2);
+        if (playSeconds is long s && s > 0) parts.Add(Duration(TimeSpan.FromSeconds(s)));
+        if (lastPlayedUtc is DateTime lp) parts.Add(Day(lp, nowUtc));
+        return parts.Count == 0 ? null : string.Join("  ·  ", parts);
+    }
+
+    /// <summary>"Today", "Yesterday", "3 days ago", "3 Mar", "3 Mar 2025" (local calendar days).</summary>
+    public static string Day(DateTime utc, DateTime nowUtc)
+    {
+        var then = utc.ToLocalTime().Date;
+        var today = nowUtc.ToLocalTime().Date;
+        int days = (today - then).Days;
+        if (days <= 0) return "Today";
+        if (days == 1) return "Yesterday";
+        if (days < 7) return $"{days} days ago";
+        return then.Year == today.Year ? then.ToString("d MMM") : then.ToString("d MMM yyyy");
+    }
+
     /// <summary>Exact local date and time, for the Last played tooltip.</summary>
     public static string Exact(DateTime utc) => utc.ToLocalTime().ToString("dddd, d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.CurrentCulture);
 }

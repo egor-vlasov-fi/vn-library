@@ -84,6 +84,8 @@ public sealed class EntryViewModel : ObservableObject
     public bool HasPlayLineSeparator => HasPlayedText && HasLastPlayed;
     public bool HasPlayLine => HasPlayedText || HasLastPlayed;
     /// <summary>Exact local date and time for the Last played tooltip.</summary>
+    /// <summary>Continue Playing: play time and last launch as one quiet line ("12 h 40 min · Yesterday").</summary>
+    public string? ContinueMeta => PlayTimeText.Compact(Model.PlayTimeSeconds, Model.LastPlayedUtc, DateTime.UtcNow);
     public string? LastPlayedExact => Model.LastPlayedUtc is DateTime lp ? PlayTimeText.Exact(lp) : null;
 
     /// <summary>Languages on one line, English and Russian first: "English · Russian · Japanese".</summary>
@@ -272,7 +274,7 @@ public sealed class EntryViewModel : ObservableObject
         : Model.RemapperEnabled ? "VN Library mapping" : "Remapper off";
 
     /// <summary>Called every minute so "5 min ago" labels stay current.</summary>
-    public void RefreshTimes() { Raise(nameof(LastPlayedText)); Raise(nameof(CardMeta)); Raise(nameof(LastPlayedLong)); }
+    public void RefreshTimes() { Raise(nameof(LastPlayedText)); Raise(nameof(CardMeta)); Raise(nameof(LastPlayedLong)); Raise(nameof(ContinueMeta)); }
 
     public bool IsSteam => Model.Source == EntrySource.Steam;
     public bool IsLocal => Model.Source == EntrySource.Local;
@@ -373,7 +375,7 @@ public sealed class EntryViewModel : ObservableObject
                                   nameof(VndbTitle), nameof(VndbOriginalTitle), nameof(VndbFacts), nameof(BannerDisplayFraming), nameof(BannerIsFit),
                                   nameof(LastPlayedUtc), nameof(LastPlayedSort), nameof(HasBeenPlayed), nameof(LastPlayedText), nameof(EditionSourceText), nameof(CardMeta), nameof(ControllerShort),
                                   nameof(EditionSubtitle), nameof(HasEditionSubtitle), nameof(PlayedText), nameof(HasPlayedText), nameof(LastPlayedLong), nameof(HasLastPlayed),
-                                  nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix), nameof(WorkLanguagesLead), nameof(WorkLanguagesRest), nameof(HasWorkLanguages), nameof(WorkLanguagesPrefix), nameof(EditionLanguages), nameof(HasEditionLanguages),
+                                  nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(ContinueMeta), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix), nameof(WorkLanguagesLead), nameof(WorkLanguagesRest), nameof(HasWorkLanguages), nameof(WorkLanguagesPrefix), nameof(EditionLanguages), nameof(HasEditionLanguages),
                                   nameof(IsFavorite), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip) })
             Raise(n);
         if (!ReferenceEquals(_galleryFrom, Model.Vndb))

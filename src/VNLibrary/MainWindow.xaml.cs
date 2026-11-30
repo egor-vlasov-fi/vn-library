@@ -37,6 +37,7 @@ public partial class MainWindow : Window
         foreach (var key in new[] { "HeroLeftShade", "HeroBottomShade" }) ThemeService.TrackGradient(Resources[key] as GradientBrush);
         ThemeService.TrackGradient(BaseLayer.Background as GradientBrush);
         ThemeService.TrackGradient(BgShade.Background as GradientBrush);
+        ThemeService.TrackGradient(ContinueShade.Background as GradientBrush);
         DataContext = _vm;
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
@@ -826,7 +827,6 @@ public partial class MainWindow : Window
     private static readonly Brush GlassFieldHoverBrush = Frozen(new LinearGradientBrush(Color.FromArgb(0x38, 255, 255, 255), Color.FromArgb(0x18, 255, 255, 255), 90));
     private static readonly Brush GlassEdgeBrush = Frozen(new LinearGradientBrush(Color.FromArgb(0x52, 255, 255, 255), Color.FromArgb(0x1A, 255, 255, 255), 90));
     private static readonly Brush GlassButtonBrush = Frozen(new LinearGradientBrush(Color.FromArgb(0x24, 255, 255, 255), Color.FromArgb(0x0A, 255, 255, 255), 90));
-    private static readonly Brush StripEdgeBrush = Frozen(new SolidColorBrush(Color.FromArgb(0x24, 255, 255, 255)));
     private static Brush Frozen(Brush b) { b.Freeze(); return b; }
 
     /// <summary>
@@ -846,8 +846,6 @@ public partial class MainWindow : Window
             Resources["GlassHoverBrush"] = GlassFieldHoverBrush;
             Resources["GlassBorderBrush"] = GlassEdgeBrush;
             Resources["T_1A140F11"] = GlassButtonBrush; // outline buttons (Add, Filter, Controller, More, Artwork)
-            ContinueStrip.SetResourceReference(Border.BackgroundProperty, "T_99150F11");
-            ContinueStrip.BorderBrush = GlassEdgeBrush;
         }
         else
         {
@@ -856,10 +854,8 @@ public partial class MainWindow : Window
             a.Completed += (_, _) => { if (!Glass) GlassHost.Visibility = Visibility.Collapsed; };
             GlassHost.BeginAnimation(OpacityProperty, a);
             foreach (var k in new[] { "GlassBrush", "GlassHoverBrush", "GlassBorderBrush", "T_1A140F11" }) Resources.Remove(k);
-            ContinueStrip.SetResourceReference(Border.BackgroundProperty, "T_B3221A1D");
-            ContinueStrip.BorderBrush = StripEdgeBrush;
         }
-        TopBarSheen.Visibility = ContinueSheen.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        TopBarSheen.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         HeroBottomShadeLayer.Opacity = on ? 0.6 : 1; // the banner flows into the glass instead of a dark band
         if (on)
         {
@@ -983,45 +979,94 @@ public partial class MainWindow : Window
         BgShade.BeginAnimation(OpacityProperty, new DoubleAnimation(soft is null ? 0 : 1, fade));
     }
 
-    // ---------- Continue Playing strip artwork (v1.10) ----------
+    // ---------- Continue Playing artwork (v1.10.1) ----------
 
     private string? _continueArtKey;
     private int _continueArtVersion;
+    private (ImageBrush Brush, double Aspect, double FocusX, double FocusY)? _continueBrush;
 
     /// <summary>
-    /// A faint view of the artwork of the edition the strip launches (<see cref="MainViewModel.Featured"/>), which may differ from
-    /// the selected one: with SubaHibi selected and Tsui no Sora last played, the strip shows Tsui's art. Lightly blurred,
-    /// decoded small, loaded off the UI thread.
+    /// The artwork of the edition the Continue block launches (<see cref="MainViewModel.Featured"/>, which may differ from the
+    /// selection), shown sharp behind the text with a soft lower-left fade. Wide art fills the block around its focus point;
+    /// a portrait-only edition shows its cover whole beside the text (never stretched across the width).
     /// </summary>
     private void UpdateContinueArt(bool force = false)
     {
         var entry = _vm.Featured?.Model;
         int v = ++_continueArtVersion;
-        if (entry is null) { _continueArtKey = null; ContinueArt.Background = null; ContinueArt.Opacity = 0; return; }
-        string key = $"{entry.Id}|{entry.BackgroundFile}|{entry.BannerFile}|{entry.EffectiveCoverFile}|{entry.BannerOrigin}";
+        if (entry is null) { _continueArtKey = null; ShowContinueArt(null, null, default); return; }
+        string key = $"{entry.Id}|{entry.BackgroundFile}|{entry.BannerFile}|{entry.EffectiveCoverFile}|{entry.BannerOrigin}|{entry.BannerFraming}|{entry.BackgroundFraming}";
         if (!force && key == _continueArtKey) return;
         _continueArtKey = key;
         var paths = S.Paths; var shots = S.Screenshots; string title = entry.Title;
+        var dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+        int decode = (int)Math.Clamp(Math.Max(ActualWidth, 1000) * dpi, 1000, 2560);
         Task.Run(() =>
         {
             var choice = ResolveHeroArt(entry, paths, shots, allowDownload: false);
-            if (choice.Path is null) return (null, choice);
-            // Wide art keeps some detail; a cover is only a soft wash of its colours.
-            var bmp = choice.Display == HeroDisplay.Wide ? Art.LoadSoft(choice.Path, 560, 1) : Art.LoadSoft(choice.Path, 96, 5);
-            return (bmp, choice);
+            if (choice.Path is null) return (null, choice, (double?)null);
+            var bmp = choice.Display == HeroDisplay.Wide ? LoadCached(choice.Path, decode) : Art.Load(choice.Path, 400);
+            double? subject = choice.Display == HeroDisplay.Wide ? SubjectFor(choice.Path) : null;
+            return (bmp, choice, subject);
         }).ContinueWith(t =>
         {
             if (v != _continueArtVersion || t.IsFaulted) return;
-            var (bmp, choice) = t.Result;
-            if (bmp is null) { ContinueArt.Background = null; ContinueArt.Opacity = 0; return; }
-            var brush = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill, AlignmentY = AlignmentY.Center };
-            if (choice.Framing is { } f && choice.Display == HeroDisplay.Wide)
-                brush.AlignmentY = f.FocusY < 0.4 ? AlignmentY.Top : f.FocusY > 0.6 ? AlignmentY.Bottom : AlignmentY.Center;
-            brush.Freeze();
-            ContinueArt.Background = brush;
-            ContinueArt.BeginAnimation(OpacityProperty, new DoubleAnimation(choice.Display == HeroDisplay.Wide ? 0.5 : 0.4, new Duration(TimeSpan.FromMilliseconds(300))));
-            Log.Info($"Continue strip artwork: '{title}' {choice.Kind} {Path.GetFileName(choice.Path)}");
+            var (bmp, choice, subject) = t.Result;
+            ShowContinueArt(bmp, choice, subject);
+            Log.Info($"Continue Playing artwork: '{title}' {choice.Kind} {(choice.Path is null ? "none" : Path.GetFileName(choice.Path))} ({(bmp is null ? "nothing" : choice.Display == HeroDisplay.Wide ? "behind the text" : "cover beside the text")})");
         }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    private void ShowContinueArt(BitmapSource? bmp, HeroArtChoice? choice, double? subject)
+    {
+        var fade = new Duration(TimeSpan.FromMilliseconds(280));
+        bool wide = bmp is not null && choice?.Display == HeroDisplay.Wide;
+        bool portrait = bmp is not null && !wide;
+        if (wide)
+        {
+            var f = choice!.Framing ?? ArtFraming.Default;
+            double fx = f.IsCentered && subject is double sx ? sx : f.FocusX;
+            // Faces sit in the upper part of most key art: a centred focus looks slightly above the middle.
+            double fy = f.IsCentered ? 0.42 : f.FocusY;
+            _continueBrush = (new ImageBrush(bmp) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox }, bmp!.PixelWidth / (double)bmp.PixelHeight, fx, fy);
+            ApplyContinueViewbox();
+            ContinueArt.Background = _continueBrush.Value.Brush;
+        }
+        else { _continueBrush = null; ContinueArt.Background = null; }
+        ContinueArt.BeginAnimation(OpacityProperty, new DoubleAnimation(wide ? 1 : 0, fade));
+        ContinueShade.BeginAnimation(OpacityProperty, new DoubleAnimation(wide ? 1 : 0, fade));
+
+        if (portrait)
+        {
+            ContinueCover.Width = Math.Round(ContinueCover.Height * bmp!.PixelWidth / Math.Max(1, bmp.PixelHeight));
+            ContinueCover.Background = new ImageBrush(bmp) { Stretch = Stretch.Fill };
+            ContinueCover.Visibility = Visibility.Visible;
+        }
+        else { ContinueCover.Visibility = Visibility.Collapsed; ContinueCover.Background = null; }
+        // Wide art: text starts inside the picture; beside a cover (or with no art) it starts at the block's edge.
+        ContinueText.Margin = new Thickness(wide ? 28 : 0, 0, 24, wide ? 20 : 14);
+        ContinueText.VerticalAlignment = wide ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+    }
+
+    private void ContinueStrip_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyContinueViewbox();
+
+    /// <summary>Crops the wide picture to the block's shape around its focus point (no stretching).</summary>
+    private void ApplyContinueViewbox()
+    {
+        if (_continueBrush is not { } c || ContinueStrip.ActualWidth <= 0 || ContinueStrip.ActualHeight <= 0) return;
+        double frame = ContinueStrip.ActualWidth / ContinueStrip.ActualHeight;
+        Rect vb;
+        if (c.Aspect < frame)
+        {
+            double hf = c.Aspect / frame; // visible share of the picture's height
+            vb = new Rect(0, Math.Clamp(c.FocusY - hf / 2, 0, 1 - hf), 1, hf);
+        }
+        else
+        {
+            double wf = frame / c.Aspect;
+            vb = new Rect(Math.Clamp(c.FocusX - wf / 2, 0, 1 - wf), 0, wf, 1);
+        }
+        c.Brush.Viewbox = vb;
     }
 
     // ---------- Back to selected (v1.10) ----------
