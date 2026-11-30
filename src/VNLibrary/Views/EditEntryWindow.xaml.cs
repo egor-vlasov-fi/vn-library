@@ -411,7 +411,8 @@ public partial class EditEntryWindow : Window
                 await api.DownloadAsync(img.Url, cover, ct);
             }
             var details = VndbMatcher.BuildDetails(vn, rel, null, DateTime.UtcNow);
-            ApplyVndb(new VndbLinkResult(vn.Id, rel?.Id, details, cover, ApplyTitle: false, ApplyCover: false), view.Vndb?.Description ?? "");
+            var extras = VndbMatcher.BuildExtras(vn, DateTime.UtcNow);
+            ApplyVndb(new VndbLinkResult(vn.Id, rel?.Id, details, cover, ApplyTitle: false, ApplyCover: false, extras), view.Vndb?.Description ?? "");
             VndbBusy.Text = "Refreshed. Your own title, description, cover, banner and background were kept. Press Save to keep the update.";
         }
         catch (OperationCanceledException) { }
@@ -577,6 +578,7 @@ public partial class EditEntryWindow : Window
                 store.RemoveArt(updated.Id, ArtKind.VndbCover);
                 updated.VndbId = updated.VndbReleaseId = null;
                 updated.Vndb = null;
+                updated.VndbExtra = null;
             }
             else if (_pendingVndb is { } r)
             {

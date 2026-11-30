@@ -22,7 +22,7 @@ public sealed class VndbException(VndbErrorKind kind, string message, TimeSpan? 
 public sealed class VndbClient : IDisposable
 {
     public const string DefaultEndpoint = "https://api.vndb.org/kana/";
-    private const string VnFields = "id,title,alttitle,released,languages,description,image.url,image.dims,image.sexual,image.violence,screenshots.url,screenshots.dims,screenshots.sexual,screenshots.violence,screenshots.thumbnail,screenshots.release.id";
+    private const string VnFields = "id,title,alttitle,released,languages,description,image.url,image.dims,image.sexual,image.violence,screenshots.url,screenshots.dims,screenshots.sexual,screenshots.violence,screenshots.thumbnail,screenshots.release.id,length,length_minutes,length_votes,tags.name,tags.rating,tags.spoiler,tags.category,tags.lie";
     private const string ReleaseFields = "id,title,alttitle,released,languages.lang,languages.mtl,platforms,extlinks.name,extlinks.id,vns.id,vns.title,patch,official,freeware,minage";
 
     private readonly HttpClient _http;
@@ -179,7 +179,17 @@ public sealed class VndbClient : IDisposable
         Str(n["description"]),
         (n["languages"] as JsonArray)?.Select(x => Str(x)).Where(x => x is not null).Select(x => x!).ToList() ?? new List<string>(),
         n["image"] is JsonObject img ? ParseImage(img) : null,
-        (n["screenshots"] as JsonArray)?.OfType<JsonObject>().Select(ParseImage).Where(i => i is not null).Select(i => i!).ToList() ?? new List<VndbImage>());
+        (n["screenshots"] as JsonArray)?.OfType<JsonObject>().Select(ParseImage).Where(i => i is not null).Select(i => i!).ToList() ?? new List<VndbImage>())
+    {
+        LengthCategory = Int(n["length"]),
+        LengthMinutes = Int(n["length_minutes"]),
+        LengthVotes = Int(n["length_votes"]) ?? 0,
+        Tags = (n["tags"] as JsonArray)?.OfType<JsonObject>()
+            .Select(t => new VndbTag(Str(t["name"]) ?? "", Num(t["rating"]), (int)Num(t["spoiler"]), Str(t["category"]) ?? "", Bool(t["lie"]) ?? false))
+            .Where(t => t.Name.Length > 0).ToList() ?? new List<VndbTag>(),
+    };
+
+    private static int? Int(JsonNode? n) => n is JsonValue v && v.TryGetValue<double>(out var d) && double.IsFinite(d) ? (int)Math.Round(d) : null;
 
     internal static VndbRelease ParseRelease(JsonNode n) => new(
         Str(n["id"]) ?? "",

@@ -41,6 +41,10 @@
             <MenuItem Tag="fav" Header="Add to favorites" Click="MenuFavorite_Click" AutomationProperties.Name="Favorite">
                 <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE734;" FontSize="14" /></MenuItem.Icon>
             </MenuItem>
+            <!-- v1.18 Play Next: add or remove this edition (header and icon follow the queue when the menu opens) -->
+            <MenuItem Tag="playnext" Header="Add to Play Next" Click="MenuPlayNext_Click" AutomationProperties.Name="Add to Play Next">
+                <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE710;" FontSize="14" /></MenuItem.Icon>
+            </MenuItem>
             <!-- v1.15 "Where I left off" note -->
             <MenuItem Tag="note" Header="Where I left off…" Click="MenuNote_Click" AutomationProperties.Name="Where I left off">
                 <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE70B;" FontSize="14" /></MenuItem.Icon>
@@ -225,6 +229,8 @@
                                 <Setter TargetName="Ring" Property="Opacity" Value="1" />
                                 <Setter TargetName="Glow" Property="Opacity" Value="0.75" />
                             </Trigger>
+                            <!-- v1.18: e.g. Move up on the first Play Next row -->
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.32" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -635,15 +641,16 @@
                     <Button Style="{StaticResource LinkButton}" Margin="12,0,0,0" FontSize="13.5" Click="ClearFilter_Click" Content="Clear filters"
                             Visibility="{Binding HasActiveFilter, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Clear filters (no results)" />
                 </StackPanel>
-                <StackPanel Grid.Row="1" HorizontalAlignment="Left" Margin="12,30,0,0" Visibility="{Binding ContinueEmpty, Converter={StaticResource BoolVis}}">
+                <StackPanel x:Name="ContinueStack" Grid.Row="1" Visibility="{Binding IsContinuePage, Converter={StaticResource BoolVis}}">
+                <StackPanel HorizontalAlignment="Left" Margin="12,30,0,0" Visibility="{Binding ContinueEmpty, Converter={StaticResource BoolVis}}">
                     <TextBlock Text="{Binding ContinueEmptyTitle}" FontSize="17" FontWeight="SemiBold" />
                     <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="{Binding ContinueEmptyText}" />
                 </StackPanel>
 
                 <!-- ===== v1.15 Continue tab: up to five recently played games, newest first. Each row: cover, title, when it was last
                      played (and the session length when it was timed), Play, the "Where I left off" note and the reading status. ===== -->
-                <ItemsControl x:Name="RecentList" Grid.Row="1" ItemsSource="{Binding Recent}" Margin="12,14,12,0" Focusable="False"
-                              AutomationProperties.Name="Recently played" Visibility="{Binding IsContinuePage, Converter={StaticResource BoolVis}}">
+                <ItemsControl x:Name="RecentList" ItemsSource="{Binding Recent}" Margin="12,14,12,0" Focusable="False"
+                              AutomationProperties.Name="Recently played">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Border x:Name="RowCard" CornerRadius="14" Padding="14,14,16,14" Margin="0,0,0,14" Background="{DynamicResource T_8C150F11}"
@@ -717,6 +724,123 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+
+                <!-- ===== v1.18 Play Next: the user's own queue, in order. Only explicit actions change it (never a launch, an exit or a
+                     status change). The first launchable game is "Up next"; unavailable or deleted games keep their place. ===== -->
+                <Grid x:Name="PlayNextHeader" Margin="12,22,12,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Play Next" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="26"
+                               VerticalAlignment="Center" Effect="{DynamicResource TextHalo}" AutomationProperties.Name="Play Next heading" />
+                    <TextBlock Grid.Column="1" Text="{Binding PlayNextCountText}" Style="{StaticResource Muted}" FontSize="14" VerticalAlignment="Center" Margin="14,4,0,0" />
+                    <Button x:Name="PickButton" Grid.Column="3" Tag="pick" Style="{StaticResource OutlineButton}" Height="34" Padding="12,0" FontSize="13.5" Click="PickFromLibrary_Click"
+                            AutomationProperties.Name="Pick from my library" ToolTip="Choose something to play from your own library (works offline)">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="13" Margin="0,1,8,0" />
+                            <TextBlock Text="Pick from my library" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+                <TextBlock Style="{StaticResource Muted}" Margin="12,10,12,0" TextWrapping="Wrap" Visibility="{Binding PlayNextEmpty, Converter={StaticResource BoolVis}}"
+                           Text="Nothing queued. Choose Add to Play Next in a game's menu, or pick something from your library." />
+                <ItemsControl x:Name="PlayNextList" ItemsSource="{Binding PlayNext}" Margin="12,12,12,0" Focusable="False" AutomationProperties.Name="Play Next queue">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border x:Name="QCard" CornerRadius="12" Padding="10,8,12,8" Margin="0,0,0,10" Background="{DynamicResource T_8C150F11}"
+                                    BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1" AutomationProperties.Name="{Binding Title, StringFormat=Play Next: {0}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="QBadge" Width="28" Height="28" CornerRadius="14" Background="{DynamicResource T_B30E0A0B}" VerticalAlignment="Center" Margin="0,0,10,0"
+                                            BorderBrush="{DynamicResource T_40F4ECE7}" BorderThickness="1" ToolTip="Position in the queue">
+                                        <TextBlock x:Name="QNumber" Text="{Binding PositionText}" FontSize="13.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource T_FFEADFD9}" AutomationProperties.Name="Position" />
+                                    </Border>
+                                    <Button x:Name="QShow" Grid.Column="1" Tag="qshow" Style="{StaticResource RowButton}" Click="QueueShow_Click"
+                                            ContextMenu="{StaticResource PosterMenu}" ContextMenuOpening="QueueRow_ContextMenuOpening"
+                                            ToolTip="Show this game above" AutomationProperties.Name="{Binding Title, StringFormat=Show {0}}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="40" Height="60" CornerRadius="5" ClipToBounds="True" Background="{DynamicResource T_B30E0A0B}">
+                                                <Border.Clip><RectangleGeometry Rect="0,0,40,60" RadiusX="5" RadiusY="5" /></Border.Clip>
+                                                <Image x:Name="QCover" Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="QTitle" Text="{Binding Title}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="17.5"
+                                                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                                <TextBlock Text="{Binding Subtitle}" FontSize="12.5" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"
+                                                           Visibility="{Binding HasSubtitle, Converter={StaticResource BoolVis}}" />
+                                                <TextBlock x:Name="QState" Text="{Binding StateLabel}" FontSize="13" Margin="0,3,0,0" Foreground="{DynamicResource MutedBrush}"
+                                                           TextTrimming="CharacterEllipsis" AutomationProperties.Name="Queue state" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Tag="qplay" Style="{StaticResource AccentButton}" Padding="14,5" Margin="0,0,8,0" Click="QueuePlay_Click"
+                                                Visibility="{Binding CanPlay, Converter={StaticResource BoolVis}}"
+                                                ToolTip="Launch this edition (it stays in Play Next until you remove it)" AutomationProperties.Name="{Binding PlayName}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path Data="M0,0 L9,5.5 L0,11 Z" Fill="{DynamicResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                <TextBlock Text="Play" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Tag="qup" Style="{StaticResource OutlineButton}" Width="34" Height="34" Padding="0" Margin="0,0,6,0" Click="QueueUp_Click"
+                                                IsEnabled="{Binding CanMoveUp}" ToolTip="Move up (Ctrl+Up)" AutomationProperties.Name="{Binding UpName}">
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE74A;" FontSize="13" />
+                                        </Button>
+                                        <Button Tag="qdown" Style="{StaticResource OutlineButton}" Width="34" Height="34" Padding="0" Margin="0,0,6,0" Click="QueueDown_Click"
+                                                IsEnabled="{Binding CanMoveDown}" ToolTip="Move down (Ctrl+Down)" AutomationProperties.Name="{Binding DownName}">
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE74B;" FontSize="13" />
+                                        </Button>
+                                        <Button Tag="qremove" Style="{StaticResource OutlineButton}" Height="34" Padding="10,0" Click="QueueRemove_Click"
+                                                ToolTip="Remove from Play Next (Delete). The game stays in your library." AutomationProperties.Name="{Binding RemoveName}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="11" Margin="0,1,7,0" />
+                                                <TextBlock Text="Remove" FontSize="13" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                    <Setter TargetName="QCard" Property="Background" Value="{DynamicResource T_B3150F11}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsUpNext}" Value="True">
+                                    <Setter TargetName="QCard" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                    <Setter TargetName="QBadge" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                    <Setter TargetName="QNumber" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                                    <Setter TargetName="QState" Property="Foreground" Value="{DynamicResource AccentHoverBrush}" />
+                                    <Setter TargetName="QState" Property="FontWeight" Value="SemiBold" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsUnavailable}" Value="True">
+                                    <Setter TargetName="QState" Property="Foreground" Value="{DynamicResource T_FFEADFD9}" />
+                                    <Setter TargetName="QCover" Property="Opacity" Value="0.45" />
+                                    <Setter TargetName="QTitle" Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsRemoved}" Value="True">
+                                    <Setter TargetName="QState" Property="Foreground" Value="{StaticResource DangerBrush}" />
+                                    <Setter TargetName="QCover" Property="Opacity" Value="0.35" />
+                                    <Setter TargetName="QTitle" Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                                </DataTrigger>
+                                <Trigger SourceName="QShow" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="QTitle" Property="Foreground" Value="White" />
+                                </Trigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                </StackPanel>
             </Grid>
 
             <!-- Details of the selected novel: Screenshots first, then About, languages and VNDB. Directly on the shared gradient. -->
@@ -1123,7 +1247,8 @@
                     </StackPanel>
                     <!-- Continue: the five most recent games -->
                     <ScrollViewer x:Name="TvContinueScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                        <ItemsControl x:Name="TvRecentList" Focusable="False" AutomationProperties.Name="TV recently played" MaxWidth="1140" HorizontalAlignment="Left" Margin="16,18,24,18">
+                        <StackPanel x:Name="TvContinueStack" HorizontalAlignment="Left">
+                        <ItemsControl x:Name="TvRecentList" Focusable="False" AutomationProperties.Name="TV recently played" MaxWidth="1140" HorizontalAlignment="Left" Margin="16,18,24,0">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border x:Name="Card" CornerRadius="20" Padding="24" Margin="0,0,0,24" Background="{DynamicResource T_B3150F11}" Width="1100"
@@ -1194,6 +1319,102 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <!-- v1.18 Play Next (TV): the same queue as Desktop Mode, large; A plays, the arrows reorder, Remove takes it out -->
+                        <StackPanel x:Name="TvPlayNextHeader" Orientation="Horizontal" Margin="16,12,24,0">
+                            <TextBlock Text="Play Next" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="40" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TvPlayNextCount" Text="{Binding PlayNextCountText}" FontSize="22" Margin="20,8,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
+                            <Button x:Name="TvPickButton" Tag="pick" Style="{StaticResource TvButton}" Click="PickFromLibrary_Click" Margin="34,0,0,0" Height="56" FontSize="21" Padding="22,0"
+                                    AutomationProperties.Name="TV Pick from my library">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="19" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <TextBlock Text="Pick from my library" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                        <TextBlock x:Name="TvPlayNextEmpty" FontSize="23" Margin="18,16,24,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" MaxWidth="1080" HorizontalAlignment="Left"
+                                   Visibility="{Binding PlayNextEmpty, Converter={StaticResource BoolVis}}"
+                                   Text="Nothing queued. Open a game's menu and choose Add to Play Next, or pick something from your library." />
+                        <ItemsControl x:Name="TvPlayNextList" ItemsSource="{Binding PlayNext}" Focusable="False" AutomationProperties.Name="TV Play Next queue" MaxWidth="1140"
+                                      HorizontalAlignment="Left" Margin="16,20,24,18">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border x:Name="Card" CornerRadius="18" Padding="18,16" Margin="0,0,0,18" Background="{DynamicResource T_B3150F11}" Width="1100"
+                                            BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1.5" AutomationProperties.Name="{Binding Title, StringFormat=Play Next: {0}}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border x:Name="Badge" Width="46" Height="46" CornerRadius="23" Background="{DynamicResource T_B30E0A0B}" BorderBrush="{DynamicResource T_40F4ECE7}"
+                                                    BorderThickness="1.5" VerticalAlignment="Center" Margin="0,0,18,0">
+                                                <TextBlock x:Name="Number" Text="{Binding PositionText}" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource T_FFEADFD9}" />
+                                            </Border>
+                                            <Border Grid.Column="1" Width="74" Height="106" CornerRadius="8" ClipToBounds="True" Background="{DynamicResource T_B30E0A0B}" VerticalAlignment="Center">
+                                                <Border.Clip><RectangleGeometry Rect="0,0,74,106" RadiusX="8" RadiusY="8" /></Border.Clip>
+                                                <Image x:Name="Cover" Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                            </Border>
+                                            <StackPanel Grid.Column="2" Margin="22,0,16,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="Title" Text="{Binding Title}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="31"
+                                                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                                <TextBlock Text="{Binding Subtitle}" FontSize="18" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"
+                                                           Visibility="{Binding HasSubtitle, Converter={StaticResource BoolVis}}" />
+                                                <TextBlock x:Name="State" Text="{Binding StateLabel}" FontSize="20" Margin="0,4,0,0" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button Tag="qplay" Style="{StaticResource TvAccentButton}" Click="QueuePlay_Click" Height="56" Padding="26,0" FontSize="22" Margin="0,0,16,0"
+                                                        Visibility="{Binding CanPlay, Converter={StaticResource BoolVis}}" AutomationProperties.Name="{Binding PlayName}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Path Data="M0,0 L13,8 L0,16 Z" Fill="{DynamicResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                                        <TextBlock Text="Play" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Tag="qup" Style="{StaticResource TvButton}" Click="QueueUp_Click" Width="60" Height="56" Padding="0" Margin="0,0,12,0"
+                                                        IsEnabled="{Binding CanMoveUp}" AutomationProperties.Name="{Binding UpName}" ToolTip="Move up">
+                                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE74A;" FontSize="20" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                </Button>
+                                                <Button Tag="qdown" Style="{StaticResource TvButton}" Click="QueueDown_Click" Width="60" Height="56" Padding="0" Margin="0,0,12,0"
+                                                        IsEnabled="{Binding CanMoveDown}" AutomationProperties.Name="{Binding DownName}" ToolTip="Move down">
+                                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE74B;" FontSize="20" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                </Button>
+                                                <Button Tag="qremove" Style="{StaticResource TvButton}" Click="QueueRemove_Click" Height="56" Padding="18,0" FontSize="20"
+                                                        AutomationProperties.Name="{Binding RemoveName}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="15" Margin="0,1,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                        <TextBlock Text="Remove" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                            <Setter TargetName="Card" Property="Background" Value="{DynamicResource T_E6150F11}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsUpNext}" Value="True">
+                                            <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                            <Setter TargetName="Badge" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                            <Setter TargetName="Number" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                                            <Setter TargetName="State" Property="Foreground" Value="{DynamicResource AccentHoverBrush}" />
+                                            <Setter TargetName="State" Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsUnavailable}" Value="True">
+                                            <Setter TargetName="State" Property="Foreground" Value="{DynamicResource T_FFEADFD9}" />
+                                            <Setter TargetName="Cover" Property="Opacity" Value="0.45" />
+                                            <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsRemoved}" Value="True">
+                                            <Setter TargetName="State" Property="Foreground" Value="{StaticResource DangerBrush}" />
+                                            <Setter TargetName="Cover" Property="Opacity" Value="0.35" />
+                                            <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        </StackPanel>
                     </ScrollViewer>
                     <!-- The focused game, large (Continue only). Its note stays hidden. -->
                     <StackPanel x:Name="TvFeature" Grid.Row="1" Grid.Column="1" Width="400" Margin="40,14,0,0" VerticalAlignment="Top" DataContext="{Binding Selected}" IsHitTestVisible="False"
@@ -1213,8 +1434,12 @@
                     <StackPanel x:Name="TvContinueEmpty" Grid.Row="1" Grid.ColumnSpan="2" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="14,0,0,80" Visibility="Collapsed">
                         <TextBlock Text="Nothing played yet" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="56" />
                         <TextBlock Text="Start a novel from the Library and it will wait for you here." FontSize="26" Foreground="{DynamicResource T_FFEADFD9}" Margin="0,10,0,30" />
-                        <Button x:Name="TvBrowseButton" Tag="browse" Style="{StaticResource TvAccentButton}" Click="TvBrowse_Click" HorizontalAlignment="Left" Padding="34,0"
-                                AutomationProperties.Name="Browse Library" Content="Browse Library" />
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="TvBrowseButton" Tag="browse" Style="{StaticResource TvAccentButton}" Click="TvBrowse_Click" HorizontalAlignment="Left" Padding="34,0"
+                                    AutomationProperties.Name="Browse Library" Content="Browse Library" />
+                            <Button x:Name="TvEmptyPickButton" Tag="pick" Style="{StaticResource TvButton}" Click="PickFromLibrary_Click" Margin="24,0,0,0" Padding="30,0"
+                                    AutomationProperties.Name="TV Pick from my library (empty)" Content="Pick from my library" />
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- Library: large covers -->
@@ -1450,6 +1675,260 @@
                         </StackPanel>
                     </Grid>
                 </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ===== v1.18 "Pick from my library": filters over the local library and cached VNDB data (offline). Its filters are its own:
+             the Library search and shelf filter are never changed. Results in title order with a reason each; Surprise me shows one
+             pick before offering Play or Add to Play Next. Shared by Desktop and TV Mode (enlarged there). ===== -->
+        <Grid x:Name="PickerOverlay" Grid.Row="1" Visibility="Collapsed" AutomationProperties.Name="Pick from my library">
+            <Rectangle Fill="{DynamicResource T_B30A0607}" MouseLeftButtonDown="PickerBackground_Click" />
+            <Border x:Name="PickerCard" MaxWidth="1100" MaxHeight="820" Margin="34,28" CornerRadius="16"
+                    Background="{DynamicResource T_F51D1518}" BorderBrush="{DynamicResource T_33F2A488}" BorderThickness="1">
+                <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="10" Direction="270" Opacity="0.6" Color="Black" /></Border.Effect>
+                <Grid Margin="30,22,30,24">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="PICK FROM MY LIBRARY" Style="{StaticResource Eyebrow}" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
+                            <TextBlock Text="What should I play?" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="30" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <Button x:Name="PickerCloseButton" Grid.Column="1" Tag="pclose" Style="{StaticResource BarButton}" Click="PickerClose_Click" VerticalAlignment="Top" Padding="10"
+                                AutomationProperties.Name="Close picker" ToolTip="Close (Esc, or B on the controller)">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="14" />
+                        </Button>
+                    </Grid>
+                    <!-- Filters: each opens a short menu; all active filters must match -->
+                    <WrapPanel x:Name="PickFilters" Grid.Row="1" Margin="0,14,0,0" Orientation="Horizontal">
+                        <WrapPanel.Resources>
+                            <Style TargetType="Button" BasedOn="{StaticResource OutlineButton}">
+                                <Setter Property="Height" Value="36" />
+                                <Setter Property="Padding" Value="12,0" />
+                                <Setter Property="Margin" Value="0,0,8,8" />
+                                <Setter Property="FontSize" Value="13.5" />
+                            </Style>
+                        </WrapPanel.Resources>
+                        <Button x:Name="PickStatusButton" Tag="pf-status" Click="PickFilter_Click" AutomationProperties.Name="Picker filter: reading status">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Status" Foreground="{DynamicResource MutedBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                <c:StatusIcon x:Name="PickStatusIcon" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                                <TextBlock x:Name="PickStatusText" VerticalAlignment="Center" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="8,1,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="PickPlayedButton" Tag="pf-played" Click="PickFilter_Click" AutomationProperties.Name="Picker filter: played">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Played" Foreground="{DynamicResource MutedBrush}" Margin="0,0,7,0" />
+                                <TextBlock x:Name="PickPlayedText" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="8,1,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="PickInstallButton" Tag="pf-install" Click="PickFilter_Click" AutomationProperties.Name="Picker filter: installed">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Install" Foreground="{DynamicResource MutedBrush}" Margin="0,0,7,0" />
+                                <TextBlock x:Name="PickInstallText" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="8,1,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="PickLanguageButton" Tag="pf-lang" Click="PickFilter_Click" AutomationProperties.Name="Picker filter: language">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Language" Foreground="{DynamicResource MutedBrush}" Margin="0,0,7,0" />
+                                <TextBlock x:Name="PickLanguageText" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="8,1,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="PickLengthButton" Tag="pf-length" Click="PickFilter_Click" AutomationProperties.Name="Picker filter: length">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Length" Foreground="{DynamicResource MutedBrush}" Margin="0,0,7,0" />
+                                <TextBlock x:Name="PickLengthText" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="8,1,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="PickTagButton" Tag="pf-tag" Click="PickFilter_Click" AutomationProperties.Name="Picker filter: tag">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Tag" Foreground="{DynamicResource MutedBrush}" Margin="0,0,7,0" />
+                                <TextBlock x:Name="PickTagText" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="8,1,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="PickResetButton" Tag="preset" Click="PickReset_Click" AutomationProperties.Name="Reset picker filters" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="11" Margin="0,1,7,0" />
+                                <TextBlock Text="Reset filters" />
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+                    <!-- Count, Surprise me, and the optional VNDB update for missing length / tags -->
+                    <Grid Grid.Row="2" Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <TextBlock x:Name="PickCount" FontSize="15" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" TextTrimming="CharacterEllipsis"
+                                   AutomationProperties.Name="Picker result count" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <Button x:Name="PickUpdateButton" Tag="pupdate" Style="{StaticResource LinkButton}" Click="PickUpdate_Click" Margin="0,0,16,0" VerticalAlignment="Center"
+                                    Visibility="Collapsed" AutomationProperties.Name="Update length and tags from VNDB"
+                                    ToolTip="Download length, tags and languages for linked games that don't have them yet (needs a connection)">
+                                <TextBlock x:Name="PickUpdateText" Text="Update length and tags from VNDB" FontSize="13.5" />
+                            </Button>
+                            <Button x:Name="PickSurpriseButton" Tag="psurprise" Style="{StaticResource AccentButton}" Padding="16,6" Click="PickSurprise_Click"
+                                    AutomationProperties.Name="Surprise me" ToolTip="Choose one of the matches at random (shown before anything starts)">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="13" Margin="0,1,8,0" Foreground="{DynamicResource OnAccentBrush}" />
+                                    <TextBlock Text="Surprise me" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                    <ItemsControl x:Name="PickMissingList" Grid.Row="3" Margin="0,8,0,0" Focusable="False" AutomationProperties.Name="Left out for missing data">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE946;" FontSize="12" Margin="0,2,8,0" Foreground="{DynamicResource MutedBrush}" />
+                                    <TextBlock Text="{Binding}" Style="{StaticResource Hint}" FontSize="13" TextWrapping="Wrap" MaxWidth="980" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Grid Grid.Row="4" Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ScrollViewer x:Name="PickScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" Padding="0,0,8,0">
+                            <ItemsControl x:Name="PickList" Focusable="False" AutomationProperties.Name="Picker results">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border x:Name="PCard" CornerRadius="12" Padding="10,8,12,8" Margin="0,0,0,8" Background="{DynamicResource T_8C150F11}"
+                                                BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1" AutomationProperties.Name="{Binding Title}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <Button x:Name="PShow" Tag="pshow" Style="{StaticResource RowButton}" Click="PickShow_Click" ToolTip="Details (Y on the controller)"
+                                                        AutomationProperties.Name="{Binding ShowName}">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                        <Border Width="42" Height="62" CornerRadius="5" ClipToBounds="True" Background="{DynamicResource T_B30E0A0B}">
+                                                            <Border.Clip><RectangleGeometry Rect="0,0,42,62" RadiusX="5" RadiusY="5" /></Border.Clip>
+                                                            <Image Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
+                                                            <TextBlock x:Name="PTitle" Text="{Binding Title}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold"
+                                                                       FontSize="17" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                                            <TextBlock Text="{Binding Subtitle}" FontSize="12.5" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"
+                                                                       Visibility="{Binding HasSubtitle, Converter={StaticResource BoolVis}}" />
+                                                            <TextBlock Text="{Binding Reason}" FontSize="13" Margin="0,3,0,0" Foreground="{DynamicResource AccentHoverBrush}" TextTrimming="CharacterEllipsis"
+                                                                       ToolTip="{Binding Reason}" AutomationProperties.Name="Why it matches" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Button>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button Tag="pplay" Style="{StaticResource AccentButton}" Padding="14,5" Margin="0,0,8,0" Click="PickPlay_Click"
+                                                            Visibility="{Binding CanPlay, Converter={StaticResource BoolVis}}" AutomationProperties.Name="{Binding PlayName}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Path Data="M0,0 L9,5.5 L0,11 Z" Fill="{DynamicResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                            <TextBlock Text="Play" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                    <Button Tag="pqueue" Style="{StaticResource OutlineButton}" Height="34" Padding="11,0" Click="PickQueue_Click" FontSize="13"
+                                                            AutomationProperties.Name="{Binding QueueName}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Style="{StaticResource Icon}" Text="{Binding QueueIcon}" FontSize="12" Margin="0,1,7,0" />
+                                                            <TextBlock Text="{Binding QueueText}" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding IsQueued}" Value="True">
+                                                <Setter TargetName="PCard" Property="BorderBrush" Value="{DynamicResource T_33F2A488}" />
+                                            </DataTrigger>
+                                            <Trigger SourceName="PShow" Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="PTitle" Property="Foreground" Value="White" />
+                                            </Trigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <!-- Zero results: relax one filter (with how many it would show) or reset all -->
+                        <StackPanel x:Name="PickEmpty" Visibility="Collapsed" VerticalAlignment="Top" Margin="0,10,0,0">
+                            <TextBlock Text="No games match these filters." FontSize="19" FontWeight="SemiBold" />
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,12" TextWrapping="Wrap" Text="Loosen one filter, or reset them all. Your Library view isn't affected." />
+                            <ItemsControl x:Name="PickRelaxList" Focusable="False">
+                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Tag="prelax" Style="{StaticResource OutlineButton}" Height="36" Padding="12,0" Margin="0,0,8,8" FontSize="13.5" Click="PickRelax_Click"
+                                                AutomationProperties.Name="{Binding Label}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Label}" />
+                                                <TextBlock Text="{Binding MatchesText, StringFormat={} → {0}}" Foreground="{DynamicResource MutedBrush}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button x:Name="PickEmptyReset" Tag="preset" Style="{StaticResource AccentButton}" Padding="16,6" HorizontalAlignment="Left" Margin="0,6,0,0" Click="PickReset_Click"
+                                    AutomationProperties.Name="Reset all picker filters" Content="Reset all filters" />
+                        </StackPanel>
+                        <!-- The chosen game (Surprise me, or Details on a result): shown before Play / Add to Play Next -->
+                        <Border x:Name="PickSpot" Grid.Column="1" Width="330" Margin="18,0,0,0" CornerRadius="14" Padding="16,14,8,14" VerticalAlignment="Top" Visibility="Collapsed"
+                                Background="{DynamicResource T_B3150F11}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1.5" AutomationProperties.Name="Picked game">
+                            <!-- Compact (cover beside the title) and scrollable, so Play / Add stay reachable at large text sizes -->
+                            <ScrollViewer x:Name="PickSpotScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" Padding="0,0,8,0">
+                            <StackPanel>
+                                <TextBlock x:Name="PickSpotEyebrow" Style="{StaticResource Eyebrow}" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" Text="SURPRISE PICK" />
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <Border Width="84" Height="122" CornerRadius="7" ClipToBounds="True" Background="{DynamicResource T_B30E0A0B}" VerticalAlignment="Top">
+                                        <Border.Clip><RectangleGeometry Rect="0,0,84,122" RadiusX="7" RadiusY="7" /></Border.Clip>
+                                        <Image Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                                        <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="19" TextWrapping="Wrap"
+                                                   MaxHeight="96" TextTrimming="WordEllipsis" AutomationProperties.Name="Picked title" />
+                                        <TextBlock Text="{Binding Subtitle}" FontSize="12.5" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                   Visibility="{Binding HasSubtitle, Converter={StaticResource BoolVis}}" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Text="{Binding Reason}" FontSize="13.5" Margin="0,10,0,0" Foreground="{DynamicResource AccentHoverBrush}" TextWrapping="Wrap" AutomationProperties.Name="Why it was picked" />
+                                <TextBlock x:Name="PickSpotAbout" FontSize="13" Margin="0,8,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" MaxHeight="58" TextTrimming="WordEllipsis" />
+                                <WrapPanel Margin="0,14,0,0">
+                                    <Button x:Name="PickSpotPlay" Tag="splay" Style="{StaticResource AccentButton}" Padding="16,6" Margin="0,0,8,8" Click="PickSpotPlay_Click"
+                                            Visibility="{Binding CanPlay, Converter={StaticResource BoolVis}}" AutomationProperties.Name="{Binding PlayName}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="M0,0 L9,5.5 L0,11 Z" Fill="{DynamicResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                            <TextBlock Text="Play" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="PickSpotQueue" Tag="squeue" Style="{StaticResource OutlineButton}" Height="34" Padding="11,0" Margin="0,0,8,8" FontSize="13" Click="PickSpotQueue_Click"
+                                            AutomationProperties.Name="{Binding QueueName}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Icon}" Text="{Binding QueueIcon}" FontSize="12" Margin="0,1,7,0" />
+                                            <TextBlock Text="{Binding QueueText}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="PickSpotAgain" Tag="sagain" Style="{StaticResource OutlineButton}" Height="34" Padding="11,0" Margin="0,0,8,8" FontSize="13" Click="PickSurprise_Click"
+                                            AutomationProperties.Name="Pick again">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="12" Margin="0,1,7,0" />
+                                            <TextBlock Text="Pick again" />
+                                        </StackPanel>
+                                    </Button>
+                                </WrapPanel>
+                                <TextBlock x:Name="PickSpotUnavailable" Style="{StaticResource Hint}" FontSize="12.5" TextWrapping="Wrap" Margin="0,2,0,0"
+                                           Text="{Binding Availability}" Visibility="Collapsed" />
+                            </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Grid>
             </Border>
         </Grid>
 

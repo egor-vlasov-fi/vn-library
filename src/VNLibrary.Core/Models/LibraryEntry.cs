@@ -82,6 +82,8 @@ public sealed class LibraryEntry
     public string? VndbReleaseId { get; set; }
     /// <summary>Cached VNDB metadata so details show offline. Refreshing replaces only this.</summary>
     public VndbDetails? Vndb { get; set; }
+    /// <summary>v1.18 picker cache from VNDB (length, tags, all-release languages); see <see cref="VndbExtras"/>. Null = not fetched yet.</summary>
+    public VndbExtras? VndbExtra { get; set; }
     /// <summary>Per-edition text languages (VNDB codes) replacing VNDB's, e.g. after a fan patch. Null = use VNDB.</summary>
     public List<string>? LanguageOverride { get; set; }
     /// <summary>Free-text note shown with the languages, e.g. "Russian fan patch".</summary>

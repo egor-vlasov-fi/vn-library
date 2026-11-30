@@ -333,7 +333,8 @@ public partial class VndbWindow : Window
                 }
             }
             var details = VndbMatcher.BuildDetails(vn, rel, coverFile: null, DateTime.UtcNow);
-            Result = new VndbLinkResult(vn.Id, rel?.Id, details, cover, UseTitleCheck.IsChecked == true, UseCoverCheck.IsChecked == true && cover is not null);
+            Result = new VndbLinkResult(vn.Id, rel?.Id, details, cover, UseTitleCheck.IsChecked == true, UseCoverCheck.IsChecked == true && cover is not null,
+                VndbMatcher.BuildExtras(vn, DateTime.UtcNow));
             Log.Info($"VNDB link chosen for '{_entry.Title}': {vn.Id} / {rel?.Id ?? "work itself"}");
         }, "Downloading details from VNDB…");
         if (ok && Result is not null) DialogResult = true;

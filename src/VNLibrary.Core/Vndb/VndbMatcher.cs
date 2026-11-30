@@ -45,6 +45,24 @@ public static class VndbMatcher
         FetchedUtc = fetchedUtc,
     };
 
+    public const int MaxCachedTags = 12;
+
+    /// <summary>
+    /// v1.18 picker cache: length, the strongest spoiler-free content/technical tags (no sexual-content tags, none marked as a
+    /// lie), and the work's languages across all releases.
+    /// </summary>
+    public static VndbExtras BuildExtras(VndbVn vn, DateTime fetchedUtc) => new()
+    {
+        VnId = vn.Id,
+        LengthCategory = vn.LengthCategory is >= 1 and <= 5 ? vn.LengthCategory : null,
+        LengthMinutes = vn.LengthMinutes is > 0 ? vn.LengthMinutes : null,
+        LengthVotes = Math.Max(0, vn.LengthVotes),
+        Tags = vn.Tags.Where(t => t.Spoiler == 0 && !t.Lie && t.Rating >= 1.5 && t.Category is "cont" or "tech")
+            .OrderByDescending(t => t.Rating).Select(t => t.Name).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxCachedTags).ToList(),
+        WorkLanguages = vn.Languages.Where(l => !string.IsNullOrWhiteSpace(l)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+        FetchedUtc = fetchedUtc,
+    };
+
     /// <summary>VNDB uses "tba" and partial dates ("2017", "2017-08"); keep those that are real dates or years.</summary>
     private static string? ValidDate(string? d) => string.IsNullOrWhiteSpace(d) || d == "tba" ? null : d;
 }

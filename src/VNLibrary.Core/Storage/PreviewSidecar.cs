@@ -26,7 +26,7 @@ public sealed class PreviewSidecar
     public static readonly string[] EntryFields =
     [
         "favorite", "pinned", "readingStatus", "readingNote", "lastSessionSeconds", "aliases", "importedTitle",
-        "bannerOrigin", "captureWithVnLibrary", "playTimeSeconds",
+        "bannerOrigin", "captureWithVnLibrary", "playTimeSeconds", "vndbExtra",
     ];
 
     /// <summary>Settings fields (JSON names) the stable build does not know. Keep in sync with <see cref="Models.AppSettings"/>.</summary>
@@ -90,6 +90,34 @@ public sealed class PreviewSidecar
     public void Forget(Guid id) => Section("entries").Remove(id.ToString());
 
     public void Save() => JsonFile.WriteNode(_path, _root);
+
+    // ---- v1.18 Play Next queue: lives only here (library.json never had it), so no build's save of library.json can touch it ----
+
+    public const string PlayNextSection = "playNext";
+
+    /// <summary>The saved queue in order; unreadable items are skipped.</summary>
+    public List<Models.PlayNextItem> ReadPlayNext()
+    {
+        var list = new List<Models.PlayNextItem>();
+        if (_root[PlayNextSection]?["items"] is not JsonArray items) return list;
+        foreach (var o in items.OfType<JsonObject>())
+        {
+            if (Key(o["id"]) is not { } id) continue;
+            string title = o["title"] is JsonValue t && t.TryGetValue(out string? ts) ? ts ?? "" : "";
+            string? edition = o["edition"] is JsonValue ev && ev.TryGetValue(out string? es) ? es : null;
+            DateTime added = o["addedUtc"] is JsonValue av && av.TryGetValue(out DateTime ad) ? ad : default;
+            list.Add(new Models.PlayNextItem(Guid.Parse(id), title, edition, added));
+        }
+        return list;
+    }
+
+    public void WritePlayNext(IEnumerable<Models.PlayNextItem> items)
+    {
+        var arr = new JsonArray();
+        foreach (var i in items)
+            arr.Add(new JsonObject { ["id"] = i.Id.ToString(), ["title"] = i.Title, ["edition"] = i.Edition, ["addedUtc"] = i.AddedUtc });
+        _root[PlayNextSection] = new JsonObject { ["items"] = arr, ["savedUtc"] = DateTime.UtcNow };
+    }
 
     private static bool Merge(JsonObject target, JsonObject rec, string[] fields, bool anchorSession)
     {

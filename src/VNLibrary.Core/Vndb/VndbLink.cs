@@ -7,7 +7,7 @@ namespace VNLibrary.Core.Vndb;
 /// What the user chose in the VNDB dialog. <see cref="ReleaseId"/> null = the work itself (the default flow).
 /// <see cref="CoverDownload"/> is a temporary file imported when the link is applied.
 /// </summary>
-public sealed record VndbLinkResult(string VnId, string? ReleaseId, VndbDetails Details, string? CoverDownload, bool ApplyTitle, bool ApplyCover);
+public sealed record VndbLinkResult(string VnId, string? ReleaseId, VndbDetails Details, string? CoverDownload, bool ApplyTitle, bool ApplyCover, VndbExtras? Extras = null);
 
 /// <summary>
 /// Applies a VNDB link to an edition. Only VNDB fields change (ids, cached details, the cached VNDB cover, and the title or
@@ -35,6 +35,8 @@ public static class VndbLink
         entry.VndbId = r.VnId;
         entry.VndbReleaseId = r.ReleaseId;
         entry.Vndb = r.Details with { CoverFile = coverRel };
+        // v1.18 picker cache (length, tags, all languages): new data when fetched, else kept while the work stays the same.
+        entry.VndbExtra = r.Extras ?? (previous.VndbExtra is { } x && x.VnId == r.VnId ? x : null);
         // A description identical to VNDB's old text means "follow VNDB": keep following it.
         if (!string.IsNullOrWhiteSpace(entry.Description) && entry.Description.Trim() == (previous.Vndb?.Description ?? "").Trim())
             entry.Description = "";

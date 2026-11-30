@@ -81,7 +81,8 @@ public partial class MainWindow : Window
         Loaded += (_, _) =>
         {
             // The page opens at the top (banner first); focusing the shelf must not scroll it.
-            Library.Focus();
+            // v1.18: logical focus only while the window isn't active (a Win32 focus call would pull it to the front).
+            Services.PadNavigator.SetFocus(Library);
             _glassApplied = Glass;
             if (Glass) { Log.Info("Glass appearance on"); ApplyGlassChrome(); }
             UpdateHero();
@@ -154,6 +155,8 @@ public partial class MainWindow : Window
         InitCapture();
         InitPad();
         InitTv();
+        InitPlayNext();
+        InitPicker();
         // Text size changes apply live: re-fit the banner title, the About excerpt and the languages line.
         TextScale.Changed += OnTextScaleChanged;
         Closed += (_, _) => TextScale.Changed -= OnTextScaleChanged;
@@ -286,6 +289,8 @@ public partial class MainWindow : Window
             }
             else if (item.Tag is "note")
                 item.Header = vm.HasNote ? "Edit note: where I left off…" : "Add note: where I left off…";
+            else if (item.Tag is "playnext")
+                PaintPlayNextItem(item, vm); // v1.18
             else if (item.Tag is string t && t.StartsWith("status:"))
                 PaintStatusItem(item, ParseStatus(t), vm.Status);
         }
@@ -1631,7 +1636,9 @@ public partial class MainWindow : Window
             if (e.Key == Key.Escape) { CloseOverlays(); e.Handled = true; }
             return;
         }
+        if (PickerOverlay.Visibility == Visibility.Visible) { if (PickerKey(e)) e.Handled = true; return; } // v1.18
         if (_tv) { if (TvKey(e)) e.Handled = true; return; }
+        if (QueueKey(e)) { e.Handled = true; return; } // v1.18 Ctrl+Up / Ctrl+Down / Delete on a Play Next row
         if (e.Key == Key.F11) { EnterTvMode("F11"); e.Handled = true; return; }
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { SearchBox.Focus(); SearchBox.SelectAll(); e.Handled = true; }
         else if (e.Key == Key.Escape && SearchBox.IsKeyboardFocused) { _vm.SearchText = ""; Library.Focus(); e.Handled = true; }

@@ -601,6 +601,18 @@ public sealed class MainViewModel : ObservableObject
         Raise(nameof(HasRecent));
         RecentChanged?.Invoke();
     }
+    /// <summary>v1.18 Play Next rows (Continue page, Desktop and TV), in queue order.</summary>
+    public ObservableCollection<PlayNextRowViewModel> PlayNext { get; } = new();
+    public bool HasPlayNext => PlayNext.Count > 0;
+    public bool PlayNextEmpty => PlayNext.Count == 0;
+    public string PlayNextCountText => PlayNext.Count switch
+    {
+        0 => "",
+        1 => "1 game queued",
+        var n => $"{n} games queued",
+    };
+    public void RaisePlayNext() { Raise(nameof(HasPlayNext)); Raise(nameof(PlayNextEmpty)); Raise(nameof(PlayNextCountText)); }
+
     /// <summary>Raised around a rebuild of the Continue list (the window keeps controller focus on the same game).</summary>
     public event Action? RecentChanging, RecentChanged;
     public bool HasRecent => Recent.Count > 0;

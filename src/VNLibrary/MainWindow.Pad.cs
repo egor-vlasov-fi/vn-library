@@ -133,6 +133,7 @@ public partial class MainWindow : IPadHost
             }
             return true;
         }
+        if (PickerOverlay.Visibility == Visibility.Visible) { HandlePickerPad(cmd); return true; } // v1.18
         if (ViewerOverlay.Visibility == Visibility.Visible)
         {
             if (cmd == NavCommand.Left) StepViewer(-1);
@@ -189,6 +190,7 @@ public partial class MainWindow : IPadHost
     private void PadMove(NavCommand dir)
     {
         if (FocusIsOnCoverOrNowhere(out var cover) && cover is null) { FocusCover(null); return; }
+        if (QueueVerticalMove(dir)) return; // v1.18 Play Next: row by row
         var moved = PadNavigator.Move(this, dir, IsCaptionButton, PadEdgeScroll);
         if (moved is null) return;
         if (moved is ListBoxItem { DataContext: EntryViewModel vm })
@@ -202,6 +204,8 @@ public partial class MainWindow : IPadHost
             _coverFocusWanted = false;
             // v1.15: moving onto a Continue row selects its game, like moving onto a cover.
             if (RecentList.IsAncestorOf(moved) && moved.DataContext is EntryViewModel rvm && !ReferenceEquals(_vm.Selected, rvm)) _vm.Selected = rvm;
+            // v1.18: so does moving onto a Play Next row (a deleted entry has no game to show).
+            if (PlayNextList.IsAncestorOf(moved) && moved.DataContext is PlayNextRowViewModel { Entry: { } qvm } && !ReferenceEquals(_vm.Selected, qvm)) _vm.Selected = qvm;
         }
         EnsureVisibleInPage(moved);
     }
@@ -232,6 +236,11 @@ public partial class MainWindow : IPadHost
         if (PadNavigator.FocusOf(this) is FrameworkElement r && RecentList.IsAncestorOf(r))
         {
             if (r.Tag is not "play") FocusRecent(r.DataContext as EntryViewModel, "play"); // back to the row's Play
+            return;
+        }
+        if (PadNavigator.FocusOf(this) is FrameworkElement { DataContext: PlayNextRowViewModel qrow, Tag: string qpart } && qpart != "qplay")
+        {
+            FocusQueue(qrow.Id, qrow.CanPlay ? "qplay" : "qshow"); // v1.18: back to the queue row's Play
             return;
         }
         FocusCover(null);
@@ -281,6 +290,7 @@ public partial class MainWindow : IPadHost
     private void OpenRowMenuByPad()
     {
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        if (f is { DataContext: PlayNextRowViewModel qrow } && PlayNextList.IsAncestorOf(f)) { OpenQueueMenuByPad(qrow, f.Tag as string ?? "qshow"); return; }
         var vm = f is not null && RecentList.IsAncestorOf(f) ? f.DataContext as EntryViewModel : null;
         vm ??= _vm.Selected is { } s && _vm.Recent.Contains(s) ? s : _vm.Recent.FirstOrDefault();
         if (vm is null || RecentPart(vm, "show") is not { } anchor) return;
@@ -304,6 +314,32 @@ public partial class MainWindow : IPadHost
         menu.IsOpen = true;
         Dispatcher.BeginInvoke(() => menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsVisible && m.IsEnabled)?.Focus(), DispatcherPriority.Loaded);
         Log.Info($"Game menu for '{vm}' opened from the Continue list with the controller");
+    }
+
+    /// <summary>v1.18 X on a Play Next row (Desktop): the game's menu beside the row; focus returns to the same row button.</summary>
+    private void OpenQueueMenuByPad(PlayNextRowViewModel row, string part)
+    {
+        if (row.Entry is not { } vm) { _vm.SetStatus($"\"{row.Title}\" is no longer in your library; only Remove applies."); return; }
+        if (QueuePart(row.Id, "qshow") is not { } anchor) return;
+        var menu = (ContextMenu)FindResource("PosterMenu");
+        menu.DataContext = vm;
+        menu.PlacementTarget = anchor;
+        menu.Placement = PlacementMode.Bottom;
+        menu.HorizontalOffset = 60;
+        void Closed(object? s, RoutedEventArgs e)
+        {
+            menu.Closed -= Closed;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (NoteOverlay.Visibility != Visibility.Visible && PickerOverlay.Visibility != Visibility.Visible && !OwnedWindows.OfType<Window>().Any(w => w.IsVisible)
+                    && PadNavigator.FocusOf(this) is not TextBox)
+                    FocusQueue(_queue.Contains(row.Id) ? row.Id : _queue.Items.FirstOrDefault()?.Id, part);
+            }, DispatcherPriority.Loaded);
+        }
+        menu.Closed += Closed;
+        menu.IsOpen = true;
+        Dispatcher.BeginInvoke(() => menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsVisible && m.IsEnabled)?.Focus(), DispatcherPriority.Loaded);
+        Log.Info($"Game menu for '{vm}' opened from Play Next with the controller");
     }
 
     /// <summary>A button of a Continue row (Tag show / play / note / status).</summary>
@@ -339,6 +375,7 @@ public partial class MainWindow : IPadHost
         if (_vm.Page == LibraryPage.Continue)
         {
             if (FocusRecent(vm)) return true;
+            if (_vm.PlayNext.Count > 0 && FocusQueue(null, "qplay")) return true; // v1.18: nothing played yet, but games are queued
             PadNavigator.Move(this, NavCommand.Down, IsCaptionButton); // empty Continue tab: the first control
             return false;
         }
@@ -422,6 +459,8 @@ public partial class MainWindow : IPadHost
     {
         /// <summary>v1.15: the focused Continue row button (Tag), when focus was on the Continue list.</summary>
         public string? RecentPart { get; init; }
+        /// <summary>v1.18: the focused Play Next row button (Tag), when focus was on the queue (row id in FocusedCoverId).</summary>
+        public string? QueuePart { get; init; }
         /// <summary>v1.16: launched from TV Mode: its page and the focused control (game id + Tag) come back.</summary>
         public bool Tv { get; init; }
         public LibraryPage TvPage { get; init; }
@@ -447,6 +486,9 @@ public partial class MainWindow : IPadHost
         if (focus is FrameworkElement { DataContext: EntryViewModel rf, Tag: string rp } re && RecentList.IsAncestorOf(re))
             return new ReturnContext(vm.Id, vm.Title, _vm.Page, _vm.Selected?.Id, PageScroll.VerticalOffset, rf.Id, null, origin,
                 vm.IsSteam ? vm.Model.SteamAppId : null) { RecentPart = rp };
+        if (focus is FrameworkElement { DataContext: PlayNextRowViewModel qr, Tag: string qp } qe && PlayNextList.IsAncestorOf(qe))
+            return new ReturnContext(vm.Id, vm.Title, _vm.Page, _vm.Selected?.Id, PageScroll.VerticalOffset, qr.Id, null, origin,
+                vm.IsSteam ? vm.Model.SteamAppId : null) { QueuePart = qp };
         Guid? cover = focus is ListBoxItem { DataContext: EntryViewModel f } ? f.Id
             : _coverFocusWanted ? _focusedCoverId : null;
         string? name = cover is null && focus is FrameworkElement { Name.Length: > 0 } fe && IsAncestorOf(fe) ? fe.Name : null;
@@ -551,6 +593,8 @@ public partial class MainWindow : IPadHost
                 bool focused = false;
                 if (ctx.RecentPart is { } part && _vm.Page == LibraryPage.Continue)
                     focused = FocusRecent(_vm.Entries.FirstOrDefault(x => x.Id == ctx.FocusedCoverId), part);
+                else if (ctx.QueuePart is { } qpart && _vm.Page == LibraryPage.Continue)
+                    focused = FocusQueue(ctx.FocusedCoverId, qpart); // v1.18: the same Play Next row (the queue is unchanged by the launch)
                 else if (ctx.FocusedCoverId is Guid id && _vm.Entries.FirstOrDefault(x => x.Id == id) is { } cover && _vm.View.Contains(cover))
                 {
                     focused = FocusCover(cover);
@@ -596,7 +640,7 @@ public partial class MainWindow : IPadHost
         if (NoteOverlay.Visibility == Visibility.Visible) { Log.Info("Return: the note editor is open; focus left in it"); return; }
         ShowTvPage(ctx.TvPage);
         var k = ctx.TvFocus;
-        if (k is { Id: Guid id }) FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == id), k.Value.Part);
+        if (k is { Id: Guid id, Part: var p } && !p.StartsWith('q')) FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == id), p);
         else RestoreTvFocus(k);
         Log.Info($"Return: TV Mode restored on {_tvPage}, selection '{_vm.Selected}', focus {PadNavigator.DescribeFocus(this)}");
     }

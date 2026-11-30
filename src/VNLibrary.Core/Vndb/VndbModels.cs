@@ -17,7 +17,34 @@ public sealed record VndbImage(string Url, int Width, int Height, double Sexual,
 /// <summary>A VN (work) as returned by search or lookup.</summary>
 public sealed record VndbVn(
     string Id, string Title, string? AltTitle, string? Released, string? Description,
-    IReadOnlyList<string> Languages, VndbImage? Image, IReadOnlyList<VndbImage> Screenshots);
+    IReadOnlyList<string> Languages, VndbImage? Image, IReadOnlyList<VndbImage> Screenshots)
+{
+    /// <summary>v1.18: VNDB length category (1 very short … 5 very long), when known.</summary>
+    public int? LengthCategory { get; init; }
+    /// <summary>v1.18: average play time from VNDB users' votes, in minutes, and how many votes it is based on.</summary>
+    public int? LengthMinutes { get; init; }
+    public int LengthVotes { get; init; }
+    public IReadOnlyList<VndbTag> Tags { get; init; } = [];
+}
+
+/// <summary>v1.18: one VNDB tag on a work (category "cont", "ero" or "tech"; spoiler 0 none, 1 minor, 2 major).</summary>
+public sealed record VndbTag(string Name, double Rating, int Spoiler, string Category, bool Lie);
+
+/// <summary>
+/// v1.18 offline picker data cached per edition: estimated length, a few spoiler-free tags, and every language the work is
+/// available in (all releases). Stored beside <see cref="VndbDetails"/> as its own field so a stable 1.2 save, which drops
+/// unknown fields, cannot remove it (it is kept in preview-data.json). Belongs to <see cref="VnId"/>: ignored if the link changes.
+/// </summary>
+public sealed record VndbExtras
+{
+    public string VnId { get; init; } = "";
+    public int? LengthCategory { get; init; }
+    public int? LengthMinutes { get; init; }
+    public int LengthVotes { get; init; }
+    public List<string> Tags { get; init; } = new();
+    public List<string> WorkLanguages { get; init; } = new();
+    public DateTime FetchedUtc { get; init; }
+}
 
 /// <summary>A release (one edition of one or more works).</summary>
 public sealed record VndbRelease(

@@ -95,6 +95,7 @@ public partial class MainWindow
     {
         if (_tv || _tvTransition) return;
         CloseOverlays();
+        ClosePicker("entering TV Mode", refocus: false);
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == 0) return;
         _tvDesktop = (WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds,
@@ -137,6 +138,7 @@ public partial class MainWindow
     private void OpenTvStart()
     {
         if (_tvRecent.Count > 0) { ShowTvPage(LibraryPage.Continue); FocusTvGame(_tvRecent[0], "play"); }
+        else if (_vm.PlayNext.Count > 0) { ShowTvPage(LibraryPage.Continue); FocusTvGame(null, "qplay"); } // v1.18: nothing played yet, but games are queued
         else { ShowTvPage(LibraryPage.Library); FocusTvGame(null, "cover"); }
         Log.Info($"TV Mode opened on {_tvPage}: focus {PadNavigator.DescribeFocus(this)}");
     }
@@ -145,6 +147,7 @@ public partial class MainWindow
     {
         if (!_tv || _tvTransition) return;
         Log.Info($"TV Mode off ({origin})");
+        ClosePicker("leaving TV Mode", refocus: false);
         Fade(TvRoot, 1, 0, 160, zoom: true, done: () =>
         {
             _tv = false;
@@ -240,13 +243,15 @@ public partial class MainWindow
     {
         double s = _tv ? Math.Max(1, TvScale.ScaleX * 1.35) : 1;
         Transform t = s == 1 ? Transform.Identity : new ScaleTransform(s, s);
-        foreach (var o in new FrameworkElement[] { NoteOverlay, DetailsOverlay, DescriptionOverlay })
+        foreach (var o in new FrameworkElement[] { NoteOverlay, DetailsOverlay, DescriptionOverlay, PickerOverlay })
         {
             o.LayoutTransform = t;
             // The (hidden) top bar's row keeps its minimum height: in TV Mode the panels cover the whole screen.
             Grid.SetRow(o, _tv ? 0 : 1);
             Grid.SetRowSpan(o, _tv ? 2 : 1);
         }
+        // v1.18: the picker leaves TV Mode's footer visible, so its button hints stay readable.
+        PickerOverlay.Margin = _tv ? new Thickness(0, 0, 0, 96 * TvScale.ScaleY) : new Thickness(0);
         foreach (var key in new[] { "PosterMenu", "AddMenu" })
             if (TryFindResource(key) is ContextMenu m) m.LayoutTransform = t;
     }
@@ -284,8 +289,10 @@ public partial class MainWindow
     private void UpdateTvEmptyStates()
     {
         bool cont = _tvPage == LibraryPage.Continue;
-        TvContinueScroll.Visibility = cont && _tvRecent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvContinueEmpty.Visibility = cont && _tvRecent.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // v1.18: Continue shows the recent games and Play Next; the big empty state only when both are empty.
+        bool anyContinue = _tvRecent.Count > 0 || _vm.PlayNext.Count > 0;
+        TvContinueScroll.Visibility = cont && anyContinue ? Visibility.Visible : Visibility.Collapsed;
+        TvContinueEmpty.Visibility = cont && !anyContinue ? Visibility.Visible : Visibility.Collapsed;
         bool details = TvDetailsOpen;
         TvFeature.Visibility = TvContinueScroll.Visibility == Visibility.Visible && !details ? Visibility.Visible : Visibility.Collapsed;
         bool any = _vm.Entries.Count > 0;
@@ -333,12 +340,13 @@ public partial class MainWindow
 
     private bool OverlayOpen => NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible
         || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
+        || PickerOverlay.Visibility == Visibility.Visible
         || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
     private (Guid? Id, string Part)? TvFocusKey()
     {
         if (PadNavigator.FocusOf(this) is FrameworkElement f && TvRoot.IsAncestorOf(f) && f.Tag is string part && part.Length > 0 && part != "active")
-            return ((f.DataContext as EntryViewModel)?.Id, part);
+            return ((f.DataContext as EntryViewModel)?.Id ?? (f.DataContext as PlayNextRowViewModel)?.Id, part);
         return _tvFocus;
     }
 
@@ -350,6 +358,12 @@ public partial class MainWindow
             _tvFocus = (vm.Id, part);
             if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm; // the background and the game menu follow the focus
         }
+        else if (f.DataContext is PlayNextRowViewModel row && f.Tag is string qpart && TvPlayNextList.IsAncestorOf(f))
+        {
+            // v1.18 Play Next row: keyed by the row id (the game may have been deleted); a live game becomes the selection.
+            _tvFocus = (row.Id, qpart);
+            if (row.Entry is { } qvm && !ReferenceEquals(_vm.Selected, qvm)) _vm.Selected = qvm;
+        }
         else if (f.Tag is string other && other.Length > 0 && other != "active") _tvFocus = (null, other);
         QueueTvHints();
     }
@@ -358,8 +372,12 @@ public partial class MainWindow
     private bool FocusTvGame(EntryViewModel? vm, string part)
     {
         FrameworkElement? target = null;
+        if (_tvPage == LibraryPage.Continue && part.StartsWith('q') && _vm.PlayNext.Count > 0)
+            return FocusQueue(vm?.Id, part); // v1.18 a Play Next row
+        if (_tvPage == LibraryPage.Continue && part == "pick") return FocusPickButton();
         if (_tvPage == LibraryPage.Continue)
         {
+            if (_tvRecent.Count == 0 && _vm.PlayNext.Count > 0) return FocusQueue(null, "qplay");
             if (_tvRecent.Count == 0) target = TvBrowseButton;
             else
             {
@@ -390,7 +408,7 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(() =>
         {
             FrameworkElement show = el;
-            if (TvRecentList.IsAncestorOf(el)) show = FindCard(el) ?? el;
+            if (TvRecentList.IsAncestorOf(el) || TvPlayNextList.IsAncestorOf(el)) show = FindCard(el) ?? el;
             else if (TvLibraryList.IsAncestorOf(el) && VisualTreeHelper.GetParent(el) is FrameworkElement caption) show = caption;
             if (!show.IsVisible) return;
             show.BringIntoView(new Rect(-24, -28, show.ActualWidth + 48, show.ActualHeight + 56));
@@ -428,8 +446,14 @@ public partial class MainWindow
 
     private void RestoreTvFocus((Guid? Id, string Part)? key)
     {
+        if (key is { Part: var qp } && qp.StartsWith('q') && _tvPage == LibraryPage.Continue && _vm.PlayNext.Count > 0)
+        {
+            FocusQueue(key.Value.Id, qp); // v1.18: by row id, so a deleted game's row is found too
+            return;
+        }
         if (key is { Id: null, Part: var p })
         {
+            if (p == "pick" && _tvPage == LibraryPage.Continue && FocusPickButton()) return;
             FrameworkElement? el = p switch
             {
                 "browse" => TvBrowseButton, "add" => TvAddButton, "search" => TvSearchBox, "statusfilter" => TvStatusButton,
@@ -486,6 +510,7 @@ public partial class MainWindow
                 return true;
             default:
                 if (!inTv) { EnsureTvFocus(); return true; }
+                if (QueueVerticalMove(cmd)) return true; // v1.18 Play Next: row by row
                 var moved = PadNavigator.Move(TvRoot, cmd, null, TvEdgeScroll);
                 if (moved is not null) { OnTvFocus(moved); TvReveal(moved); }
                 return true;
@@ -500,6 +525,8 @@ public partial class MainWindow
     {
         if (!inTv) { EnsureTvFocus(); return; }
         if (f!.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "play"); return; }
+        if (f.Tag is "qup" or "qdown" or "qremove" && f.DataContext is PlayNextRowViewModel { CanPlay: true } qrow) { FocusQueue(qrow.Id, "qplay"); return; }
+        if (f.Tag is "pick") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
         if (f.Tag is "search" or "statusfilter" or "clearfilter") { FocusTvGame(null, "cover"); return; }
         if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue))
         {
@@ -513,9 +540,10 @@ public partial class MainWindow
     /// <summary>X: the focused game's menu (the same menu as a cover's), beside it.</summary>
     private void OpenTvGameMenu(FrameworkElement? f)
     {
-        var vm = f is not null && TvRoot.IsAncestorOf(f) ? f.DataContext as EntryViewModel : null;
+        var vm = f is not null && TvRoot.IsAncestorOf(f) ? f.DataContext as EntryViewModel ?? (f.DataContext as PlayNextRowViewModel)?.Entry : null;
         if (vm is null) return;
         var anchor = f!;
+        var rowId = (f!.DataContext as PlayNextRowViewModel)?.Id;
         var part = f.Tag as string ?? "play";
         var menu = (ContextMenu)FindResource("PosterMenu");
         menu.DataContext = vm;
@@ -529,6 +557,7 @@ public partial class MainWindow
             {
                 if (!_tv || OverlayOpen || PadNavigator.FocusOf(this) is TextBox) return;
                 if (part is "dplay" or "dclose" && TvDetailsOpen) PadNavigator.SetFocus(part == "dplay" ? TvDetailsPlay : TvDetailsClose);
+                else if (rowId is Guid q) FocusQueue(_queue.Contains(q) ? q : _queue.Items.FirstOrDefault()?.Id, part);
                 else FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == vm.Id), part);
             }, DispatcherPriority.Loaded);
         }
@@ -555,6 +584,7 @@ public partial class MainWindow
             }
         }
         if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { FocusTvSearch(); return true; }
+        if (!TvDetailsOpen && QueueKey(e)) return true; // v1.18 Ctrl+Up / Ctrl+Down / Delete on a Play Next row
         if (TvDetailsOpen && key is Key.Escape or Key.I) { CloseTvDetails(key == Key.I ? "I" : "Esc"); return true; }
         switch (key)
         {

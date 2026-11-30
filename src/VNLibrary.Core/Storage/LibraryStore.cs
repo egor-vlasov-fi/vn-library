@@ -67,6 +67,18 @@ public sealed class LibraryStore
         JsonFile.WriteNode(Paths.LibraryFile, node);
     }
 
+    // ---- v1.18 Play Next (preview-data.json only) ----
+
+    public List<PlayNextItem> LoadPlayNext()
+    {
+        lock (_sidecarLock) return Sidecar.ReadPlayNext();
+    }
+
+    public void SavePlayNext(IEnumerable<PlayNextItem> items)
+    {
+        lock (_sidecarLock) { Sidecar.WritePlayNext(items); Sidecar.Save(); }
+    }
+
     private void TrySaveSidecar()
     {
         try { Sidecar.Save(); }

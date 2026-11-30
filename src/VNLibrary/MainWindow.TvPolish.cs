@@ -162,6 +162,29 @@ public partial class MainWindow
             Add("A", "Enter", "Choose", () => { if (f is MenuItem mi) PadNavigator.Activate(mi); });
             Add("B", "Esc", "Close menu", CloseOpenMenus);
         }
+        else if (PickerOverlay.Visibility == Visibility.Visible)
+        {
+            // v1.18 picker: what A does on the focused control, Y for a result's details, B closes.
+            string tag = f?.Tag as string ?? "";
+            var row = f?.DataContext as PickRowViewModel;
+            string? a = tag switch
+            {
+                "pshow" => "Details",
+                "pplay" or "splay" => "Play",
+                "pqueue" or "squeue" => row?.IsQueued == true ? "Remove from Play Next" : "Add to Play Next",
+                "psurprise" => "Surprise me",
+                "sagain" => "Pick again",
+                "preset" => "Reset filters",
+                "prelax" => "Loosen this filter",
+                "pupdate" => "Update from VNDB",
+                "pclose" => "Close",
+                _ when tag.StartsWith("pf-") => "Choose",
+                _ => null,
+            };
+            if (a is not null) Add("A", "Enter", a, Cmd(NavCommand.Accept));
+            if (row is not null && PickList.IsAncestorOf(f!) && tag != "pshow") Add("Y", "", "Details", () => HandlePickerPad(NavCommand.Details));
+            Add("B", "Esc", "Close picker", () => ClosePicker("footer"));
+        }
         else if (DetailsOverlay.Visibility == Visibility.Visible || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
                  || OwnedWindows.OfType<Window>().Any(w => w.IsVisible))
         {
@@ -177,10 +200,15 @@ public partial class MainWindow
         else
         {
             string tag = f?.Tag as string ?? "";
-            bool onGame = f?.DataContext is EntryViewModel && (TvRecentList.IsAncestorOf(f) || TvLibraryList.IsAncestorOf(f));
+            bool onGame = TvGameOf(f) is not null;
+            var qrow = f?.DataContext as PlayNextRowViewModel;
             string? a = tag switch
             {
-                "play" or "cover" => "Play",
+                "play" or "cover" or "qplay" => "Play",
+                "qup" => "Move up",
+                "qdown" => "Move down",
+                "qremove" => "Remove from Play Next",
+                "pick" => "Pick from my library",
                 "note" => (f!.DataContext as EntryViewModel)?.NoteActionText ?? "Note",
                 "status" => "Set status",
                 "details" => "Details",
@@ -199,9 +227,12 @@ public partial class MainWindow
             if (onGame) Add("X", "Menu", "Game menu", Cmd(NavCommand.Menu));
             if (!pad) Add("", "Ctrl+Tab", _tvPage == LibraryPage.Library ? "Continue" : "Library", Cmd(_tvPage == LibraryPage.Library ? NavCommand.NextTab : NavCommand.PrevTab));
             // (Controller: the tabs already show LB / RB, so the footer doesn't repeat them.)
+            if (!pad && qrow is not null && tag != "qremove") Add("", "Del", "Remove", () => RemoveFromPlayNext(qrow.Id, "footer", refocus: true, tag));
             string back = tag switch
             {
                 "note" or "status" or "details" => "Back to Play",
+                "qup" or "qdown" or "qremove" when qrow is { CanPlay: true } => "Back to Play",
+                "pick" => "Back to games",
                 "search" or "statusfilter" or "clearfilter" => "Back to games",
                 _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) => "Back to games",
                 _ => "Exit TV Mode…",
@@ -258,7 +289,7 @@ public partial class MainWindow
     private void ToggleTvDetails(FrameworkElement? f, string how)
     {
         if (TvDetailsOpen) { CloseTvDetails(how); return; }
-        var vm = f is not null && (TvRecentList.IsAncestorOf(f) || TvLibraryList.IsAncestorOf(f)) ? f.DataContext as EntryViewModel : null;
+        var vm = TvGameOf(f); // v1.18: Play Next rows too (not a deleted game's row)
         if (vm is null) { Log.Info($"TV Mode: Details ({how}) ignored: no game has focus"); return; }
         OpenTvDetails(vm, f!.Tag as string ?? "play", how);
     }
@@ -369,6 +400,14 @@ public partial class MainWindow
     // ---------- Search and status filter ----------
 
     private void StatusFilter_Click(object sender, RoutedEventArgs e) => OpenStatusFilterMenu(StatusFilterButton, tv: false);
+
+    /// <summary>The Library status picker (v1.17): reads and sets the shelf filter.</summary>
+    private void OpenStatusFilterMenu(FrameworkElement anchor, bool tv) =>
+        OpenStatusChoiceMenu(anchor, tv, "Works together with the search", _vm.Filter.StatusPick, c =>
+        {
+            _vm.Filter = _vm.Filter.WithStatus(c);
+            Log.Info($"Status filter: {c.Label}{(tv ? " (TV Mode)" : "")}; search '{_vm.SearchText}'");
+        });
     private void StatusFilterClear_Click(object sender, RoutedEventArgs e)
     {
         _vm.Filter = _vm.Filter.WithStatus(StatusChoice.All);
@@ -384,13 +423,15 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(() => { RefreshTvLists(null); FocusTvGame(null, "cover"); }, DispatcherPriority.Loaded);
     }
 
-    /// <summary>All, Reading, On hold, Finished, Plan to read, No status. Filtering never changes a status.</summary>
-    private void OpenStatusFilterMenu(FrameworkElement anchor, bool tv)
+    /// <summary>
+    /// All, Reading, On hold, Finished, Plan to read, No status. Filtering never changes a status. v1.18: shared by the Library
+    /// status picker and "Pick from my library" (each passes its own current choice and setter, so they stay independent).
+    /// </summary>
+    private void OpenStatusChoiceMenu(FrameworkElement anchor, bool tv, string subtitle, StatusChoice? current, Action<StatusChoice> apply)
     {
         var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = anchor, Placement = PlacementMode.Bottom };
         if (tv && TvScale.ScaleX * 1.35 > 1) menu.LayoutTransform = new ScaleTransform(TvScale.ScaleX * 1.35, TvScale.ScaleX * 1.35);
-        menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "Show", Tag = "Works together with the search" });
-        var current = _vm.Filter.StatusPick;
+        menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "Show", Tag = subtitle });
         MenuItem? currentItem = null;
         foreach (var choice in StatusChoice.Picker)
         {
@@ -404,16 +445,28 @@ public partial class MainWindow
                 Header = sp, Style = (Style)FindResource("VnMenuItem"), FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
                 Icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = on ? "" : "", FontSize = 13, Foreground = (Brush)FindResource("AccentBrush") },
             };
-            mi.Click += (_, _) =>
-            {
-                _vm.Filter = _vm.Filter.WithStatus(c);
-                Log.Info($"Status filter: {c.Label}{(tv ? " (TV Mode)" : "")}; search '{_vm.SearchText}'");
-            };
+            mi.Click += (_, _) => apply(c);
             System.Windows.Automation.AutomationProperties.SetName(mi, $"Show: {c.Label}");
             menu.Items.Add(mi);
             if (on) currentItem = mi;
         }
-        menu.Closed += (_, _) => { if (tv && _tv) Dispatcher.BeginInvoke(() => { if (!OverlayOpen && PadNavigator.FocusOf(this) is not TextBox) PadNavigator.SetFocus(TvStatusButton); QueueTvHints(); }, DispatcherPriority.Loaded); };
+        ShowChoiceMenu(menu, anchor, tv, currentItem);
+    }
+
+    /// <summary>Open a choice menu; with the controller (or in TV Mode) the current choice gets focus, and focus returns to the anchor.</summary>
+    private void ShowChoiceMenu(ContextMenu menu, FrameworkElement anchor, bool tv, MenuItem? currentItem)
+    {
+        menu.Closed += (_, _) =>
+        {
+            if (!(tv && _tv) && !_pad.PadMode) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                bool inPicker = PickerOverlay.IsAncestorOf(anchor);
+                bool otherOverlay = inPicker ? NoteOverlay.Visibility == Visibility.Visible || OwnedWindows.OfType<Window>().Any(w => w.IsVisible) : OverlayOpen;
+                if (anchor.IsVisible && !otherOverlay && PadNavigator.FocusOf(this) is not TextBox) PadNavigator.SetFocus(anchor);
+                QueueTvHints();
+            }, DispatcherPriority.Loaded);
+        };
         menu.IsOpen = true;
         if (tv || _pad.PadMode)
             Dispatcher.BeginInvoke(() => (currentItem ?? menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsEnabled && m.Tag is null))?.Focus(), DispatcherPriority.Loaded);
