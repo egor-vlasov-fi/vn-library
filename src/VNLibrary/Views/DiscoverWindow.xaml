@@ -7,6 +7,15 @@
     <!-- v1.19 Phase 4B: works outside the library, on request only. Play Next stays the manual queue; Pick from my library stays offline. -->
     <Window.Resources>
         <c:BoolToVisibility x:Key="BoolVis" />
+        <!-- v1.24 a short fact (languages, release, platforms, estimated length) as a chip with an icon -->
+        <DataTemplate x:Key="FactChipTemplate">
+            <Border CornerRadius="9" Padding="8,2,10,3" Margin="0,0,6,6" Background="{DynamicResource SurfaceBrush}" AutomationProperties.Name="{Binding Name}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Icon}" Text="{Binding Glyph}" FontSize="11.5" Margin="0,1,6,0" VerticalAlignment="Center" Foreground="{DynamicResource AccentHoverBrush}" />
+                    <TextBlock Text="{Binding Text}" FontSize="12.5" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
     </Window.Resources>
     <Grid x:Name="Root">
         <Grid.RowDefinitions>
@@ -47,11 +56,27 @@
                         <ComboBoxItem Content="Long (30–50 h)" Tag="4" />
                         <ComboBoxItem Content="Very long (&gt; 50 h)" Tag="5" />
                     </ComboBox>
-                    <TextBlock Text="Tags" VerticalAlignment="Center" Margin="0,0,8,6" />
-                    <TextBox x:Name="TagBox" MinWidth="220" Margin="0,0,8,6" Padding="6,4" AutomationProperties.Name="Tags, comma separated"
-                             ToolTip="VNDB tag names, comma separated (e.g. Mystery, Time Travel)" />
                     <CheckBox x:Name="OwnedCheck" Content="Include games I own" VerticalAlignment="Center" Margin="12,0,0,6" AutomationProperties.Name="Include games I own" />
                 </WrapPanel>
+                <!-- v1.24 tag picker: browse common tags or find one by name; chosen tags are removable chips -->
+                <StackPanel x:Name="TagPicker" Margin="0,6,0,4">
+                    <WrapPanel>
+                        <TextBlock Text="Tags" VerticalAlignment="Center" Margin="0,0,10,6" FontWeight="SemiBold" />
+                        <WrapPanel x:Name="TagChips" />
+                        <TextBlock x:Name="TagNoneText" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,10,6" Text="None chosen. Add some below, or find one by name." />
+                        <Button x:Name="ClearTagsButton" Style="{StaticResource SecondaryButton}" Content="Clear tags" Click="ClearTags_Click" Padding="10,3" Margin="0,0,0,6" Visibility="Collapsed"
+                                AutomationProperties.Name="Clear all tags" />
+                    </WrapPanel>
+                    <WrapPanel x:Name="TagSuggestions" />
+                    <WrapPanel>
+                        <TextBlock Text="Find a tag by name" VerticalAlignment="Center" Margin="0,0,8,6" Foreground="{DynamicResource MutedBrush}" />
+                        <TextBox x:Name="TagSearchBox" MinWidth="220" Padding="6,4" Margin="0,0,8,6" TextChanged="TagSearch_Changed" AutomationProperties.Name="Find a tag by name"
+                                 ToolTip="Type part of a VNDB tag name; matching tags appear beside the box" />
+                        <WrapPanel x:Name="TagMatches" />
+                    </WrapPanel>
+                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
+                               Text="Results match any of the chosen tags; works with more of them rank higher. Up to 5 tags. Spoiler tags and tags that barely apply are never used." />
+                </StackPanel>
                 <WrapPanel Margin="0,6,0,0">
                     <Button x:Name="SearchButton" Style="{StaticResource AccentButton}" Content="Find suggestions" MinWidth="150" Click="Search_Click" Margin="0,0,8,0"
                             AutomationProperties.Name="Find suggestions" />
@@ -93,7 +118,10 @@
                                         </Border>
                                     </WrapPanel>
                                     <TextBlock Text="{Binding Reason}" FontSize="13.5" Foreground="{DynamicResource AccentHoverBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
-                                    <TextBlock Text="{Binding Facts}" FontSize="12.5" Foreground="{DynamicResource MutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                    <ItemsControl ItemsSource="{Binding Chips}" ItemTemplate="{StaticResource FactChipTemplate}" Focusable="False" Margin="0,8,0,0">
+                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                    </ItemsControl>
+                                    <TextBlock Text="{Binding RatingText}" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,0" Visibility="{Binding HasRating, Converter={StaticResource BoolVis}}" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                     <!-- v1.21: save the work to Want to read (offline list; never imports or launches anything) -->

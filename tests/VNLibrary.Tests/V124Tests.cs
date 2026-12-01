@@ -93,3 +93,28 @@ public sealed class V124EdgeTrimTests
         Assert.Equal(0, VNLibrary.Core.Models.EdgeTrim.Lines(new double[] { 240, 238, 236, 235, 235 })); // a white cover stays white
     }
 }
+
+public sealed class V124FactChipTests
+{
+    [Fact]
+    public void LengthIsLabelledAnEstimateAndTimePlayedIsSeparate()
+    {
+        var chips = VNLibrary.Core.Vndb.FactChips.For(new[] { "ja", "en" }, "2010-03-26", new[] { "win", "swi" }, 4965, 4, playedSeconds: 3600 * 28);
+        Assert.Equal("Estimated length · 82 h 45 min", chips.Single(c => c.Kind == "length").Text);
+        Assert.Equal("Time played · 28 h", chips.Single(c => c.Kind == "played").Text);
+        Assert.Equal("26 Mar 2010", chips.Single(c => c.Kind == "released").Text);
+        Assert.Equal("Windows / Switch", chips.Single(c => c.Kind == "platforms").Text);
+    }
+
+    [Fact]
+    public void ReleaseDatesOfEveryPrecision()
+    {
+        Assert.Equal("Mar 2010", VNLibrary.Core.Vndb.FactChips.ReleaseText("2010-03"));
+        Assert.Equal("2010", VNLibrary.Core.Vndb.FactChips.ReleaseText("2010"));
+        Assert.Null(VNLibrary.Core.Vndb.FactChips.ReleaseText("TBA"));
+    }
+
+    [Fact]
+    public void SuggestedTagsHaveDistinctVndbIds() =>
+        Assert.All(VNLibrary.Core.Vndb.DiscoverTagCatalog.Suggested, t => Assert.Matches("^g[0-9]+$", t.Id));
+}

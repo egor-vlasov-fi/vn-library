@@ -148,6 +148,8 @@ public partial class MainWindow : IPadHost
             }
             return true;
         }
+        if (ShuffleOpen) { HandleShufflePad(cmd); return true; } // v1.24 Pick something
+        if (DiscoverOpen) { HandleDiscoverPad(cmd); return true; } // v1.24 Discover page
         if (PickerOverlay.Visibility == Visibility.Visible) { HandlePickerPad(cmd); return true; } // v1.18
         if (ViewerOverlay.Visibility == Visibility.Visible)
         {
@@ -255,6 +257,7 @@ public partial class MainWindow : IPadHost
     /// <summary>B: close the hidden-selection notice, else return focus to the selected cover.</summary>
     private void PadBack()
     {
+        if (_vm.Page == LibraryPage.WantToRead && ResumeParkedDiscover("B on Want to read")) return; // v1.24
         if (HiddenNotice.Visibility == Visibility.Visible) { HiddenKeep_Click(this, new RoutedEventArgs()); return; }
         if (PadNavigator.FocusOf(this) is ListBoxItem) return;
         if (PadNavigator.FocusOf(this) is FrameworkElement r && RecentList.IsAncestorOf(r))

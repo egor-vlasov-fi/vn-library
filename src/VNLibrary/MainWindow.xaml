@@ -1068,6 +1068,14 @@
                     <TextBlock Text="Play Next" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="26"
                                VerticalAlignment="Center" Effect="{DynamicResource TextHalo}" AutomationProperties.Name="Play Next heading" />
                     <TextBlock Grid.Column="1" Text="{Binding PlayNextCountText}" Style="{StaticResource Muted}" FontSize="14" VerticalAlignment="Center" Margin="14,4,0,0" />
+                    <!-- v1.24 an animated random pick (separate from the queue; never launches by itself) -->
+                    <Button x:Name="ShuffleButton" Grid.Column="2" HorizontalAlignment="Right" Margin="0,0,8,0" Tag="shuffle" Style="{StaticResource OutlineButton}" Height="34" Padding="12,0" FontSize="13.5"
+                            Click="Shuffle_Click" AutomationProperties.Name="Pick something" ToolTip="A short shuffle settles on something: from your library, VNDB or both. Nothing starts by itself.">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="13" Margin="0,1,8,0" />
+                            <TextBlock Text="Pick something" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="PickButton" Grid.Column="3" Tag="pick" Style="{StaticResource OutlineButton}" Height="34" Padding="12,0" FontSize="13.5" Click="PickFromLibrary_Click"
                             AutomationProperties.Name="Pick from my library" ToolTip="Choose something to play from your own library (works offline)">
                         <StackPanel Orientation="Horizontal">
@@ -1343,8 +1351,19 @@
                 </Grid>
                 <TextBlock x:Name="WantReasonText" FontSize="15" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource AccentHoverBrush}" Effect="{DynamicResource TextHalo}"
                            AutomationProperties.Name="Why it was suggested" />
-                <TextBlock x:Name="WantFactsText" FontSize="14.5" Margin="0,8,0,0" TextWrapping="Wrap" LineHeight="23" Foreground="{DynamicResource T_FFEADFD9}" Effect="{DynamicResource TextHalo}"
-                           AutomationProperties.Name="Release facts" />
+                <!-- v1.24 short facts as chips (languages, release, platforms, estimated length, time played) -->
+                <WrapPanel x:Name="WantChips" Margin="0,12,0,0" AutomationProperties.Name="Facts" />
+                <TextBlock x:Name="WantFactsText" FontSize="13.5" Margin="0,4,0,0" TextWrapping="Wrap" LineHeight="21" Foreground="{DynamicResource MutedBrush}" Effect="{DynamicResource TextHalo}"
+                           AutomationProperties.Name="Rating and developers" />
+                <!-- v1.24 VNDB screenshots: cached ones as tiles (no download while browsing); View opens the viewer -->
+                <StackPanel x:Name="WantShotsSection" Margin="0,16,0,0" Visibility="Collapsed">
+                    <TextBlock Text="SCREENSHOTS" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
+                    <WrapPanel x:Name="WantShotTiles" />
+                    <WrapPanel>
+                        <Button x:Name="WantShotsButton" Tag="wshots" Style="{StaticResource OutlineButton}" Click="WantShots_Click" Height="34" Padding="12,0" FontSize="13.5" Margin="0,0,10,6" />
+                        <TextBlock x:Name="WantShotsNote" Style="{StaticResource Hint}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="420" Margin="0,0,0,6" />
+                    </WrapPanel>
+                </StackPanel>
                 <Border Margin="0,16,0,0" Padding="16,12,16,14" CornerRadius="12" Background="{DynamicResource T_8C150F11}" BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1">
                     <StackPanel>
                         <TextBlock Text="IN YOUR LIBRARY" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
@@ -1831,6 +1850,13 @@
                         <WrapPanel x:Name="TvPlayNextHeader" Orientation="Horizontal" Margin="16,6,24,0"><!-- v1.24: wraps at a large TV UI size -->
                             <TextBlock Text="Play Next" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="40" VerticalAlignment="Center" Margin="0,0,20,0" />
                             <TextBlock x:Name="TvPlayNextCount" Text="{Binding PlayNextCountText}" FontSize="22" Margin="0,8,34,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
+                            <Button x:Name="TvShuffleButton" Tag="shuffle" Style="{StaticResource TvAccentButton}" Click="Shuffle_Click" Margin="0,6,18,6" Height="56" FontSize="21" Padding="22,0"
+                                    AutomationProperties.Name="TV Pick something">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="19" Margin="0,1,12,0" Foreground="{DynamicResource OnAccentBrush}" />
+                                    <TextBlock Text="Pick something" />
+                                </StackPanel>
+                            </Button>
                             <Button x:Name="TvPickButton" Tag="pick" Style="{StaticResource TvButton}" Click="PickFromLibrary_Click" Margin="0,6,18,6" Height="56" FontSize="21" Padding="22,0"
                                     AutomationProperties.Name="TV Pick from my library">
                                 <StackPanel Orientation="Horizontal">
@@ -2079,14 +2105,21 @@
                                 <TextBlock x:Name="TvWantState" FontSize="20" Margin="0,10,0,0" Foreground="{DynamicResource AccentHoverBrush}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="TvWantSynopsis" FontSize="21" LineHeight="31" LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="155"
                                            Margin="0,14,0,0" Foreground="{DynamicResource T_FFF0E6E0}" />
-                                <TextBlock x:Name="TvWantFacts" FontSize="18" LineHeight="26" TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="78" Margin="0,12,0,0"
-                                           Foreground="{DynamicResource MutedBrush}" />
+                                <TextBlock x:Name="TvWantFacts" Visibility="Collapsed" />
+                                <WrapPanel x:Name="TvWantChips" Margin="0,14,0,0" AutomationProperties.Name="TV facts" />
                                 <StackPanel x:Name="TvWantActions" Margin="0,22,0,0">
                                     <Button x:Name="TvWantPrimary" Tag="wprimary" Style="{StaticResource TvAccentButton}" Click="WantPrimary_Click" HorizontalAlignment="Stretch" Padding="26,0"
                                             AutomationProperties.Name="TV primary action">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock x:Name="TvWantPrimaryIcon" Style="{StaticResource Icon}" FontSize="20" Margin="0,1,14,0" Foreground="{DynamicResource OnAccentBrush}" />
                                             <TextBlock x:Name="TvWantPrimaryText" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="TvWantShots" Tag="wshots" Style="{StaticResource TvButton}" Click="WantShots_Click" HorizontalAlignment="Stretch" Padding="26,0" Margin="0,14,0,0"
+                                            Visibility="Collapsed" AutomationProperties.Name="TV view screenshots">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="19" Margin="0,1,14,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                            <TextBlock x:Name="TvWantShotsText" Text="Screenshots" />
                                         </StackPanel>
                                     </Button>
                                     <Button x:Name="TvWantRefresh" Tag="wrefresh" Style="{StaticResource TvButton}" Click="WantRefresh_Click" Height="58" FontSize="21" Padding="24,0" Margin="0,14,0,0"
@@ -2389,6 +2422,14 @@
                      as the other TV controls on every screen. B / Esc / a click outside cancels; nothing changes until a row is chosen. -->
                 <!-- v1.24 Controller settings from the TV game menu: the same form as the desktop window, as a page of TV Mode
                      (scaled with it), with Reset / Cancel / Save in a short footer that is always on screen -->
+                <!-- v1.24 Discover on VNDB as a page of TV Mode (no window, no title bar) -->
+                <Grid x:Name="TvDiscoverPage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV Discover on VNDB">
+                    <Border Background="#C0080506" />
+                    <Border x:Name="TvDiscoverCard" HorizontalAlignment="Center" VerticalAlignment="Center" Width="1700" Height="960" CornerRadius="24" c:RoundClip.Radius="24"
+                            Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource T_40F2A488}" BorderThickness="1.5">
+                        <Border x:Name="TvDiscoverHost" />
+                    </Border>
+                </Grid>
                 <Grid x:Name="TvControllerPage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV controller settings">
                     <Border Background="#B3080506" />
                     <Border x:Name="TvControllerCard" HorizontalAlignment="Center" VerticalAlignment="Center" Width="1500" Height="960" CornerRadius="24" c:RoundClip.Radius="24"
@@ -2489,6 +2530,37 @@
 
         <!-- ===== v1.15 "Where I left off" note editor. Opened only on request (never on return from a game); Save / Cancel,
              Ctrl+Enter saves, Esc or the controller's B cancels. Notes are stored with the library on this PC. ===== -->
+        <!-- v1.24 Pick something: a short poster shuffle that settles on one title; the user decides what to do with it -->
+        <Grid x:Name="ShuffleOverlay" Grid.RowSpan="2" Visibility="Collapsed" Panel.ZIndex="20" AutomationProperties.Name="Pick something">
+            <Border Background="#C8080506" MouseLeftButtonDown="ShuffleScrim_MouseDown" />
+            <Border x:Name="ShuffleCard" HorizontalAlignment="Center" VerticalAlignment="Center" Width="620" CornerRadius="22" Padding="30,24,30,24"
+                    Background="{DynamicResource T_F51D1518}" BorderBrush="{DynamicResource T_40F2A488}" BorderThickness="1.5">
+                <StackPanel>
+                    <TextBlock Text="Pick something" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
+                    <WrapPanel x:Name="ShuffleSources" Margin="0,14,0,0" />
+                    <Grid Margin="0,18,0,0" Height="330">
+                        <Border x:Name="ShufflePosterHost" Width="226" Height="320" CornerRadius="12" c:RoundClip.Radius="12" Background="{DynamicResource T_B30E0A0B}" HorizontalAlignment="Center"
+                                RenderTransformOrigin="0.5,0.5">
+                            <Border.RenderTransform><ScaleTransform x:Name="ShufflePosterScale" /></Border.RenderTransform>
+                            <Grid>
+                                <TextBlock x:Name="ShufflePosterFallback" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontSize="22" TextWrapping="Wrap" TextAlignment="Center"
+                                           VerticalAlignment="Center" Margin="16" Foreground="{DynamicResource MutedBrush}" />
+                                <Image x:Name="ShufflePoster" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                    <TextBlock x:Name="ShuffleTitle" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="24" TextAlignment="Center" TextWrapping="Wrap"
+                               Margin="0,12,0,0" Foreground="{DynamicResource T_FFF8F1EC}" />
+                    <TextBlock x:Name="ShuffleSourceText" FontSize="14.5" TextAlignment="Center" Margin="0,4,0,0" Foreground="{DynamicResource AccentHoverBrush}" TextWrapping="Wrap" />
+                    <WrapPanel x:Name="ShuffleActions" HorizontalAlignment="Center" Margin="0,18,0,0" />
+                    <TextBlock x:Name="ShuffleNote" Style="{StaticResource Hint}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0" />
+                </StackPanel>
+            </Border>
+        </Grid>
+        <!-- v1.24 Discover on VNDB as a page of the main window (Desktop) -->
+        <Border x:Name="DiscoverPage" Grid.Row="1" Visibility="Collapsed" Background="{DynamicResource BgBrush}" AutomationProperties.Name="Discover on VNDB">
+            <Border x:Name="DiscoverHost" MaxWidth="1240" />
+        </Border>
         <Grid x:Name="NoteOverlay" Grid.Row="1" Visibility="Collapsed" AutomationProperties.Name="Where I left off editor">
             <Rectangle Fill="{DynamicResource T_B30A0607}" />
             <Border MaxWidth="640" Width="640" Margin="60,40" VerticalAlignment="Center" HorizontalAlignment="Center" CornerRadius="16"

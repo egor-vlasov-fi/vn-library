@@ -47,6 +47,10 @@ public sealed class DiscoverRow : ViewModels.ObservableObject
         }
     }
     public string AccessibleName => $"{Title}. {Reason}. {Facts}{(Owned ? ". In your library" : "")}";
+    /// <summary>v1.24 languages, release, platforms and estimated length as short chips.</summary>
+    public IReadOnlyList<FactChip> Chips => FactChips.For(Result.Vn.Languages, Result.Vn.Released, Result.Vn.Platforms, Result.Vn.LengthMinutes is int m && Result.Vn.LengthVotes > 0 ? m : null, Result.Vn.LengthCategory);
+    public string? RatingText => Result.Vn.Rating is double r ? $"Rated {r / 10:0.0} on VNDB ({Result.Vn.VoteCount} votes)" : null;
+    public bool HasRating => RatingText is not null;
 }
 
 /// <summary>
@@ -89,12 +93,189 @@ public partial class DiscoverWindow : Window, IPadDialog
         else if (_games.Count > 0) { GameBox.SelectedIndex = 0; ModeGame.IsChecked = true; }
         else ModeFilters.IsChecked = true;
         Closed += (_, _) => _cts?.Cancel();
+        BuildTagPicker();
         UpdateWishlistButton();
         Loaded += (_, _) =>
         {
             PadNavigator.SetFocus(SearchButton);
             if (referenceVnId is not null) Search_Click(this, new RoutedEventArgs()); // More like this: the user asked already
         };
+    }
+
+    // ---------- v1.24: shown as a page of the main window ----------
+
+    public bool Embedded { get; private set; }
+    private bool _finished;
+    /// <summary>Embedded: Close, Want to read or Open list was chosen (see <see cref="WishlistRequested"/>).</summary>
+    public event Action? Finished;
+    /// <summary>Where controller focus lives: the main window when embedded.</summary>
+    private DependencyObject Scope => Embedded ? Application.Current.MainWindow : this;
+
+    /// <summary>Takes the page out of this (never shown) window so the main window can host it, keeping its state between visits.</summary>
+    public FrameworkElement Detach()
+    {
+        Embedded = true;
+        Content = null;
+        Root.Resources.MergedDictionaries.Add(Resources);
+        return Root;
+    }
+
+    /// <summary>Shown again (back from Want to read or reopened): ready for another visit; the search, filters and results stay.</summary>
+    public void Resume()
+    {
+        _finished = false;
+        WishlistRequested = false;
+        WishlistSelect = null;
+        UpdateWishlistButton();
+        if (Results.ItemsSource is IEnumerable<DiscoverRow> rows)
+        {
+            var saved = Wishlist.Items().Select(i => i.VnId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in rows) r.IsSaved = saved.Contains(r.Result.Vn.Id);
+        }
+    }
+
+    /// <summary>More like this for another game: the reference changes and the search runs (the user asked already).</summary>
+    public void StartMoreLike(string vnId)
+    {
+        if (_games.FirstOrDefault(g => string.Equals(g.VnId, vnId, StringComparison.OrdinalIgnoreCase)) is not { } g) return;
+        GameBox.SelectedItem = g;
+        ModeGame.IsChecked = true;
+        Search_Click(this, new RoutedEventArgs());
+    }
+
+    public void Cancel() => _cts?.Cancel();
+
+    /// <summary>v1.24 the results of the last search (a pool for Pick something).</summary>
+    public IReadOnlyList<DiscoverRow> CurrentRows => Results.ItemsSource as IReadOnlyList<DiscoverRow> ?? [];
+
+    private void Finish()
+    {
+        if (!Embedded) { Close(); return; }
+        _finished = true;
+        HideSavedToast();
+        Finished?.Invoke();
+    }
+
+    // ---------- v1.24 tag picker ----------
+
+    private readonly List<DiscoverTag> _tags = new();
+    private System.Windows.Threading.DispatcherTimer? _tagSearchTimer;
+    private CancellationTokenSource? _tagCts;
+
+    private void BuildTagPicker()
+    {
+        TagChips.Children.Clear();
+        foreach (var t in _tags)
+        {
+            var tag = t;
+            var b = new Button { Style = (Style)FindResource("SecondaryButton"), Tag = "tagchip", Padding = new Thickness(10, 3, 8, 3), Margin = new Thickness(0, 0, 6, 6),
+                BorderBrush = (Brush)FindResource("AccentBrush"),
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Children =
+                {
+                    new TextBlock { Text = t.Name, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = "\uE711", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 10, Margin = new Thickness(8, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center },
+                } },
+                ToolTip = $"Remove the tag {t.Name}" };
+            System.Windows.Automation.AutomationProperties.SetName(b, $"Remove tag {t.Name}");
+            b.Click += (_, _) => RemoveTag(tag);
+            TagChips.Children.Add(b);
+        }
+        TagNoneText.Visibility = _tags.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearTagsButton.Visibility = _tags.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FillTagButtons(TagSuggestions, DiscoverTagCatalog.Suggested, "tagsugg");
+    }
+
+    private void FillTagButtons(Panel panel, IEnumerable<DiscoverTag> tags, string kind)
+    {
+        panel.Children.Clear();
+        bool full = _tags.Count >= DiscoverTagCatalog.MaxSelected;
+        foreach (var t in tags.Where(t => !_tags.Any(x => x.Id == t.Id)))
+        {
+            var tag = t;
+            var b = new Button { Style = (Style)FindResource("SecondaryButton"), Tag = kind, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 0, 6, 6), IsEnabled = !full,
+                Content = $"+ {t.Name}", ToolTip = full ? "Up to 5 tags; remove one first" : $"Add the tag {t.Name}" };
+            System.Windows.Automation.AutomationProperties.SetName(b, $"Add tag {t.Name}");
+            b.Click += (_, _) => AddTag(tag);
+            panel.Children.Add(b);
+        }
+    }
+
+    private void AddTag(DiscoverTag t)
+    {
+        if (_tags.Count >= DiscoverTagCatalog.MaxSelected || _tags.Any(x => x.Id == t.Id)) return;
+        int index = FocusIndexIn(TagSuggestions) ?? FocusIndexIn(TagMatches) ?? 0;
+        var from = PadNavigator.FocusOf(Scope) is FrameworkElement f && TagMatches.IsAncestorOf(f) ? TagMatches : TagSuggestions;
+        _tags.Add(t);
+        Log.Info($"Discover: tag added {t.Id} '{t.Name}' ({_tags.Count} chosen)");
+        BuildTagPicker();
+        FillTagButtons(TagMatches, _lastMatches, "tagmatch");
+        FocusNear(from, index);
+    }
+
+    private void RemoveTag(DiscoverTag t)
+    {
+        int index = FocusIndexIn(TagChips) ?? 0;
+        _tags.RemoveAll(x => x.Id == t.Id);
+        Log.Info($"Discover: tag removed {t.Id} '{t.Name}' ({_tags.Count} chosen)");
+        BuildTagPicker();
+        FillTagButtons(TagMatches, _lastMatches, "tagmatch");
+        if (TagChips.Children.Count > 0) FocusNear(TagChips, index);
+        else FocusNear(TagSuggestions, 0);
+    }
+
+    private void ClearTags_Click(object sender, RoutedEventArgs e)
+    {
+        _tags.Clear();
+        Log.Info("Discover: tags cleared");
+        BuildTagPicker();
+        FillTagButtons(TagMatches, _lastMatches, "tagmatch");
+        FocusNear(TagSuggestions, 0);
+    }
+
+    private int? FocusIndexIn(Panel p) => PadNavigator.FocusOf(Scope) is UIElement f && p.Children.IndexOf(f) is int i and >= 0 ? i : null;
+
+    private void FocusNear(Panel p, int index) => Dispatcher.BeginInvoke(() =>
+    {
+        var items = p.Children.OfType<Button>().Where(b => b.IsEnabled).ToList();
+        if (items.Count > 0) PadNavigator.SetFocus(items[Math.Clamp(index, 0, items.Count - 1)]);
+        else PadNavigator.SetFocus(SearchButton);
+    }, System.Windows.Threading.DispatcherPriority.Loaded);
+
+    private List<DiscoverTag> _lastMatches = new();
+
+    /// <summary>Find a tag by name: VNDB's tag search after a short pause in typing (2+ characters).</summary>
+    private void TagSearch_Changed(object sender, TextChangedEventArgs e)
+    {
+        _tagSearchTimer?.Stop();
+        _tagSearchTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _tagSearchTimer.Tick -= TagSearchTick;
+        _tagSearchTimer.Tick += TagSearchTick;
+        _tagSearchTimer.Start();
+    }
+
+    private async void TagSearchTick(object? sender, EventArgs e)
+    {
+        _tagSearchTimer?.Stop();
+        string q = TagSearchBox.Text.Trim();
+        _tagCts?.Cancel();
+        if (q.Length < 2) { _lastMatches = new(); TagMatches.Children.Clear(); return; }
+        var cts = _tagCts = new CancellationTokenSource();
+        try
+        {
+            var found = await App.Services.Vndb.SearchTagsAsync(q, cts.Token);
+            if (cts.IsCancellationRequested) return;
+            _lastMatches = found.Take(6).ToList();
+            FillTagButtons(TagMatches, _lastMatches, "tagmatch");
+            if (_lastMatches.Count == 0) TagMatches.Children.Add(new TextBlock { Text = $"No VNDB tag matches “{q}”.", Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center });
+            Log.Info($"Discover: tag search '{q}': {_lastMatches.Count} match(es)");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            TagMatches.Children.Clear();
+            TagMatches.Children.Add(new TextBlock { Text = "VNDB can't be reached for tag names right now; the tags above still work.", Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center });
+            Log.Warn($"Discover: tag search failed: {ex.Message}");
+        }
     }
 
     private void Mode_Changed(object sender, RoutedEventArgs e) { if (GameBox is not null) GameBox.IsEnabled = ModeGame.IsChecked == true; }
@@ -115,8 +296,7 @@ public partial class DiscoverWindow : Window, IPadDialog
         int? length = (LengthBox.SelectedItem as ComboBoxItem)?.Tag is string lt && int.TryParse(lt, out var ln) && ln > 0 ? ln : null;
         var refs = ModeGame.IsChecked == true && GameBox.SelectedItem is DiscoverGame g ? new List<string> { g.VnId }
             : ModeFavorites.IsChecked == true ? _favorites.Take(10).ToList() : new List<string>();
-        var tagNames = TagBox.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).Take(5).ToList();
-        if (refs.Count == 0 && tagNames.Count == 0 && lang is null && length is null)
+        if (refs.Count == 0 && _tags.Count == 0 && lang is null && length is null)
         {
             ShowEmpty("Choose something to go on", "Pick a game or your favorites, or set a language, length or tags.", retry: false);
             return;
@@ -127,13 +307,7 @@ public partial class DiscoverWindow : Window, IPadDialog
         var notes = new List<string>();
         try
         {
-            var tags = new List<DiscoverTag>();
-            foreach (var name in tagNames)
-            {
-                StatusText.Text = $"Looking up the tag “{name}”…";
-                var found = await App.Services.Vndb.SearchTagsAsync(name, ct);
-                if (found.FirstOrDefault() is { } t) tags.Add(t); else notes.Add($"no VNDB tag called “{name}”");
-            }
+            var tags = _tags.ToList(); // v1.24: chosen from the picker, ids already known
             var req = new DiscoverRequest { ReferenceIds = refs, Language = lang, Length = length, Tags = tags, IncludeOwned = OwnedCheck.IsChecked == true, OwnedIds = _owned };
             Log.Info($"Discover: {(refs.Count == 0 ? "filters only" : $"{refs.Count} reference(s) {string.Join(",", refs)}")}, language {lang ?? "any"}, length {length?.ToString() ?? "any"}, tags {string.Join(",", tags.Select(t => t.Id))}, owned {req.IncludeOwned}");
             var (refVns, results, cached) = await Service.RunAsync(req, ct, p => Dispatcher.Invoke(() => StatusText.Text = p));
@@ -215,7 +389,7 @@ public partial class DiscoverWindow : Window, IPadDialog
         try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true })?.Dispose(); } catch (Exception ex) { Log.Warn(ex.Message); }
     }
 
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Close_Click(object sender, RoutedEventArgs e) => Finish();
 
     /// <summary>v1.21: the user asked to open Want to read (the main window opens it once Discover has closed).</summary>
     public bool WishlistRequested { get; private set; }
@@ -223,7 +397,7 @@ public partial class DiscoverWindow : Window, IPadDialog
     private void Wishlist_Click(object sender, RoutedEventArgs e)
     {
         WishlistRequested = true;
-        Close();
+        Finish();
     }
 
     private void UpdateWishlistButton()
@@ -263,18 +437,18 @@ public partial class DiscoverWindow : Window, IPadDialog
 
     private void ShowSavedToast(string title, string vnId)
     {
-        _toastTitle = title; _toastVnId = vnId; _toastOrigin = PadNavigator.FocusOf(this) as FrameworkElement;
+        _toastTitle = title; _toastVnId = vnId; _toastOrigin = PadNavigator.FocusOf(Scope) as FrameworkElement;
         SavedToastText.Text = $"Saved “{title}” to Want to read";
         SavedToast.Visibility = Visibility.Visible;
         FooterText.Visibility = Visibility.Collapsed;
         // The Y badge only while the controller is in use (with a mouse, the button is enough).
-        OpenListGlyph.Visibility = PadFocus.GetActive(this) ? Visibility.Visible : Visibility.Collapsed;
+        OpenListGlyph.Visibility = PadFocus.GetActive(Scope) ? Visibility.Visible : Visibility.Collapsed;
         _toastTimer?.Stop();
         _toastTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
         _toastTimer.Tick += (_, _) =>
         {
             // Kept while the controller is on Open list; otherwise it goes after a few seconds.
-            if (ReferenceEquals(PadNavigator.FocusOf(this), OpenListButton)) return;
+            if (ReferenceEquals(PadNavigator.FocusOf(Scope), OpenListButton)) return;
             HideSavedToast();
         };
         _toastTimer.Start();
@@ -286,7 +460,7 @@ public partial class DiscoverWindow : Window, IPadDialog
         _toastTimer?.Stop();
         _toastTimer = null;
         if (SavedToast.Visibility != Visibility.Visible) return;
-        bool hadFocus = ReferenceEquals(PadNavigator.FocusOf(this), OpenListButton);
+        bool hadFocus = ReferenceEquals(PadNavigator.FocusOf(Scope), OpenListButton);
         SavedToast.Visibility = Visibility.Collapsed;
         FooterText.Visibility = Visibility.Visible;
         if (hadFocus) PadNavigator.SetFocus(_toastOrigin is { IsVisible: true } o ? o : WishlistButton);
@@ -299,7 +473,7 @@ public partial class DiscoverWindow : Window, IPadDialog
         Log.Info($"Discover: Open list from the saved confirmation ('{_toastTitle}')");
         WishlistRequested = true;
         WishlistSelect = WantToRead.NormalizeId(_toastVnId);
-        Close();
+        Finish();
     }
 
     private string? _toastVnId;
@@ -310,7 +484,7 @@ public partial class DiscoverWindow : Window, IPadDialog
     private async Task FetchAsync(string id, string title)
     {
         var item = await Wishlist.RefreshDetailsAsync(id);
-        if (!IsLoaded) return;
+        if (_finished && !Embedded) return;
         StatusText.Text = item is null ? $"Saved “{title}”. Its details couldn't be fetched now; Want to read can try again." : $"Saved “{title}” to Want to read (available offline).";
     }
 
@@ -323,7 +497,7 @@ public partial class DiscoverWindow : Window, IPadDialog
     /// </summary>
     public bool HandlePad(Core.Input.NavCommand cmd)
     {
-        var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        var f = PadNavigator.FocusOf(Scope) as FrameworkElement;
         switch (cmd)
         {
             case Core.Input.NavCommand.Details when SavedToastShown: // v1.22: Y = Open list while the saved confirmation shows

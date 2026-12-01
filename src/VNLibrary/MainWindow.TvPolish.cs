@@ -204,6 +204,18 @@ public partial class MainWindow
             if (!pad) Add("", "Ctrl+Enter", "Save note", () => CloseNoteEditor(save: true));
             Add("B", "Esc", "Cancel", () => CloseNoteEditor(save: false));
         }
+        else if (ShuffleOpen)
+        {
+            // v1.24 Pick something
+            Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
+            Add("B", "Esc", "Close", () => CloseShuffle("footer"));
+        }
+        else if (DiscoverOpen && f is not ComboBoxItem)
+        {
+            // v1.24 Discover page
+            Add("A", "Enter", "Select", Cmd(NavCommand.Accept));
+            Add("B", "Esc", "Back", Cmd(NavCommand.Back));
+        }
         else if (TvCollectionsOpen && !TvSheetOpen)
         {
             // v1.24 My Collections

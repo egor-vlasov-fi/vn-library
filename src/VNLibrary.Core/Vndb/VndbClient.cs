@@ -107,6 +107,7 @@ public sealed class VndbClient : IDisposable
         Languages = (n["languages"] as JsonArray)?.Select(x => Str(x)).Where(x => x is not null).Select(x => x!).ToList() ?? new List<string>(),
         ImageUrl = Str(n["image"]?["url"]),
         ThumbnailUrl = Str(n["image"]?["thumbnail"]),
+        Platforms = (n["platforms"] as JsonArray)?.Select(x => Str(x)).Where(x => x is not null).Select(x => x!).ToList() ?? new List<string>(),
         ImageSexual = Num(n["image"]?["sexual"]),
         ImageViolence = Num(n["image"]?["violence"]),
         LengthCategory = Int(n["length"]),

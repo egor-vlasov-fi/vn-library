@@ -94,6 +94,8 @@ public sealed class EntryViewModel : ObservableObject
             ? SteamPlaytime.Effective(Model.PlayTimeSeconds, Model.LastPlayedUtc, sp)
             : (Model.PlayTimeSeconds, Model.LastPlayedUtc, false);
     public bool PlayFromSteam => EffectivePlay.FromSteam;
+    /// <summary>v1.24: the play time shown for this edition (Steam's when it is larger), for "Time played" chips.</summary>
+    public long? EffectivePlaySeconds => EffectivePlay.Seconds;
     /// <summary>Under a cover: "12 h 40 min · Yesterday".</summary>
     public string? CoverPlayText => PlayTimeText.Short(EffectivePlay.Seconds, EffectivePlay.Last, DateTime.UtcNow);
     public bool HasCoverPlayText => CoverPlayText is not null;

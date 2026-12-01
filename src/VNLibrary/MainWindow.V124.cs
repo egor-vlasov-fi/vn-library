@@ -8,6 +8,8 @@ using VNLibrary.Views;
 using VNLibrary.Core;
 using VNLibrary.Core.Input;
 using VNLibrary.Core.Saves;
+using VNLibrary.Core.Models;
+using VNLibrary.Core.Vndb;
 using VNLibrary.Services;
 
 namespace VNLibrary;
@@ -320,5 +322,220 @@ public partial class MainWindow
                 moved?.BringIntoView(new Rect(-30, -30, moved.ActualWidth + 60, moved.ActualHeight + 60));
                 break;
         }
+    }
+
+    // ---------- Section 4: Discover as a page of the main window ----------
+
+    private Views.DiscoverWindow? _discover;
+    private FrameworkElement? _discoverRoot, _discoverOrigin, _discoverFocus;
+    private string _discoverKey = "";
+    /// <summary>Discover was left for Want to read: B there comes back to it as it was.</summary>
+    private bool _discoverParked;
+    private bool DiscoverOpen => DiscoverPage.Visibility == Visibility.Visible || TvDiscoverPage.Visibility == Visibility.Visible;
+
+    private void ShowDiscoverPage(List<Views.DiscoverGame> games, List<string> favorites, HashSet<string> owned, string? referenceVnId, FrameworkElement? origin)
+    {
+        string key = string.Join("|", games.Select(g => g.VnId)) + "#" + string.Join("|", favorites);
+        bool reuse = _discover is not null && key == _discoverKey;
+        if (!reuse)
+        {
+            _discover?.Cancel();
+            _discover = new Views.DiscoverWindow(games, favorites, owned, referenceVnId: null);
+            _discoverRoot = _discover.Detach();
+            _discover.Finished += OnDiscoverFinished;
+            _discoverKey = key;
+            _discoverFocus = null;
+        }
+        else _discover!.Resume();
+        _discoverOrigin = origin;
+        _discoverParked = false;
+        HostDiscover();
+        if (referenceVnId is not null) _discover!.StartMoreLike(referenceVnId);
+        Log.Info($"Discover page shown ({(reuse ? "kept: same search, filters and results" : "new")}){(referenceVnId is null ? "" : $", more like {referenceVnId}")}");
+    }
+
+    /// <summary>Put the page into the Desktop or TV host (it moves with the mode) and focus where it was left.</summary>
+    private void HostDiscover()
+    {
+        if (_discoverRoot is null) return;
+        DiscoverHost.Child = null; TvDiscoverHost.Child = null;
+        if (_tv)
+        {
+            _discoverRoot.LayoutTransform = new ScaleTransform(1.3, 1.3);
+            TvDiscoverCard.Height = Math.Clamp(TvOverlayRoom() - 50, 420, 980);
+            TvDiscoverCard.Width = Math.Min(1700, Math.Max(800, TvRoot.ActualWidth / Math.Max(0.1, TvScale.ScaleX) - 100));
+            TvDiscoverHost.Child = _discoverRoot;
+            TvDiscoverPage.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _discoverRoot.LayoutTransform = Transform.Identity;
+            DiscoverHost.Child = _discoverRoot;
+            DiscoverPage.Visibility = Visibility.Visible;
+        }
+        Dispatcher.BeginInvoke(() =>
+        {
+            var target = _discoverFocus is { IsVisible: true } f && _discoverRoot.IsAncestorOf(f) ? f
+                : _discoverRoot.FindName("SearchButton") as FrameworkElement;
+            if (target is not null) PadNavigator.SetFocus(target);
+            target?.BringIntoView();
+            if (_tv) QueueTvHints();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void HideDiscoverPage()
+    {
+        _discoverFocus = PadNavigator.FocusOf(this) as FrameworkElement is { } f && _discoverRoot?.IsAncestorOf(f) == true ? f : _discoverFocus;
+        DiscoverPage.Visibility = TvDiscoverPage.Visibility = Visibility.Collapsed;
+        DiscoverHost.Child = null; TvDiscoverHost.Child = null;
+    }
+
+    private void OnDiscoverFinished()
+    {
+        if (_discover is not { } d) return;
+        HideDiscoverPage();
+        if (d.WishlistRequested)
+        {
+            _discoverParked = true; // B on Want to read comes back here
+            OpenWishlist(_discoverOrigin, d.WishlistSelect is null ? "Discover" : "Discover: Open list", d.WishlistSelect);
+            return;
+        }
+        _discoverParked = false;
+        Log.Info("Discover page closed");
+        if (_discoverOrigin is { IsVisible: true } o) PadNavigator.SetFocus(o);
+        else if (_tv) EnsureTvFocus();
+        else FocusCover(null);
+        if (_tv) QueueTvHints();
+    }
+
+    /// <summary>B on Want to read after arriving from Discover: back to Discover with its search, results and focus.</summary>
+    private bool ResumeParkedDiscover(string how)
+    {
+        if (!_discoverParked || _discover is null) return false;
+        _discoverParked = false;
+        _discover.Resume();
+        HostDiscover();
+        Log.Info($"Discover page resumed ({how})");
+        return true;
+    }
+
+    /// <summary>Controller on the Discover page: its own rules first (B: result → Save → Find suggestions), then B closes the page.</summary>
+    private void HandleDiscoverPad(NavCommand cmd)
+    {
+        if (_discover is not { } d) return;
+        if (d.HandlePad(cmd)) return;
+        switch (cmd)
+        {
+            case NavCommand.Back: d.Cancel(); OnDiscoverFinishedByBack(); break;
+            case NavCommand.Accept:
+                if (PadNavigator.FocusOf(this) is FrameworkElement f && _discoverRoot?.IsAncestorOf(f) == true) PadNavigator.Activate(f);
+                break;
+        }
+    }
+
+    private void OnDiscoverFinishedByBack()
+    {
+        Log.Info("Discover: B → back");
+        HideDiscoverPage();
+        _discoverParked = false;
+        if (_discoverOrigin is { IsVisible: true } o) PadNavigator.SetFocus(o);
+        else if (_tv) EnsureTvFocus();
+        else FocusCover(null);
+        if (_tv) QueueTvHints();
+    }
+
+    /// <summary>Keyboard on the Discover page: Esc goes back; everything else is the form's own (typing a tag, Enter, Tab).</summary>
+    private bool DiscoverKey(KeyEventArgs e)
+    {
+        if (!DiscoverOpen) return false;
+        if (e.Key == Key.Escape) { e.Handled = true; HandleDiscoverPad(NavCommand.Back); }
+        return true; // TV / shelf shortcuts never act behind the page
+    }
+
+    // ---------- Section 4: Want to read facts and screenshots ----------
+
+    /// <summary>Chips for a saved work; "Time played" only when a library edition of it has play time (the largest one).</summary>
+    private List<FactChip> WantChipsFor(WantToReadItem i, List<WantLibraryMatch> matches)
+    {
+        long? played = matches.Select(m => _vm.Entries.FirstOrDefault(x => x.Id == m.EntryId)?.EffectivePlaySeconds).Where(x => x is > 0).DefaultIfEmpty(null).Max();
+        return FactChips.For(i.Languages, i.Released, i.Releases.SelectMany(r => r.Platforms), i.LengthMinutes, i.LengthCategory, played, maxLanguages: _tv ? 3 : 4);
+    }
+
+    private void FillFactChips(Panel target, IReadOnlyList<FactChip> chips, bool tv)
+    {
+        target.Children.Clear();
+        foreach (var c in chips)
+        {
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(tv ? 12 : 9), Padding = tv ? new Thickness(12, 4, 14, 6) : new Thickness(8, 2, 10, 3), Margin = new Thickness(0, 0, tv ? 10 : 6, tv ? 10 : 6),
+                Background = (Brush)FindResource(c.Kind == "played" ? "T_33F2A488" : "T_8C150F11"),
+                Child = new StackPanel { Orientation = Orientation.Horizontal, Children =
+                {
+                    new TextBlock { Text = c.Glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = tv ? 17 : 11.5, Margin = new Thickness(0, 1, tv ? 9 : 6, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("AccentHoverBrush") },
+                    new TextBlock { Text = c.Text, FontSize = tv ? 19 : 12.5, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC") },
+                } },
+            };
+            System.Windows.Automation.AutomationProperties.SetName(chip, c.Name);
+            target.Children.Add(chip);
+        }
+        target.Visibility = chips.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private List<VndbImage> _wantShots = new();
+
+    /// <summary>
+    /// Permitted VNDB screenshots of the shown work (the library's content filter). Tiles only for pictures already cached on
+    /// this PC; nothing is downloaded while browsing. View opens the shared viewer, which fetches only the picture shown.
+    /// </summary>
+    private void ShowWantShots(WantToReadItem i)
+    {
+        _wantShots = ScreenshotPicker.Gallery(i.Screenshots).ToList();
+        int n = _wantShots.Count;
+        WantShotsSection.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvWantShots.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        WantShotTiles.Children.Clear();
+        if (n == 0) return;
+        WantShotsButton.Content = n == 1 ? "View screenshot" : $"View {n} screenshots";
+        TvWantShotsText.Text = n == 1 ? "View screenshot" : $"View {n} screenshots";
+        var cached = new List<(int Index, string Path)>();
+        for (int k = 0; k < n && cached.Count < 3; k++)
+        {
+            var s = _wantShots[k];
+            string? path = (s.Thumbnail is { } t ? S.Screenshots.TryGet(t) : null) ?? S.Screenshots.TryGet(s.Url);
+            if (path is not null) cached.Add((k, path));
+        }
+        WantShotsNote.Text = cached.Count == 0 ? "Not downloaded yet; opening one fetches only that picture." : n > cached.Count ? $"{cached.Count} shown from this PC." : "";
+        string vnId = i.VnId;
+        foreach (var (index, path) in cached)
+        {
+            var tile = new Button { Style = (Style)FindResource("OutlineButton"), Tag = "wshot", Width = 150, Height = 88, Padding = new Thickness(0), Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand };
+            System.Windows.Automation.AutomationProperties.SetName(tile, $"Screenshot {index + 1} from VNDB");
+            var img = new Image { Stretch = Stretch.UniformToFill };
+            tile.Content = new Border { CornerRadius = new CornerRadius(6), ClipToBounds = true, Child = img };
+            int at = index;
+            tile.Click += (_, _) => OpenWantViewer(at, tile);
+            WantShotTiles.Children.Add(tile);
+            Task.Run(() => Art.Load(path, 300)).ContinueWith(t => { if (_want?.VnId == vnId) img.Source = t.Result; }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+        Log.Info($"Want to read: {n} permitted screenshot(s) for {vnId}, {cached.Count} shown from the cache (nothing downloaded)");
+    }
+
+    private void WantShots_Click(object sender, RoutedEventArgs e) => OpenWantViewer(0, sender as IInputElement);
+
+    /// <summary>The shared screenshot viewer on a saved work's VNDB screenshots (explicit: fetches the picture shown).</summary>
+    private void OpenWantViewer(int index, IInputElement? from)
+    {
+        if (_wantShots.Count == 0) return;
+        _focusBeforeOverlay = from ?? Keyboard.FocusedElement;
+        _viewerEntryId = Guid.Empty; // not a library edition: Set as banner doesn't apply
+        _viewerItems = _wantShots.Select(g => new ViewerItem(g, null)).ToList();
+        _viewerIndex = Math.Clamp(index, 0, _viewerItems.Count - 1);
+        ViewerOverlay.Visibility = Visibility.Visible;
+        ViewerSetBanner.Visibility = Visibility.Collapsed; // not a library edition
+        PadNavigator.SetFocus(ViewerClose);
+        ShowViewerImage();
+        if (_tv) QueueTvHints();
+        Log.Info($"Viewer: Want to read screenshots {_viewerIndex + 1}/{_viewerItems.Count} for {_want?.VnId}");
     }
 }

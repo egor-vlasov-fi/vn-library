@@ -62,7 +62,7 @@ public partial class MainWindow
         // TV Mode is sized for the couch at every resolution; the desktop Text size setting would push it off screen.
         TextScale.SetExclude(TvRoot, true);
         TvLibraryList.ItemsSource = _tvLibrary;
-        PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot)) && !TvControllerHost.IsAncestorOf(fe); // v1.24: the desktop form on the controller page uses the shared halo
+        PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot)) && !TvControllerHost.IsAncestorOf(fe) && !TvDiscoverHost.IsAncestorOf(fe); // v1.24 (Pick something is outside TvRoot and uses the shared halo): the desktop form on the controller page uses the shared halo
         InitTvPolish();
         InitTvPointer();
         _vm.RecentChanged += () => { if (_tv) RefreshTvLists("Continue changed"); };
@@ -371,7 +371,7 @@ public partial class MainWindow
 
     private bool OverlayOpen => NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible
         || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
-        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || TvControllerOpen || TvCollectionsOpen
+        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || TvControllerOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
         || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
     private (Guid? Id, string Part)? TvFocusKey()
@@ -627,12 +627,13 @@ public partial class MainWindow
     private void TvBack(FrameworkElement? f, bool inTv)
     {
         if (!inTv) { EnsureTvFocus(); return; }
-        if (f!.Tag is "wprimary" or "wrefresh" or "wvndb" or "wmore") { FocusWantCard(null); return; } // v1.23: panel → the work's poster
+        if (f!.Tag is "wprimary" or "wrefresh" or "wvndb" or "wmore" or "wshots") { FocusWantCard(null); return; } // v1.23: panel → the work's poster
+        if (f.Tag is "wcover" && ResumeParkedDiscover("B on Want to read")) return; // v1.24: came from Discover → back to it
         if (f.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "play"); return; }
         // v1.24: B on a game inside a collection goes back one level, to My Collections on that collection's card.
         if (f.Tag is "cover" or "allgames" or "noresultsclear" && _tvPage == LibraryPage.Library && _vm.ActiveCollectionId is Guid col) { OpenTvCollectionsPage(col, "B in a collection"); return; }
         if (f.Tag is "qup" or "qdown" or "qremove" && f.DataContext is PlayNextRowViewModel { CanPlay: true } qrow) { FocusQueue(qrow.Id, "qplay"); return; }
-        if (f.Tag is "pick" or "discover" or "wishlist") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
+        if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
         if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames") { FocusTvGame(null, "cover"); return; }
         if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) || ReferenceEquals(f, TvTabWishlist))
         {

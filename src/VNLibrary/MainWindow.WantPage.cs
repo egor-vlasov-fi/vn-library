@@ -221,6 +221,10 @@ public partial class MainWindow
         WantReasonText.Text = i.Reason is { Length: > 0 } reason ? $"Suggested because: {reason}" : "";
         WantReasonText.Visibility = WantReasonText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         WantFactsText.Text = Facts(i);
+        var chips = WantChipsFor(i, matches); // v1.24
+        FillFactChips(WantChips, chips, tv: false);
+        FillFactChips(TvWantChips, chips, tv: true);
+        ShowWantShots(i);
         WantFactsText.Visibility = WantFactsText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         BuildWantLibrarySection(c, matches, importable);
         WantVndbButton.Visibility = primary == WantPrimary.OpenOnVndb ? Visibility.Collapsed : Visibility.Visible;
@@ -239,8 +243,7 @@ public partial class MainWindow
         TvWantAlt.Visibility = alt.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvWantState.Text = c.StateText;
         TvWantSynopsis.Text = synopsis;
-        TvWantFacts.Text = WantToRead.ReleaseSummary(i);
-        TvWantFacts.Visibility = TvWantFacts.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvWantFacts.Text = WantToRead.ReleaseSummary(i); // v1.24: kept for accessibility tools; shown as chips (TvWantChips)
         TvWantPrimaryText.Text = ptext;
         TvWantPrimaryIcon.Text = pglyph;
         System.Windows.Automation.AutomationProperties.SetName(TvWantPrimary, $"TV {ptext}");
@@ -258,8 +261,8 @@ public partial class MainWindow
 
     private static string Facts(WantToReadItem i)
     {
-        var facts = WantToRead.ReleaseSummary(i);
-        if (i.Rating is double rating) facts += $"{(facts.Length > 0 ? "\n" : "")}Rated {rating / 10:0.0} on VNDB ({i.VoteCount} votes)";
+        var facts = ""; // v1.24: languages, release, platforms and length are chips now
+        if (i.Rating is double rating) facts += $"Rated {rating / 10:0.0} on VNDB ({i.VoteCount} votes)";
         if (i.Developers.Count > 0) facts += $"{(facts.Length > 0 ? "\n" : "")}{string.Join(", ", i.Developers.Take(3))}";
         return facts;
     }

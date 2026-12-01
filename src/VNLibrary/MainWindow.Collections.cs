@@ -190,11 +190,6 @@ public partial class MainWindow
         var favorites = _vm.Entries.Where(x => x.Model.Favorite && !string.IsNullOrWhiteSpace(x.Model.VndbId)).Select(x => x.Model.VndbId!).Distinct().ToList();
         var owned = _vm.Entries.Select(x => x.Model.VndbId).Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Log.Info($"Discover opened ({how}){(referenceVnId is null ? "" : $" for {referenceVnId}")}: {games.Count} linked games, {favorites.Count} favorites");
-        var focus = PadNavigator.FocusOf(this) as FrameworkElement;
-        var dlg = new Views.DiscoverWindow(games, favorites, owned, referenceVnId, _tv ? Math.Max(1, TvScale.ScaleX * 1.3) : 1) { Owner = this };
-        dlg.ShowDialog();
-        if (dlg.WishlistRequested) { OpenWishlist(focus, dlg.WishlistSelect is null ? "Discover" : "Discover: Open list", dlg.WishlistSelect); return; } // v1.21; v1.22 Open list selects the saved work
-        if (focus is { IsVisible: true }) PadNavigator.SetFocus(focus);
-        else if (_tv) EnsureTvFocus();
+        ShowDiscoverPage(games, favorites, owned, referenceVnId, PadNavigator.FocusOf(this) as FrameworkElement); // v1.24: a page of this window
     }
 }

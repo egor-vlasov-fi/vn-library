@@ -12,6 +12,8 @@ public sealed record DiscoverVn(string Id, string Title)
     public string? Released { get; init; }
     /// <summary>Languages the work is available in on VNDB (VNDB leaves machine translations out).</summary>
     public IReadOnlyList<string> Languages { get; init; } = [];
+    /// <summary>v1.24 platforms of the work's releases (VNDB codes: win, swi, …).</summary>
+    public IReadOnlyList<string> Platforms { get; init; } = [];
     public string? ImageUrl { get; init; }
     public string? ThumbnailUrl { get; init; }
     public double ImageSexual { get; init; }
@@ -55,7 +57,7 @@ public sealed record DiscoverRequest
 /// </summary>
 public static class VndbDiscovery
 {
-    public const string VnFields = "id,title,alttitle,released,languages,image.url,image.thumbnail,image.sexual,image.violence,length,length_minutes,length_votes,rating,votecount," +
+    public const string VnFields = "id,title,alttitle,released,languages,platforms,image.url,image.thumbnail,image.sexual,image.violence,length,length_minutes,length_votes,rating,votecount," +
                                    "tags.id,tags.name,tags.rating,tags.spoiler,tags.lie,tags.category,developers.id,developers.name";
     public const string ReferenceFields = VnFields + ",relations.id,relations.title,relations.relation,relations.relation_official";
 

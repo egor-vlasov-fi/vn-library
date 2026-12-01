@@ -1599,6 +1599,7 @@ public partial class MainWindow : Window
         if (items.Count == 0) return;
         _focusBeforeOverlay = Keyboard.FocusedElement;
         _viewerEntryId = sel.Id;
+        ViewerSetBanner.Visibility = Visibility.Visible; // v1.24: hidden for Want to read screenshots
         _viewerItems = items;
         _viewerIndex = Math.Clamp(index, 0, items.Count - 1);
         ViewerOverlay.Visibility = Visibility.Visible;
@@ -1830,6 +1831,8 @@ public partial class MainWindow : Window
             return;
         }
         if (_tv && TvControllerKey(e)) return; // v1.24 in-app Controller settings
+        if (ShuffleOpen) { if (e.Key == Key.Escape) { CloseShuffle("Esc"); e.Handled = true; } return; } // v1.24 Pick something
+        if (DiscoverKey(e)) return; // v1.24 Discover page
         if (_tv && TvSheetKey(e)) { e.Handled = true; return; } // v1.21 TV status sheet
         if (PickerOverlay.Visibility == Visibility.Visible) { if (PickerKey(e)) e.Handled = true; return; } // v1.18
         if (_tv) { if (TvKey(e)) e.Handled = true; return; }
