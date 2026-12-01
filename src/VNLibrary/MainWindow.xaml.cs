@@ -1727,6 +1727,9 @@ public partial class MainWindow : Window
         ViewerOverlay.Visibility = Visibility.Collapsed;
         ++_viewerVersion;
         ViewerImage.Source = null;
+        // v1.24: Technical details opened from the TV game menu: back to that menu row.
+        if (wasDetails && _tvOverlayReturn is { } back && _tv) { _tvOverlayReturn = null; back(); return; }
+        _tvOverlayReturn = null;
         // v1.19 TV Details: Read more and the screenshots return to the control that opened them.
         if (_tv && TvDetailsOpen && _focusBeforeOverlay is FrameworkElement { IsVisible: true } tvf && TvDetails.IsAncestorOf(tvf)) { PadNavigator.SetFocus(tvf); TvDetailsReveal(tvf); QueueTvHints(); }
         else if (wasDescription && ReadMoreButton.IsVisible) ReadMoreButton.Focus();
@@ -1826,6 +1829,7 @@ public partial class MainWindow : Window
             else if (PageKeyScroll(e.Key)) e.Handled = true; // v1.21
             return;
         }
+        if (_tv && TvControllerKey(e)) return; // v1.24 in-app Controller settings
         if (_tv && TvSheetKey(e)) { e.Handled = true; return; } // v1.21 TV status sheet
         if (PickerOverlay.Visibility == Visibility.Visible) { if (PickerKey(e)) e.Handled = true; return; } // v1.18
         if (_tv) { if (TvKey(e)) e.Handled = true; return; }

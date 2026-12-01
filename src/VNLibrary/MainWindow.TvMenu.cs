@@ -40,13 +40,17 @@ public partial class MainWindow
         var rows = new List<SheetRow>
         {
             new(null, false, "Play", false, "Play", () => Launch(vm, "TV game menu")) { Glyph = "", Primary = true, Key = "play" },
-            new(null, false, "Details", false, "Details", () => OpenTvDetails(vm, part is "cover" or "play" ? part : "play", "game menu")) { Glyph = "", Note = _tvPadPrompts ? "Y" : "I", Key = "details" },
+            new(null, false, "Details", false, "Details", () =>
+            {
+                OpenTvDetails(vm, part is "cover" or "play" ? part : "play", "game menu");
+                _tvDetailsReturn = () => OpenTvGameSheet(vm, anchor, part, rowId, "details"); // v1.24: B in Details → this row
+            }) { Glyph = "", Shortcut = ("Y", "I"), Key = "details" },
             new(vm.Status, true, "Reading status", false, hasStatus ? $"Reading status: {vm.StatusText}" : "Reading status: not set",
                 () => OpenTvStatusSheet(vm, anchor, back: () => OpenTvGameSheet(vm, anchor, part, rowId, "status"), restore: restore))
                 { Note = hasStatus ? vm.StatusText : "Not set", Opens = true, Key = "status" },
             new(null, false, vm.HasNote ? "Edit note: where I left off" : "Add note: where I left off", false, vm.HasNote ? "Edit note" : "Add note",
                 () => OpenNoteEditor(vm, null)) { Glyph = "", Key = "note" },
-            new(null, false, "Controller settings", false, "Controller settings", () => OpenController(vm)) { Glyph = "", Key = "controller" },
+            new(null, false, "Controller settings", false, "Controller settings", () => OpenTvController(vm, () => OpenTvGameSheet(vm, anchor, part, rowId, "controller"))) { Glyph = "", Key = "controller" },
             new(null, false, queued >= 0 ? $"Remove from Play Next (#{queued + 1})" : "Add to Play Next", false, queued >= 0 ? "Remove from Play Next" : "Add to Play Next",
                 () => TogglePlayNext(vm, "TV game menu")) { Glyph = queued >= 0 ? "" : "", Key = "playnext" },
             new(null, false, "Collections", false, inCollections > 0 ? $"Collections: in {inCollections}" : "Collections",
@@ -66,19 +70,19 @@ public partial class MainWindow
         var rows = new List<SheetRow>
         {
             new(null, false, "Artwork", false, "", () => { }) { Heading = true },
-            new(null, false, "Change artwork…", false, "Change artwork", () => EditEntry(vm, EditSection.Artwork)) { Glyph = "", Key = "artwork" },
+            new(null, false, "Change artwork…", false, "Change artwork", () => { EditEntry(vm, EditSection.Artwork); ReturnToTvMenu(() => OpenTvGameMore(vm, anchor, part, rowId, "artwork"), "Artwork"); }) { Glyph = "", Key = "artwork" },
             new(null, false, vm.IsPinned ? "Unpin" : "Pin to top", false, vm.IsPinned ? "Unpin" : "Pin to top", () => TogglePin(vm)) { Glyph = vm.IsPinned ? "" : "", Key = "pin" },
             new(null, false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", () => ToggleFavorite(vm))
                 { Glyph = vm.IsFavorite ? "" : "", Key = "fav" },
             new(null, false, "Game", false, "", () => { }) { Heading = true },
-            new(null, false, "Game settings…", false, "Game settings", () => EditEntry(vm, EditSection.Details)) { Glyph = "", Key = "edit" },
+            new(null, false, "Game settings…", false, "Game settings", () => { EditEntry(vm, EditSection.Details); ReturnToTvMenu(() => OpenTvGameMore(vm, anchor, part, rowId, "edit"), "Game settings"); }) { Glyph = "", Key = "edit" },
             new(null, false, "VNDB", false, "", () => { }) { Heading = true },
             new(null, false, "More like this on VNDB…", false, "More like this on VNDB", () => OpenDiscover(vm.Model.VndbId, "More like this (TV)"))
                 { Glyph = "", Enabled = linked, Note = linked ? "" : "Link to VNDB first", Key = "morelike" },
             new(null, false, "Find on VNDB…", false, "Find on VNDB", () => LinkVndb(vm)) { Glyph = "", Key = "vndb" },
             new(null, false, "Files and technical", false, "", () => { }) { Heading = true },
             new(null, false, "Open screenshot folder", false, "Open screenshot folder", () => OpenShotsFolder(vm)) { Glyph = "", Key = "shots" },
-            new(null, false, "Technical details", false, "Technical details", () => ShowDetails(vm)) { Glyph = "", Key = "tech" },
+            new(null, false, "Technical details", false, "Technical details", () => { ShowDetails(vm); _tvOverlayReturn = () => OpenTvGameMore(vm, anchor, part, rowId, "tech"); }) { Glyph = "", Key = "tech" },
         };
         OpenTvSheet("Artwork & more", vm.Title, rows, anchor, "game menu: more", back: () => OpenTvGameSheet(vm, anchor, part, rowId, "more"), focusKey: focusKey,
             onCancel: restore, width: TvMenuWidth);

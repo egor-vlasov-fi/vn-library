@@ -204,6 +204,18 @@ public partial class MainWindow
             if (!pad) Add("", "Ctrl+Enter", "Save note", () => CloseNoteEditor(save: true));
             Add("B", "Esc", "Cancel", () => CloseNoteEditor(save: false));
         }
+        else if (TvCollectionsOpen && !TvSheetOpen)
+        {
+            // v1.24 My Collections
+            Add("A", "Enter", f?.Tag is "colmanage" ? "Manage collections" : "Show its games", Cmd(NavCommand.Accept));
+            Add("B", "Esc", "Back", Cmd(NavCommand.Back));
+        }
+        else if (TvControllerOpen && f is not ComboBoxItem)
+        {
+            // v1.24 controller settings page
+            Add("A", "Enter", f is CheckBox or RadioButton ? "Select" : "Choose", Cmd(NavCommand.Accept));
+            Add("B", "Esc", "Cancel", () => _tvCtl?.Cancel());
+        }
         else if (f is MenuItem or ComboBoxItem)
         {
             Add("A", "Enter", "Choose", () => { if (f is MenuItem mi) PadNavigator.Activate(mi); });
@@ -247,7 +259,7 @@ public partial class MainWindow
         {
             string? da = (f?.Tag as string) switch
             {
-                "dplay" => "Play", "dclose" => "Close details", "dmore" => "Read the full text", "dshot" => "View screenshot", "dstatus" => "Set status",
+                "dplay" => "Play", "dclose" => "Close details", "dmore" or "dabout" => "Read the full text", "dshot" => "View screenshot", "dstatus" => "Set status",
                 "dnote" => (TvDetails.DataContext as EntryViewModel)?.NoteActionText ?? "Note",
                 "dtabv" => TvShotTabVndb.IsChecked == true ? null : "Show VNDB screenshots",
                 "dtabm" => TvShotTabMine.IsChecked == true ? null : "Show my screenshots",
@@ -395,6 +407,8 @@ public partial class MainWindow
         bool first = !_tvDetailsOpenedOnce;
         _tvDetailsOpenedOnce = true;
         if (TvDetailsOpen) CloseTvDetails("replaced", refocus: false, animate: false);
+        _tvDetailsReturn = null; // v1.24: set again by the game menu when it opened Details
+        _tvDetailsLastHeader = null;
         _tvDetailsFrom = (vm.Id, part, _tvPage);
         var scroll = _tvPage == LibraryPage.Library ? TvLibraryScroll : TvContinueScroll;
         double offset = scroll.VerticalOffset;
@@ -587,7 +601,7 @@ public partial class MainWindow
         int total = (int)Math.Round(probe.DesiredSize.Height / lineH);
         double viewport = TvDetailsScroll.ViewportHeight > 0 ? TvDetailsScroll.ViewportHeight : TvDetailsScroll.ActualHeight;
         // Above the text: the content's top margin and the About heading; below it: Read more and a peek at Screenshots.
-        double above = TvDetailsScrollContent.Margin.Top + TvDetailsAboutHeading.ActualHeight + tb.Margin.Top;
+        double above = TvDetailsScrollContent.Margin.Top + TvDetailsAboutHeading.ActualHeight + TvDetailsAbout.Margin.Top;
         double below = 16 + 54 + 14; // Read more (margin + height) and a little air; Screenshots follow below (the bottom fade shows there's more)
         var (lines, hidden) = AboutFit.Lines(viewport - above - below, lineH, total, minLines: 4);
         tb.MaxHeight = lines * lineH + 0.5;
@@ -599,7 +613,7 @@ public partial class MainWindow
     {
         if (TvDetails.DataContext is not EntryViewModel vm) return;
         if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm;
-        _focusBeforeOverlay = TvDetailsMore;
+        _focusBeforeOverlay = sender as IInputElement ?? TvDetailsMore; // v1.24: Read more or About's text
         DescriptionScroll.ScrollToTop();
         DescriptionOverlay.Visibility = Visibility.Visible;
         PadNavigator.SetFocus(DescriptionCloseButton);
@@ -760,6 +774,8 @@ public partial class MainWindow
         if (!TvDetailsOpen) return;
         var from = _tvDetailsFrom;
         _tvDetailsFrom = null;
+        var menuReturn = _tvDetailsReturn; // v1.24: opened from the game menu → B goes back to its Details row
+        _tvDetailsReturn = null;
         ++_tvDetailsVersion;
         ++_tvShotsVersion;
         WatchTvDetails(null);
@@ -777,7 +793,12 @@ public partial class MainWindow
             UpdateTvEmptyStates();
             TvRoot.UpdateLayout();
             scroll.ScrollToVerticalOffset(Math.Min(offset, scroll.ScrollableHeight));
-            if (refocus && from is { } f && f.Page == _tvPage)
+            if (refocus && menuReturn is not null && from is { } mf && mf.Page == _tvPage)
+            {
+                menuReturn();
+                Log.Info($"TV Mode: details closed ({how}); back to the game menu");
+            }
+            else if (refocus && from is { } f && f.Page == _tvPage)
             {
                 FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == f.Id), f.Part);
                 Log.Info($"TV Mode: details closed ({how}); focus back on {PadNavigator.DescribeFocus(this)}");
@@ -809,7 +830,7 @@ public partial class MainWindow
             var choice = ResolveHeroArt(entry, paths, shots, allowDownload: false);
             BitmapSource? wide = choice.Display == HeroDisplay.Wide && choice.Path is not null ? LoadCached(choice.Path, (int)Math.Clamp(headerW, 700, 1600)) : null;
             string? coverPath = paths.ResolveArt(entry.EffectiveCoverFile) is { } cp && System.IO.File.Exists(cp) ? cp : null;
-            BitmapSource? cover = wide is null && coverPath is not null ? Art.Load(coverPath, 520) : null;
+            BitmapSource? cover = wide is null && coverPath is not null ? Art.LoadCover(coverPath, 520) : null;
             var colors = Palette(choice.Path ?? coverPath);
             return (Wide: wide, Cover: cover, Kind: choice.Kind, Colors: colors, Ms: sw.Elapsed.TotalMilliseconds);
         }).ContinueWith(t =>

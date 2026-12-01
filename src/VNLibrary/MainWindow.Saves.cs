@@ -160,6 +160,7 @@ public partial class MainWindow
             HideSaveThumb();
         }
         System.Windows.Automation.AutomationProperties.SetName(SaveSection, $"Saves: {SaveWhenText.Text}");
+        if (_tv) Dispatcher.BeginInvoke(FocusTvSaveSection, DispatcherPriority.Loaded); // v1.24 launch menu → Newest save
     }
 
     private void HideSaveThumb()

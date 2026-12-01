@@ -58,6 +58,12 @@ public sealed class AppSettings
     /// same page, scroll position, selected game and focus (unless you're using another app).
     /// </summary>
     public bool ReturnToLauncherOnExit { get; set; } = true;
+    /// <summary>v1.24 TV Mode size of menus, panels and buttons: Compact, Default (the size TV Mode always had) or Large.</summary>
+    public string TvUiSize { get; set; } = "Default";
+    /// <summary>v1.24 TV Mode: A on a Library cover opens a small launch menu (Play, Newest save, Controller settings); off = A plays at once.</summary>
+    public bool TvLaunchSheet { get; set; } = true;
+    /// <summary>v1.24 TV UI size as a scale factor of the 1920×1080 design.</summary>
+    public double TvUiScale => TvUiSize switch { "Compact" => 0.88, "Large" => 1.14, _ => 1.0 };
 
     /// <summary>User-chosen Steam folder, used when automatic detection fails or is wrong.</summary>
     public string? SteamPathOverride { get; set; }

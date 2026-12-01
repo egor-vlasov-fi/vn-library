@@ -35,6 +35,42 @@ public static class Art
     }
 
     /// <summary>
+    /// v1.24 covers: like <see cref="Load"/>, but a thin light scan border on any edge (<see cref="Core.Models.EdgeTrim"/>) is left
+    /// out, so a dark rounded poster has no light seam along its edges. Only the outer 1–2 decoded lines; the file is untouched.
+    /// </summary>
+    public static BitmapSource? LoadCover(string? path, int decodeWidth)
+    {
+        var src = Load(path, decodeWidth);
+        if (src is null || src.PixelWidth < 32 || src.PixelHeight < 32) return src;
+        try
+        {
+            var bgra = src.Format == PixelFormats.Bgra32 || src.Format == PixelFormats.Bgr32 ? src : new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+            int w = bgra.PixelWidth, h = bgra.PixelHeight;
+            double Lum(int x, int y, int cw, int ch)
+            {
+                var px = new byte[cw * ch * 4];
+                bgra.CopyPixels(new Int32Rect(x, y, cw, ch), px, cw * 4, 0);
+                double sum = 0;
+                for (int i = 0; i < px.Length; i += 4) sum += 0.114 * px[i] + 0.587 * px[i + 1] + 0.299 * px[i + 2];
+                return sum / (cw * ch);
+            }
+            int Edge(Func<int, double> line) => Core.Models.EdgeTrim.Lines(Enumerable.Range(0, 5).Select(line).ToArray());
+            int top = Edge(k => Lum(0, k, w, 1)), bottom = Edge(k => Lum(0, h - 1 - k, w, 1));
+            int left = Edge(k => Lum(k, 0, 1, h)), right = Edge(k => Lum(w - 1 - k, 0, 1, h));
+            if (top + bottom + left + right == 0) return src;
+            var crop = new CroppedBitmap(src, new Int32Rect(left, top, w - left - right, h - top - bottom));
+            crop.Freeze();
+            Log.Info($"Cover {Path.GetFileName(path)}: light edge lines left out (top {top}, right {right}, bottom {bottom}, left {left} px of {w}x{h})");
+            return crop;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not check cover edges of {path}: {ex.Message}");
+            return src;
+        }
+    }
+
+    /// <summary>
     /// A small, heavily blurred copy for the ambient backdrop when no full-size background exists. Blurred once on the CPU,
     /// so the window doesn't run a full-screen blur effect every frame; upscaling an already-blurred image stays smooth.
     /// </summary>

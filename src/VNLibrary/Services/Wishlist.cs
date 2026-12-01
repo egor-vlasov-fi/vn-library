@@ -118,5 +118,5 @@ public static class Wishlist
 
     /// <summary>The cached cover (null when hidden by the content filter or not cached).</summary>
     public static ImageSource? Cover(WantToReadItem item, int decodeWidth = 300) =>
-        item.CoverHidden || item.CoverFile is null ? null : Art.Load(Path.Combine(App.Services.Paths.Root, item.CoverFile), decodeWidth);
+        item.CoverHidden || item.CoverFile is null ? null : Art.LoadCover(Path.Combine(App.Services.Paths.Root, item.CoverFile), decodeWidth);
 }

@@ -39,6 +39,8 @@ public partial class MainWindow
         public bool Stay { get; init; }
         /// <summary>v1.22: the row's id, so a page can come back to it (B from a sub-page).</summary>
         public string? Key { get; init; }
+        /// <summary>v1.24: the shortcut for this row (a pad button: drawn as its Xbox glyph; keyboard: a key cap), never a bare letter.</summary>
+        public (string Pad, string Key)? Shortcut { get; init; }
     }
 
     private bool TvSheetOpen => TvSheet.Visibility == Visibility.Visible;
@@ -52,6 +54,8 @@ public partial class MainWindow
     private void OpenTvSheet(string title, string subtitle, IReadOnlyList<SheetRow> rows, FrameworkElement anchor, string name, Action? back = null, string? focusKey = null, Action? onCancel = null, double width = 660)
     {
         TvSheetCard.Width = width;
+        TvSheetScroll.MaxHeight = Math.Clamp(TvOverlayRoom() - 250, 300, 760); // v1.24: the card stays on screen at every TV UI size
+        TvSheetScrimGhost.BeginAnimation(OpacityProperty, null); TvSheetScrimGhost.Visibility = Visibility.Collapsed; // v1.24: back to a menu: no double dimming
         _tvSheetAnchor = anchor;
         _tvSheetName = name;
         _tvSheetBack = back;
@@ -93,6 +97,13 @@ public partial class MainWindow
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (r.Note is { Length: > 0 } note)
                 right.Children.Add(new TextBlock { Text = note, FontSize = 22, Margin = new Thickness(0, 0, r.Opens || r.Saved ? 14 : 0, 1), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFEADFD9") });
+            if (r.Shortcut is { } sc)
+                right.Children.Add(_tvPadPrompts ? PadGlyph(sc.Pad, 0.8) : new Border
+                {
+                    CornerRadius = new CornerRadius(6), Padding = new Thickness(9, 1, 9, 3), BorderThickness = new Thickness(1.5), VerticalAlignment = VerticalAlignment.Center,
+                    BorderBrush = (Brush)FindResource("T_8CF4ECE7"),
+                    Child = new TextBlock { Text = sc.Key, FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("T_FFEADFD9") },
+                });
             if (r.Saved)
             {
                 right.Children.Add(new Border
@@ -119,7 +130,7 @@ public partial class MainWindow
             bool opens = r.Opens || r.Stay;
             row.Click += (_, _) => { if (opens) choose(); else CloseTvSheet("chosen", choose); };
             System.Windows.Automation.AutomationProperties.SetName(row, r.AutomationName + (r.Saved ? $" ({r.SavedText.ToLowerInvariant()})" : ""));
-            row.GotKeyboardFocus += (_, _) => row.BringIntoView(new Rect(0, -20, row.ActualWidth, row.ActualHeight + 40));
+            row.GotKeyboardFocus += (_, _) => row.BringIntoView(new Rect(0, -26, row.ActualWidth, row.ActualHeight + 52)); // v1.24: with its glow
             TvSheetRows.Children.Add(row);
             if (r.Saved && r.Enabled) focus ??= row;
             if (focusKey is not null && r.Key == focusKey && r.Enabled) keyed = row;
@@ -134,6 +145,7 @@ public partial class MainWindow
     {
         if (!TvSheetOpen) return;
         TvSheet.Visibility = Visibility.Collapsed;
+        FadeTvSheetScrim();
         TvSheetRows.Children.Clear();
         Log.Info($"TV sheet '{_tvSheetName}' closed ({how})");
         var anchor = _tvSheetAnchor;
@@ -157,6 +169,19 @@ public partial class MainWindow
             else EnsureTvFocus();
             QueueTvHints();
         }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// v1.24: the dimmed backdrop fades out instead of vanishing in one frame, so a choice that opens something (Details slides
+    /// in) looks the same as opening it directly. A plain brush, so it costs nothing while the panel slides.
+    /// </summary>
+    private void FadeTvSheetScrim()
+    {
+        if (!Animate) return;
+        var a = new System.Windows.Media.Animation.DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(170)) { EasingFunction = new System.Windows.Media.Animation.QuadraticEase() };
+        a.Completed += (_, _) => { TvSheetScrimGhost.BeginAnimation(OpacityProperty, null); TvSheetScrimGhost.Opacity = 0; TvSheetScrimGhost.Visibility = Visibility.Collapsed; };
+        TvSheetScrimGhost.Visibility = Visibility.Visible;
+        TvSheetScrimGhost.BeginAnimation(OpacityProperty, a);
     }
 
     private void HandleTvSheetPad(NavCommand cmd)

@@ -51,7 +51,7 @@ public partial class MainWindow
     }
 
     private void CollectionsButton_Click(object sender, RoutedEventArgs e) => OpenCollectionsMenu((FrameworkElement)sender, tv: false);
-    private void TvCollections_Click(object sender, RoutedEventArgs e) => OpenTvCollectionsSheet((FrameworkElement)sender); // v1.22: couch-sized sheet
+    private void TvCollections_Click(object sender, RoutedEventArgs e) => OpenTvCollectionsPage(_vm.ActiveCollectionId, "My Collections button"); // v1.24: a page of cards
 
     private MenuItem Item(string header, string? glyph, Action click, bool check = false, string? note = null)
     {

@@ -62,7 +62,7 @@ public partial class MainWindow
         // TV Mode is sized for the couch at every resolution; the desktop Text size setting would push it off screen.
         TextScale.SetExclude(TvRoot, true);
         TvLibraryList.ItemsSource = _tvLibrary;
-        PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot));
+        PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot)) && !TvControllerHost.IsAncestorOf(fe); // v1.24: the desktop form on the controller page uses the shared halo
         InitTvPolish();
         InitTvPointer();
         _vm.RecentChanged += () => { if (_tv) RefreshTvLists("Continue changed"); };
@@ -237,8 +237,10 @@ public partial class MainWindow
     private void UpdateTvScale()
     {
         if (TvRoot.ActualWidth <= 0 || TvRoot.ActualHeight <= 0) return;
-        double s = Math.Max(0.6, Math.Min(TvRoot.ActualWidth / 1920, TvRoot.ActualHeight / 1080));
+        // v1.24: times the TV UI size (Compact / Default / Large); never below a readable minimum.
+        double s = Math.Max(0.6, Math.Min(TvRoot.ActualWidth / 1920, TvRoot.ActualHeight / 1080) * S.Settings.TvUiScale);
         if (Math.Abs(TvScale.ScaleX - s) < 0.001) return;
+        Log.Info($"TV Mode: scale {s:0.###} (TV UI size {S.Settings.TvUiSize}; layout {TvRoot.ActualWidth / s:0}x{TvRoot.ActualHeight / s:0})");
         TvScale.ScaleX = TvScale.ScaleY = s;
         ApplyTvOverlayScale();
     }
@@ -305,6 +307,7 @@ public partial class MainWindow
         TvLibraryEmpty.Visibility = lib && !any ? Visibility.Visible : Visibility.Collapsed;
         TvNoResults.Visibility = lib && any && _tvLibrary.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         TvFilterBar.Visibility = lib && any ? Visibility.Visible : Visibility.Collapsed;
+        if (TvCollectionsOpen) TvLibraryScroll.Visibility = TvLibraryEmpty.Visibility = TvNoResults.Visibility = TvFilterBar.Visibility = Visibility.Collapsed; // v1.24 My Collections covers them
         // v1.23: Want to read is a page here too (posters + the focused work's panel).
         TvWantPage.Visibility = want && _wantCards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvWantEmpty.Visibility = want && _wantCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -317,6 +320,7 @@ public partial class MainWindow
     private void ShowTvPage(LibraryPage page)
     {
         if (page != _tvPage && TvDetailsOpen) CloseTvDetails("page changed", refocus: false, animate: false);
+        if (page != LibraryPage.Library && TvCollectionsOpen) CloseTvCollectionsPage(refocus: false); // v1.24
         bool changed = page != _tvPage;
         var from = _tvPage;
         _tvPage = page;
@@ -359,7 +363,7 @@ public partial class MainWindow
     private void TvAdd_Click(object sender, RoutedEventArgs e) => OpenAddMenu((FrameworkElement)sender);
 
     private void TvPlay_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm) Launch(vm, "TV Mode Continue"); }
-    private void TvCover_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm) Launch(vm, "TV Mode Library"); }
+    private void TvCover_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm) TvCoverAccept(vm, (FrameworkElement)sender); } // v1.24: launch menu (Settings)
     private void TvNote_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm) OpenNoteEditor(vm, sender as FrameworkElement); }
     private void TvStatus_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm && sender is FrameworkElement fe) OpenStatusMenu(vm, fe); }
 
@@ -367,7 +371,7 @@ public partial class MainWindow
 
     private bool OverlayOpen => NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible
         || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
-        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen
+        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || TvControllerOpen || TvCollectionsOpen
         || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
     private (Guid? Id, string Part)? TvFocusKey()
@@ -465,9 +469,12 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(() =>
         {
             if (!el.IsVisible || !TvDetailsScroll.IsAncestorOf(el)) return;
+            // v1.24: About is the first section and is sized to fit the panel: its stops show it whole from the top.
+            if (ReferenceEquals(el, TvDetailsMore) || ReferenceEquals(el, TvDetailsAbout)) { TvDetailsScroll.ScrollToVerticalOffset(0); return; }
             // Show the control with its section heading when both fit (a source tab, Read more, a first-row thumbnail).
             FrameworkElement show = TvDetailsShotTabs.IsAncestorOf(el) || TvDetailsShots.IsAncestorOf(el) || ReferenceEquals(el, TvDetailsViewAll) ? TvDetailsShotsSection
-                : ReferenceEquals(el, TvDetailsMore) ? TvDetailsAboutHeading : el;
+                : ReferenceEquals(el, TvDetailsMore) || ReferenceEquals(el, TvDetailsAbout) ? TvDetailsAboutHeading
+                : ReferenceEquals(el, TvSaveThumbButton) ? TvSaveSection : el; // v1.24: About's text with its heading; the save's date and labels with Show thumbnail
             double top, bottom;
             try
             {
@@ -484,7 +491,7 @@ public partial class MainWindow
             if (top - pad < target) target = Math.Max(0, top - pad);          // above (or heading cut): scroll up to it
             // No control is left cut by the top edge (no sliver of a button): include it whole if the focused one still fits,
             // otherwise scroll it out of view entirely.
-            foreach (var c in PadNavigator.Collect(TvDetailsScrollContent, null))
+            foreach (var c in PadNavigator.Collect(TvDetailsScrollContent, fe => ReferenceEquals(fe, TvDetailsAbout))) // text may be cut; a button may not
             {
                 if (ReferenceEquals(c, el)) continue;
                 double ct, cb;
@@ -556,7 +563,9 @@ public partial class MainWindow
     private bool HandleTvPad(NavCommand cmd)
     {
         if (_tvTransition) return true;
+        if (TvControllerOpen) { HandleTvControllerPad(cmd); return true; } // v1.24 controller settings page
         if (TvSheetOpen) { HandleTvSheetPad(cmd); return true; } // v1.21 status sheet
+        if (TvCollectionsOpen) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inTv = f is not null && TvRoot.IsAncestorOf(f) && f.IsVisible;
         if (TvDetailsOpen)
@@ -575,12 +584,7 @@ public partial class MainWindow
                     break;
                 default:
                     if (!inPanel) { PadNavigator.SetFocus(TvDetailsPlay); break; }
-                    // From the fixed top, controls scrolled away above the scrolling part (hidden under the top) don't count.
-                    Func<FrameworkElement, bool>? hiddenAbove = TvDetailsTop.IsAncestorOf(f!)
-                        ? fe => TvDetailsScroll.IsAncestorOf(fe) && PadNavigator.RectIn(fe, TvDetailsScroll) is { } r && r.Bottom <= 4
-                        : null;
-                    var next = PadNavigator.Move(TvDetails, cmd, hiddenAbove, (sv, d) => sv.ScrollToVerticalOffset(sv.VerticalOffset + (d == NavCommand.Up ? -160 : 160)));
-                    if (next is not null) TvDetailsReveal(next);
+                    TvDetailsNavMove(f!, cmd); // v1.24: reading order, one clear header/body boundary
                     break;
             }
             QueueTvHints();
@@ -625,6 +629,8 @@ public partial class MainWindow
         if (!inTv) { EnsureTvFocus(); return; }
         if (f!.Tag is "wprimary" or "wrefresh" or "wvndb" or "wmore") { FocusWantCard(null); return; } // v1.23: panel → the work's poster
         if (f.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "play"); return; }
+        // v1.24: B on a game inside a collection goes back one level, to My Collections on that collection's card.
+        if (f.Tag is "cover" or "allgames" or "noresultsclear" && _tvPage == LibraryPage.Library && _vm.ActiveCollectionId is Guid col) { OpenTvCollectionsPage(col, "B in a collection"); return; }
         if (f.Tag is "qup" or "qdown" or "qremove" && f.DataContext is PlayNextRowViewModel { CanPlay: true } qrow) { FocusQueue(qrow.Id, "qplay"); return; }
         if (f.Tag is "pick" or "discover" or "wishlist") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
         if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames") { FocusTvGame(null, "cover"); return; }
@@ -665,6 +671,7 @@ public partial class MainWindow
                 default: return false;
             }
         }
+        if (TvCollectionsOpen && key is Key.Escape or Key.Back) { HandleTvPad(NavCommand.Back); return true; } // v1.24: Esc goes back, never leaves TV Mode here
         if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { FocusTvSearch(); return true; }
         if (!TvDetailsOpen && QueueKey(e)) return true; // v1.18 Ctrl+Up / Ctrl+Down / Delete on a Play Next row
         if (TvDetailsOpen && key is Key.Escape or Key.I) { CloseTvDetails(key == Key.I ? "I" : "Esc"); return true; }

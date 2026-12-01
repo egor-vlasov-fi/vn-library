@@ -249,7 +249,7 @@
         <Border Grid.Row="3" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,12,28,14">
           <StackPanel>
             <!-- Screenshots (all modes): VN Library capture for this edition -->
-            <Grid Margin="0,0,0,12">
+            <Grid x:Name="CaptureRow" Margin="0,0,0,12">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                 <CheckBox x:Name="CaptureCheck" VerticalAlignment="Top" Margin="0,1,14,0" Content="VN Library screenshots for this edition"
                           AutomationProperties.Name="VN Library screenshots for this edition" Checked="Capture_Changed" Unchecked="Capture_Changed" />

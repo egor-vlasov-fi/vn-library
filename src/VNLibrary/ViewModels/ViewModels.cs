@@ -455,7 +455,7 @@ public sealed class EntryViewModel : ObservableObject
         if (dispatcher is null) return; // shutting down
         Task.Run(() =>
         {
-            var cover = Art.Load(coverPath, 600);
+            var cover = Art.LoadCover(coverPath, 600);
             var banner = Art.Load(bannerPath, 1600);
             dispatcher.BeginInvoke(() =>
             {
@@ -555,7 +555,7 @@ public sealed class MainViewModel : ObservableObject
     public bool HasActiveCollection => _activeCollection is not null;
     public string CollectionLabel => _activeCollection is Guid g && Collections.Get(g) is { } c ? c.Name : "All games";
     /// <summary>v1.22: the toolbar button says what it is ("Collections: All games") and which collection is shown.</summary>
-    public string CollectionButtonLabel => HasActiveCollection ? $"Collection: {CollectionLabel}" : "Collections: All games";
+    public string CollectionButtonLabel => HasActiveCollection ? $"My Collections · {CollectionLabel}" : "My Collections"; // v1.24
 
     private LibraryFilter _filter = LibraryFilter.None;
     /// <summary>Favorites / reading-status filter for the shelf (not saved; cleared with one click).</summary>

@@ -155,6 +155,52 @@ public partial class ControllerWindow : Window
         PreviewKeyDown += OnPreviewKeyDown;
     }
 
+    // ---------- v1.24: shown inside the main window (TV Mode game menu) instead of as its own window ----------
+
+    /// <summary>True when the form lives in the main window (<see cref="Detach"/>); Save / Cancel then raise <see cref="Finished"/>.</summary>
+    public bool Embedded { get; private set; }
+    /// <summary>Embedded only: Save (true) or Cancel (false) was pressed.</summary>
+    public event Action<bool>? Finished;
+    private Window DialogOwner => Embedded ? Application.Current.MainWindow : this;
+
+    /// <summary>
+    /// Takes the form out of this (never shown) window so the main window can host it: same controls, data and saving. The
+    /// screenshot option moves from the fixed footer to the top of the form, so the footer is only Reset, Cancel and Save.
+    /// </summary>
+    public FrameworkElement Detach()
+    {
+        Embedded = true;
+        var root = (Grid)Content;
+        Content = null;
+        root.Resources.MergedDictionaries.Add(Resources); // the form's own templates and styles come along
+        if (CaptureRow.Parent is Panel footer && ModePanel.Parent is Grid grid)
+        {
+            footer.Children.Remove(CaptureRow);
+            grid.Children.Remove(ModePanel);
+            var top = new StackPanel();
+            Grid.SetRow(top, 1);
+            CaptureRow.Margin = new Thickness(28, 4, 28, 12);
+            top.Children.Add(CaptureRow);
+            top.Children.Add(ModePanel);
+            grid.Children.Add(top);
+        }
+        CancelButton.Click += (_, _) => Finish(false);
+        return root;
+    }
+
+    /// <summary>Embedded: the main window forwards keys (Set key… waits for one).</summary>
+    public void ForwardKey(KeyEventArgs e) => OnPreviewKeyDown(this, e);
+    public bool IsCapturingKey => _capturing is not null;
+
+    public void Cancel() => Finish(false);
+
+    private void Finish(bool ok)
+    {
+        if (!Embedded) { DialogResult = ok; return; }
+        StopDiagnostics();
+        Finished?.Invoke(ok);
+    }
+
     private bool ProfileVisible => !_isSteam || VnLibraryMode.IsChecked == true;
 
     private void Capture_Changed(object sender, RoutedEventArgs e) { if (_ready) UpdateCaptureHint(); }
@@ -352,7 +398,7 @@ public partial class ControllerWindow : Window
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         var name = string.IsNullOrWhiteSpace(_entry.Edition) ? _entry.Title : $"{_entry.Title} ({_entry.Edition})";
-        var r = MessageBox.Show(this,
+        var r = MessageBox.Show(DialogOwner,
             $"Reset the controller profile for \"{name}\" to defaults?\n\n" +
             "This replaces this edition's button bindings and stick settings (mouse cursor, dead zone, speed) with the defaults. " +
             "Other editions are not affected.\n\nNothing is saved until you press Save. Cancel keeps your current profile.",
@@ -379,7 +425,7 @@ public partial class ControllerWindow : Window
             catch (Exception ex)
             {
                 Log.Error("Saving controller profile failed", ex);
-                MessageBox.Show(this, $"Couldn't save the controller profile: {ex.Message}", "Controller", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(DialogOwner, $"Couldn't save the controller profile: {ex.Message}", "Controller", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
         }
@@ -420,6 +466,6 @@ public partial class ControllerWindow : Window
             EntryChanged = true;
             Log.Info($"VN Library screenshots for '{_entry.Title}' ({_entry.Id}): {(capture ? "on" : "off")}");
         }
-        DialogResult = true;
+        Finish(true);
     }
 }

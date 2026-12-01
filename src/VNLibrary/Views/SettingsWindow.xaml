@@ -157,6 +157,19 @@
                               AutomationProperties.Name="Return to launcher when the game closes" />
                     <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Back on the same page and game. Stays behind if you're using another app." />
 
+                    <!-- v1.24 TV Mode -->
+                    <TextBlock Text="TV MODE" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
+                    <TextBlock Text="TV UI size" Margin="0,0,0,6" />
+                    <WrapPanel>
+                        <RadioButton x:Name="TvSizeCompact" GroupName="TvSize" Content="Compact" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV UI size: compact" />
+                        <RadioButton x:Name="TvSizeDefault" GroupName="TvSize" Content="Default" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV UI size: default" />
+                        <RadioButton x:Name="TvSizeLarge" GroupName="TvSize" Content="Large" Checked="TvSize_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV UI size: large" />
+                    </WrapPanel>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Menus, panels, buttons and text in TV Mode. Default is the size TV Mode always had. Applies at once." />
+                    <CheckBox x:Name="TvLaunchSheetCheck" Content="A on a Library cover opens a launch menu" Margin="0,14,0,0" Checked="TvSize_Changed" Unchecked="TvSize_Changed"
+                              AutomationProperties.Name="A on a Library cover opens a launch menu" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="Play, Newest save and Controller settings. Off: A starts the game at once. Play buttons always start it directly." />
+
                     <TextBlock Text="PER-GAME BINDINGS · INSIDE A GAME" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
                     <TextBlock x:Name="GameProfileText" Style="{StaticResource Hint}" Margin="0,0,0,8" TextWrapping="Wrap"
                                Text="Each game has its own stick and button bindings (or uses Steam Input). They apply only while that game runs." />

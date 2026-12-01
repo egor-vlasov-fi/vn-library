@@ -51,6 +51,8 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         PadNavCheck.IsChecked = App.Services.Settings.ControllerNavigation;
         _navWasOn = App.Services.Settings.ControllerNavigation;
         ReturnCheck.IsChecked = App.Services.Settings.ReturnToLauncherOnExit;
+        (App.Services.Settings.TvUiSize switch { "Compact" => TvSizeCompact, "Large" => TvSizeLarge, _ => TvSizeDefault }).IsChecked = true;
+        TvLaunchSheetCheck.IsChecked = App.Services.Settings.TvLaunchSheet;
         (App.Services.Settings.Theme == Core.Models.AppThemeMode.FollowArtwork ? ThemeArtwork : ThemeWarm).IsChecked = true;
         BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
         ContinueBannerCheck.IsChecked = App.Services.Settings.ShowContinueBanner;
@@ -261,6 +263,18 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         // v1.21: the controller keeps working here until Settings closes; say so, with a one-press way back.
         PadNavWarning.Visibility = _navWasOn && PadNavCheck.IsChecked != true ? Visibility.Visible : Visibility.Collapsed;
         Log.Info($"Settings: controller navigation {(PadNavCheck.IsChecked == true ? "on" : "off (applies when Settings closes)")}, return to launcher {(ReturnCheck.IsChecked == true ? "on" : "off")}");
+    }
+
+    /// <summary>v1.24 TV UI size and the TV launch menu: saved and applied at once (TV Mode re-scales behind this window).</summary>
+    private void TvSize_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        var st = App.Services.Settings;
+        st.TvUiSize = TvSizeCompact.IsChecked == true ? "Compact" : TvSizeLarge.IsChecked == true ? "Large" : "Default";
+        st.TvLaunchSheet = TvLaunchSheetCheck.IsChecked == true;
+        App.Services.SaveSettings();
+        (Application.Current.MainWindow as MainWindow)?.ApplyTvUiSize();
+        Log.Info($"Settings: TV UI size {st.TvUiSize}, TV launch menu on A {(st.TvLaunchSheet ? "on" : "off")}");
     }
 
     private void PadNavKeep_Click(object sender, RoutedEventArgs e)
