@@ -13,7 +13,7 @@ namespace VNLibrary;
 /// v1.21 glue: Want to read (open the list from Desktop, TV Mode and Discover; connect saved works to the library through the
 /// normal Steam and local import flows) and the verification hook for the new screens.
 /// </summary>
-public partial class MainWindow : IWishlistHost
+public partial class MainWindow
 {
     /// <summary>Verification hook (VNLIBRARY_DEBUG_WINDOW only): WM_APP+0x58, wParam 1 = Settings (as from the TV header),
     /// 2 = Want to read, 3 = save the selected game's VNDB work to Want to read (offline, from cached data), 4 = status picker
@@ -61,6 +61,7 @@ public partial class MainWindow : IWishlistHost
             Languages = d.Languages.Select(l => l.Code).ToList(), Reason = "Debug: saved from the selected game's cached data", AddedUtc = DateTime.UtcNow, DetailsUtc = DateTime.UtcNow,
             Releases = e.SteamAppId is int app ? new() { new WantRelease { Id = "r0", Title = d.Title, Released = d.Released, SteamAppIds = new() { app }, Platforms = new() { "win" } } } : new(),
             CoverFile = e.Vndb.CoverFile, ImageSexual = d.CoverSensitive ? 2 : 0,
+            Screenshots = d.Screenshots.ToList(), // v1.23: what a details update stores (wide artwork for the page)
         };
         Wishlist.Save(item);
     }
@@ -77,28 +78,7 @@ public partial class MainWindow : IWishlistHost
 
     private void Wishlist_Click(object sender, RoutedEventArgs e) => OpenWishlist(sender as FrameworkElement, (sender as FrameworkElement)?.Name ?? "button");
 
-    /// <summary>Open Want to read over the launcher (couch-sized in TV Mode); focus returns to where it was opened from.</summary>
-    public void OpenWishlist(FrameworkElement? origin, string how, string? select = null, bool tab = false)
-    {
-        origin ??= PadNavigator.FocusOf(this) as FrameworkElement;
-        Log.Info($"Want to read opened ({how}){(_tv ? " in TV Mode" : "")}{(tab ? " as a tab" : "")}: {Wishlist.Items().Count} saved");
-        var dlg = new WantToReadWindow(this, _tv ? Math.Max(1, TvScale.ScaleX * 1.3) : 1, select) { Owner = this, TabMode = tab || _tv };
-        SetWishlistTabActive(true); // v1.22: the header shows Want to read as the current tab while it is open
-        try { dlg.ShowDialog(); }
-        finally { SetWishlistTabActive(false); }
-        if (_openAfterWishlist is { } open) { _openAfterWishlist = null; open(); return; }
-        if (dlg.DiscoverRequested) { Discover_Click(this, new RoutedEventArgs()); return; }
-        if (dlg.ClosedByPrevTab) { ShowContinueAfterWishlist(); return; } // v1.22: LB from Want to read = the Continue tab
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (origin is { IsVisible: true } && IsAncestorOf(origin)) PadNavigator.SetFocus(origin);
-            else if (_tv) EnsureTvFocus();
-            else FocusCover(null);
-            if (_tv) QueueTvHints();
-        }, DispatcherPriority.Loaded);
-    }
-
-    private Action? _openAfterWishlist;
+    // v1.23: OpenWishlist shows the integrated Want to read page (MainWindow.WantPage.cs); the separate window is gone.
 
     /// <summary>A dialog opened from TV Mode: the same window, couch-sized (scaled as a whole, kept inside the screen).</summary>
     private void ScaleForTv(Window dlg)
@@ -111,7 +91,7 @@ public partial class MainWindow : IWishlistHost
         if (!double.IsNaN(dlg.Height)) dlg.Height = Math.Min(SystemParameters.WorkArea.Height - 60, dlg.Height * k);
     }
 
-    // ---------- IWishlistHost ----------
+    // ---------- Want to read: library links and the normal import flows ----------
 
     public IReadOnlyList<LibraryEntry> LibraryEntries => _vm.Entries.Select(x => x.Model).ToList();
 
@@ -131,25 +111,23 @@ public partial class MainWindow : IWishlistHost
         return ids;
     }
 
-    /// <summary>Show the edition: Desktop selects it on the shelf; TV Mode focuses its cover. Runs after the window closed.</summary>
+    /// <summary>Show the edition: Desktop selects it on the shelf; TV Mode focuses its cover (v1.23: the same window, Library page).</summary>
     public void OpenLibraryEntry(Guid id, string how)
     {
-        _openAfterWishlist = () =>
+        if (_vm.Entries.FirstOrDefault(x => x.Id == id) is not { } vm) return;
+        Log.Info($"Want to read: showing library edition '{vm}' ({how})");
+        if (_tv)
         {
-            if (_vm.Entries.FirstOrDefault(x => x.Id == id) is not { } vm) return;
-            Log.Info($"Want to read: showing library edition '{vm}' ({how})");
-            if (_tv)
-            {
-                if (!_vm.View.Contains(vm)) { _vm.SearchText = ""; _vm.Filter = _vm.Filter.WithStatus(StatusChoice.All); }
-                ShowTvPage(LibraryPage.Library);
-                Dispatcher.BeginInvoke(() => { RefreshTvLists(null); FocusTvGame(vm, "cover"); }, DispatcherPriority.Loaded);
-            }
-            else
-            {
-                ShowInLibrary(vm);
-                Dispatcher.BeginInvoke(() => FocusCover(vm), DispatcherPriority.Loaded);
-            }
-        };
+            if (!_vm.View.Contains(vm)) { _vm.SearchText = ""; _vm.Filter = _vm.Filter.WithStatus(StatusChoice.All); }
+            _vm.Selected = vm;
+            TvSwitch(LibraryPage.Library, how);
+            Dispatcher.BeginInvoke(() => { RefreshTvLists(null); FocusTvGame(vm, "cover"); }, DispatcherPriority.Loaded);
+        }
+        else
+        {
+            ShowInLibrary(vm);
+            Dispatcher.BeginInvoke(() => FocusCover(vm), DispatcherPriority.Loaded);
+        }
     }
 
     /// <summary>The normal Steam import with the AppID pre-ticked (the user confirms with Import). Duplicate AppIDs are refused as always.</summary>

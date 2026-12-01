@@ -1,0 +1,646 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using VNLibrary.Core;
+using VNLibrary.Core.Models;
+using VNLibrary.Core.Steam;
+using VNLibrary.Core.Vndb;
+using VNLibrary.Services;
+using VNLibrary.ViewModels;
+using VNLibrary.Views;
+
+namespace VNLibrary;
+
+/// <summary>v1.23: one saved work on the Want to read page (Desktop poster and TV poster share it).</summary>
+public sealed class WantCard : ObservableObject
+{
+    public required WantToReadItem Item { get; set; }
+    private ImageSource? _cover;
+    public ImageSource? Cover { get => _cover; set { if (Set(ref _cover, value)) Raise(nameof(ShowTitleTile)); } }
+    public string Title => Item.Title;
+    public string VnId => Item.VnId;
+    /// <summary>No cover to show (hidden by the content filter, not cached yet, or none on VNDB): a quiet title tile instead.</summary>
+    public bool ShowTitleTile => _cover is null;
+    public string TileNote => Item.CoverHidden ? "Cover hidden (content filter)" : Item.DetailsUtc is null ? "Cover not downloaded yet" : "No cover";
+    private bool _isCurrent;
+    public bool IsCurrent { get => _isCurrent; set => Set(ref _isCurrent, value); }
+    private string _stateText = "";
+    public string StateText { get => _stateText; set { if (Set(ref _stateText, value)) Raise(nameof(AccessibleName)); } }
+    private bool _inLibrary;
+    public bool InLibrary { get => _inLibrary; set => Set(ref _inLibrary, value); }
+    public string AccessibleName => $"{Title}. {StateText}";
+    public override string ToString() => Title;
+}
+
+/// <summary>
+/// v1.23 Want to read as a page of the main window (Desktop and TV Mode), replacing the separate Want to read window.
+/// Saved works show as posters with the Library's card look; selecting one updates the banner (a cached wide screenshot the
+/// content filter allows, else the quiet theme background) and the details beside the posters. The main action comes first
+/// (Open in Library, Import from Steam, View on Steam or Open on VNDB); reasons, release facts, Update from VNDB (spinner and
+/// retry), linking and Remove are in the details column and the … menu (X). Everything shown works offline from saved data;
+/// opening a page, importing or choosing an executable is always an explicit action. The last selection and scroll position
+/// are restored when the page is shown again.
+/// </summary>
+public partial class MainWindow
+{
+    private readonly ObservableCollection<WantCard> _wantCards = new();
+    private WantCard? _want;
+    /// <summary>The work shown last (kept across page switches, reloads and TV / Desktop).</summary>
+    private string? _wantSelectedId;
+    private double _wantScrollDesktop = -1, _wantScrollTv, _scrollBeforeWant;
+    private IReadOnlyCollection<int>? _wantInstalled;
+    private bool _wantReloading;
+
+    private void InitWantPage()
+    {
+        WantShelf.ItemsSource = _wantCards;
+        TvWantList.ItemsSource = _wantCards;
+        Wishlist.Changed += OnWishlistChangedForPage;
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.Page)) OnDesktopPageChanged();
+            // v1.23: a longer or shorter collection name re-fits the Library toolbar.
+            else if (e.PropertyName is "CollectionButtonLabel" or nameof(MainViewModel.FilterLabel) or nameof(MainViewModel.ShowClearFilter))
+                Dispatcher.BeginInvoke(UpdateMainLayout, DispatcherPriority.Loaded);
+        };
+        _vm.Entries.CollectionChanged += (_, _) => { _wantInstalled = null; if (WantPageShown) Dispatcher.BeginInvoke(() => ReloadWant(_wantSelectedId, keepScroll: true)); };
+    }
+
+    /// <summary>The Want to read page is what the user sees (Desktop page or TV page).</summary>
+    private bool WantPageShown => _tv ? _tvPage == LibraryPage.WantToRead : _vm.Page == LibraryPage.WantToRead;
+
+    private LibraryPage _lastDesktopPage = LibraryPage.Library;
+
+    private void OnDesktopPageChanged()
+    {
+        bool want = _vm.Page == LibraryPage.WantToRead;
+        bool was = _lastDesktopPage == LibraryPage.WantToRead;
+        if (was && !want)
+        {
+            // Leaving: remember where Want to read was, and put the other page back where it was before.
+            _wantScrollDesktop = PageScroll.VerticalOffset;
+            double other = _scrollBeforeWant;
+            Dispatcher.BeginInvoke(() => { if (_vm.Page != LibraryPage.WantToRead) _smooth.JumpTo(other); }, DispatcherPriority.Loaded);
+        }
+        if (want && !was) _scrollBeforeWant = PageScroll.VerticalOffset;
+        _lastDesktopPage = _vm.Page;
+        NavWishlist.Tag = want ? "active" : null;
+        WantShelf.Visibility = WantEmpty.Visibility = WantDetailsPanel.Visibility = Visibility.Collapsed;
+        if (want)
+        {
+            ReloadWant(_wantSelectedId, keepScroll: false);
+            // The first visit starts at the top (banner first); later visits come back to the same place.
+            double back = Math.Max(0, _wantScrollDesktop);
+            Dispatcher.BeginInvoke(() => { if (_vm.Page == LibraryPage.WantToRead) _smooth.JumpTo(back); }, DispatcherPriority.Loaded);
+            Log.Info($"Want to read page shown (Desktop): {_wantCards.Count} saved, selection {_wantSelectedId ?? "none"}");
+        }
+        if (want != was && !_tv) { _heroKey = null; UpdateHero(); if (!want) UpdateHeroText(); }
+    }
+
+    private void OnWishlistChangedForPage()
+    {
+        if (_wantReloading) return;
+        _wantInstalled = null;
+        Dispatcher.BeginInvoke(() => ReloadWant(_wantSelectedId, keepScroll: true));
+    }
+
+    /// <summary>Rebuild the posters from the saved list; the same work stays selected when it is still there.</summary>
+    private void ReloadWant(string? select, bool keepScroll)
+    {
+        _wantReloading = true;
+        try
+        {
+            var focusId = (PadNavigator.FocusOf(this) as FrameworkElement)?.DataContext is WantCard fc ? fc.VnId : null;
+            var items = Wishlist.Items();
+            var old = _wantCards.ToDictionary(c => c.VnId);
+            _wantCards.Clear();
+            foreach (var i in items)
+            {
+                // Keep the decoded cover of an unchanged work (a reload after a details update doesn't flash the posters).
+                var card = old.TryGetValue(i.VnId, out var o) && o.Item.CoverFile == i.CoverFile && o.Item.CoverHidden == i.CoverHidden ? o : new WantCard { Item = i, Cover = Wishlist.Cover(i, 300) };
+                card.Item = i;
+                card.IsCurrent = false;
+                UpdateWantState(card);
+                _wantCards.Add(card);
+            }
+            _vm.WantCountText = items.Count == 0 ? "" : $"{items.Count} saved";
+            UpdateWantVisibility();
+            var pick = _wantCards.FirstOrDefault(c => c.VnId == WantToRead.NormalizeId(select)) ?? _wantCards.FirstOrDefault();
+            ShowWant(pick, keepScroll);
+            if (focusId is not null && pick is not null)
+                Dispatcher.BeginInvoke(() => { if (WantPageShown && PadNavigator.FocusOf(this) is not FrameworkElement { IsVisible: true }) FocusWantCard(pick); }, DispatcherPriority.Loaded);
+        }
+        finally { _wantReloading = false; }
+    }
+
+    private void UpdateWantVisibility()
+    {
+        bool any = _wantCards.Count > 0;
+        bool desk = !_tv && _vm.Page == LibraryPage.WantToRead;
+        WantShelf.Visibility = desk && any ? Visibility.Visible : Visibility.Collapsed;
+        WantEmpty.Visibility = desk && !any ? Visibility.Visible : Visibility.Collapsed;
+        WantDetailsPanel.Visibility = desk && any ? Visibility.Visible : Visibility.Collapsed;
+        WantHero.Opacity = any ? 1 : 0;
+        if (_tv) UpdateTvEmptyStates();
+    }
+
+    private IReadOnlyCollection<int> WantInstalled() => _wantInstalled ??= InstalledSteamAppIds();
+
+    private (List<WantLibraryMatch> Matches, List<int> Importable) WantLinks(WantToReadItem i)
+    {
+        var lib = _vm.Entries.Select(x => x.Model).ToList();
+        var matches = WantToRead.Match(i, lib);
+        var importable = i.SteamAppIds.Count > 0 ? WantToRead.InstalledNotImported(i, WantInstalled(), lib) : new List<int>();
+        return (matches, importable);
+    }
+
+    private void UpdateWantState(WantCard c)
+    {
+        var (matches, importable) = WantLinks(c.Item);
+        c.InLibrary = matches.Count > 0;
+        c.StateText = matches.Count > 0 ? (matches.Count == 1 ? "In your library" : $"In your library ({matches.Count} editions)")
+            : importable.Count > 0 ? "Installed on Steam · not imported"
+            : c.Item.SteamAppIds.Count > 0 ? "On Steam"
+            : c.Item.DetailsUtc is null ? "Details not fetched yet" : "Saved";
+    }
+
+    // ---------- Selection ----------
+
+    private bool _wantSyncing;
+
+    private void WantShelf_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_wantSyncing || _wantReloading) return;
+        if (WantShelf.SelectedItem is WantCard c && !ReferenceEquals(c, _want)) ShowWant(c, keepScroll: true);
+    }
+
+    /// <summary>Show one saved work: banner text, details column, TV panel, artwork.</summary>
+    private void ShowWant(WantCard? c, bool keepScroll)
+    {
+        if (_want is not null && !ReferenceEquals(_want, c)) _want.IsCurrent = false;
+        _want = c;
+        _wantSyncing = true;
+        try { WantShelf.SelectedItem = c; } finally { _wantSyncing = false; }
+        if (c is null) { if (WantPageShown) { _heroKey = null; if (_tv) UpdateTvArt(); else UpdateHero(); } return; }
+        c.IsCurrent = true;
+        _wantSelectedId = c.VnId;
+        var i = c.Item;
+        var (matches, importable) = WantLinks(i);
+        UpdateWantState(c);
+        var primary = WantPage.Primary(matches.Count, importable.Count, i.SteamAppIds.Count);
+        var (ptext, pglyph) = primary switch
+        {
+            WantPrimary.OpenInLibrary => (matches.Count == 1 ? "Open in Library" : "Open in Library (first edition)", ""),
+            WantPrimary.ImportFromSteam => ("Import from Steam…", ""),
+            WantPrimary.ViewOnSteam => ("View on Steam", ""),
+            _ => ("Open on VNDB", ""),
+        };
+        string alt = i.AltTitle is { Length: > 0 } a && a != i.Title ? a : "";
+        string synopsis = WantPage.ShortSynopsis(i.Description);
+        if (synopsis.Length == 0) synopsis = i.DetailsUtc is null ? "The synopsis hasn't been fetched yet. Update from VNDB when you're online." : "VNDB has no synopsis for this work.";
+
+        // Banner (Desktop)
+        WantHeroTitle.Text = i.Title;
+        WantHeroAlt.Text = alt;
+        WantHeroAlt.Visibility = alt.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        WantHeroSynopsis.Text = synopsis;
+        WantPrimaryText.Text = ptext;
+        WantPrimaryIcon.Text = pglyph;
+        System.Windows.Automation.AutomationProperties.SetName(WantPrimaryButton, ptext);
+        WantHeroState.Text = c.StateText;
+        WantPrimaryButton.Tag = "wprimary";
+
+        // Details column (Desktop)
+        WantReasonText.Text = i.Reason is { Length: > 0 } reason ? $"Suggested because: {reason}" : "";
+        WantReasonText.Visibility = WantReasonText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        WantFactsText.Text = Facts(i);
+        WantFactsText.Visibility = WantFactsText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        BuildWantLibrarySection(c, matches, importable);
+        WantVndbButton.Visibility = primary == WantPrimary.OpenOnVndb ? Visibility.Collapsed : Visibility.Visible;
+        WantSteamNote.Text = i.SteamAppIds.Count > 0
+            ? $"Steam store page from VNDB's release data (AppID {string.Join(", ", i.SteamAppIds)}). VN Library doesn't check price or availability."
+            : i.DetailsUtc is null ? "" : "VNDB lists no Steam release for this work.";
+        WantSteamNote.Visibility = WantSteamNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        WantDescriptionText.Text = i.Description is { Length: > 0 } d ? d : synopsis;
+        WantReleasesText.Text = i.Releases.Count == 0 ? (i.DetailsUtc is null ? "Not fetched yet." : "No releases listed on VNDB.")
+            : string.Join("\n", i.Releases.Where(x => !x.Patch).OrderBy(x => x.Released ?? "9999").Take(12).Select(x =>
+                $"{(x.Released is { Length: > 0 } rd ? rd : "TBA")}  ·  {x.Title}  ·  {string.Join(", ", x.Languages.Select(LanguageNames.Display).Take(4))}{(x.SteamAppIds.Count > 0 ? "  ·  Steam" : "")}{(x.Official ? "" : "  ·  unofficial")}"));
+
+        // TV panel
+        TvWantTitle.Text = i.Title;
+        TvWantAlt.Text = alt;
+        TvWantAlt.Visibility = alt.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvWantState.Text = c.StateText;
+        TvWantSynopsis.Text = synopsis;
+        TvWantFacts.Text = WantToRead.ReleaseSummary(i);
+        TvWantFacts.Visibility = TvWantFacts.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvWantPrimaryText.Text = ptext;
+        TvWantPrimaryIcon.Text = pglyph;
+        System.Windows.Automation.AutomationProperties.SetName(TvWantPrimary, $"TV {ptext}");
+        TvWantVndb.Visibility = primary == WantPrimary.OpenOnVndb ? Visibility.Collapsed : Visibility.Visible;
+
+        PaintWantRefresh();
+        if (WantPageShown)
+        {
+            _heroKey = null;
+            if (_tv) UpdateTvArt(); else UpdateHero();
+        }
+        Log.Info($"Want to read: showing {i.VnId} '{i.Title}' ({c.StateText}; primary {primary})");
+        if (i.DetailsUtc is null && WantPageShown) _ = WantFetch(c, auto: true);
+    }
+
+    private static string Facts(WantToReadItem i)
+    {
+        var facts = WantToRead.ReleaseSummary(i);
+        if (i.Rating is double rating) facts += $"{(facts.Length > 0 ? "\n" : "")}Rated {rating / 10:0.0} on VNDB ({i.VoteCount} votes)";
+        if (i.Developers.Count > 0) facts += $"{(facts.Length > 0 ? "\n" : "")}{string.Join(", ", i.Developers.Take(3))}";
+        return facts;
+    }
+
+    private void BuildWantLibrarySection(WantCard c, List<WantLibraryMatch> matches, List<int> importable)
+    {
+        var i = c.Item;
+        WantLibraryActions.Children.Clear();
+        var lines = new List<string>();
+        foreach (var m in matches)
+        {
+            string how = m.Kind switch { WantLinkKind.VndbLink => "linked to this VNDB work", WantLinkKind.SteamAppId => "the Steam release VNDB lists", _ => "you connected it" };
+            lines.Add($"{m.Title}{(m.Edition is { Length: > 0 } ed ? $" ({ed})" : "")}: {how}.");
+            var id = m.EntryId;
+            WantLibraryActions.Children.Add(WantActionButton($"Open {m.Title}{(m.Edition is { Length: > 0 } e2 ? $" ({e2})" : "")}", "", "wopen", () => OpenLibraryEntry(id, "Want to read")));
+        }
+        foreach (var app in importable)
+        {
+            lines.Add($"Installed on Steam (AppID {app}) but not in VN Library yet.");
+            WantLibraryActions.Children.Add(WantActionButton($"Import from Steam (AppID {app})…", "", "wimport", () => WantImportSteam(app)));
+        }
+        if (matches.Count == 0 && importable.Count == 0)
+            lines.Add(i.SteamAppIds.Count > 0 ? "Not in your library, and no installed Steam copy was found." : "Not in your library.");
+        WantLibraryActions.Children.Add(WantActionButton("Choose game executable…", "", "wlocal", WantAddLocal,
+            tip: "For a copy you have outside Steam: the normal Add local edition flow, with this title and VNDB link filled in"));
+        WantLibraryText.Text = string.Join("\n", lines);
+    }
+
+    private Button WantActionButton(string text, string glyph, string tag, Action run, string? tip = null)
+    {
+        var b = new Button
+        {
+            Style = (Style)FindResource("OutlineButton"), Tag = tag, Margin = new Thickness(0, 0, 8, 8), ToolTip = tip, Height = 34, Padding = new Thickness(12, 0, 12, 0), FontSize = 13.5,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Children =
+                {
+                    new TextBlock { Style = (Style)FindResource("Icon"), Text = glyph, FontSize = 12, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center },
+                },
+            },
+        };
+        b.Click += (_, _) => run();
+        System.Windows.Automation.AutomationProperties.SetName(b, text);
+        return b;
+    }
+
+    // ---------- Focus (Desktop and TV) ----------
+
+    /// <summary>Focus a poster (default: the selected work, else the first); the empty page focuses Discover.</summary>
+    private bool FocusWantCard(WantCard? c)
+    {
+        c = c is not null && _wantCards.Contains(c) ? c : _want is { } w && _wantCards.Contains(w) ? w : _wantCards.FirstOrDefault();
+        if (c is null)
+        {
+            var empty = _tv ? (FrameworkElement)TvWantDiscoverButton : WantDiscoverButton;
+            PadNavigator.SetFocus(empty);
+            if (_tv) OnTvFocus(empty);
+            return false;
+        }
+        if (!ReferenceEquals(_want, c)) ShowWant(c, keepScroll: true);
+        if (_tv)
+        {
+            if (TvWantPart(c, "wcover") is not { } cover) return false;
+            PadNavigator.SetFocus(cover);
+            OnTvFocus(cover);
+            TvReveal(cover);
+            return true;
+        }
+        if (WantShelf.ItemContainerGenerator.ContainerFromItem(c) is not ListBoxItem item)
+        {
+            WantShelf.UpdateLayout();
+            if (WantShelf.ItemContainerGenerator.ContainerFromItem(c) is not ListBoxItem again) return false;
+            item = again;
+        }
+        PadNavigator.SetFocus(item);
+        _coverFocusWanted = false;
+        if (_pad.PadMode) EnsureVisibleInPage(item);
+        return true;
+    }
+
+    private FrameworkElement? TvWantPart(WantCard c, string part)
+    {
+        if (TvWantList.ItemContainerGenerator.ContainerFromItem(c) is not DependencyObject box)
+        {
+            TvWantList.UpdateLayout();
+            if (TvWantList.ItemContainerGenerator.ContainerFromItem(c) is not DependencyObject again) return null;
+            box = again;
+        }
+        return PadNavigator.Collect(box, null).FirstOrDefault(b => b.Tag as string == part);
+    }
+
+    private void WantCard_PreviewRightDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is ListBoxItem { DataContext: WantCard c } item)
+        {
+            ShowWant(c, keepScroll: true);
+            OpenWantMenu(item, "right click");
+            e.Handled = true;
+        }
+    }
+
+    private void TvWantCover_Click(object sender, RoutedEventArgs e)
+    {
+        // A on a TV poster: to the work's main action (a second A runs it), so a press never opens a browser by itself.
+        if ((sender as FrameworkElement)?.DataContext is WantCard c) { ShowWant(c, keepScroll: true); PadNavigator.SetFocus(TvWantPrimary); QueueTvHints(); }
+    }
+
+    // ---------- Actions ----------
+
+    private void WantPrimary_Click(object sender, RoutedEventArgs e)
+    {
+        if (_want is not { } c) return;
+        var i = c.Item;
+        var (matches, importable) = WantLinks(i);
+        switch (WantPage.Primary(matches.Count, importable.Count, i.SteamAppIds.Count))
+        {
+            case WantPrimary.OpenInLibrary: OpenLibraryEntry(matches[0].EntryId, "Want to read: primary"); break;
+            case WantPrimary.ImportFromSteam: WantImportSteam(importable[0]); break;
+            case WantPrimary.ViewOnSteam: WantOpenUrl(WantToRead.SteamStoreUrl(i.SteamAppIds[0]), "store.steampowered.com"); break;
+            default: WantOpenUrl(i.VndbUrl, "vndb.org"); break;
+        }
+    }
+
+    private void WantVndb_Click(object sender, RoutedEventArgs e) { if (_want is { } c) WantOpenUrl(c.Item.VndbUrl, "vndb.org"); }
+
+    private void WantDiscover_Click(object sender, RoutedEventArgs e) => OpenDiscover(null, "Want to read (empty)");
+
+    private async void WantRefresh_Click(object sender, RoutedEventArgs e) { if (_want is { } c) await WantFetch(c, auto: false); }
+
+    private void WantRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (_want is not { } c) return;
+        int index = _wantCards.IndexOf(c);
+        var next = _wantCards.Where(x => x != c).ElementAtOrDefault(Math.Max(0, Math.Min(index, _wantCards.Count - 2)));
+        _wantSelectedId = next?.VnId;
+        Wishlist.Remove(c.VnId, "Want to read page");
+        ReloadWant(next?.VnId, keepScroll: true);
+        _vm.SetStatus($"Removed “{c.Title}” from Want to read.");
+        Dispatcher.BeginInvoke(() => FocusWantCard(_want), DispatcherPriority.Loaded);
+    }
+
+    private void WantMore_Click(object sender, RoutedEventArgs e) => OpenWantMenu(sender as FrameworkElement, "… button");
+
+    /// <summary>The work's actions: Desktop context menu, or the couch-sized sheet in TV Mode (X on a poster, or the button).</summary>
+    private void OpenWantMenu(FrameworkElement? anchor, string how)
+    {
+        if (_want is not { } c) return;
+        var i = c.Item;
+        var (matches, importable) = WantLinks(i);
+        var actions = new List<(string Label, string Glyph, Action Run, bool Primary)>();
+        foreach (var m in matches) { var id = m.EntryId; actions.Add(($"Open {m.Title}{(m.Edition is { Length: > 0 } ed ? $" ({ed})" : "")} in Library", "", () => OpenLibraryEntry(id, "Want to read menu"), true)); }
+        foreach (var app in importable) actions.Add(($"Import from Steam (AppID {app})…", "", () => WantImportSteam(app), matches.Count == 0));
+        if (i.SteamAppIds.Count > 0) actions.Add(("View on Steam", "", () => WantOpenUrl(WantToRead.SteamStoreUrl(i.SteamAppIds[0]), "store.steampowered.com"), false));
+        actions.Add(("Open on VNDB", "", () => WantOpenUrl(i.VndbUrl, "vndb.org"), false));
+        actions.Add((WantRefresh.ButtonText(WantRefreshState(i.VnId)) is var rt && rt == "Update from VNDB" ? "Update from VNDB" : rt, "", () => _ = WantFetch(c, auto: false), false));
+        actions.Add(("Choose game executable…", "", WantAddLocal, false));
+        actions.Add(("Remove from Want to read", "", () => WantRemove_Click(this, new RoutedEventArgs()), false));
+        Log.Info($"Want to read: actions for {i.VnId} opened ({how}{(_tv ? ", TV sheet" : "")})");
+        if (_tv)
+        {
+            var rows = actions.Select(a => new SheetRow(null, false, a.Label, false, a.Label, a.Run) { Glyph = a.Glyph, Primary = a.Primary }).ToList();
+            OpenTvSheet(i.Title, "Want to read", rows, anchor ?? TvWantMore, "want-actions");
+            return;
+        }
+        var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu") };
+        menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = i.Title, Tag = "Want to read" });
+        menu.Items.Add(new Separator());
+        foreach (var (label, glyph, run, primary) in actions)
+        {
+            if (label.StartsWith("Remove", StringComparison.Ordinal)) menu.Items.Add(new Separator());
+            var mi = new MenuItem { Header = label, Icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = glyph, FontSize = 14 }, FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal };
+            mi.Click += (_, _) => { menu.IsOpen = false; run(); };
+            System.Windows.Automation.AutomationProperties.SetName(mi, label);
+            menu.Items.Add(mi);
+        }
+        menu.PlacementTarget = anchor ?? WantMoreButton;
+        menu.Placement = anchor is ListBoxItem ? PlacementMode.Right : PlacementMode.Bottom;
+        var back = PadNavigator.FocusOf(this) as FrameworkElement;
+        menu.Closed += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (!OwnedWindows.OfType<Window>().Any(w => w.IsVisible) && _vm.Page == LibraryPage.WantToRead && back is { IsVisible: true } && PadNavigator.FocusOf(this) is not TextBox)
+                PadNavigator.SetFocus(back);
+        }, DispatcherPriority.Loaded);
+        menu.IsOpen = true;
+        Dispatcher.BeginInvoke(() => menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsEnabled && m.Header is string)?.Focus(), DispatcherPriority.Loaded);
+    }
+
+    private void WantImportSteam(int appId)
+    {
+        if (_want is not { } c) return;
+        var vnId = c.VnId;
+        Log.Info($"Want to read: import from Steam requested for {vnId} (AppID {appId})");
+        var ids = ImportFromSteam(appId, this);
+        foreach (var id in ids) Wishlist.Link(vnId, id);
+        _wantInstalled = null;
+        ReloadWant(vnId, keepScroll: true);
+        _vm.SetStatus(ids.Count > 0 ? $"“{c.Title}” is in your library. Keep it in Want to read or remove it." : "Nothing was imported.");
+    }
+
+    private void WantAddLocal()
+    {
+        if (_want is not { } c) return;
+        var vnId = c.VnId;
+        var id = AddLocalEdition(c.Item, this);
+        if (id is Guid g) Wishlist.Link(vnId, g);
+        ReloadWant(vnId, keepScroll: true);
+        _vm.SetStatus(id is null ? "No edition was added." : $"Added a local edition of “{c.Title}”. Keep it in Want to read or remove it.");
+    }
+
+    /// <summary>Opening a page is always an explicit action: only store.steampowered.com and vndb.org.</summary>
+    private static void WantOpenUrl(string url, string host)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme != "https" || u.Host != host) return;
+        Log.Info($"Want to read: opening {u.AbsoluteUri}");
+        if (Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_NO_LAUNCH") == "1") { Log.Info("Debug: page not opened (VNLIBRARY_DEBUG_NO_LAUNCH)"); return; }
+        try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true })?.Dispose(); } catch (Exception ex) { Log.Warn(ex.Message); }
+    }
+
+    // ---------- Update from VNDB: spinner, result and retry (one request per work) ----------
+
+    private readonly Dictionary<string, WantRefreshOutcome> _wantRefresh = new();
+    private bool _wantSpinning;
+
+    private WantRefreshOutcome? WantRefreshState(string vnId) => _wantRefresh.TryGetValue(vnId, out var o) ? o : null;
+
+    private async Task WantFetch(WantCard c, bool auto)
+    {
+        string id = c.VnId, title = c.Title;
+        if (WantRefreshState(id) == WantRefreshOutcome.Busy) { Log.Info($"Want to read: update for {id} already running; press ignored"); return; }
+        if (Wishlist.IsFetching(id))
+        {
+            // Started elsewhere (Discover fetches details right after Save): show it as running here too, until it ends.
+            _wantRefresh[id] = WantRefreshOutcome.Busy;
+            PaintWantRefresh();
+            _vm.SetStatus(WantRefresh.StatusText(WantRefreshOutcome.Busy, title, null));
+            while (Wishlist.IsFetching(id)) await Task.Delay(250);
+            _wantRefresh.Remove(id);
+            _vm.SetStatus(Wishlist.Get(id)?.DetailsUtc is not null ? $"Details for “{title}” saved for offline browsing." : "Offline or VNDB unavailable: showing what was saved. Use Update from VNDB to try again.");
+            PaintWantRefresh();
+            return;
+        }
+        _wantRefresh[id] = WantRefreshOutcome.Busy;
+        PaintWantRefresh();
+        _vm.SetStatus(WantRefresh.StatusText(WantRefreshOutcome.Busy, title, null));
+        Log.Info($"Want to read: update from VNDB for {id} started ({(auto ? "first view" : "button")})");
+        var (outcome, item, error) = await Wishlist.RefreshAsync(id);
+        if (outcome == WantRefreshOutcome.Busy) outcome = WantRefreshOutcome.Failed;
+        if (outcome == WantRefreshOutcome.Updated && item is not null) await CacheWantArtAsync(item);
+        _wantRefresh[id] = outcome;
+        Log.Info($"Want to read: update for {id} finished: {outcome}{(error is null ? "" : $" ({error})")}");
+        _vm.SetStatus(auto && outcome == WantRefreshOutcome.Failed ? "Offline or VNDB unavailable: showing what was saved. Use Update from VNDB to try again."
+            : WantRefresh.StatusText(outcome, item?.Title ?? title, error), error: !auto && outcome == WantRefreshOutcome.Failed);
+        if (auto && outcome == WantRefreshOutcome.Failed) _wantRefresh.Remove(id);
+        PaintWantRefresh();
+        if (outcome is WantRefreshOutcome.Updated or WantRefreshOutcome.AlreadyUpToDate)
+        {
+            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            t.Tick += (_, _) => { t.Stop(); if (WantRefreshState(id) == outcome) { _wantRefresh.Remove(id); PaintWantRefresh(); } };
+            t.Start();
+        }
+    }
+
+    /// <summary>After an update: download the first screenshot the content filter allows as wide artwork (into the screenshot
+    /// cache), so the page can show it offline later. Failures are quiet (the theme background stays).</summary>
+    private async Task CacheWantArtAsync(WantToReadItem item)
+    {
+        var first = WantPage.ArtCandidates(item).FirstOrDefault();
+        if (first is null) return;
+        try
+        {
+            var p = await S.Screenshots.GetAsync(first.Url);
+            Log.Info($"Want to read: wide artwork for {item.VnId} {(p is null ? "not cached" : "cached")}");
+            if (p is not null && _want?.VnId == item.VnId && WantPageShown) { _heroKey = null; if (_tv) UpdateTvArt(); else UpdateHero(); }
+        }
+        catch (Exception ex) { Log.Warn($"Want to read: wide artwork for {item.VnId} not cached: {ex.Message}"); }
+    }
+
+    /// <summary>The shown work's update state on the Desktop and TV buttons: spinner + "Updating…", then the result; a failure keeps "Retry update".</summary>
+    private void PaintWantRefresh()
+    {
+        var o = _want is { } c ? WantRefreshState(c.VnId) : null;
+        bool busy = o == WantRefreshOutcome.Busy;
+        string text = WantRefresh.ButtonText(o);
+        string glyph = o switch { WantRefreshOutcome.Updated or WantRefreshOutcome.AlreadyUpToDate => "", WantRefreshOutcome.Failed => "", _ => "" };
+        Brush? brush = o switch
+        {
+            WantRefreshOutcome.Updated or WantRefreshOutcome.AlreadyUpToDate => (Brush)FindResource("OkBrush"),
+            WantRefreshOutcome.Failed => (Brush)FindResource("WarnBrush"),
+            _ => null,
+        };
+        WantRefreshText.Text = TvWantRefreshText.Text = text;
+        WantRefreshIcon.Text = TvWantRefreshIcon.Text = glyph;
+        if (brush is null) { WantRefreshIcon.ClearValue(TextBlock.ForegroundProperty); TvWantRefreshIcon.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) }); }
+        else { WantRefreshIcon.Foreground = brush; TvWantRefreshIcon.Foreground = brush; }
+        WantRefreshIcon.Visibility = TvWantRefreshIcon.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        WantRefreshSpinner.Visibility = TvWantRefreshSpinner.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        string name = busy ? "Updating from VNDB" : o == WantRefreshOutcome.Failed ? "Retry update from VNDB" : "Update details from VNDB";
+        System.Windows.Automation.AutomationProperties.SetName(WantRefreshButton, name);
+        System.Windows.Automation.AutomationProperties.SetName(TvWantRefresh, $"TV {name}");
+        WantRefreshButton.ToolTip = busy ? "Updating… (already running for this work)" : o == WantRefreshOutcome.Failed ? "The last update failed. Press to try again." : null;
+        if (busy && !_wantSpinning)
+        {
+            _wantSpinning = true;
+            var spin = new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever };
+            WantRefreshSpin.BeginAnimation(RotateTransform.AngleProperty, spin);
+            TvWantRefreshSpin.BeginAnimation(RotateTransform.AngleProperty, spin);
+        }
+        else if (!busy && _wantSpinning)
+        {
+            _wantSpinning = false;
+            WantRefreshSpin.BeginAnimation(RotateTransform.AngleProperty, null);
+            TvWantRefreshSpin.BeginAnimation(RotateTransform.AngleProperty, null);
+        }
+    }
+
+    // ---------- Artwork ----------
+
+    /// <summary>
+    /// Wide artwork for a saved work, from what is already on this PC (never downloads): a library edition of the work with wide
+    /// art, else the first VNDB screenshot that passes the library's backdrop filter and is in the screenshot cache (one without
+    /// game UI preferred, as for games). Nothing suitable: <see cref="HeroArtChoice.None"/> (the quiet theme background).
+    /// </summary>
+    private static HeroArtChoice ResolveWantArt(WantToReadItem item, IReadOnlyList<LibraryEntry> linked, Core.Storage.AppPaths paths, ScreenshotCache screenshots)
+    {
+        foreach (var e in linked)
+        {
+            var c = ResolveHeroArt(e, paths, screenshots, allowDownload: false);
+            if (c.Display == HeroDisplay.Wide && c.Path is not null) return c;
+        }
+        (string Path, VndbImage Shot, GameUiReport Ui)? withUi = null;
+        foreach (var shot in WantPage.ArtCandidates(item).Take(6))
+        {
+            if (screenshots.TryGet(shot.Url) is not { } p) continue;
+            var ui = Art.GameUi(p) ?? default;
+            var choice = new HeroArtChoice(HeroArtKind.Screenshot, HeroDisplay.Wide, p, shot.Url, new ImageSize(shot.Width, shot.Height), null);
+            if (!ui.HasUi) return choice;
+            withUi ??= (p, shot, ui);
+        }
+        if (withUi is { } w)
+            return new HeroArtChoice(HeroArtKind.Screenshot, HeroDisplay.Wide, w.Path, w.Shot.Url, new ImageSize(w.Shot.Width, w.Shot.Height), GameUiDetector.CropAway(w.Ui));
+        return HeroArtChoice.None;
+    }
+
+    /// <summary>The saved work whose artwork the banner / TV backdrop shows now (null: a library game's).</summary>
+    private (WantToReadItem Item, List<LibraryEntry> Linked)? WantArtSubject()
+    {
+        if (!WantPageShown || _want is not { } c) return null;
+        var lib = _vm.Entries.Select(x => x.Model).ToList();
+        var ids = WantToRead.Match(c.Item, lib).Select(m => m.EntryId).ToHashSet();
+        return (c.Item, lib.Where(e => ids.Contains(e.Id)).ToList());
+    }
+
+    // ---------- Navigation (Desktop: top bar / LB RB; TV: header tab / LB RB; Discover → Save → Open list) ----------
+
+    /// <summary>Show the Want to read page (Desktop or TV), optionally selecting a saved work, with focus on it.</summary>
+    public void OpenWishlist(FrameworkElement? origin, string how, string? select = null, bool tab = false)
+    {
+        if (select is not null) _wantSelectedId = WantToRead.NormalizeId(select) ?? _wantSelectedId;
+        Log.Info($"Want to read page ({how}){(_tv ? " in TV Mode" : "")}{(select is null ? "" : $", selecting {select}")}");
+        if (_tv) TvSwitch(LibraryPage.WantToRead, how);
+        else
+        {
+            if (_vm.Page != LibraryPage.WantToRead) _vm.Page = LibraryPage.WantToRead;
+            else ReloadWant(_wantSelectedId, keepScroll: true);
+            if (select is not null) ShowWant(_wantCards.FirstOrDefault(c => c.VnId == _wantSelectedId), keepScroll: true);
+            Dispatcher.BeginInvoke(() => FocusWantCard(null), DispatcherPriority.Loaded);
+        }
+    }
+
+    /// <summary>TV Mode: the page's visibility, a fresh list when it opens, and the scroll position back where it was.</summary>
+    private void OnTvPageShown(LibraryPage from, LibraryPage to)
+    {
+        if (from == LibraryPage.WantToRead && to != LibraryPage.WantToRead) _wantScrollTv = TvWantScroll.VerticalOffset;
+        if (to == LibraryPage.WantToRead && from != LibraryPage.WantToRead)
+        {
+            ReloadWant(_wantSelectedId, keepScroll: true);
+            double back = _wantScrollTv;
+            Dispatcher.BeginInvoke(() => { if (_tvPage == LibraryPage.WantToRead) TvWantScroll.ScrollToVerticalOffset(back); }, DispatcherPriority.Loaded);
+        }
+        if (from != to) { _heroKey = null; UpdateTvArt(); }
+    }
+}

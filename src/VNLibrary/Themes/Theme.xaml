@@ -712,6 +712,19 @@
         </Setter>
     </Style>
 
+    <!-- v1.23 Library toolbar (Collections, Filter, Sort): one height, radius, padding and alignment for all three. No fixed height:
+         the button grows with the text size and the header row grows with it, so the outline is never clipped. -->
+    <Style x:Key="ShelfToolButton" TargetType="Button" BasedOn="{StaticResource OutlineButton}">
+        <Setter Property="BorderBrush" Value="{DynamicResource T_40F4ECE7}" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Padding" Value="12,5" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
     <!-- The featured Play: large peach button with a serif label -->
     <Style x:Key="HeroPlayButton" TargetType="Button">
         <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />

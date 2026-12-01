@@ -199,6 +199,73 @@
         </Style>
 
 
+        <!-- v1.23 Want to read poster: the Library card look (shadow, rounded cover, flush ring and glow when selected, caption on a
+             dark backing). Without an allowed cover: a quiet title tile. No game menu (the work isn't in the library). -->
+        <Style x:Key="WantCardItem" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+            <Setter Property="Width" Value="{Binding DataContext.ShelfPosterWidth, RelativeSource={RelativeSource AncestorType=Window}}" />
+            <Setter Property="Margin" Value="0,0,28,28" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <EventSetter Event="PreviewMouseRightButtonDown" Handler="WantCard_PreviewRightDown" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <StackPanel Background="Transparent">
+                            <Grid>
+                                <Border x:Name="Shadow" CornerRadius="10" Background="#000000" Margin="2,6,2,-4" Opacity="0.5">
+                                    <Border.Effect><BlurEffect Radius="14" /></Border.Effect>
+                                </Border>
+                                <!-- Title tile behind the poster: what shows when there is no cover (hidden by the filter or not cached) -->
+                                <Border CornerRadius="10" Background="{DynamicResource T_B30E0A0B}" BorderBrush="{DynamicResource T_33F2A488}" BorderThickness="1"
+                                        Visibility="{Binding ShowTitleTile, Converter={StaticResource BoolVis}}">
+                                    <Grid Margin="12">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE8A4;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0"
+                                                   Foreground="{DynamicResource MutedBrush}" />
+                                        <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontSize="17" TextWrapping="Wrap" TextTrimming="WordEllipsis"
+                                                   TextAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" MaxHeight="120" />
+                                        <TextBlock Text="{Binding TileNote}" FontSize="11.5" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,6"
+                                                   Foreground="{DynamicResource MutedBrush}" />
+                                    </Grid>
+                                </Border>
+                                <c:TiltPoster x:Name="Poster" Source="{Binding Cover}" CornerRadius="10" GlowBrush="{DynamicResource AccentBrush}" AutomationProperties.AutomationId="Poster"
+                                              TiltEnabled="{Binding DataContext.TiltEnabled, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,7,0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource T_D9150F11}"
+                                        IsHitTestVisible="False" Visibility="{Binding InLibrary, Converter={StaticResource BoolVis}}" AutomationProperties.Name="In your library">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8F1;" FontSize="11" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
+                            <Border Margin="-4,9,-4,0" Padding="4,3,4,5" CornerRadius="9" Background="{DynamicResource T_99150F11}">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" SharedSizeGroup="WantCapTitle" />
+                                        <RowDefinition Height="Auto" SharedSizeGroup="WantCapState" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock x:Name="TitleText" Text="{Binding Title}" Margin="2,0,2,0" VerticalAlignment="Center" FontFamily="{StaticResource SerifTextFont}" FontSize="15" FontWeight="SemiBold"
+                                               LineHeight="19.5" LineStackingStrategy="BlockLineHeight" MaxHeight="58.5" TextWrapping="Wrap" TextTrimming="WordEllipsis" TextAlignment="Center"
+                                               Foreground="{DynamicResource T_FFE8DDD8}" Effect="{DynamicResource TextHalo}" />
+                                    <TextBlock x:Name="StateText" Grid.Row="1" Text="{Binding StateText}" Margin="0,3,0,0" FontSize="12" TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource T_FFEADFD9}" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TitleText" Property="Foreground" Value="White" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                <Setter TargetName="Poster" Property="RingBrush" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Poster" Property="GlowOpacity" Value="0.28" />
+                                <Setter TargetName="TitleText" Property="Foreground" Value="White" />
+                                <Setter TargetName="StateText" Property="Foreground" Value="{DynamicResource AccentHoverBrush}" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- v1.15 Continue row: the cover and title area is one plain button (selects the game; the controller can land on it) -->
         <Style x:Key="RowButton" TargetType="Button">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -567,7 +634,7 @@
 
                 <!-- Nothing selected (empty library) -->
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460"
-                            Visibility="{Binding DataContext.IsEmpty, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
+                            Visibility="{Binding DataContext.ShowEmptyHero, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
                     <TextBlock Text="Your library is empty" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontSize="38" FontWeight="SemiBold" HorizontalAlignment="Center" />
                     <TextBlock Style="{StaticResource Muted}" TextAlignment="Center" Margin="0,8,0,0" FontSize="14.5"
                                Text="Import installed titles from Steam, or add a standalone edition by choosing its .exe." />
@@ -577,8 +644,42 @@
                     </StackPanel>
                 </StackPanel>
 
+                <!-- ===== v1.23 Want to read page: the selected saved work (title, a short synopsis, the main action first; the rest is in
+                     the details column and the … menu). Artwork: a cached wide screenshot the content filter allows, else the theme. ===== -->
+                <Grid x:Name="WantHero" Visibility="{Binding DataContext.IsWantPage, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}"
+                      AutomationProperties.Name="Want to read: selected work">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="WantHeroColumn" Width="620" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel x:Name="WantHeroLeft" VerticalAlignment="Center" Margin="52,8,0,4">
+                        <TextBlock x:Name="WantHeroTitle" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="50" LineHeight="50"
+                                   LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="150"
+                                   Foreground="{DynamicResource T_FFF8F1EC}" Effect="{StaticResource TitleShadow}" AutomationProperties.Name="Want to read title" />
+                        <TextBlock x:Name="WantHeroAlt" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontSize="21" Foreground="{DynamicResource T_FFF0E6DE}"
+                                   Margin="2,4,0,0" TextTrimming="CharacterEllipsis" Effect="{StaticResource SoftTextShadow}" />
+                        <TextBlock x:Name="WantHeroSynopsis" FontSize="15" LineHeight="23" TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="70" Margin="2,12,0,0"
+                                   Foreground="{DynamicResource T_FFF0E6E0}" Effect="{StaticResource SoftTextShadow}" AutomationProperties.Name="Short synopsis" />
+                        <WrapPanel x:Name="WantHeroActions" Orientation="Horizontal" Margin="0,18,0,-8">
+                            <Button x:Name="WantPrimaryButton" Tag="wprimary" Style="{StaticResource AccentButton}" Click="WantPrimary_Click" Margin="0,0,12,8" Padding="22,10" FontSize="16"
+                                    AutomationProperties.Name="Primary action">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="WantPrimaryIcon" Style="{StaticResource Icon}" FontSize="15" Margin="0,1,10,0" Foreground="{DynamicResource OnAccentBrush}" />
+                                    <TextBlock x:Name="WantPrimaryText" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="WantMoreButton" Tag="wmore" Style="{StaticResource OutlineButton}" Click="WantMore_Click" Margin="0,0,0,8" Height="44" Width="44" Padding="0"
+                                    AutomationProperties.Name="More actions for this work" ToolTip="Update from VNDB, open on VNDB, link a copy, remove">
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE712;" FontSize="16" />
+                            </Button>
+                        </WrapPanel>
+                        <TextBlock x:Name="WantHeroState" FontSize="14.5" Margin="2,12,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextTrimming="CharacterEllipsis"
+                                   Effect="{StaticResource SoftTextShadow}" AutomationProperties.Name="Library state" />
+                    </StackPanel>
+                </Grid>
+
                 <Grid x:Name="HeroContent" Margin="0"
-                      Visibility="{Binding DataContext.HasSelection, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
+                      Visibility="{Binding DataContext.ShowEntryHero, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="HeroLeftColumn" Width="460" />
                         <ColumnDefinition Width="*" />
@@ -705,21 +806,22 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <!-- Row 0 matches the details' Screenshots header (44); in a narrow Library column the tools move to row 1 -->
+                    <!-- v1.23: the row grows with the toolbar (larger text sizes) instead of clipping the buttons' lower edge -->
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="44" />
+                        <RowDefinition Height="Auto" MinHeight="44" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <TextBlock x:Name="SectionTitleText" Text="{Binding SectionTitle}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="32"
                                VerticalAlignment="Center" Effect="{DynamicResource TextHalo}" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,6,0,0">
-                        <TextBlock Text="{Binding CountText}" Foreground="{DynamicResource MutedBrush}" FontSize="13" VerticalAlignment="Center" />
+                    <StackPanel x:Name="ShelfToolbar" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,4,0,4">
+                        <TextBlock x:Name="ShelfCountText" Text="{Binding CountText}" Foreground="{DynamicResource MutedBrush}" FontSize="13" VerticalAlignment="Center" />
                         <!-- v1.19 collections: which collection the shelf shows (with the search and the status filter) -->
-                        <Button x:Name="CollectionsButton" Margin="16,0,0,0" Height="30" Padding="11,0" FontSize="13" Click="CollectionsButton_Click"
+                        <Button x:Name="CollectionsButton" Margin="16,0,0,0" Click="CollectionsButton_Click"
                                 AutomationProperties.Name="{Binding CollectionButtonLabel}" ToolTip="Show one of your collections"
                                 Visibility="{Binding IsLibraryPage, Converter={StaticResource BoolVis}}">
                             <Button.Style>
-                                <Style TargetType="Button" BasedOn="{StaticResource OutlineButton}">
-                                    <Setter Property="BorderBrush" Value="{DynamicResource T_40F4ECE7}" />
+                                <Style TargetType="Button" BasedOn="{StaticResource ShelfToolButton}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding HasActiveCollection}" Value="True">
                                             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
@@ -730,18 +832,18 @@
                                 </Style>
                             </Button.Style>
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Style="{StaticResource Icon}" Text="&#xE8F1;" FontSize="12" Margin="0,1,8,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                <TextBlock Text="{Binding CollectionButtonLabel}" MaxWidth="280" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="9,1,0,0" Foreground="{DynamicResource MutedBrush}" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE8F1;" FontSize="12" Margin="0,0,8,0" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                <!-- v1.23: grows with the name; MaxWidth follows the room the shelf header has (UpdateMainLayout) -->
+                                <TextBlock x:Name="CollectionLabelText" Text="{Binding CollectionButtonLabel}" MaxWidth="320" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="9,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
                             </StackPanel>
                         </Button>
                         <!-- One control for all shelf filters (favorites, reading status) -->
-                        <Button x:Name="FilterButton" Margin="8,0,0,0" Height="30" Padding="11,0" FontSize="13" Click="FilterButton_Click"
+                        <Button x:Name="FilterButton" Margin="8,0,0,0" Click="FilterButton_Click"
                                 AutomationProperties.Name="Filter shelf" ToolTip="Filter the shelf by favorites and reading status"
                                 Visibility="{Binding IsLibraryPage, Converter={StaticResource BoolVis}}">
                             <Button.Style>
-                                <Style TargetType="Button" BasedOn="{StaticResource OutlineButton}">
-                                    <Setter Property="BorderBrush" Value="{DynamicResource T_40F4ECE7}" />
+                                <Style TargetType="Button" BasedOn="{StaticResource ShelfToolButton}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding HasActiveFilter}" Value="True">
                                             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
@@ -752,12 +854,12 @@
                                 </Style>
                             </Button.Style>
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Style="{StaticResource Icon}" Text="&#xE71C;" FontSize="12" Margin="0,1,8,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                <TextBlock x:Name="FilterLabelText" Text="{Binding FilterLabel}" MaxWidth="260" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="9,1,0,0" Foreground="{DynamicResource MutedBrush}" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE71C;" FontSize="12" Margin="0,0,8,0" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                <TextBlock x:Name="FilterLabelText" Text="{Binding FilterLabel}" MaxWidth="260" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="9,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="ClearFilterButton" Style="{StaticResource BarButton}" Margin="4,0,0,0" Padding="8,5" FontSize="13" Click="ClearFilter_Click"
+                        <Button x:Name="ClearFilterButton" Style="{StaticResource BarButton}" Margin="4,0,0,0" Padding="10,0" MinHeight="32" FontSize="13" VerticalAlignment="Center" Click="ClearFilter_Click"
                                 AutomationProperties.Name="Clear filters" ToolTip="Clear filters (show every edition)"
                                 Visibility="{Binding ShowClearFilter, Converter={StaticResource BoolVis}}">
                             <StackPanel Orientation="Horizontal">
@@ -766,13 +868,13 @@
                             </StackPanel>
                         </Button>
                         <!-- v1.13 order: Title or Last played; pinned editions always first (saved) -->
-                        <Button x:Name="SortButton" Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Height="30" Padding="11,0" FontSize="13" Click="SortButton_Click"
-                                BorderBrush="{DynamicResource T_40F4ECE7}" AutomationProperties.Name="Sort shelf" ToolTip="Sort the Library (pinned games stay first)"
+                        <Button x:Name="SortButton" Style="{StaticResource ShelfToolButton}" Margin="8,0,0,0" Click="SortButton_Click"
+                                AutomationProperties.Name="Sort shelf" ToolTip="Sort the Library (pinned games stay first)"
                                 Visibility="{Binding IsLibraryPage, Converter={StaticResource BoolVis}}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Style="{StaticResource Icon}" Text="&#xE8CB;" FontSize="12" Margin="0,1,8,0" />
-                                <TextBlock x:Name="SortLabelText" Text="{Binding SortLabel}" />
-                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="9,1,0,0" Foreground="{DynamicResource MutedBrush}" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE8CB;" FontSize="12" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock x:Name="SortLabelText" Text="{Binding SortLabel}" VerticalAlignment="Center" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="9,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -813,6 +915,34 @@
                     <TextBlock Text="{Binding NoResultsText}" Style="{StaticResource Muted}" VerticalAlignment="Center" />
                     <Button Style="{StaticResource LinkButton}" Margin="12,0,0,0" FontSize="13.5" Click="ClearFilter_Click" Content="Clear filters"
                             Visibility="{Binding HasActiveFilter, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Clear filters (no results)" />
+                </StackPanel>
+                <!-- ===== v1.23 Want to read: saved works as posters (the Library's card look). Selecting one updates the banner and the
+                     details column in this window; nothing is launched, imported or opened until an explicit action. ===== -->
+                <ListBox x:Name="WantShelf" Grid.Row="1" ItemContainerStyle="{StaticResource WantCardItem}" SelectionMode="Single" FocusVisualStyle="{x:Null}"
+                         Background="Transparent" BorderThickness="0" Padding="0" AutomationProperties.Name="Want to read shelf" VerticalAlignment="Top"
+                         KeyboardNavigation.DirectionalNavigation="Contained" SelectionChanged="WantShelf_SelectionChanged" Grid.IsSharedSizeScope="True"
+                         Visibility="Collapsed">
+                    <ListBox.Template>
+                        <ControlTemplate TargetType="ListBox">
+                            <ItemsPresenter Margin="12,14,12,0" />
+                        </ControlTemplate>
+                    </ListBox.Template>
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
+                <StackPanel x:Name="WantEmpty" Grid.Row="1" HorizontalAlignment="Left" Margin="12,30,0,0" MaxWidth="560" Visibility="Collapsed">
+                    <TextBlock Text="Nothing saved yet" FontSize="17" FontWeight="SemiBold" />
+                    <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap" Text="Save suggestions from Discover on VNDB to keep them here, readable offline." />
+                    <Button x:Name="WantDiscoverButton" Tag="wdiscover" Style="{StaticResource OutlineButton}" Height="34" Padding="12,0" FontSize="13.5" Margin="0,14,0,0"
+                            HorizontalAlignment="Left" Click="WantDiscover_Click" AutomationProperties.Name="Open Discover on VNDB">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE774;" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Text="Discover on VNDB" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
                 <StackPanel x:Name="ContinueStack" Grid.Row="1" Visibility="{Binding IsContinuePage, Converter={StaticResource BoolVis}}">
                 <StackPanel HorizontalAlignment="Left" Margin="12,30,0,0" Visibility="{Binding ContinueEmpty, Converter={StaticResource BoolVis}}">
@@ -1036,7 +1166,7 @@
 
             <!-- Details of the selected novel: Screenshots first, then About, languages and VNDB. Directly on the shared gradient. -->
             <StackPanel x:Name="DetailsPanel" Grid.Column="2" VerticalAlignment="Top" DataContext="{Binding Selected}" AutomationProperties.Name="Novel details"
-                        Visibility="{Binding DataContext.HasSelection, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
+                        Visibility="{Binding DataContext.ShowEntryDetails, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
                         <!-- Screenshots: VNDB and My screenshots, two equal tiles that use the column's width -->
                         <StackPanel x:Name="ScreenshotsBlock" Margin="0,0,0,26" Visibility="Collapsed">
                             <Grid x:Name="GalleryHeader" Height="44" HorizontalAlignment="Left">
@@ -1099,6 +1229,43 @@
                             <TextBlock x:Name="GalleryEmpty" Visibility="Collapsed" Margin="0,8,0,0" FontSize="15" Foreground="{DynamicResource T_C8EADFD9}" TextWrapping="Wrap" Effect="{StaticResource SoftTextShadow}" />
                         </StackPanel>
 
+                <!-- ===== v1.23 Phase 5A: saves (read-only), only for the verified edition. The time shown is the one stored in the save;
+                     nothing about chapter, route, ending or the last loaded save is inferred. Thumbnail only on request. ===== -->
+                <Border x:Name="SaveSection" Margin="0,0,0,24" Padding="16,12,16,14" CornerRadius="12" Background="{DynamicResource T_8C150F11}"
+                        BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1" Visibility="Collapsed" AutomationProperties.Name="Saves">
+                    <StackPanel>
+                        <Grid>
+                            <TextBlock x:Name="SaveHeading" Text="NEWEST SAVE" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="SaveBusyText" Text="Checking…" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" Visibility="Collapsed" />
+                        </Grid>
+                        <TextBlock x:Name="SaveWhenText" FontSize="16.5" FontWeight="SemiBold" Margin="0,6,0,0" Foreground="{DynamicResource T_FFF8F1EC}" TextWrapping="Wrap"
+                                   AutomationProperties.Name="Newest save time" />
+                        <TextBlock x:Name="SaveLabelText" FontSize="14.5" Margin="0,3,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap"
+                                   ToolTip="The labels the game stored with this save" AutomationProperties.Name="Label stored in the save" />
+                        <TextBlock x:Name="SaveMetaText" FontSize="13" Margin="0,4,0,0" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                        <WrapPanel Margin="0,10,0,-8">
+                            <Button x:Name="SaveThumbButton" Tag="savethumb" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" FontSize="13" Margin="0,0,8,8" Click="SaveThumb_Click"
+                                    AutomationProperties.Name="Show save thumbnail" ToolTip="Show the picture the game stored with this save">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="12" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="SaveThumbButtonText" Text="Show thumbnail" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="SaveNoteButton" Tag="savenote" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" FontSize="13" Margin="0,0,8,8" Click="HeroNote_Click"
+                                    AutomationProperties.Name="Where I left off" ToolTip="Your own note: chapter, route, save slot">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE70B;" FontSize="12" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Where I left off…" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+                        <Border x:Name="SaveThumbHost" Margin="0,8,0,0" CornerRadius="8" c:RoundClip.Radius="8" HorizontalAlignment="Left" Visibility="Collapsed"
+                                BorderBrush="#33FFFFFF" BorderThickness="1">
+                            <Image x:Name="SaveThumbImage" Width="320" Height="240" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Save thumbnail" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+
                 <TextBlock x:Name="AboutHeading" Text="About" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="28"
                            Effect="{DynamicResource TextHalo}" />
                 <TextBlock x:Name="DescriptionText" Text="{Binding Description}" FontSize="17.5" LineHeight="27.5" LineStackingStrategy="BlockLineHeight" MaxHeight="96"
@@ -1139,6 +1306,63 @@
                         </StackPanel>
                     </Button>
                 </StackPanel>
+            </StackPanel>
+
+            <!-- ===== v1.23 Want to read: details of the selected work (beside the posters, like a game's details). Reasons, release
+                 facts, how it connects to the library, Update from VNDB (spinner and retry), Remove; then the full synopsis. ===== -->
+            <StackPanel x:Name="WantDetailsPanel" Grid.Column="2" VerticalAlignment="Top" AutomationProperties.Name="Want to read details" Visibility="Collapsed">
+                <Grid Height="44">
+                    <TextBlock Text="Details" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="28" VerticalAlignment="Center"
+                               Effect="{DynamicResource TextHalo}" />
+                </Grid>
+                <TextBlock x:Name="WantReasonText" FontSize="15" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource AccentHoverBrush}" Effect="{DynamicResource TextHalo}"
+                           AutomationProperties.Name="Why it was suggested" />
+                <TextBlock x:Name="WantFactsText" FontSize="14.5" Margin="0,8,0,0" TextWrapping="Wrap" LineHeight="23" Foreground="{DynamicResource T_FFEADFD9}" Effect="{DynamicResource TextHalo}"
+                           AutomationProperties.Name="Release facts" />
+                <Border Margin="0,16,0,0" Padding="16,12,16,14" CornerRadius="12" Background="{DynamicResource T_8C150F11}" BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1">
+                    <StackPanel>
+                        <TextBlock Text="IN YOUR LIBRARY" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                        <TextBlock x:Name="WantLibraryText" FontSize="14.5" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource T_FFF0E6E0}" />
+                        <WrapPanel x:Name="WantLibraryActions" Margin="0,10,0,-8" />
+                    </StackPanel>
+                </Border>
+                <WrapPanel x:Name="WantActions" Margin="0,16,0,0">
+                    <Button x:Name="WantRefreshButton" Tag="wrefresh" Style="{StaticResource OutlineButton}" Click="WantRefresh_Click" Margin="0,0,8,8" Height="34" Padding="12,0" FontSize="13.5"
+                            MinWidth="196" AutomationProperties.Name="Update details from VNDB">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="16" Height="16" Margin="0,0,9,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="WantRefreshIcon" Style="{StaticResource Icon}" Text="&#xE72C;" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Path x:Name="WantRefreshSpinner" Width="16" Height="16" Stretch="None" Visibility="Collapsed" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2.2"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 8,1.5 A 6.5,6.5 0 1 1 1.5,8" RenderTransformOrigin="0.5,0.5">
+                                    <Path.RenderTransform><RotateTransform x:Name="WantRefreshSpin" /></Path.RenderTransform>
+                                </Path>
+                            </Grid>
+                            <TextBlock x:Name="WantRefreshText" Text="Update from VNDB" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="WantVndbButton" Tag="wvndb" Style="{StaticResource OutlineButton}" Click="WantVndb_Click" Margin="0,0,8,8" Height="34" Padding="12,0" FontSize="13.5"
+                            AutomationProperties.Name="Open on VNDB">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Open on VNDB" VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="WantRemoveButton" Tag="wremove" Style="{StaticResource OutlineButton}" Click="WantRemove_Click" Margin="0,0,8,8" Height="34" Padding="12,0" FontSize="13.5"
+                            AutomationProperties.Name="Remove from Want to read">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE74D;" FontSize="12" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Text="Remove" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </WrapPanel>
+                <TextBlock x:Name="WantSteamNote" FontSize="13" Margin="0,2,0,0" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" />
+                <TextBlock Text="About" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="28" Margin="0,18,0,0" Effect="{DynamicResource TextHalo}" />
+                <TextBlock x:Name="WantDescriptionText" FontSize="16.5" LineHeight="26" LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" Margin="0,6,0,0"
+                           Foreground="{DynamicResource T_FFF0E6E0}" Effect="{DynamicResource TextHalo}" AutomationProperties.Name="Synopsis" />
+                <TextBlock Text="Releases" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="24" Margin="0,18,0,0" Effect="{DynamicResource TextHalo}" />
+                <TextBlock x:Name="WantReleasesText" FontSize="14" LineHeight="22" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource T_FFEADFD9}" Effect="{DynamicResource TextHalo}" />
+                <TextBlock FontSize="12.5" Margin="0,14,0,0" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"
+                           Text="Covers and screenshots flagged as suggestive or violent on VNDB are not shown; spoiler sections of synopses are left out." />
             </StackPanel>
             </Grid>
                 </StackPanel>
@@ -1774,6 +1998,104 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </ScrollViewer>
+                    <!-- ===== v1.23 Want to read in TV Mode: a page of this window (LB / RB). Posters on the left; the focused work's title,
+                         short synopsis and actions on the right (the main action first). Artwork behind follows the focused poster. ===== -->
+                    <Grid x:Name="TvWantPage" Grid.Row="1" Grid.ColumnSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV Want to read">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="620" />
+                        </Grid.ColumnDefinitions>
+                        <ScrollViewer x:Name="TvWantScroll" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                            <ItemsControl x:Name="TvWantList" Focusable="False" AutomationProperties.Name="TV saved works" Margin="20,22,0,0" Grid.IsSharedSizeScope="True">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Width="232" Margin="0,0,40,40">
+                                            <Button Tag="wcover" Style="{StaticResource TvCover}" Click="TvWantCover_Click" Width="232" Height="332" AutomationProperties.Name="{Binding AccessibleName}">
+                                                <Grid>
+                                                    <Grid Visibility="{Binding ShowTitleTile, Converter={StaticResource BoolVis}}">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE8A4;" FontSize="26" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,28,0,0"
+                                                                   Foreground="{DynamicResource MutedBrush}" />
+                                                        <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontSize="26" TextWrapping="Wrap" TextTrimming="WordEllipsis"
+                                                                   TextAlignment="Center" VerticalAlignment="Center" Margin="18" MaxHeight="170" Foreground="{DynamicResource T_FFEADFD9}" />
+                                                        <TextBlock Text="{Binding TileNote}" FontSize="16" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Bottom" Margin="14,0,14,16"
+                                                                   Foreground="{DynamicResource MutedBrush}" />
+                                                    </Grid>
+                                                    <Image Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                </Grid>
+                                            </Button>
+                                            <Border Margin="-6,12,-6,0" Padding="10,8,10,10" CornerRadius="14" Background="{DynamicResource T_CC150F11}">
+                                                <Grid>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" SharedSizeGroup="TvWantCapTitle" />
+                                                        <RowDefinition Height="Auto" SharedSizeGroup="TvWantCapState" />
+                                                    </Grid.RowDefinitions>
+                                                    <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifSubheadingFont}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                               LineHeight="28" LineStackingStrategy="BlockLineHeight" TextAlignment="Center" TextWrapping="Wrap" MaxHeight="56" TextTrimming="WordEllipsis"
+                                                               Foreground="{DynamicResource T_FFF8F1EC}" />
+                                                    <TextBlock Grid.Row="1" Text="{Binding StateText}" Margin="0,4,0,0" FontSize="18" TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource T_FFEADFD9}" />
+                                                </Grid>
+                                            </Border>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <Border x:Name="TvWantPanel" Grid.Column="1" Margin="24,10,0,22" CornerRadius="22" Background="{DynamicResource T_F2150F11}" BorderBrush="{DynamicResource T_33F2A488}"
+                                BorderThickness="1.5" Padding="34,28,34,28" VerticalAlignment="Top" AutomationProperties.Name="TV Want to read details">
+                            <StackPanel>
+                                <TextBlock x:Name="TvWantTitle" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="40" LineHeight="44"
+                                           LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="132" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                <TextBlock x:Name="TvWantAlt" FontSize="21" Margin="0,4,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="TvWantState" FontSize="20" Margin="0,10,0,0" Foreground="{DynamicResource AccentHoverBrush}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="TvWantSynopsis" FontSize="21" LineHeight="31" LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="155"
+                                           Margin="0,14,0,0" Foreground="{DynamicResource T_FFF0E6E0}" />
+                                <TextBlock x:Name="TvWantFacts" FontSize="18" LineHeight="26" TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="78" Margin="0,12,0,0"
+                                           Foreground="{DynamicResource MutedBrush}" />
+                                <StackPanel x:Name="TvWantActions" Margin="0,22,0,0">
+                                    <Button x:Name="TvWantPrimary" Tag="wprimary" Style="{StaticResource TvAccentButton}" Click="WantPrimary_Click" HorizontalAlignment="Stretch" Padding="26,0"
+                                            AutomationProperties.Name="TV primary action">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock x:Name="TvWantPrimaryIcon" Style="{StaticResource Icon}" FontSize="20" Margin="0,1,14,0" Foreground="{DynamicResource OnAccentBrush}" />
+                                            <TextBlock x:Name="TvWantPrimaryText" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="TvWantRefresh" Tag="wrefresh" Style="{StaticResource TvButton}" Click="WantRefresh_Click" Height="58" FontSize="21" Padding="24,0" Margin="0,14,0,0"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="TV update from VNDB">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Grid Width="22" Height="22" Margin="0,0,14,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="TvWantRefreshIcon" Style="{StaticResource Icon}" Text="&#xE72C;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                <Path x:Name="TvWantRefreshSpinner" Width="22" Height="22" Stretch="Uniform" Visibility="Collapsed" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2.6"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 8,1.5 A 6.5,6.5 0 1 1 1.5,8" RenderTransformOrigin="0.5,0.5">
+                                                    <Path.RenderTransform><RotateTransform x:Name="TvWantRefreshSpin" /></Path.RenderTransform>
+                                                </Path>
+                                            </Grid>
+                                            <TextBlock x:Name="TvWantRefreshText" Text="Update from VNDB" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="TvWantVndb" Tag="wvndb" Style="{StaticResource TvButton}" Click="WantVndb_Click" Height="58" FontSize="21" Padding="24,0" Margin="0,14,0,0"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="TV open on VNDB" Content="Open on VNDB" />
+                                    <Button x:Name="TvWantMore" Tag="wmore" Style="{StaticResource TvButton}" Click="WantMore_Click" Height="58" FontSize="21" Padding="24,0" Margin="0,14,0,0"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="TV more actions">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Link, import or remove" />
+                                            <ContentControl x:Name="TvWantMoreGlyph" Focusable="False" IsTabStop="False" Margin="14,0,0,0" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                    <StackPanel x:Name="TvWantEmpty" Grid.Row="1" Grid.ColumnSpan="2" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="14,0,0,80" Visibility="Collapsed">
+                        <TextBlock Text="Nothing saved yet" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="56" />
+                        <TextBlock Text="Save suggestions from Discover on VNDB and they wait for you here, offline too." FontSize="26" Foreground="{DynamicResource T_FFEADFD9}" Margin="0,10,0,30" />
+                        <Button x:Name="TvWantDiscoverButton" Tag="wdiscover" Style="{StaticResource TvAccentButton}" Click="WantDiscover_Click" HorizontalAlignment="Left" Padding="34,0"
+                                AutomationProperties.Name="TV open Discover on VNDB" Content="Discover on VNDB" />
+                    </StackPanel>
                     <StackPanel x:Name="TvLibraryEmpty" Grid.Row="1" Grid.ColumnSpan="2" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="14,0,0,80" Visibility="Collapsed">
                         <TextBlock Text="Your library is empty" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="56" />
                         <TextBlock Text="Import from Steam or add a local novel." FontSize="26" Foreground="{DynamicResource T_FFEADFD9}" Margin="0,10,0,30" />
@@ -1895,6 +2217,27 @@
                                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="14" Margin="10,3,0,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                                             </StackPanel>
                                         </Button>
+                                        <!-- v1.23 Phase 5A: the newest save (read-only; verified edition only). Thumbnail on request. -->
+                                        <StackPanel x:Name="TvSaveSection" Margin="0,34,0,0" Visibility="Collapsed" AutomationProperties.Name="TV saves">
+                                            <StackPanel x:Name="TvSaveHeader" Orientation="Horizontal">
+                                                <Border Width="5" Height="26" CornerRadius="2.5" Background="{DynamicResource AccentBrush}" Margin="0,2,14,0" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="TvSaveHeading" Text="Newest save" FontSize="27" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <TextBlock x:Name="TvSaveWhen" FontSize="23" FontWeight="SemiBold" Margin="0,12,0,0" Foreground="{DynamicResource T_FFF8F1EC}" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="TvSaveLabel" FontSize="20" Margin="0,4,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="TvSaveMeta" FontSize="18" Margin="0,6,0,0" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                                            <Button x:Name="TvSaveThumbButton" Tag="dsavethumb" Style="{StaticResource TvButton}" Click="SaveThumb_Click" Height="54" Padding="22,0" FontSize="21"
+                                                    HorizontalAlignment="Left" Margin="-2,16,0,0" AutomationProperties.Name="TV show save thumbnail">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="18" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                    <TextBlock x:Name="TvSaveThumbButtonText" Text="Show thumbnail" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Border x:Name="TvSaveThumbHost" Margin="0,16,0,0" CornerRadius="12" c:RoundClip.Radius="12" HorizontalAlignment="Left" Visibility="Collapsed"
+                                                    BorderBrush="#33FFFFFF" BorderThickness="1">
+                                                <Image x:Name="TvSaveThumbImage" Width="480" Height="360" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                            </Border>
+                                        </StackPanel>
                                         <StackPanel x:Name="TvDetailsShotsSection" Margin="0,34,0,0">
                                             <StackPanel x:Name="TvDetailsShotsHeader" Orientation="Horizontal">
                                                 <Border Width="5" Height="26" CornerRadius="2.5" Background="{DynamicResource AccentBrush}" Margin="0,2,14,0" VerticalAlignment="Center" />

@@ -48,6 +48,9 @@ public sealed record WantToReadItem
     public DateTime? DetailsUtc { get; init; }
     /// <summary>A library edition the user explicitly linked or imported for this work.</summary>
     public List<Guid> LinkedEntries { get; init; } = new();
+    /// <summary>v1.23: VNDB's screenshots of the work (URLs and content ratings only). The page shows one as wide artwork only
+    /// when it passes the library's screenshot filter and is already in the screenshot cache (works offline).</summary>
+    public List<VndbImage> Screenshots { get; init; } = new();
 
     /// <summary>The same rule as library covers (<see cref="VndbImage.IsSensitive"/>): flagged covers are not shown or cached.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -100,6 +103,7 @@ public static class WantToRead
                 Description = item.Description ?? old.Description,
                 DetailsUtc = item.DetailsUtc ?? old.DetailsUtc,
                 Releases = item.Releases.Count > 0 ? item.Releases : old.Releases,
+                Screenshots = item.Screenshots.Count > 0 ? item.Screenshots : old.Screenshots,
             };
         }
         // Duplicates that came in some other way (an older file, a merge) collapse to the first occurrence.
@@ -192,6 +196,7 @@ public static class WantToRead
         ImageUrl = vn?.Image?.Url ?? item.ImageUrl,
         ImageSexual = vn?.Image?.Sexual ?? item.ImageSexual,
         ImageViolence = vn?.Image?.Violence ?? item.ImageViolence,
+        Screenshots = vn is null ? item.Screenshots : vn.Screenshots.ToList(),
         Releases = releases.Where(r => r.Vns.Count == 0 || r.Vns.Any(x => NormalizeId(x.Id) == NormalizeId(item.VnId)))
             .Select(r => new WantRelease
             {
@@ -218,7 +223,8 @@ public static class WantRefresh
             || saved.Rating != fetched.Rating || saved.VoteCount != fetched.VoteCount || saved.ImageUrl != fetched.ImageUrl || saved.CoverFile != fetched.CoverFile
             || saved.ImageSexual != fetched.ImageSexual || saved.ImageViolence != fetched.ImageViolence
             || !saved.Languages.SequenceEqual(fetched.Languages) || !saved.Developers.SequenceEqual(fetched.Developers)
-            || !saved.Releases.Select(Rel).SequenceEqual(fetched.Releases.Select(Rel));
+            || !saved.Releases.Select(Rel).SequenceEqual(fetched.Releases.Select(Rel))
+            || !saved.Screenshots.Select(x => x.Url).SequenceEqual(fetched.Screenshots.Select(x => x.Url)); // v1.23 wide artwork
     }
 
     /// <summary>The button's label for an outcome.</summary>
@@ -241,4 +247,36 @@ public static class WantRefresh
         WantRefreshOutcome.Removed => $"“{title}” was removed from Want to read.",
         _ => $"Couldn't update “{title}”: {(string.IsNullOrWhiteSpace(error) ? "VNDB couldn't be reached." : error!.TrimEnd('.') + ".")} What was saved is still here. Press Retry update to try again.",
     };
+}
+
+/// <summary>v1.23: the first action shown on a saved work (the page's main button).</summary>
+public enum WantPrimary { OpenInLibrary, ImportFromSteam, ViewOnSteam, OpenOnVndb }
+
+/// <summary>v1.23 Want to read page rules: the primary action, the short synopsis and the artwork candidates. No UI, no I/O.</summary>
+public static class WantPage
+{
+    /// <summary>In the library → open it there; installed on Steam but not imported → import; a Steam page → view it; else VNDB.</summary>
+    public static WantPrimary Primary(int libraryMatches, int importable, int steamApps) =>
+        libraryMatches > 0 ? WantPrimary.OpenInLibrary
+        : importable > 0 ? WantPrimary.ImportFromSteam
+        : steamApps > 0 ? WantPrimary.ViewOnSteam
+        : WantPrimary.OpenOnVndb;
+
+    /// <summary>The first paragraph, cut at a sentence (or word) boundary near <paramref name="maxChars"/>.</summary>
+    public static string ShortSynopsis(string? description, int maxChars = 260)
+    {
+        if (string.IsNullOrWhiteSpace(description)) return "";
+        var text = description.Replace("\r", "").Trim();
+        int para = text.IndexOf("\n\n", StringComparison.Ordinal);
+        if (para > 40) text = text[..para];
+        text = string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (text.Length <= maxChars) return text;
+        int cut = text.LastIndexOfAny(['.', '!', '?', '。'], maxChars);
+        if (cut >= maxChars / 2) return text[..(cut + 1)];
+        int space = text.LastIndexOf(' ', maxChars);
+        return (space > maxChars / 2 ? text[..space] : text[..maxChars]).TrimEnd(',', ';', ':', ' ') + "…";
+    }
+
+    /// <summary>Screenshots that may be the page's wide artwork: the library's automatic-backdrop rule (suitable, near-safe, wide).</summary>
+    public static IEnumerable<VndbImage> ArtCandidates(WantToReadItem item) => ScreenshotPicker.HeroCandidates(item.Screenshots);
 }

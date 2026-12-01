@@ -470,7 +470,7 @@ public sealed class EntryViewModel : ObservableObject
 }
 
 /// <summary>Rail destinations that change the center column. Settings opens its own window.</summary>
-public enum LibraryPage { Library, Continue }
+public enum LibraryPage { Library, Continue, WantToRead }
 
 public sealed class MainViewModel : ObservableObject
 {
@@ -502,7 +502,7 @@ public sealed class MainViewModel : ObservableObject
             }
         }
         ApplySort();
-        Entries.CollectionChanged += (_, _) => { Raise(nameof(IsEmpty)); UpdateFeatured(); UpdateSharedTitles(); };
+        Entries.CollectionChanged += (_, _) => { Raise(nameof(IsEmpty)); Raise(nameof(ShowEmptyHero)); UpdateFeatured(); UpdateSharedTitles(); };
     }
 
     /// <summary>v1.19: mark editions whose title another edition shares (their covers show a platform cue).</summary>
@@ -616,15 +616,21 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!Set(ref _page, value)) return;
             ApplySort();
-            Raise(nameof(IsLibraryPage)); Raise(nameof(IsContinuePage)); Raise(nameof(PageTitle)); Raise(nameof(SectionTitle)); Raise(nameof(ShowContinueStrip)); Raise(nameof(ShowClearFilter));
+            Raise(nameof(IsLibraryPage)); Raise(nameof(IsContinuePage)); Raise(nameof(IsWantPage)); Raise(nameof(ShowEntryHero)); Raise(nameof(ShowEmptyHero)); Raise(nameof(ShowEntryDetails)); Raise(nameof(PageTitle)); Raise(nameof(SectionTitle)); Raise(nameof(ShowContinueStrip)); Raise(nameof(ShowClearFilter));
             RaiseCounts();
         }
     }
     /// <summary>Two-way targets for the rail's radio buttons.</summary>
     public bool IsLibraryPage { get => Page == LibraryPage.Library; set { if (value) Page = LibraryPage.Library; } }
     public bool IsContinuePage { get => Page == LibraryPage.Continue; set { if (value) Page = LibraryPage.Continue; } }
-    public string PageTitle => Page == LibraryPage.Continue ? "Continue Playing" : "Library";
-    public string SectionTitle => Page == LibraryPage.Continue ? "Continue playing" : "Library";
+    /// <summary>v1.23: Want to read is a page of the main window (no longer a separate screen).</summary>
+    public bool IsWantPage { get => Page == LibraryPage.WantToRead; set { if (value) Page = LibraryPage.WantToRead; } }
+    public string PageTitle => Page switch { LibraryPage.Continue => "Continue Playing", LibraryPage.WantToRead => "Want to read", _ => "Library" };
+    public string SectionTitle => Page switch { LibraryPage.Continue => "Continue playing", LibraryPage.WantToRead => "Want to read", _ => "Library" };
+    /// <summary>v1.23: the library banner and details belong to the Library and Continue pages; Want to read has its own.</summary>
+    public bool ShowEntryHero => HasSelection && Page != LibraryPage.WantToRead;
+    public bool ShowEmptyHero => IsEmpty && Page != LibraryPage.WantToRead;
+    public bool ShowEntryDetails => HasSelection && Page != LibraryPage.WantToRead;
 
     private string _searchText = "";
     public string SearchText
@@ -717,6 +723,9 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public bool IsEmpty => Entries.Count == 0;
+    private string _wantCountText = "";
+    /// <summary>v1.23: "3 saved" on the Want to read page (set by the window).</summary>
+    public string WantCountText { get => _wantCountText; set { if (Set(ref _wantCountText, value)) Raise(nameof(CountText)); } }
     public bool NoResults => !IsEmpty && Page == LibraryPage.Library && View.IsEmpty;
     public string NoResultsText => HasActiveCollection && !HasActiveFilter && string.IsNullOrWhiteSpace(SearchText)
         ? $"“{CollectionLabel}” is empty. Add games from their menu (Collections)."
@@ -733,6 +742,7 @@ public sealed class MainViewModel : ObservableObject
     {
         get
         {
+            if (Page == LibraryPage.WantToRead) return WantCountText;
             if (Page == LibraryPage.Continue)
                 return Recent.Count == 0 ? "" : PlayedCount > Recent.Count ? $"{Recent.Count} most recent of {PlayedCount} played" : $"{Recent.Count} recent";
             int shown = View.Cast<object>().Count();
@@ -746,7 +756,7 @@ public sealed class MainViewModel : ObservableObject
     public EntryViewModel? Selected
     {
         get => _selected;
-        set { if (Set(ref _selected, value)) Raise(nameof(HasSelection)); }
+        set { if (Set(ref _selected, value)) { Raise(nameof(HasSelection)); Raise(nameof(ShowEntryHero)); Raise(nameof(ShowEntryDetails)); } }
     }
     public bool HasSelection => _selected is not null;
 

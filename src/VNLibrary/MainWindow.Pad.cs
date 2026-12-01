@@ -209,7 +209,13 @@ public partial class MainWindow : IPadHost
         if (QueueVerticalMove(dir)) return; // v1.18 Play Next: row by row
         var moved = PadNavigator.Move(this, dir, IsCaptionButton, PadEdgeScroll);
         if (moved is null) return;
-        if (moved is ListBoxItem { DataContext: EntryViewModel vm })
+        if (moved is ListBoxItem { DataContext: WantCard wc })
+        {
+            // v1.23 Want to read: the poster the controller is on is the shown work.
+            if (!ReferenceEquals(_want, wc)) ShowWant(wc, keepScroll: true);
+            _coverFocusWanted = false;
+        }
+        else if (moved is ListBoxItem { DataContext: EntryViewModel vm })
         {
             if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm; // selection follows the controller, like arrow keys
             _focusedCoverId = vm.Id;
@@ -237,7 +243,9 @@ public partial class MainWindow : IPadHost
     {
         if (FocusIsOnCoverOrNowhere(out var cover))
         {
-            if (cover is { DataContext: EntryViewModel vm }) Launch(vm, "controller (A)");
+            // v1.23: A on a Want to read poster goes to its main action (a second A runs it); nothing opens by itself.
+            if (cover is { DataContext: WantCard wc }) { ShowWant(wc, keepScroll: true); PadNavigator.SetFocus(WantPrimaryButton); EnsureVisibleInPage(WantPrimaryButton); }
+            else if (cover is { DataContext: EntryViewModel vm }) Launch(vm, "controller (A)");
             else FocusCover(null);
             return;
         }
@@ -279,6 +287,7 @@ public partial class MainWindow : IPadHost
     /// <summary>X: the focused cover's menu (or the selected game's), beside the cover like the Menu key.</summary>
     private void OpenCoverMenuByPad()
     {
+        if (_vm.Page == LibraryPage.WantToRead) { OpenWantMenu(PadNavigator.FocusOf(this) as ListBoxItem ?? (FrameworkElement)WantMoreButton, "X"); return; } // v1.23
         if (_vm.Page == LibraryPage.Continue) { OpenRowMenuByPad(); return; }
         var item = PadNavigator.FocusOf(this) as ListBoxItem;
         if (item is null && _vm.Selected is { } sel && _vm.View.Contains(sel))
@@ -388,6 +397,7 @@ public partial class MainWindow : IPadHost
     /// <summary>Focus a cover (default: the selected game if it's on the shelf, else the first) and scroll it into view.</summary>
     private bool FocusCover(EntryViewModel? vm)
     {
+        if (_vm.Page == LibraryPage.WantToRead) return FocusWantCard(null); // v1.23: the selected saved work's poster
         if (_vm.Page == LibraryPage.Continue)
         {
             if (FocusRecent(vm)) return true;
@@ -546,6 +556,8 @@ public partial class MainWindow : IPadHost
     /// <summary>A tracked session ended (UI thread). Only a confirmed exit brings VN Library back.</summary>
     private void OnGameEnded(Guid entryId, GameExitKind kind, string how)
     {
+        // v1.23 Phase 5A: a confirmed exit may have written a save; the save section re-reads (off the UI thread).
+        if (kind == GameExitKind.Confirmed) OnConfirmedExitForSaves(entryId, how);
         if (_awaiting is not { } ctx || ctx.EntryId != entryId) return;
         _awaiting = null;
         _returnTimer?.Stop();

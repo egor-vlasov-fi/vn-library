@@ -163,6 +163,8 @@ public partial class MainWindow : Window
         InitTv();
         InitStick(); // v1.21 right-stick scrolling
         InitV121();  // v1.21 TV status sheet, TV Settings, Want to read
+        InitWantPage(); // v1.23 Want to read as a page of this window
+        InitSaves();    // v1.23 Phase 5A read-only save detection
         InitPlayNext();
         InitPicker();
         InitPlayInfo();
@@ -587,14 +589,19 @@ public partial class MainWindow : Window
             DetailsPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
             _detailsWidth = r.DetailsWidth;
         }
+        // v1.23: the Want to read details take the same place as a game's details.
+        Grid.SetColumn(WantDetailsPanel, Grid.GetColumn(DetailsPanel)); Grid.SetRow(WantDetailsPanel, Grid.GetRow(DetailsPanel));
+        WantDetailsPanel.Margin = DetailsPanel.Margin; WantDetailsPanel.MaxWidth = DetailsPanel.MaxWidth; WantDetailsPanel.HorizontalAlignment = DetailsPanel.HorizontalAlignment;
+        WantHeroColumn.Width = new GridLength(Math.Round(Math.Clamp(width * 0.46, 460, 760)));
         LibraryContent.Width = Math.Max(0, Math.Floor(r.ContentWidth));
         // The poster-size slider and Continue banner switch share the Library heading row when they fit, else go below it.
         double libW = r.LibraryWidth;
         SectionTitleText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        FitShelfToolbar(libW);
         ((UIElement)FilterButton.Parent).Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         ShelfTools.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         bool toolsBelow = SectionTitleText.DesiredSize.Width + ((UIElement)FilterButton.Parent).DesiredSize.Width + ShelfTools.DesiredSize.Width + 60 > libW;
-        Grid.SetRow(ShelfTools, toolsBelow ? 1 : 0);
+        Grid.SetRow(ShelfTools, Grid.GetRow(ShelfToolbar) == 1 ? 2 : toolsBelow ? 1 : 0);
         Grid.SetColumn(ShelfTools, toolsBelow ? 0 : 3);
         Grid.SetColumnSpan(ShelfTools, toolsBelow ? 4 : 1);
         ShelfTools.HorizontalAlignment = toolsBelow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
@@ -618,6 +625,67 @@ public partial class MainWindow : Window
         UpdateHeroShades(width, titleEnd);
         UpdateHeroText();
         QueueBackToSelected();
+    }
+
+    /// <summary>
+    /// v1.23 Library toolbar: the Collections button grows with the collection's name and, when the heading row runs out of room,
+    /// its label is shortened (with an ellipsis) down to a minimum; if even that doesn't fit (narrow window, large text), the
+    /// toolbar moves to its own row under the heading instead of being clipped.
+    /// </summary>
+    private (double Label, bool Below)? _toolbarFit;
+
+    private void FitShelfToolbar(double libW)
+    {
+        const double maxLabel = 320, minLabel = 96;
+        var inf = new Size(double.PositiveInfinity, double.PositiveInfinity);
+        // Everything but the label (measured as it is now), plus the label's natural width (a probe, so no stale clamp).
+        ShelfToolbar.Measure(inf);
+        bool collections = CollectionsButton.Visibility == Visibility.Visible;
+        double current = collections ? CollectionLabelText.DesiredSize.Width : 0;
+        double others = ShelfToolbar.DesiredSize.Width - current;
+        var probe = new TextBlock { Text = CollectionLabelText.Text, FontSize = CollectionLabelText.FontSize, FontFamily = CollectionLabelText.FontFamily, FontWeight = CollectionLabelText.FontWeight };
+        probe.Measure(inf);
+        double label = collections ? Math.Min(maxLabel, Math.Ceiling(probe.DesiredSize.Width) + 1) : 0;
+        double title = SectionTitleText.DesiredSize.Width + 14 + 24; // the heading, the toolbar's own left margin and air before the rule
+        bool below = false;
+        double labelMax = maxLabel;
+        if (title + others + label > libW)
+        {
+            double fit = Math.Floor(libW - title - others);
+            if (collections && fit >= minLabel) labelMax = fit;           // shortened in place, with an ellipsis
+            else
+            {
+                below = true;                                             // the whole toolbar on its own row
+                double rowFit = Math.Floor(libW - others - 4);
+                labelMax = others + label <= libW ? maxLabel : Math.Max(minLabel, rowFit);
+            }
+        }
+        if (Math.Abs(CollectionLabelText.MaxWidth - labelMax) > 0.5) CollectionLabelText.MaxWidth = labelMax;
+        // After layout: the real widths (text scaling applies late) decide; trim the label by any overflow that is left.
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!ShelfToolbar.IsVisible || ShelfHeader.ActualWidth <= 0) return;
+            double right;
+            try { right = ShelfToolbar.TransformToAncestor(ShelfHeader).Transform(new Point(ShelfToolbar.ActualWidth, 0)).X; }
+            catch (InvalidOperationException) { return; }
+            double limit = Grid.GetRow(ShelfToolbar) == 0 && ShelfTools.IsVisible && Grid.GetRow(ShelfTools) == 0 ? ShelfHeader.ActualWidth - ShelfTools.ActualWidth - 24 : ShelfHeader.ActualWidth;
+            double over = right - limit;
+            if (over > 0.5 && CollectionsButton.IsVisible && CollectionLabelText.MaxWidth > 48)
+            {
+                CollectionLabelText.MaxWidth = Math.Max(48, Math.Floor(Math.Min(CollectionLabelText.MaxWidth, CollectionLabelText.ActualWidth) - over - 2));
+                Log.Info($"Library toolbar: {over:0} px over after layout; collection label now up to {CollectionLabelText.MaxWidth:0}");
+            }
+        }, DispatcherPriority.Loaded);
+        if (Math.Abs((_toolbarFit?.Label ?? -1) - CollectionLabelText.MaxWidth) > 0.5 || _toolbarFit?.Below != below)
+        {
+            _toolbarFit = (CollectionLabelText.MaxWidth, below);
+            Log.Info($"Library toolbar: {(below ? "own row" : "beside the heading")}, collection label up to {CollectionLabelText.MaxWidth:0} (needs {label:0}), column {libW:0}, text size {TextScale.UserScale:P0}");
+        }
+        Grid.SetRow(ShelfToolbar, below ? 1 : 0);
+        Grid.SetColumn(ShelfToolbar, below ? 0 : 1);
+        Grid.SetColumnSpan(ShelfToolbar, below ? 4 : 1);
+        ShelfToolbar.HorizontalAlignment = HorizontalAlignment.Left;
+        ShelfToolbar.Margin = below ? new Thickness(0, 2, 0, 6) : new Thickness(14, 4, 0, 4);
     }
 
     /// <summary>Where (0..1 of the banner width) the banner's subject point is placed; the Edit preview uses the same value.</summary>
@@ -899,8 +967,10 @@ public partial class MainWindow : Window
     private void UpdateHero()
     {
         int v = ++_heroVersion;
-        var entry = _vm.Selected?.Model;
-        if (entry is null)
+        bool wantPage = !_tv && _vm.Page == LibraryPage.WantToRead;
+        var wantArt = wantPage ? WantArtSubject() : null; // v1.23: the Want to read page shows the selected saved work's art (empty list: the theme)
+        var entry = wantPage ? null : _vm.Selected?.Model;
+        if (entry is null && wantArt is null)
         {
             if (FollowArtwork) ThemeService.Apply(ThemePalette.Neutral);
             ShowHero(ThemedNeutral(), null, null);
@@ -913,14 +983,14 @@ public partial class MainWindow : Window
         bool glow = false; // v1.11: the Library surface background replaces the window-wide glow
         bool ambient = S.Settings.BackgroundEnabled && !glass;
         bool follow = FollowArtwork;
-        string title = entry.Title;
+        string title = wantArt?.Item.Title ?? entry!.Title;
         var paths = S.Paths;
         var screenshots = S.Screenshots;
         Task.Run(() =>
         {
             if (Art.DebugDelayMs > 0) Thread.Sleep(Art.DebugDelayMs);
             if (v != Volatile.Read(ref _heroVersion)) return null;
-            var choice = ResolveHeroArt(entry, paths, screenshots);
+            var choice = wantArt is { } wa ? ResolveWantArt(wa.Item, wa.Linked, paths, screenshots) : ResolveHeroArt(entry!, paths, screenshots);
             string? path = choice.Path;
             if (v != Volatile.Read(ref _heroVersion)) return null;
             BitmapSource? bmp = path is null ? null : LoadCached(path, choice.Display == HeroDisplay.Portrait ? 1000 : decodeWidth);

@@ -293,7 +293,7 @@ public partial class MainWindow
 
     private void UpdateTvEmptyStates()
     {
-        bool cont = _tvPage == LibraryPage.Continue;
+        bool cont = _tvPage == LibraryPage.Continue, lib = _tvPage == LibraryPage.Library, want = _tvPage == LibraryPage.WantToRead;
         // v1.18: Continue shows the recent games and Play Next; the big empty state only when both are empty.
         bool anyContinue = _tvRecent.Count > 0 || _vm.PlayNext.Count > 0;
         TvContinueScroll.Visibility = cont && anyContinue ? Visibility.Visible : Visibility.Collapsed;
@@ -301,21 +301,27 @@ public partial class MainWindow
         bool details = TvDetailsOpen;
         TvFeature.Visibility = TvContinueScroll.Visibility == Visibility.Visible && !details ? Visibility.Visible : Visibility.Collapsed;
         bool any = _vm.Entries.Count > 0;
-        TvLibraryScroll.Visibility = !cont && _tvLibrary.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvLibraryEmpty.Visibility = !cont && !any ? Visibility.Visible : Visibility.Collapsed;
-        TvNoResults.Visibility = !cont && any && _tvLibrary.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvFilterBar.Visibility = !cont && any ? Visibility.Visible : Visibility.Collapsed;
+        TvLibraryScroll.Visibility = lib && _tvLibrary.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvLibraryEmpty.Visibility = lib && !any ? Visibility.Visible : Visibility.Collapsed;
+        TvNoResults.Visibility = lib && any && _tvLibrary.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvFilterBar.Visibility = lib && any ? Visibility.Visible : Visibility.Collapsed;
+        // v1.23: Want to read is a page here too (posters + the focused work's panel).
+        TvWantPage.Visibility = want && _wantCards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvWantEmpty.Visibility = want && _wantCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         // v1.19: the covers keep both columns; the details panel slides over the space beside them (no reflow, no jump).
         TvTabContinue.Tag = cont ? "active" : "";
-        TvTabLibrary.Tag = cont ? "" : "active";
+        TvTabLibrary.Tag = lib ? "active" : "";
+        TvTabWishlist.Tag = want ? "active" : "";
     }
 
     private void ShowTvPage(LibraryPage page)
     {
         if (page != _tvPage && TvDetailsOpen) CloseTvDetails("page changed", refocus: false, animate: false);
         bool changed = page != _tvPage;
+        var from = _tvPage;
         _tvPage = page;
         if (changed) UpdateTvGlyphs(); // v1.22: the bumper glyphs follow the page
+        OnTvPageShown(from, page);   // v1.23: Want to read list, scroll position and backdrop
         UpdateTvEmptyStates();
         TvRoot.UpdateLayout();
         QueueTvHints();
@@ -339,14 +345,14 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(() =>
         {
             var sel = _vm.Selected;
-            FocusTvGame(sel, page == LibraryPage.Continue ? "play" : "cover");
+            FocusTvGame(sel, page switch { LibraryPage.Continue => "play", LibraryPage.WantToRead => "wcover", _ => "cover" });
         }, DispatcherPriority.Loaded);
     }
 
     private void TvTab_Click(object sender, RoutedEventArgs e)
     {
-        if (ReferenceEquals(sender, TvTabWishlist)) { OpenWishlistTab("tab"); return; } // v1.22
-        TvSwitch(ReferenceEquals(sender, TvTabContinue) ? LibraryPage.Continue : LibraryPage.Library, "tab");
+        var page = ReferenceEquals(sender, TvTabWishlist) ? LibraryPage.WantToRead : ReferenceEquals(sender, TvTabContinue) ? LibraryPage.Continue : LibraryPage.Library;
+        TvSwitch(page, "tab");
     }
 
     private void TvBrowse_Click(object sender, RoutedEventArgs e) => TvSwitch(LibraryPage.Library, "Browse Library");
@@ -385,6 +391,12 @@ public partial class MainWindow
             _tvFocus = (row.Id, qpart);
             if (row.Entry is { } qvm && !ReferenceEquals(_vm.Selected, qvm)) _vm.Selected = qvm;
         }
+        else if (f.DataContext is WantCard wc && f.Tag is "wcover" && TvWantList.IsAncestorOf(f))
+        {
+            // v1.23 Want to read: the focused poster is the shown work (panel and backdrop follow).
+            _tvFocus = (null, "wcover");
+            if (!ReferenceEquals(_want, wc)) ShowWant(wc, keepScroll: true);
+        }
         else if (f.Tag is string other && other.Length > 0 && other is not ("active" or "window")) _tvFocus = (null, other); // v1.20: header buttons aren't a place to come back to
         QueueTvHints();
     }
@@ -393,6 +405,7 @@ public partial class MainWindow
     private bool FocusTvGame(EntryViewModel? vm, string part)
     {
         FrameworkElement? target = null;
+        if (_tvPage == LibraryPage.WantToRead) return FocusWantCard(null); // v1.23: the selected saved work (or Discover when empty)
         if (_tvPage == LibraryPage.Continue && part.StartsWith('q') && _vm.PlayNext.Count > 0)
             return FocusQueue(vm?.Id, part); // v1.18 a Play Next row
         if (_tvPage == LibraryPage.Continue && part == "pick") return FocusPickButton();
@@ -430,7 +443,7 @@ public partial class MainWindow
         {
             FrameworkElement show = el;
             if (TvRecentList.IsAncestorOf(el) || TvPlayNextList.IsAncestorOf(el)) show = FindCard(el) ?? el;
-            else if (TvLibraryList.IsAncestorOf(el) && VisualTreeHelper.GetParent(el) is FrameworkElement caption) show = caption;
+            else if ((TvLibraryList.IsAncestorOf(el) || TvWantList.IsAncestorOf(el)) && VisualTreeHelper.GetParent(el) is FrameworkElement caption) show = caption;
             if (!show.IsVisible) return;
             show.BringIntoView(new Rect(-24, -28, show.ActualWidth + 48, show.ActualHeight + 56));
         }, DispatcherPriority.Loaded);
@@ -515,6 +528,14 @@ public partial class MainWindow
             FocusQueue(key.Value.Id, qp); // v1.18: by row id, so a deleted game's row is found too
             return;
         }
+        if (_tvPage == LibraryPage.WantToRead && key is not { Part: "desktop" or "settings" or "window" })
+        {
+            // v1.23: back to the shown work's poster (or its panel button it was on).
+            if (key is { Part: "wprimary" or "wrefresh" or "wvndb" or "wmore" } k2 && FindName(k2.Part switch { "wprimary" => "TvWantPrimary", "wrefresh" => "TvWantRefresh", "wvndb" => "TvWantVndb", _ => "TvWantMore" }) is FrameworkElement { IsVisible: true } b)
+            { PadNavigator.SetFocus(b); OnTvFocus(b); return; }
+            FocusWantCard(null);
+            return;
+        }
         if (key is { Id: null, Part: var p })
         {
             if (p == "pick" && _tvPage == LibraryPage.Continue && FocusPickButton()) return;
@@ -565,6 +586,14 @@ public partial class MainWindow
             QueueTvHints();
             return true;
         }
+        if (_tvPage == LibraryPage.WantToRead && cmd is NavCommand.Details or NavCommand.Menu)
+        {
+            // v1.23: Y goes to the shown work's main action; X opens its actions sheet (link, import, update, remove).
+            if (_want is null) return true;
+            if (cmd == NavCommand.Menu) OpenWantMenu(inTv ? f : TvWantMore, "X");
+            else { PadNavigator.SetFocus(TvWantPrimary); OnTvFocus(TvWantPrimary); }
+            return true;
+        }
         switch (cmd)
         {
             case NavCommand.Details: ToggleTvDetails(f, "Y"); return true;
@@ -594,7 +623,8 @@ public partial class MainWindow
     private void TvBack(FrameworkElement? f, bool inTv)
     {
         if (!inTv) { EnsureTvFocus(); return; }
-        if (f!.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "play"); return; }
+        if (f!.Tag is "wprimary" or "wrefresh" or "wvndb" or "wmore") { FocusWantCard(null); return; } // v1.23: panel → the work's poster
+        if (f.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "play"); return; }
         if (f.Tag is "qup" or "qdown" or "qremove" && f.DataContext is PlayNextRowViewModel { CanPlay: true } qrow) { FocusQueue(qrow.Id, "qplay"); return; }
         if (f.Tag is "pick" or "discover" or "wishlist") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
         if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames") { FocusTvGame(null, "cover"); return; }
@@ -674,13 +704,14 @@ public partial class MainWindow
     {
         if (!_tv) return;
         int v = ++_tvArtVersion;
-        var entry = _vm.Selected?.Model;
+        var wantArt = WantArtSubject(); // v1.23: on Want to read, the focused saved work's cached wide art (or the theme)
+        var entry = _tvPage == LibraryPage.WantToRead ? null : _vm.Selected?.Model;
         var paths = S.Paths; var shots = S.Screenshots;
         double w = Math.Max(1920, TvRoot.ActualWidth * VisualTreeHelperDpi());
         Task.Run(() =>
         {
-            if (entry is null) return (Choice: (HeroArtChoice?)null, Bmp: (BitmapSource?)null, Colors: Palette(null), Ui: false);
-            var choice = ResolveHeroArt(entry, paths, shots, allowDownload: false);
+            if (entry is null && wantArt is null) return (Choice: (HeroArtChoice?)null, Bmp: (BitmapSource?)null, Colors: Palette(null), Ui: false);
+            var choice = wantArt is { } wa ? ResolveWantArt(wa.Item, wa.Linked, paths, shots) : ResolveHeroArt(entry!, paths, shots, allowDownload: false);
             // v1.19: never decode above the file's own width (DecodePixelWidth would upscale it, hiding how small it is).
             int native = choice.Path is not null && Art.PixelSize(choice.Path) is { } px ? px.Width : 0;
             int decode = (int)Math.Min(3840, w);

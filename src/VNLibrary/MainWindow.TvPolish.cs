@@ -89,15 +89,17 @@ public partial class MainWindow
     private void UpdateTvGlyphs()
     {
         // v1.22: the bumper glyphs sit on the tab each bumper goes to (Library ↔ Continue ↔ Want to read).
-        bool onLibrary = _tvPage == LibraryPage.Library;
-        TvLbGlyph.Content = _tvPadPrompts && !onLibrary ? PadGlyph("LB") : null;
-        TvRbGlyphContinue.Content = _tvPadPrompts && onLibrary ? PadGlyph("RB") : null;
-        TvRbGlyph.Content = _tvPadPrompts && !onLibrary ? PadGlyph("RB") : null;
+        bool onLibrary = _tvPage == LibraryPage.Library, onContinue = _tvPage == LibraryPage.Continue, onWant = _tvPage == LibraryPage.WantToRead;
+        TvLbGlyph.Content = _tvPadPrompts && onContinue ? PadGlyph("LB") : null;
+        // v1.23: the glyph beside Continue is RB from Library and LB from Want to read (the tab each bumper goes to).
+        TvRbGlyphContinue.Content = _tvPadPrompts && onLibrary ? PadGlyph("RB") : _tvPadPrompts && onWant ? PadGlyph("LB") : null;
+        TvRbGlyph.Content = _tvPadPrompts && onContinue ? PadGlyph("RB") : null;
         TvEscGlyph.Content = _tvPadPrompts ? null : KeyGlyph("Esc", 0.85);
         TvWindowGlyph.Content = _tvPadPrompts ? PadGlyph("≡", 0.8) : null;
-        TvTabLibrary.ToolTip = onLibrary ? "Library" : _tvPadPrompts ? "Library (LB)" : "Library (Ctrl+Shift+Tab)";
-        TvTabContinue.ToolTip = !onLibrary ? "Continue" : _tvPadPrompts ? "Continue (RB)" : "Continue (Ctrl+Tab)";
-        TvTabWishlist.ToolTip = onLibrary ? "Want to read" : _tvPadPrompts ? "Want to read (RB)" : "Want to read (Ctrl+Tab)";
+        TvWantMoreGlyph.Content = _tvPadPrompts ? PadGlyph("X", 0.8) : null;
+        TvTabLibrary.ToolTip = onLibrary ? "Library" : onContinue ? (_tvPadPrompts ? "Library (LB)" : "Library (Ctrl+Shift+Tab)") : "Library";
+        TvTabContinue.ToolTip = onContinue ? "Continue" : _tvPadPrompts ? (onLibrary ? "Continue (RB)" : "Continue (LB)") : (onLibrary ? "Continue (Ctrl+Tab)" : "Continue (Ctrl+Shift+Tab)");
+        TvTabWishlist.ToolTip = onWant ? "Want to read" : onContinue ? (_tvPadPrompts ? "Want to read (RB)" : "Want to read (Ctrl+Tab)") : "Want to read";
     }
 
     // ---------- Glyphs ----------
@@ -282,18 +284,26 @@ public partial class MainWindow
                 "collections" => "Choose collection",
                 "clearfilter" => "Clear search and status",
                 "allgames" => "Show all games",
+                // v1.23 Want to read page
+                "wcover" => "Choose",
+                "wprimary" => (f as Button) is not null ? TvWantPrimaryText.Text : null,
+                "wrefresh" => TvWantRefreshText.Text,
+                "wvndb" => "Open on VNDB",
+                "wmore" => "More actions",
+                "wdiscover" => "Discover on VNDB",
                 "search" => pad ? "Search (keyboard)" : null,
                 _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
                 "window" => "Window menu",
                 _ when ReferenceEquals(f, TvTabLibrary) => _tvPage == LibraryPage.Library ? null : "Open Library",
                 _ when ReferenceEquals(f, TvTabContinue) => _tvPage == LibraryPage.Continue ? null : "Open Continue",
-                _ when ReferenceEquals(f, TvTabWishlist) => "Open Want to read",
+                _ when ReferenceEquals(f, TvTabWishlist) => _tvPage == LibraryPage.WantToRead ? null : "Open Want to read",
                 _ => null,
             };
             if (a is not null) Add("A", "Enter", a, Cmd(NavCommand.Accept));
             if (onGame && tag != "details") Add("Y", "I", "Details", Cmd(NavCommand.Details));
             if (onGame) Add("X", "Menu", "Game menu", Cmd(NavCommand.Menu));
-            if (!pad) Add("", "Ctrl+Tab", _tvPage == LibraryPage.Library ? "Continue" : "Want to read", Cmd(NavCommand.NextTab));
+            if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover" or "wprimary" or "wrefresh" or "wvndb") Add("X", "Menu", "More actions", Cmd(NavCommand.Menu));
+            if (!pad && _tvPage != LibraryPage.WantToRead) Add("", "Ctrl+Tab", _tvPage == LibraryPage.Library ? "Continue" : "Want to read", Cmd(NavCommand.NextTab));
             // (Controller: the tabs show LB / RB on the tab each one goes to, so the footer doesn't repeat them.)
             if (!pad && qrow is not null && tag != "qremove") Add("", "Del", "Remove", () => RemoveFromPlayNext(qrow.Id, "footer", refocus: true, tag));
             string back = tag switch
@@ -301,6 +311,7 @@ public partial class MainWindow
                 "note" or "status" or "details" => "Back to Play",
                 "qup" or "qdown" or "qremove" when qrow is { CanPlay: true } => "Back to Play",
                 "pick" or "discover" or "wishlist" => "Back to games",
+                "wprimary" or "wrefresh" or "wvndb" or "wmore" => "Back to posters",
                 "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" => "Back to games",
                 _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) || ReferenceEquals(f, TvTabWishlist) => "Back to games",
                 _ => "Exit TV Mode…",
@@ -391,6 +402,7 @@ public partial class MainWindow
         TvDetails.DataContext = vm;
         WatchTvDetails(vm);
         FillTvDetailsText(vm);
+        RefreshSaves(vm, "TV Details opened"); // v1.23 Phase 5A
         TvDetailsDescription.Text = vm.HasDescription ? vm.Description : "No description yet.";
         TvDetailsDescription.FontStyle = vm.HasDescription ? FontStyles.Normal : FontStyles.Italic;
         TvDetailsMore.Visibility = Visibility.Collapsed;

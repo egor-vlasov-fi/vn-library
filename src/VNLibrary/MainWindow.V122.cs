@@ -1,5 +1,4 @@
 using System.Windows;
-using System.Windows.Threading;
 using VNLibrary.Core;
 using VNLibrary.Core.Models;
 using VNLibrary.Services;
@@ -10,53 +9,30 @@ namespace VNLibrary;
 /// <summary>
 /// v1.22 TV usability pass: Want to read as a third top-level tab (TV header and Desktop top bar; LB / RB step through
 /// Library ↔ Continue ↔ Want to read), plus the shared glue for the TV game menu sheet and collections (see MainWindow.TvMenu.cs).
+/// v1.23: Want to read is a real page of this window in both modes (MainWindow.WantPage.cs).
 /// </summary>
 public partial class MainWindow
 {
-    /// <summary>The order of the top-level tabs. Want to read is a screen over the launcher, not a page.</summary>
-    private static readonly string[] TabOrder = ["Library", "Continue", "Want to read"];
+    /// <summary>The order of the top-level tabs.</summary>
+    private static readonly LibraryPage[] TabOrder = [LibraryPage.Library, LibraryPage.Continue, LibraryPage.WantToRead];
 
-    /// <summary>LB / RB: one tab left or right; RB on Continue opens Want to read, LB on Library stays.</summary>
+    /// <summary>LB / RB: one tab left or right; the ends stay where they are.</summary>
     private void StepTab(int dir, string how)
     {
         var page = _tv ? _tvPage : _vm.Page;
-        int at = page == LibraryPage.Library ? 0 : 1;
+        int at = Math.Max(0, Array.IndexOf(TabOrder, page));
         int to = Math.Clamp(at + dir, 0, TabOrder.Length - 1);
-        if (to == at) { Log.Info($"Tabs: {how} on {TabOrder[at]} (already the {(dir < 0 ? "first" : "last")} tab)"); if (!_tv) SwitchPageByPad(page); return; }
-        if (to == 2) { OpenWishlistTab(how); return; }
-        var target = to == 0 ? LibraryPage.Library : LibraryPage.Continue;
+        if (to == at) { Log.Info($"Tabs: {how} on {page} (already the {(dir < 0 ? "first" : "last")} tab)"); if (!_tv) SwitchPageByPad(page); return; }
+        var target = TabOrder[to];
         if (_tv) TvSwitch(target, how);
         else SwitchPageByPad(target);
     }
 
-    private void OpenWishlistTab(string how)
-    {
-        var origin = PadNavigator.FocusOf(this) as FrameworkElement;
-        OpenWishlist(origin, $"tab, {how}", tab: true);
-    }
+    private void OpenWishlistTab(string how) => OpenWishlist(PadNavigator.FocusOf(this) as FrameworkElement, $"tab, {how}", tab: true);
 
-    private void NavWishlist_Click(object sender, RoutedEventArgs e) => OpenWishlist(sender as FrameworkElement, "top bar", tab: true);
-
-    /// <summary>While Want to read is open, the TV header and the Desktop top bar mark it as the current tab.</summary>
-    private void SetWishlistTabActive(bool on)
+    private void NavWishlist_Click(object sender, RoutedEventArgs e)
     {
-        NavWishlist.Tag = on ? "active" : null;
-        if (on)
-        {
-            TvTabWishlist.Tag = "active";
-            TvTabLibrary.Tag = TvTabContinue.Tag = "";
-        }
-        else
-        {
-            TvTabWishlist.Tag = "";
-            if (_tv) UpdateTvEmptyStates();
-        }
-    }
-
-    /// <summary>LB in Want to read: the Continue tab, with focus on its first game.</summary>
-    private void ShowContinueAfterWishlist()
-    {
-        if (_tv) Dispatcher.BeginInvoke(() => TvSwitch(LibraryPage.Continue, "LB from Want to read"), DispatcherPriority.Loaded);
-        else SwitchPageByPad(LibraryPage.Continue);
+        if (_vm.Page != LibraryPage.WantToRead) Log.Info("Navigate to WantToRead (top bar)");
+        _vm.Page = LibraryPage.WantToRead;
     }
 }
