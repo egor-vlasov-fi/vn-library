@@ -54,16 +54,25 @@ public static class Wishlist
     private static readonly HashSet<string> Fetching = new();
 
     /// <summary>Fetch the synopsis, releases and cover (VNDB only). Returns the updated item, or null when it failed or was removed.</summary>
-    public static async Task<WantToReadItem?> RefreshDetailsAsync(string vnId, CancellationToken ct = default)
+    public static async Task<WantToReadItem?> RefreshDetailsAsync(string vnId, CancellationToken ct = default) =>
+        (await RefreshAsync(vnId, ct)).Item;
+
+    /// <summary>v1.22: a fetch is running for this work (one request per work at a time).</summary>
+    public static bool IsFetching(string vnId) { lock (Fetching) return Fetching.Contains(WantToRead.NormalizeId(vnId) ?? vnId); }
+
+    /// <summary>v1.22 Update from VNDB: the outcome (updated / already up to date / failed with the reason / busy). Saved
+    /// details are only replaced when VNDB returned something different; on failure nothing changes.</summary>
+    public static async Task<(WantRefreshOutcome Outcome, WantToReadItem? Item, string? Error)> RefreshAsync(string vnId, CancellationToken ct = default)
     {
         vnId = WantToRead.NormalizeId(vnId) ?? vnId;
-        lock (Fetching) if (!Fetching.Add(vnId)) return null;
+        lock (Fetching) if (!Fetching.Add(vnId)) return (WantRefreshOutcome.Busy, null, null);
         try
         {
+            await DebugNetwork(ct);
             var client = App.Services.Vndb;
             var vn = await client.GetVnAsync(vnId, ct);
             var releases = await client.ReleasesForVnAsync(vnId, ct);
-            if (Get(vnId) is not { } current) return null; // removed meanwhile
+            if (Get(vnId) is not { } current) return (WantRefreshOutcome.Removed, null, null); // removed meanwhile
             var item = WantToRead.WithDetails(current, vn, releases, DateTime.UtcNow);
             if (!item.CoverHidden && item.ImageUrl is { } url && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" && u.Host.EndsWith("vndb.org"))
             {
@@ -76,14 +85,35 @@ public static class Wishlist
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { Log.Warn($"Want to read: cover for {vnId} not cached: {ex.Message}"); }
             }
-            if (Get(vnId) is null) return null;
+            if (Get(vnId) is not { } latest) return (WantRefreshOutcome.Removed, null, null);
+            if (!WantRefresh.Differs(latest, item))
+            {
+                // Nothing new: keep the saved item as it is (no rewrite, so the list doesn't rebuild under the controller focus).
+                Log.Info($"Want to read: details for {vnId} already up to date");
+                return (WantRefreshOutcome.AlreadyUpToDate, latest, null);
+            }
             Save(item);
             Log.Info($"Want to read: details for {vnId}: synopsis {(string.IsNullOrEmpty(item.Description) ? "none" : $"{item.Description.Length} chars")}, {item.Releases.Count} releases, Steam AppIDs [{string.Join(",", item.SteamAppIds)}], cover {(item.CoverHidden ? "hidden (content filter)" : item.CoverFile is null ? "not cached" : "cached")}");
-            return item;
+            return (WantRefreshOutcome.Updated, item, null);
         }
-        catch (OperationCanceledException) { return null; }
-        catch (VndbException ex) { Log.Warn($"Want to read: details for {vnId} not fetched ({ex.Kind}): {ex.Message}"); return null; }
+        catch (OperationCanceledException) { return (WantRefreshOutcome.Failed, null, "The request was cancelled."); }
+        catch (VndbException ex) { Log.Warn($"Want to read: details for {vnId} not fetched ({ex.Kind}): {ex.Message}"); return (WantRefreshOutcome.Failed, null, ex.Message); }
+        catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException) { Log.Warn($"Want to read: details for {vnId} not fetched: {ex.Message}"); return (WantRefreshOutcome.Failed, null, ex.Message); }
         finally { lock (Fetching) Fetching.Remove(vnId); }
+    }
+
+    /// <summary>Verification only (debug-window launches): VNLIBRARY_DEBUG_VNDB_DELAY_MS slows every details request down,
+    /// VNLIBRARY_DEBUG_VNDB_FAIL=1 makes it fail like an unreachable server.</summary>
+    private static async Task DebugNetwork(CancellationToken ct)
+    {
+        if (Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW") is not { Length: > 0 }) return;
+        if (int.TryParse(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_VNDB_DELAY_MS"), out int ms) && ms > 0)
+        {
+            Log.Info($"Debug: VNDB details request delayed {ms} ms");
+            await Task.Delay(ms, ct);
+        }
+        if (Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_VNDB_FAIL") == "1")
+            throw new VndbException(VndbErrorKind.Offline, "VNDB couldn't be reached (simulated for testing)");
     }
 
     /// <summary>The cached cover (null when hidden by the content filter or not cached).</summary>

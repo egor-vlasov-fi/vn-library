@@ -201,3 +201,44 @@ public static class WantToRead
         DetailsUtc = nowUtc,
     };
 }
+
+/// <summary>v1.22: what one "Update from VNDB" press did (shown on the button and in the status line).</summary>
+public enum WantRefreshOutcome { Updated, AlreadyUpToDate, Failed, Busy, Removed }
+
+/// <summary>v1.22 Update from VNDB rules: compare what was saved with what VNDB returned; the user-facing wording. No UI, no I/O.</summary>
+public static class WantRefresh
+{
+    /// <summary>True when the fetched details differ from the saved ones in anything the list shows (the fetch time itself doesn't count).</summary>
+    public static bool Differs(WantToReadItem saved, WantToReadItem fetched)
+    {
+        if (saved.DetailsUtc is null) return true; // the first fetch always counts as an update
+        static string Rel(WantRelease r) => $"{r.Id}|{r.Title}|{r.Released}|{string.Join(",", r.Languages)}|{string.Join(",", r.Platforms)}|{string.Join(",", r.SteamAppIds)}|{r.Official}|{r.Patch}";
+        return saved.Title != fetched.Title || saved.AltTitle != fetched.AltTitle || saved.Released != fetched.Released
+            || (saved.Description ?? "") != (fetched.Description ?? "") || saved.LengthCategory != fetched.LengthCategory || saved.LengthMinutes != fetched.LengthMinutes
+            || saved.Rating != fetched.Rating || saved.VoteCount != fetched.VoteCount || saved.ImageUrl != fetched.ImageUrl || saved.CoverFile != fetched.CoverFile
+            || saved.ImageSexual != fetched.ImageSexual || saved.ImageViolence != fetched.ImageViolence
+            || !saved.Languages.SequenceEqual(fetched.Languages) || !saved.Developers.SequenceEqual(fetched.Developers)
+            || !saved.Releases.Select(Rel).SequenceEqual(fetched.Releases.Select(Rel));
+    }
+
+    /// <summary>The button's label for an outcome.</summary>
+    public static string ButtonText(WantRefreshOutcome? o) => o switch
+    {
+        null => "Update from VNDB",
+        WantRefreshOutcome.Busy => "Updating…",
+        WantRefreshOutcome.Updated => "Updated",
+        WantRefreshOutcome.AlreadyUpToDate => "Already up to date",
+        WantRefreshOutcome.Failed => "Retry update",
+        _ => "Update from VNDB",
+    };
+
+    /// <summary>The status line after a press (the saved details always stay visible).</summary>
+    public static string StatusText(WantRefreshOutcome o, string title, string? error) => o switch
+    {
+        WantRefreshOutcome.Busy => $"Updating “{title}” from VNDB… The saved details stay here meanwhile.",
+        WantRefreshOutcome.Updated => $"Updated “{title}” from VNDB. Saved for offline browsing.",
+        WantRefreshOutcome.AlreadyUpToDate => $"“{title}” is already up to date with VNDB.",
+        WantRefreshOutcome.Removed => $"“{title}” was removed from Want to read.",
+        _ => $"Couldn't update “{title}”: {(string.IsNullOrWhiteSpace(error) ? "VNDB couldn't be reached." : error!.TrimEnd('.') + ".")} What was saved is still here. Press Retry update to try again.",
+    };
+}

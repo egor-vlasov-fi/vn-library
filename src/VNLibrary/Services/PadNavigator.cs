@@ -626,6 +626,7 @@ public sealed class PadNavigator
         if (on) GetCursorPos(out _cursorAtPad);
         if (PadMode == on) return;
         PadMode = on;
+        PadFocus.Set(on); // v1.22: one focus indicator (the halo) while the controller is in use
         QueueHalo();
         PadModeChanged?.Invoke();
     }
@@ -713,17 +714,28 @@ public sealed class PadNavigator
     /// </summary>
     private sealed class FocusHalo : Adorner
     {
-        private readonly Pen _core, _glow, _edge;
+        // v1.22: ONE outline: a white 3 px ring with only a faint soft shadow under it for light surfaces. Before, an accent glow, a
+        // dark band and the white core were drawn as three rings, and with the button's own focus border and an accent "saved"
+        // border it read as several stacked borders. The ring is concentric with the control's own corners.
+        private readonly Pen _core, _shade;
         private readonly double _radius, _inflate;
 
         public FocusHalo(UIElement adorned, Color accent) : base(adorned)
         {
             IsHitTestVisible = false;
             _core = new Pen(new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)), 3); _core.Freeze();
-            _edge = new Pen(new SolidColorBrush(Color.FromArgb(0xB0, 0x0A, 0x06, 0x07)), 6.5); _edge.Freeze();
-            _glow = new Pen(new SolidColorBrush(Color.FromArgb(0x8C, accent.R, accent.G, accent.B)), 10); _glow.Freeze();
-            _inflate = adorned is ComboBoxItem ? -2.5 : 5;
-            _radius = adorned is Controls.TiltPoster p ? p.CornerRadius + 5 : adorned is ComboBoxItem ? 6 : adorned is FrameworkElement { ActualHeight: < 44 } ? 9 : 12;
+            _shade = new Pen(new SolidColorBrush(Color.FromArgb(0x38, 0x00, 0x00, 0x00)), 6); _shade.Freeze();
+            _inflate = adorned is ComboBoxItem ? -2.5 : 4;
+            double own = adorned is Controls.TiltPoster p ? p.CornerRadius : adorned is ComboBoxItem ? 4 : CornerOf(adorned) ?? 8;
+            _radius = Math.Max(2, own + _inflate);
+        }
+
+        /// <summary>The control's own corner radius (its template's outer Border), so the ring follows the same curve.</summary>
+        private static double? CornerOf(UIElement e)
+        {
+            if (e is Border b0) return b0.CornerRadius.TopLeft;
+            if (e is Control c && c.Template?.FindName("Bd", c) is Border bd) return bd.CornerRadius.TopLeft;
+            return VisualTreeHelper.GetChildrenCount(e) > 0 && VisualTreeHelper.GetChild(e, 0) is Border b ? b.CornerRadius.TopLeft : null;
         }
 
         protected override void OnRender(DrawingContext dc)
@@ -731,10 +743,8 @@ public sealed class PadNavigator
             var r = new Rect(AdornedElement.RenderSize);
             r.Inflate(_inflate, _inflate);
             if (r.Width <= 0 || r.Height <= 0) return;
-            dc.DrawRoundedRectangle(null, _glow, r, _radius, _radius);
-            dc.DrawRoundedRectangle(null, _edge, r, _radius, _radius);
+            dc.DrawRoundedRectangle(null, _shade, r, _radius, _radius);
             dc.DrawRoundedRectangle(null, _core, r, _radius, _radius);
-
         }
     }
 }

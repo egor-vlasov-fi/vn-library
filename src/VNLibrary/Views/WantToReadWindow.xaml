@@ -13,10 +13,19 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <StackPanel Margin="28,20,28,10">
-            <StackPanel Orientation="Horizontal">
-                <TextBlock Text="Want to read" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" />
-                <TextBlock x:Name="CountText" Style="{StaticResource Hint}" FontSize="14" Margin="14,6,0,0" VerticalAlignment="Center" />
-            </StackPanel>
+            <Grid>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Want to read" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" />
+                    <TextBlock x:Name="CountText" Style="{StaticResource Hint}" FontSize="14" Margin="14,6,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <!-- v1.22 (opened as a tab): LB goes back to the Continue tab -->
+                <StackPanel x:Name="TabHint" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed">
+                    <Border Width="34" Height="21" CornerRadius="10,4,4,4" Background="#3A3436" BorderBrush="#A0FFFFFF" BorderThickness="1" VerticalAlignment="Center">
+                        <TextBlock Text="LB" FontSize="10.5" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="Continue" Style="{StaticResource Hint}" FontSize="13.5" Margin="8,0,0,1" VerticalAlignment="Center" />
+                </StackPanel>
+            </Grid>
             <TextBlock Style="{StaticResource Hint}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"
                        Text="Works you saved from Discover on VNDB, kept on this PC to browse offline. Not part of your library: nothing here is imported or launched until you choose to." />
         </StackPanel>
@@ -105,8 +114,21 @@
                                         <TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="12" Margin="8,1,0,0" />
                                     </StackPanel>
                                 </Button>
-                                <Button x:Name="RefreshButton" Tag="refresh" Style="{StaticResource GhostButton}" Click="Refresh_Click" Margin="0,0,8,8" Content="Update from VNDB"
-                                        AutomationProperties.Name="Update details from VNDB" />
+                                <!-- v1.22: visible progress. The button keeps its size and focus while busy (a fixed minimum width, and
+                                     it stays enabled so the controller focus never jumps; repeat presses are ignored for that work). -->
+                                <Button x:Name="RefreshButton" Tag="refresh" Style="{StaticResource GhostButton}" Click="Refresh_Click" Margin="0,0,8,8" MinWidth="196"
+                                        AutomationProperties.Name="Update details from VNDB">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Grid Width="16" Height="16" Margin="0,0,9,0" VerticalAlignment="Center">
+                                            <TextBlock x:Name="RefreshIcon" Style="{StaticResource Icon}" Text="&#xE72C;" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <Path x:Name="RefreshSpinner" Width="16" Height="16" Stretch="None" Visibility="Collapsed" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2.2"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 8,1.5 A 6.5,6.5 0 1 1 1.5,8" RenderTransformOrigin="0.5,0.5">
+                                                <Path.RenderTransform><RotateTransform x:Name="RefreshSpin" /></Path.RenderTransform>
+                                            </Path>
+                                        </Grid>
+                                        <TextBlock x:Name="RefreshText" Text="Update from VNDB" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                                 <Button x:Name="RemoveButton" Tag="remove" Style="{StaticResource GhostButton}" Click="Remove_Click" Margin="0,0,0,8" AutomationProperties.Name="Remove from Want to read">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Style="{StaticResource Icon}" Text="&#xE74D;" FontSize="12" Margin="0,1,8,0" />

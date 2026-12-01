@@ -1,6 +1,7 @@
 <Window x:Class="VNLibrary.Views.VndbWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:svc="clr-namespace:VNLibrary.Services"
         xmlns:c="clr-namespace:VNLibrary.Controls"
         Title="Link to VNDB" Width="1120" Height="840" MinWidth="900" MinHeight="600"
         Style="{StaticResource WindowBase}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
@@ -30,7 +31,7 @@
                                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource T_2EF2A488}" />
                                             <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource T_99F2A488}" />
                                         </Trigger>
-                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}" /></Trigger>
+                                        <MultiTrigger><MultiTrigger.Conditions><Condition Property="IsKeyboardFocused" Value="True" /><Condition Property="svc:PadFocus.Active" Value="False" /></MultiTrigger.Conditions><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}" /></MultiTrigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </Setter.Value>
@@ -158,7 +159,7 @@
                                             <Setter TargetName="Label" Property="Text" Value="Specific release (advanced) · turn off to link the work itself" />
                                         </Trigger>
                                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Label" Property="TextDecorations" Value="Underline" /></Trigger>
-                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Label" Property="TextDecorations" Value="Underline" /></Trigger>
+                                        <MultiTrigger><MultiTrigger.Conditions><Condition Property="IsKeyboardFocused" Value="True" /><Condition Property="svc:PadFocus.Active" Value="False" /></MultiTrigger.Conditions><Setter TargetName="Label" Property="TextDecorations" Value="Underline" /></MultiTrigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </ToggleButton.Template>

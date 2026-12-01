@@ -71,19 +71,24 @@ public partial class MainWindow : IWishlistHost
         string text = n == 0 ? "Want to read" : $"Want to read ({n})";
         WishlistButtonText.Text = text;
         TvWishlistButtonText.Text = text;
+        TvTabWishlistText.Text = text;   // v1.22 TV tab
+        NavWishlistText.Text = text;     // v1.22 Desktop top bar
     }
 
     private void Wishlist_Click(object sender, RoutedEventArgs e) => OpenWishlist(sender as FrameworkElement, (sender as FrameworkElement)?.Name ?? "button");
 
     /// <summary>Open Want to read over the launcher (couch-sized in TV Mode); focus returns to where it was opened from.</summary>
-    public void OpenWishlist(FrameworkElement? origin, string how, string? select = null)
+    public void OpenWishlist(FrameworkElement? origin, string how, string? select = null, bool tab = false)
     {
         origin ??= PadNavigator.FocusOf(this) as FrameworkElement;
-        Log.Info($"Want to read opened ({how}){(_tv ? " in TV Mode" : "")}: {Wishlist.Items().Count} saved");
-        var dlg = new WantToReadWindow(this, _tv ? Math.Max(1, TvScale.ScaleX * 1.3) : 1, select) { Owner = this };
-        dlg.ShowDialog();
+        Log.Info($"Want to read opened ({how}){(_tv ? " in TV Mode" : "")}{(tab ? " as a tab" : "")}: {Wishlist.Items().Count} saved");
+        var dlg = new WantToReadWindow(this, _tv ? Math.Max(1, TvScale.ScaleX * 1.3) : 1, select) { Owner = this, TabMode = tab || _tv };
+        SetWishlistTabActive(true); // v1.22: the header shows Want to read as the current tab while it is open
+        try { dlg.ShowDialog(); }
+        finally { SetWishlistTabActive(false); }
         if (_openAfterWishlist is { } open) { _openAfterWishlist = null; open(); return; }
         if (dlg.DiscoverRequested) { Discover_Click(this, new RoutedEventArgs()); return; }
+        if (dlg.ClosedByPrevTab) { ShowContinueAfterWishlist(); return; } // v1.22: LB from Want to read = the Continue tab
         Dispatcher.BeginInvoke(() =>
         {
             if (origin is { IsVisible: true } && IsAncestorOf(origin)) PadNavigator.SetFocus(origin);

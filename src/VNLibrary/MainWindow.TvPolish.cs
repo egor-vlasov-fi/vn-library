@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -88,12 +88,16 @@ public partial class MainWindow
     /// <summary>Header and footer switch together: bumpers on the tabs (controller) or the Esc key on Desktop Mode (keyboard).</summary>
     private void UpdateTvGlyphs()
     {
-        TvLbGlyph.Content = _tvPadPrompts ? PadGlyph("LB") : null;
-        TvRbGlyph.Content = _tvPadPrompts ? PadGlyph("RB") : null;
+        // v1.22: the bumper glyphs sit on the tab each bumper goes to (Library ↔ Continue ↔ Want to read).
+        bool onLibrary = _tvPage == LibraryPage.Library;
+        TvLbGlyph.Content = _tvPadPrompts && !onLibrary ? PadGlyph("LB") : null;
+        TvRbGlyphContinue.Content = _tvPadPrompts && onLibrary ? PadGlyph("RB") : null;
+        TvRbGlyph.Content = _tvPadPrompts && !onLibrary ? PadGlyph("RB") : null;
         TvEscGlyph.Content = _tvPadPrompts ? null : KeyGlyph("Esc", 0.85);
         TvWindowGlyph.Content = _tvPadPrompts ? PadGlyph("≡", 0.8) : null;
-        TvTabLibrary.ToolTip = _tvPadPrompts ? "Library (LB)" : "Library (Ctrl+Tab)";
-        TvTabContinue.ToolTip = _tvPadPrompts ? "Continue (RB)" : "Continue (Ctrl+Tab)";
+        TvTabLibrary.ToolTip = onLibrary ? "Library" : _tvPadPrompts ? "Library (LB)" : "Library (Ctrl+Shift+Tab)";
+        TvTabContinue.ToolTip = !onLibrary ? "Continue" : _tvPadPrompts ? "Continue (RB)" : "Continue (Ctrl+Tab)";
+        TvTabWishlist.ToolTip = onLibrary ? "Want to read" : _tvPadPrompts ? "Want to read (RB)" : "Want to read (Ctrl+Tab)";
     }
 
     // ---------- Glyphs ----------
@@ -229,7 +233,7 @@ public partial class MainWindow
         else if (TvSheetOpen)
         {
             Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
-            Add("B", "Esc", "Cancel", () => CloseTvSheet("footer", choose: null));
+            Add("B", "Esc", _tvSheetBack is null ? "Close" : "Back", () => HandleTvSheetPad(NavCommand.Back)); // v1.22: sub-pages go back
         }
         else if (DetailsOverlay.Visibility == Visibility.Visible || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
                  || OwnedWindows.OfType<Window>().Any(w => w.IsVisible))
@@ -277,26 +281,28 @@ public partial class MainWindow
                 "statusfilter" => "Choose status",
                 "collections" => "Choose collection",
                 "clearfilter" => "Clear search and status",
+                "allgames" => "Show all games",
                 "search" => pad ? "Search (keyboard)" : null,
                 _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
                 "window" => "Window menu",
                 _ when ReferenceEquals(f, TvTabLibrary) => _tvPage == LibraryPage.Library ? null : "Open Library",
                 _ when ReferenceEquals(f, TvTabContinue) => _tvPage == LibraryPage.Continue ? null : "Open Continue",
+                _ when ReferenceEquals(f, TvTabWishlist) => "Open Want to read",
                 _ => null,
             };
             if (a is not null) Add("A", "Enter", a, Cmd(NavCommand.Accept));
             if (onGame && tag != "details") Add("Y", "I", "Details", Cmd(NavCommand.Details));
             if (onGame) Add("X", "Menu", "Game menu", Cmd(NavCommand.Menu));
-            if (!pad) Add("", "Ctrl+Tab", "Switch tabs", Cmd(_tvPage == LibraryPage.Library ? NavCommand.NextTab : NavCommand.PrevTab));
-            // (Controller: the tabs already show LB / RB, so the footer doesn't repeat them.)
+            if (!pad) Add("", "Ctrl+Tab", _tvPage == LibraryPage.Library ? "Continue" : "Want to read", Cmd(NavCommand.NextTab));
+            // (Controller: the tabs show LB / RB on the tab each one goes to, so the footer doesn't repeat them.)
             if (!pad && qrow is not null && tag != "qremove") Add("", "Del", "Remove", () => RemoveFromPlayNext(qrow.Id, "footer", refocus: true, tag));
             string back = tag switch
             {
                 "note" or "status" or "details" => "Back to Play",
                 "qup" or "qdown" or "qremove" when qrow is { CanPlay: true } => "Back to Play",
                 "pick" or "discover" or "wishlist" => "Back to games",
-                "search" or "statusfilter" or "clearfilter" or "collections" => "Back to games",
-                _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) => "Back to games",
+                "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" => "Back to games",
+                _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) || ReferenceEquals(f, TvTabWishlist) => "Back to games",
                 _ => "Exit TV Mode…",
             };
             if (pad) Add("B", "", back, Cmd(NavCommand.Back));
@@ -920,6 +926,16 @@ public partial class MainWindow
         TvNoResultsText.Text = searching && _vm.HasStatusFilter ? $"Nothing titled \"{_vm.SearchText.Trim()}\" with status {_vm.StatusFilterLabel}."
             : searching ? $"Nothing matches \"{_vm.SearchText.Trim()}\"."
             : _vm.HasStatusFilter ? $"No editions with status {_vm.StatusFilterLabel}." : "No editions match the current filter.";
+        // v1.22: a collection with nothing in it says so, and how to add games (with the controller: X → Collections).
+        bool emptyCollection = _vm.HasActiveCollection && !searching && !_vm.HasStatusFilter;
+        if (_vm.HasActiveCollection && (searching || _vm.HasStatusFilter)) TvNoResultsText.Text += $" (in the collection “{_vm.CollectionLabel}”)";
+        TvNoResultsTitle.Text = emptyCollection ? $"“{_vm.CollectionLabel}” is empty" : "No games match";
+        if (emptyCollection)
+            TvNoResultsText.Text = _tvPadPrompts
+                ? "To add a game: choose Show all games, focus a game, press X, choose Collections, then pick this collection."
+                : "To add a game: choose Show all games, open a game's menu (Menu key), choose Collections, then pick this collection.";
+        TvNoResultsClear.Visibility = emptyCollection ? Visibility.Collapsed : Visibility.Visible;
+        TvNoResultsAll.Visibility = _vm.HasActiveCollection ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private bool _tvListRefreshQueued;

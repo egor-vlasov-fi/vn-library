@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -401,9 +401,11 @@ public partial class MainWindow : Window
         if (SaveLibrary()) _vm.SetStatus(status is null ? $"Cleared the reading status of \"{vm.Title}\"." : $"\"{vm.Title}\": {ReadingStatusText.Name(status)}.");
     }
 
-    private void MenuFavorite_Click(object sender, RoutedEventArgs e)
+    private void MenuFavorite_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } target) ToggleFavorite(target); }
+
+    private void ToggleFavorite(EntryViewModel target)
     {
-        if (MenuTarget(sender) is not { } target || _vm.Entries.FirstOrDefault(x => x.Id == target.Id) is not { } vm) return;
+        if (_vm.Entries.FirstOrDefault(x => x.Id == target.Id) is not { } vm) return;
         vm.Model.Favorite = !vm.Model.Favorite;
         vm.Refresh();
         _vm.OnEntryChanged();
@@ -411,9 +413,11 @@ public partial class MainWindow : Window
     }
 
     /// <summary>v1.13 Pin to top / Unpin (saved with the edition). Pinned editions stay first on the Library shelf.</summary>
-    private void MenuPin_Click(object sender, RoutedEventArgs e)
+    private void MenuPin_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } target) TogglePin(target); }
+
+    private void TogglePin(EntryViewModel target)
     {
-        if (MenuTarget(sender) is not { } target || _vm.Entries.FirstOrDefault(x => x.Id == target.Id) is not { } vm) return;
+        if (_vm.Entries.FirstOrDefault(x => x.Id == target.Id) is not { } vm) return;
         vm.Model.Pinned = !vm.Model.Pinned;
         vm.Refresh();
         _vm.OnEntryChanged();
@@ -1247,7 +1251,7 @@ public partial class MainWindow : Window
     {
         double width = TopBar.ActualWidth;
         if (width <= 0) return;
-        var labels = new FrameworkElement[] { AppTitleText, NavLibraryText, NavContinueText, AddText, SettingsText };
+        var labels = new FrameworkElement[] { AppTitleText, NavLibraryText, NavContinueText, NavWishlistText, AddText, SettingsText }; // v1.22: Want to read too
         foreach (var l in labels) l.Visibility = Visibility.Visible;
         // Room the fixed parts need: everything except the search box, plus the search box's minimum.
         double need = 0;

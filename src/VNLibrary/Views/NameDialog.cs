@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using VNLibrary.Core.Models;
@@ -11,7 +11,7 @@ public sealed class NameDialog : Window
 {
     private readonly TextBox _box;
 
-    private NameDialog(string title, string label, string initial, string ok)
+    private NameDialog(string title, string label, string initial, string ok, double scale, bool focusAccept)
     {
         Title = title;
         Width = 440;
@@ -35,13 +35,15 @@ public sealed class NameDialog : Window
         buttons.Children.Add(accept);
         root.Children.Add(buttons);
         Content = root;
-        Loaded += (_, _) => { PadNavigator.SetFocus(_box); _box.SelectAll(); };
+        // v1.22 TV Mode: couch-sized, and focus starts on the accept button (A keeps the suggested name; Up edits it).
+        if (scale > 1.01) { root.LayoutTransform = new System.Windows.Media.ScaleTransform(scale, scale); Width *= scale; }
+        Loaded += (_, _) => { if (focusAccept) PadNavigator.SetFocus(accept); else { PadNavigator.SetFocus(_box); _box.SelectAll(); } };
     }
 
     /// <summary>The entered name (trimmed), or null when cancelled.</summary>
-    public static string? Ask(Window owner, string title, string label, string initial, string ok)
+    public static string? Ask(Window owner, string title, string label, string initial, string ok, double scale = 1, bool focusAccept = false)
     {
-        var d = new NameDialog(title, label, initial, ok) { Owner = owner };
+        var d = new NameDialog(title, label, initial, ok, scale, focusAccept) { Owner = owner };
         return d.ShowDialog() == true ? CollectionSet.CleanName(d._box.Text) : null;
     }
 }

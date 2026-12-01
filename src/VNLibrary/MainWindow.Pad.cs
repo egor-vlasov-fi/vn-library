@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -175,7 +175,7 @@ public partial class MainWindow : IPadHost
         switch (cmd)
         {
             case NavCommand.PrevTab or NavCommand.NextTab:
-                SwitchPageByPad(cmd == NavCommand.NextTab ? LibraryPage.Continue : LibraryPage.Library);
+                StepTab(cmd == NavCommand.NextTab ? 1 : -1, cmd == NavCommand.NextTab ? "RB" : "LB"); // v1.22: Library ↔ Continue ↔ Want to read
                 return true;
             case NavCommand.Menu:
                 OpenCoverMenuByPad();

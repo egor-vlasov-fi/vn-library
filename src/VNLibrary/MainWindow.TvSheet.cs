@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -20,36 +20,82 @@ namespace VNLibrary;
 /// </summary>
 public partial class MainWindow
 {
-    private sealed record SheetRow(ReadingStatus? Icon, bool ShowIcon, string Label, bool Saved, string AutomationName, Action Choose);
+    private sealed record SheetRow(ReadingStatus? Icon, bool ShowIcon, string Label, bool Saved, string AutomationName, Action Choose)
+    {
+        /// <summary>v1.22: an icon-font glyph instead of a status icon.</summary>
+        public string? Glyph { get; init; }
+        /// <summary>v1.22: muted text on the right (the current status, how many collections…).</summary>
+        public string? Note { get; init; }
+        /// <summary>v1.22: the pill text of the saved / current choice ("Saved", "Showing", "Added").</summary>
+        public string SavedText { get; init; } = "Saved";
+        /// <summary>v1.22: a group heading (not a choice; focus skips it).</summary>
+        public bool Heading { get; init; }
+        /// <summary>v1.22: opens another page of the sheet (a chevron on the right); the sheet stays open.</summary>
+        public bool Opens { get; init; }
+        /// <summary>v1.22: the most important choice (accent icon, semibold).</summary>
+        public bool Primary { get; init; }
+        public bool Enabled { get; init; } = true;
+        /// <summary>v1.22: a toggle that keeps the sheet open (the page redraws itself).</summary>
+        public bool Stay { get; init; }
+        /// <summary>v1.22: the row's id, so a page can come back to it (B from a sub-page).</summary>
+        public string? Key { get; init; }
+    }
 
     private bool TvSheetOpen => TvSheet.Visibility == Visibility.Visible;
     private FrameworkElement? _tvSheetAnchor;
     private string _tvSheetName = "";
+    /// <summary>v1.22: B on a sub-page goes back to its parent page instead of closing.</summary>
+    private Action? _tvSheetBack;
+    /// <summary>v1.22: run when the sheet closes without a choice (B / Esc / click outside) instead of refocusing the anchor.</summary>
+    private Action? _tvSheetOnCancel;
 
-    private void OpenTvSheet(string title, string subtitle, IReadOnlyList<SheetRow> rows, FrameworkElement anchor, string name)
+    private void OpenTvSheet(string title, string subtitle, IReadOnlyList<SheetRow> rows, FrameworkElement anchor, string name, Action? back = null, string? focusKey = null, Action? onCancel = null, double width = 660)
     {
+        TvSheetCard.Width = width;
         _tvSheetAnchor = anchor;
         _tvSheetName = name;
+        _tvSheetBack = back;
+        _tvSheetOnCancel = onCancel;
         TvSheetTitle.Text = title;
         TvSheetSubtitle.Text = subtitle;
+        TvSheetSubtitle.Visibility = subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvSheetRows.Children.Clear();
-        Button? focus = null;
+        TvSheetScroll.ScrollToTop();
+        Button? focus = null, keyed = null;
+        bool firstHeading = true;
         foreach (var r in rows)
         {
-            var row = new Button { Style = (Style)FindResource("TvSheetRow"), Tag = r.Saved ? "saved" : null };
+            if (r.Heading)
+            {
+                TvSheetRows.Children.Add(new TextBlock
+                {
+                    Text = r.Label.ToUpperInvariant(), FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("AccentBrush"),
+                    Margin = new Thickness(6, firstHeading ? 0 : 14, 0, 10),
+                });
+                firstHeading = false;
+                continue;
+            }
+            var row = new Button { Style = (Style)FindResource("TvSheetRow"), Tag = r.Saved ? "saved" : null, IsEnabled = r.Enabled };
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var icon = r.ShowIcon ? new StatusIcon { Status = r.Icon, Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center }
-                : (FrameworkElement)new Border { Width = 40, Height = 40 };
+            FrameworkElement icon = r.Glyph is { } g
+                ? new TextBlock { Text = g, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 30, Width = 40, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                    Foreground = (Brush)FindResource(r.Primary ? "AccentBrush" : "T_FFF8F1EC") }
+                : r.ShowIcon ? new StatusIcon { Status = r.Icon, Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center }
+                : new Border { Width = 40, Height = 40 };
             grid.Children.Add(icon);
-            var label = new TextBlock { Text = r.Label, FontSize = 28, FontWeight = r.Saved ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(22, 0, 0, 2), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC") };
+            var label = new TextBlock { Text = r.Label, FontSize = 28, FontWeight = r.Saved || r.Primary ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(22, 0, 12, 2),
+                VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC"), TextTrimming = TextTrimming.CharacterEllipsis };
             Grid.SetColumn(label, 1);
             grid.Children.Add(label);
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (r.Note is { Length: > 0 } note)
+                right.Children.Add(new TextBlock { Text = note, FontSize = 22, Margin = new Thickness(0, 0, r.Opens || r.Saved ? 14 : 0, 1), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFEADFD9") });
             if (r.Saved)
             {
-                var pill = new Border
+                right.Children.Add(new Border
                 {
                     CornerRadius = new CornerRadius(16), Padding = new Thickness(14, 4, 16, 6), VerticalAlignment = VerticalAlignment.Center,
                     Background = (Brush)FindResource("AccentBrush"),
@@ -58,25 +104,30 @@ public partial class MainWindow
                         Orientation = Orientation.Horizontal,
                         Children =
                         {
-                            new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 18, Margin = new Thickness(0, 3, 9, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("OnAccentBrush") },
-                            new TextBlock { Text = "Saved", FontSize = 21, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("OnAccentBrush") },
+                            new TextBlock { Text = "\uE73E", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 18, Margin = new Thickness(0, 3, 9, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("OnAccentBrush") },
+                            new TextBlock { Text = r.SavedText, FontSize = 21, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("OnAccentBrush") },
                         },
                     },
-                };
-                Grid.SetColumn(pill, 2);
-                grid.Children.Add(pill);
+                });
             }
+            if (r.Opens)
+                right.Children.Add(new TextBlock { Text = "\uE76C", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 20, Margin = new Thickness(r.Saved ? 14 : 0, 2, 0, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("MutedBrush") });
+            Grid.SetColumn(right, 2);
+            grid.Children.Add(right);
             row.Content = grid;
             var choose = r.Choose;
-            row.Click += (_, _) => CloseTvSheet("chosen", choose);
-            System.Windows.Automation.AutomationProperties.SetName(row, r.AutomationName + (r.Saved ? " (saved)" : ""));
+            bool opens = r.Opens || r.Stay;
+            row.Click += (_, _) => { if (opens) choose(); else CloseTvSheet("chosen", choose); };
+            System.Windows.Automation.AutomationProperties.SetName(row, r.AutomationName + (r.Saved ? $" ({r.SavedText.ToLowerInvariant()})" : ""));
+            row.GotKeyboardFocus += (_, _) => row.BringIntoView(new Rect(0, -20, row.ActualWidth, row.ActualHeight + 40));
             TvSheetRows.Children.Add(row);
-            if (r.Saved) focus ??= row;
+            if (r.Saved && r.Enabled) focus ??= row;
+            if (focusKey is not null && r.Key == focusKey && r.Enabled) keyed = row;
         }
         TvSheet.Visibility = Visibility.Visible;
-        var first = focus ?? TvSheetRows.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled);
+        var first = keyed ?? focus ?? TvSheetRows.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled);
         Dispatcher.BeginInvoke(() => { if (first is not null) PadNavigator.SetFocus(first); QueueTvHints(); }, DispatcherPriority.Loaded);
-        Log.Info($"TV sheet '{name}' opened: {rows.Count} rows, saved {rows.FirstOrDefault(r => r.Saved)?.Label ?? "none"}; focus on {(focus is null ? "the first row" : "the saved row")}");
+        Log.Info($"TV sheet '{name}' opened: {rows.Count(x => !x.Heading)} rows, saved {rows.FirstOrDefault(r => r.Saved)?.Label ?? "none"}; focus on {(keyed is not null ? $"'{focusKey}'" : focus is null ? "the first row" : "the saved row")}");
     }
 
     private void CloseTvSheet(string how, Action? choose)
@@ -86,10 +137,22 @@ public partial class MainWindow
         TvSheetRows.Children.Clear();
         Log.Info($"TV sheet '{_tvSheetName}' closed ({how})");
         var anchor = _tvSheetAnchor;
+        // v1.22: "restore" puts focus back where the sheet was opened from (the game), also after a choice.
+        var restore = _tvSheetOnCancel;
+        bool detailsBefore = TvDetailsOpen;
+        var focusBefore = PadNavigator.FocusOf(this);
         _tvSheetAnchor = null;
+        _tvSheetBack = null;
+        _tvSheetOnCancel = null;
         choose?.Invoke();
         Dispatcher.BeginInvoke(() =>
         {
+            // v1.22: a choice that opened another sheet, an overlay, Details or a screen keeps its own focus.
+            if (OverlayOpen || (TvDetailsOpen && !detailsBefore)) { QueueTvHints(); return; }
+            // The choice already put focus somewhere on screen (e.g. Open collection → its first game): keep it.
+            if (choose is not null && PadNavigator.FocusOf(this) is FrameworkElement now && !ReferenceEquals(now, focusBefore) && now.IsVisible
+                && TvRoot.IsAncestorOf(now) && !TvSheet.IsAncestorOf(now)) { QueueTvHints(); return; }
+            if (restore is not null) { restore(); QueueTvHints(); return; }
             if (anchor is { IsVisible: true } && !OverlayOpen) { PadNavigator.SetFocus(anchor); if (TvDetails.IsAncestorOf(anchor)) TvDetailsReveal(anchor); }
             else EnsureTvFocus();
             QueueTvHints();
@@ -108,10 +171,15 @@ public partial class MainWindow
                 // Stops at the ends (no wrap): from the couch, holding Down lands on the last row instead of cycling.
                 int next = i < 0 ? 0 : Math.Clamp(i + (cmd == NavCommand.Down ? 1 : -1), 0, rows.Count - 1);
                 PadNavigator.SetFocus(rows[next]);
+                if (next == 0) TvSheetScroll.ScrollToTop(); // v1.22: a group heading above the first row comes back into view
                 break;
             case NavCommand.Accept:
                 if (i >= 0) PadNavigator.Activate(rows[i]);
                 else if (rows.Count > 0) PadNavigator.SetFocus(rows[0]);
+                break;
+            case NavCommand.Back when _tvSheetBack is { } back:
+                Log.Info($"TV sheet '{_tvSheetName}': B → previous page");
+                back(); // v1.22: a sub-page goes back to its parent page
                 break;
             case NavCommand.Back or NavCommand.Menu or NavCommand.Details:
                 CloseTvSheet(cmd == NavCommand.Back ? "B" : cmd.ToString(), null);
@@ -128,7 +196,7 @@ public partial class MainWindow
             case Key.Up: HandleTvSheetPad(NavCommand.Up); return true;
             case Key.Down: HandleTvSheetPad(NavCommand.Down); return true;
             case Key.Enter or Key.Space: HandleTvSheetPad(NavCommand.Accept); return true;
-            case Key.Escape: CloseTvSheet("Esc", null); return true;
+            case Key.Escape or Key.Back: HandleTvSheetPad(NavCommand.Back); return true; // v1.22: Esc on a sub-page = back
             case Key.Tab or Key.Left or Key.Right: return true; // focus stays in the sheet
         }
         return false;
@@ -141,7 +209,7 @@ public partial class MainWindow
     }
 
     /// <summary>TV: set one edition's reading status (Reading, On hold, Finished, Plan to read, Clear status).</summary>
-    private void OpenTvStatusSheet(EntryViewModel vm, FrameworkElement anchor)
+    private void OpenTvStatusSheet(EntryViewModel vm, FrameworkElement anchor, Action? back = null, Action? restore = null)
     {
         var rows = new List<SheetRow>();
         foreach (ReadingStatus? st in ReadingStatusText.All.Cast<ReadingStatus?>().Append(null))
@@ -151,7 +219,8 @@ public partial class MainWindow
             string label = status is null ? "Clear status" : ReadingStatusText.Name(status);
             rows.Add(new SheetRow(status, true, label, saved, $"Status: {label}", () => SetReadingStatus(vm, status)));
         }
-        OpenTvSheet("Reading status", $"{vm.Title} · set by you; launching never changes it", rows, anchor, "reading status");
+        OpenTvSheet("Reading status", $"{vm.Title} · set by you; launching never changes it", rows, anchor, "reading status", back: back, onCancel: restore,
+            width: back is null ? 660 : TvMenuWidth); // v1.22: from the game menu, B goes back to it
         if (vm.Status is null && TvSheetRows.Children.OfType<Button>().LastOrDefault() is { } clear) clear.IsEnabled = false; // nothing to clear
     }
 

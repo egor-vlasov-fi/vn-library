@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -248,10 +248,64 @@ public partial class DiscoverWindow : Window, IPadDialog
             Wishlist.Save(WantToRead.FromDiscover(vn, row.Reason));
             row.IsSaved = true;
             StatusText.Text = $"Saved “{vn.Title}” to Want to read. Getting its synopsis and releases from VNDB…";
+            ShowSavedToast(vn.Title, vn.Id);
             _ = FetchAsync(vn.Id, vn.Title);
         }
+        if (!row.IsSaved) HideSavedToast();
         UpdateWishlistButton();
     }
+
+    // ---------- v1.22 "Saved to Want to read" confirmation ----------
+
+    private System.Windows.Threading.DispatcherTimer? _toastTimer;
+    private string? _toastTitle;
+    private FrameworkElement? _toastOrigin;
+
+    private void ShowSavedToast(string title, string vnId)
+    {
+        _toastTitle = title; _toastVnId = vnId; _toastOrigin = PadNavigator.FocusOf(this) as FrameworkElement;
+        SavedToastText.Text = $"Saved “{title}” to Want to read";
+        SavedToast.Visibility = Visibility.Visible;
+        FooterText.Visibility = Visibility.Collapsed;
+        // The Y badge only while the controller is in use (with a mouse, the button is enough).
+        OpenListGlyph.Visibility = PadFocus.GetActive(this) ? Visibility.Visible : Visibility.Collapsed;
+        _toastTimer?.Stop();
+        _toastTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            // Kept while the controller is on Open list; otherwise it goes after a few seconds.
+            if (ReferenceEquals(PadNavigator.FocusOf(this), OpenListButton)) return;
+            HideSavedToast();
+        };
+        _toastTimer.Start();
+        Log.Info($"Discover: saved confirmation shown for '{title}' (focus stays on {PadNavigator.DescribeFocus(this)})");
+    }
+
+    private void HideSavedToast()
+    {
+        _toastTimer?.Stop();
+        _toastTimer = null;
+        if (SavedToast.Visibility != Visibility.Visible) return;
+        bool hadFocus = ReferenceEquals(PadNavigator.FocusOf(this), OpenListButton);
+        SavedToast.Visibility = Visibility.Collapsed;
+        FooterText.Visibility = Visibility.Visible;
+        if (hadFocus) PadNavigator.SetFocus(_toastOrigin is { IsVisible: true } o ? o : WishlistButton);
+    }
+
+    private bool SavedToastShown => SavedToast.Visibility == Visibility.Visible;
+
+    private void OpenList_Click(object sender, RoutedEventArgs e)
+    {
+        Log.Info($"Discover: Open list from the saved confirmation ('{_toastTitle}')");
+        WishlistRequested = true;
+        WishlistSelect = WantToRead.NormalizeId(_toastVnId);
+        Close();
+    }
+
+    private string? _toastVnId;
+
+    /// <summary>v1.22: the work to select when Want to read opens from the confirmation.</summary>
+    public string? WishlistSelect { get; private set; }
 
     private async Task FetchAsync(string id, string title)
     {
@@ -272,6 +326,12 @@ public partial class DiscoverWindow : Window, IPadDialog
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         switch (cmd)
         {
+            case Core.Input.NavCommand.Details when SavedToastShown: // v1.22: Y = Open list while the saved confirmation shows
+                OpenList_Click(this, new RoutedEventArgs());
+                return true;
+            case Core.Input.NavCommand.Back when ReferenceEquals(f, OpenListButton): // v1.22: back to where you were in the results
+                HideSavedToast();
+                return true;
             case Core.Input.NavCommand.Back when f is { Tag: "save" or "result" } && Results.IsAncestorOf(f):
                 // v1.21: from a result's Open on VNDB, back to its Save button first; from Save, to Find suggestions.
                 if (f.Tag is "result" && FindRow(f) is { } r0 && PadNavigator.Collect(r0, null).FirstOrDefault(b => b.Tag as string == "save") is { } save) { PadNavigator.SetFocus(save); return true; }

@@ -78,7 +78,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Border Width="72" Height="102" CornerRadius="6" ClipToBounds="True" Background="{DynamicResource SurfaceBrush}" VerticalAlignment="Top">
+                                <Border Width="72" Height="102" CornerRadius="6" c:RoundClip.Radius="6" Background="{DynamicResource SurfaceBrush}" VerticalAlignment="Top">
                                     <Grid>
                                         <TextBlock Text="{Binding CoverNote}" FontSize="10.5" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center" Margin="4"
                                                    Foreground="{DynamicResource MutedBrush}" />
@@ -140,6 +140,25 @@
         <Border Grid.Row="3" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,12">
             <Grid>
                 <TextBlock x:Name="FooterText" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,300,0" TextWrapping="Wrap" Text="Covers flagged as suggestive or violent on VNDB are hidden. Data from vndb.org." />
+                <!-- v1.22: brief confirmation after Save to Want to read. Focus stays on the result (your place in Discover); Open list
+                     (or Y on the controller while this shows) opens Want to read. -->
+                <Border x:Name="SavedToast" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,300,0" Padding="12,6,8,6" CornerRadius="10"
+                        Background="{DynamicResource T_26F2A488}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" Visibility="Collapsed"
+                        AutomationProperties.Name="Saved to Want to read" AutomationProperties.LiveSetting="Polite">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE73E;" FontSize="14" Margin="0,1,10,0" VerticalAlignment="Center" Foreground="{DynamicResource OkBrush}" />
+                        <TextBlock x:Name="SavedToastText" Text="Saved to Want to read" VerticalAlignment="Center" FontWeight="SemiBold" MaxWidth="300" TextTrimming="CharacterEllipsis" />
+                        <Button x:Name="OpenListButton" Tag="openlist" Style="{StaticResource SecondaryButton}" Margin="14,0,0,0" Padding="10,4" Click="OpenList_Click"
+                                AutomationProperties.Name="Open list (Want to read)">
+                            <StackPanel Orientation="Horizontal">
+                                <Border x:Name="OpenListGlyph" Width="20" Height="20" CornerRadius="10" Background="#E8B416" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <TextBlock Text="Y" FontSize="11.5" FontWeight="Bold" Foreground="#2A2000" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Text="Open list" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="WishlistButton" Style="{StaticResource SecondaryButton}" Margin="0,0,10,0" Click="Wishlist_Click" AutomationProperties.Name="Open Want to read">
                         <StackPanel Orientation="Horizontal">

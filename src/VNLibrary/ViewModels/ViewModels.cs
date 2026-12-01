@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
@@ -549,11 +549,13 @@ public sealed class MainViewModel : ObservableObject
     {
         View.Refresh();
         RaiseCounts();
-        Raise(nameof(ActiveCollectionId)); Raise(nameof(HasActiveCollection)); Raise(nameof(CollectionLabel));
+        Raise(nameof(ActiveCollectionId)); Raise(nameof(HasActiveCollection)); Raise(nameof(CollectionLabel)); Raise(nameof(CollectionButtonLabel));
     }
 
     public bool HasActiveCollection => _activeCollection is not null;
     public string CollectionLabel => _activeCollection is Guid g && Collections.Get(g) is { } c ? c.Name : "All games";
+    /// <summary>v1.22: the toolbar button says what it is ("Collections: All games") and which collection is shown.</summary>
+    public string CollectionButtonLabel => HasActiveCollection ? $"Collection: {CollectionLabel}" : "Collections: All games";
 
     private LibraryFilter _filter = LibraryFilter.None;
     /// <summary>Favorites / reading-status filter for the shelf (not saved; cleared with one click).</summary>

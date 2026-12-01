@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -77,8 +77,28 @@ public partial class WantToReadWindow : Window, IPadDialog, IPadScrollDialog
     /// <summary>The user asked to open Discover from the empty list.</summary>
     public bool DiscoverRequested { get; private set; }
 
-    private bool _reloading;
-    private void OnChanged() { if (!_reloading) Dispatcher.BeginInvoke(() => Reload(_current?.Item.VnId)); }
+    /// <summary>v1.22: opened as the Want to read tab (TV Mode, or RB from Continue): LB closes it and shows Continue.</summary>
+    public bool TabMode { get => _tabMode; set { _tabMode = value; TabHint.Visibility = value ? Visibility.Visible : Visibility.Collapsed; } }
+    private bool _tabMode;
+
+    /// <summary>v1.22: closed with LB (the main window then shows the Continue tab).</summary>
+    public bool ClosedByPrevTab { get; private set; }
+
+    private bool _reloading, _keepScroll;
+    private void OnChanged()
+    {
+        if (_reloading) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            // v1.22: the same work again (e.g. its details were updated): keep the scroll position and the controller focus.
+            var focus = PadNavigator.FocusOf(this) as FrameworkElement;
+            string? keep = _current?.Item.VnId;
+            _keepScroll = keep is not null;
+            try { Reload(keep); }
+            finally { _keepScroll = false; }
+            if (keep is not null && _current?.Item.VnId == keep && focus is { } f && !f.IsVisible && ItemButton(_current) is { } b) PadNavigator.SetFocus(b);
+        });
+    }
 
     private void Reload(string? select)
     {
@@ -146,7 +166,9 @@ public partial class WantToReadWindow : Window, IPadDialog, IPadScrollDialog
             : i.DetailsUtc is null ? "" : "VNDB lists no Steam release for this work.";
         SteamNote.Visibility = SteamNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         BuildLibrarySection(r);
-        DetailScroll.ScrollToTop();
+        PaintRefresh(); // v1.22: this work's update state (another work's request may still be running)
+        // v1.22: a reload after this work's own update keeps the reading position (and the focused button in view).
+        if (!_keepScroll) DetailScroll.ScrollToTop();
         Log.Info($"Want to read: showing {i.VnId} '{i.Title}' ({r.StateText})");
         if (i.DetailsUtc is null) _ = Fetch(r, auto: true);
     }
@@ -227,13 +249,90 @@ public partial class WantToReadWindow : Window, IPadDialog, IPadScrollDialog
     private void FocusFirstLibraryAction() =>
         Dispatcher.BeginInvoke(() => { if (LibraryActions.Children.OfType<Button>().FirstOrDefault() is { } b) PadNavigator.SetFocus(b); }, System.Windows.Threading.DispatcherPriority.Loaded);
 
+    // ---------- v1.22 Update from VNDB: visible progress and result, one request per work ----------
+
+    /// <summary>The last result per work (busy while its request runs). The button shows the current work's state.</summary>
+    private readonly Dictionary<string, (WantRefreshOutcome Outcome, string? Error)> _refresh = new();
+    private System.Windows.Media.Animation.DoubleAnimation? _spin;
+
     private async Task Fetch(WantRow r, bool auto)
     {
-        StatusText.Text = $"Getting details for “{r.Item.Title}” from VNDB…";
-        var updated = await Wishlist.RefreshDetailsAsync(r.Item.VnId);
+        string id = r.Item.VnId, title = r.Item.Title;
+        if (_refresh.TryGetValue(id, out var st) && st.Outcome == WantRefreshOutcome.Busy)
+        {
+            Log.Info($"Want to read: update for {id} already running; press ignored");
+            return; // the spinner is already showing; focus stays on the button
+        }
+        if (Wishlist.IsFetching(id))
+        {
+            // Started elsewhere (Discover fetches details right after Save): show it as running here too, until it ends.
+            Log.Info($"Want to read: details for {id} are being fetched (started elsewhere); showing progress");
+            _refresh[id] = (WantRefreshOutcome.Busy, null);
+            PaintRefresh();
+            StatusText.Text = WantRefresh.StatusText(WantRefreshOutcome.Busy, title, null);
+            while (Wishlist.IsFetching(id) && IsLoaded) await Task.Delay(250);
+            _refresh.Remove(id);
+            if (!IsLoaded) return;
+            bool got = Wishlist.Get(id)?.DetailsUtc is not null;
+            StatusText.Text = got ? $"Details for “{title}” saved for offline browsing." : "Offline or VNDB unavailable: showing what was saved. Use Update from VNDB to try again.";
+            PaintRefresh();
+            return;
+        }
+        _refresh[id] = (WantRefreshOutcome.Busy, null);
+        PaintRefresh();
+        StatusText.Text = WantRefresh.StatusText(WantRefreshOutcome.Busy, title, null);
+        Log.Info($"Want to read: update from VNDB for {id} started ({(auto ? "first view" : "button")})");
+        var (outcome, item, error) = await Wishlist.RefreshAsync(id);
+        if (outcome == WantRefreshOutcome.Busy) outcome = WantRefreshOutcome.Failed; // started elsewhere meanwhile; treat as not done here
+        _refresh[id] = (outcome, error);
+        Log.Info($"Want to read: update for {id} finished: {outcome}{(error is null ? "" : $" ({error})")}");
         if (!IsLoaded) return;
-        if (updated is null) { StatusText.Text = auto ? "Offline or VNDB unavailable: showing what was saved." : "VNDB couldn't be reached. What was saved is still here."; return; }
-        StatusText.Text = $"Details for “{updated.Title}” saved for offline browsing.";
+        // A fresh first view that failed offline is not an error the user asked for: say so quietly.
+        StatusText.Text = auto && outcome == WantRefreshOutcome.Failed ? "Offline or VNDB unavailable: showing what was saved. Use Update from VNDB to try again."
+            : WantRefresh.StatusText(outcome, item?.Title ?? title, error);
+        if (auto && outcome == WantRefreshOutcome.Failed) _refresh.Remove(id);
+        PaintRefresh();
+        // "Updated" / "Already up to date" return to the normal label after a moment; a failure keeps "Retry update".
+        if (outcome is WantRefreshOutcome.Updated or WantRefreshOutcome.AlreadyUpToDate)
+        {
+            var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            t.Tick += (_, _) =>
+            {
+                t.Stop();
+                if (_refresh.TryGetValue(id, out var now) && now.Outcome == outcome) { _refresh.Remove(id); if (IsLoaded) PaintRefresh(); }
+            };
+            t.Start();
+        }
+    }
+
+    /// <summary>The button for the shown work: spinner + "Updating…", then "Updated" / "Already up to date" / "Retry update".
+    /// Its size and focus never change (it stays enabled; a press while busy is ignored).</summary>
+    private void PaintRefresh()
+    {
+        WantRefreshOutcome? o = _current is { } r && _refresh.TryGetValue(r.Item.VnId, out var st) ? st.Outcome : null;
+        bool busy = o == WantRefreshOutcome.Busy;
+        RefreshText.Text = WantRefresh.ButtonText(o);
+        RefreshIcon.Text = o switch { WantRefreshOutcome.Updated or WantRefreshOutcome.AlreadyUpToDate => "", WantRefreshOutcome.Failed => "", _ => "" };
+        RefreshIcon.Foreground = o switch
+        {
+            WantRefreshOutcome.Updated or WantRefreshOutcome.AlreadyUpToDate => (Brush)FindResource("OkBrush"),
+            WantRefreshOutcome.Failed => (Brush)FindResource("WarnBrush"),
+            _ => (Brush)FindResource("TextBrush"),
+        };
+        RefreshIcon.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        RefreshSpinner.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        System.Windows.Automation.AutomationProperties.SetName(RefreshButton, busy ? "Updating from VNDB" : o == WantRefreshOutcome.Failed ? "Retry update from VNDB" : "Update details from VNDB");
+        RefreshButton.ToolTip = busy ? "Updating… (already running for this work)" : o == WantRefreshOutcome.Failed ? "The last update failed. Press to try again." : null;
+        if (busy && _spin is null)
+        {
+            _spin = new System.Windows.Media.Animation.DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever };
+            RefreshSpin.BeginAnimation(RotateTransform.AngleProperty, _spin);
+        }
+        else if (!busy && _spin is not null)
+        {
+            _spin = null;
+            RefreshSpin.BeginAnimation(RotateTransform.AngleProperty, null);
+        }
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) { if (_current is { } r) await Fetch(r, auto: false); }
@@ -284,6 +383,13 @@ public partial class WantToReadWindow : Window, IPadDialog, IPadScrollDialog
         bool inDetail = f is not null && DetailScroll.IsAncestorOf(f);
         switch (cmd)
         {
+            case NavCommand.PrevTab when TabMode:
+                Log.Info("Want to read: LB → Continue");
+                ClosedByPrevTab = true;
+                Close();
+                return true;
+            case NavCommand.NextTab when TabMode:
+                return true; // the last tab
             case NavCommand.Back when inDetail:
                 if (_current is not null && ItemButton(_current) is { } back) { PadNavigator.SetFocus(back); return true; }
                 return false;

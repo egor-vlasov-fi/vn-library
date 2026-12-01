@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -47,11 +47,11 @@ public partial class MainWindow
         _vm.ActiveCollectionId = id;
         SaveCollections();
         Log.Info($"Collection shown ({how}): {_vm.CollectionLabel}");
-        if (_tv) RefreshTvLists("collection changed");
+        if (_tv) { RefreshTvLists("collection changed"); UpdateTvFilterBar(); UpdateTvEmptyStates(); } // v1.22: empty-collection text
     }
 
     private void CollectionsButton_Click(object sender, RoutedEventArgs e) => OpenCollectionsMenu((FrameworkElement)sender, tv: false);
-    private void TvCollections_Click(object sender, RoutedEventArgs e) => OpenCollectionsMenu((FrameworkElement)sender, tv: true);
+    private void TvCollections_Click(object sender, RoutedEventArgs e) => OpenTvCollectionsSheet((FrameworkElement)sender); // v1.22: couch-sized sheet
 
     private MenuItem Item(string header, string? glyph, Action click, bool check = false, string? note = null)
     {
@@ -136,7 +136,8 @@ public partial class MainWindow
 
     private void NewCollection(EntryViewModel? addTo)
     {
-        var name = Views.NameDialog.Ask(this, "New collection", "Name", _vm.Collections.UniqueName("New collection"), "Create");
+        var name = Views.NameDialog.Ask(this, "New collection", "Name", _vm.Collections.UniqueName("New collection"), "Create",
+            _tv ? Math.Max(1, TvScale.ScaleX * 1.3) : 1, focusAccept: _tv);
         if (name is null) return;
         var c = _vm.Collections.Create(name);
         if (c is null) return;
@@ -144,12 +145,13 @@ public partial class MainWindow
         if (addTo is not null) { _vm.Collections.Add(c.Id, addTo.Id); _vm.SetStatus($"Created {c.Name} with \"{addTo.Title}\"."); }
         else _vm.SetStatus($"Created {c.Name}. Add games from their menu (Collections).");
         _vm.RaiseCollection();
+        OfferOpenCollection(c, addTo); // v1.22: "Open collection" right away
     }
 
     private void RenameCollection(Guid id)
     {
         if (_vm.Collections.Get(id) is not { } c) return;
-        var name = Views.NameDialog.Ask(this, "Rename collection", "Name", c.Name, "Rename");
+        var name = Views.NameDialog.Ask(this, "Rename collection", "Name", c.Name, "Rename", _tv ? Math.Max(1, TvScale.ScaleX * 1.3) : 1);
         if (name is null) return;
         string old = c.Name;
         if (_vm.Collections.Rename(id, name)) { Log.Info($"Collection renamed: '{old}' → '{c.Name}'"); _vm.RaiseCollection(); }
@@ -191,7 +193,7 @@ public partial class MainWindow
         var focus = PadNavigator.FocusOf(this) as FrameworkElement;
         var dlg = new Views.DiscoverWindow(games, favorites, owned, referenceVnId, _tv ? Math.Max(1, TvScale.ScaleX * 1.3) : 1) { Owner = this };
         dlg.ShowDialog();
-        if (dlg.WishlistRequested) { OpenWishlist(focus, "Discover"); return; } // v1.21
+        if (dlg.WishlistRequested) { OpenWishlist(focus, dlg.WishlistSelect is null ? "Discover" : "Discover: Open list", dlg.WishlistSelect); return; } // v1.21; v1.22 Open list selects the saved work
         if (focus is { IsVisible: true }) PadNavigator.SetFocus(focus);
         else if (_tv) EnsureTvFocus();
     }

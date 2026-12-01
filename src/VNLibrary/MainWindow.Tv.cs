@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -313,7 +313,9 @@ public partial class MainWindow
     private void ShowTvPage(LibraryPage page)
     {
         if (page != _tvPage && TvDetailsOpen) CloseTvDetails("page changed", refocus: false, animate: false);
+        bool changed = page != _tvPage;
         _tvPage = page;
+        if (changed) UpdateTvGlyphs(); // v1.22: the bumper glyphs follow the page
         UpdateTvEmptyStates();
         TvRoot.UpdateLayout();
         QueueTvHints();
@@ -341,8 +343,11 @@ public partial class MainWindow
         }, DispatcherPriority.Loaded);
     }
 
-    private void TvTab_Click(object sender, RoutedEventArgs e) =>
+    private void TvTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, TvTabWishlist)) { OpenWishlistTab("tab"); return; } // v1.22
         TvSwitch(ReferenceEquals(sender, TvTabContinue) ? LibraryPage.Continue : LibraryPage.Library, "tab");
+    }
 
     private void TvBrowse_Click(object sender, RoutedEventArgs e) => TvSwitch(LibraryPage.Library, "Browse Library");
     private void TvAdd_Click(object sender, RoutedEventArgs e) => OpenAddMenu((FrameworkElement)sender);
@@ -404,7 +409,7 @@ public partial class MainWindow
         }
         else
         {
-            if (_tvLibrary.Count == 0) target = _vm.Entries.Count == 0 ? TvAddButton : TvNoResultsClear;
+            if (_tvLibrary.Count == 0) target = _vm.Entries.Count == 0 ? TvAddButton : TvNoResultsClear.Visibility == Visibility.Visible ? TvNoResultsClear : TvNoResultsAll; // v1.22: empty collection
             else
             {
                 vm = vm is not null && _tvLibrary.Contains(vm) ? vm : _vm.Selected is { } s && _tvLibrary.Contains(s) ? s : _tvLibrary[0];
@@ -542,7 +547,7 @@ public partial class MainWindow
                 case NavCommand.Menu: OpenTvGameMenu(inPanel ? f : TvDetailsPlay); break;
                 case NavCommand.PrevTab or NavCommand.NextTab:
                     CloseTvDetails("page changed", refocus: false, animate: false);
-                    TvSwitch(cmd == NavCommand.NextTab ? LibraryPage.Continue : LibraryPage.Library, cmd == NavCommand.NextTab ? "RB" : "LB");
+                    StepTab(cmd == NavCommand.NextTab ? 1 : -1, cmd == NavCommand.NextTab ? "RB" : "LB");
                     break;
                 case NavCommand.Accept:
                     if (inPanel) PadNavigator.Activate(f!); else PadNavigator.SetFocus(TvDetailsPlay);
@@ -563,8 +568,8 @@ public partial class MainWindow
         switch (cmd)
         {
             case NavCommand.Details: ToggleTvDetails(f, "Y"); return true;
-            case NavCommand.PrevTab: TvSwitch(LibraryPage.Library, "LB"); return true;
-            case NavCommand.NextTab: TvSwitch(LibraryPage.Continue, "RB"); return true;
+            case NavCommand.PrevTab: StepTab(-1, "LB"); return true; // v1.22: one tab left / right (Want to read is the third)
+            case NavCommand.NextTab: StepTab(1, "RB"); return true;
             case NavCommand.Menu: OpenTvGameMenu(f); return true;
             case NavCommand.Accept:
                 if (inTv) PadNavigator.Activate(f!);
@@ -592,8 +597,8 @@ public partial class MainWindow
         if (f!.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "play"); return; }
         if (f.Tag is "qup" or "qdown" or "qremove" && f.DataContext is PlayNextRowViewModel { CanPlay: true } qrow) { FocusQueue(qrow.Id, "qplay"); return; }
         if (f.Tag is "pick" or "discover" or "wishlist") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
-        if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections") { FocusTvGame(null, "cover"); return; }
-        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue))
+        if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames") { FocusTvGame(null, "cover"); return; }
+        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) || ReferenceEquals(f, TvTabWishlist))
         {
             RestoreTvFocus(_tvFocus is { Part: not "desktop" } k ? k : null);
             return;
@@ -602,34 +607,16 @@ public partial class MainWindow
         QueueTvHints();
     }
 
-    /// <summary>X: the focused game's menu (the same menu as a cover's), beside it.</summary>
+    /// <summary>X: the focused game's menu. v1.22: a couch-sized sheet (MainWindow.TvMenu.cs) instead of the desktop context
+    /// menu, whose TV scaling never applied (the menu resource is unshared, so the scale was set on a copy).</summary>
     private void OpenTvGameMenu(FrameworkElement? f)
     {
         var vm = f is not null && TvRoot.IsAncestorOf(f) ? f.DataContext as EntryViewModel ?? (f.DataContext as PlayNextRowViewModel)?.Entry : null;
         if (vm is null) return;
-        var anchor = f!;
         var rowId = (f!.DataContext as PlayNextRowViewModel)?.Id;
         var part = f.Tag as string ?? "play";
-        var menu = (ContextMenu)FindResource("PosterMenu");
-        menu.DataContext = vm;
-        menu.PlacementTarget = anchor;
-        menu.Placement = PlacementMode.Right;
-        menu.HorizontalOffset = 16;
-        void Closed(object? s, RoutedEventArgs e)
-        {
-            menu.Closed -= Closed;
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (!_tv || OverlayOpen || PadNavigator.FocusOf(this) is TextBox) return;
-                if (part is "dplay" or "dclose" && TvDetailsOpen) PadNavigator.SetFocus(part == "dplay" ? TvDetailsPlay : TvDetailsClose);
-                else if (rowId is Guid q) FocusQueue(_queue.Contains(q) ? q : _queue.Items.FirstOrDefault()?.Id, part);
-                else FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == vm.Id), part);
-            }, DispatcherPriority.Loaded);
-        }
-        menu.Closed += Closed;
-        menu.IsOpen = true;
-        Dispatcher.BeginInvoke(() => PadNavigator.FocusMenuItem(menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsVisible && m.IsEnabled)), DispatcherPriority.Loaded);
-        Log.Info($"TV Mode: game menu for '{vm}'");
+        Log.Info($"TV Mode: game menu for '{vm}' (from {part})");
+        OpenTvGameSheet(vm, f, part, rowId);
     }
 
     /// <summary>Keyboard in TV Mode: arrows move like the D-pad, Enter activates, Esc / F11 leave, Ctrl+Tab switches pages.</summary>
@@ -663,7 +650,8 @@ public partial class MainWindow
             case Key.Enter or Key.Space: HandleTvPad(NavCommand.Accept); return true;
             case Key.Apps: HandleTvPad(NavCommand.Menu); return true;
             case Key.Tab when Keyboard.Modifiers.HasFlag(ModifierKeys.Control):
-                TvSwitch(_tvPage == LibraryPage.Continue ? LibraryPage.Library : LibraryPage.Continue, "Ctrl+Tab"); return true;
+                // v1.22: Ctrl+Tab steps right through Library, Continue, Want to read; Ctrl+Shift+Tab steps left.
+                StepTab(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? "Ctrl+Shift+Tab" : "Ctrl+Tab"); return true;
         }
         return false;
     }
