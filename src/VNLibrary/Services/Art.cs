@@ -62,6 +62,29 @@ public static class Art
 
     public static bool CanDecode(string path) => Load(path, 64) is not null;
 
+    private static readonly Dictionary<string, Core.Models.GameUiReport> UiCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>v1.21: does this picture show game UI along its bottom (text box, SAVE / LOAD bar)? Cached per file; null if unreadable.</summary>
+    public static Core.Models.GameUiReport? GameUi(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        lock (UiCache) if (UiCache.TryGetValue(path, out var hit)) return hit;
+        var src = Load(path, 320);
+        if (src is null) return null;
+        try
+        {
+            var bgra = new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+            int w = bgra.PixelWidth, h = bgra.PixelHeight, stride = w * 4;
+            var px = new byte[stride * h];
+            bgra.CopyPixels(px, stride, 0);
+            var r = Core.Models.GameUiDetector.Analyze(px, w, h);
+            lock (UiCache) UiCache[path] = r;
+            Log.Info($"Game UI check for {Path.GetFileName(path)}: {(r.HasUi ? $"UI from {r.UiTop:P0} of the height" : "clean")} (bottom detail ×{r.Score})");
+            return r;
+        }
+        catch (Exception ex) { Log.Warn($"Game UI check failed for {path}: {ex.Message}"); return null; }
+    }
+
     /// <summary>Pixel size from the image header (no full decode). Null if unreadable.</summary>
     public static (int Width, int Height)? PixelSize(string? path)
     {

@@ -95,13 +95,33 @@
                                     <TextBlock Text="{Binding Reason}" FontSize="13.5" Foreground="{DynamicResource AccentHoverBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
                                     <TextBlock Text="{Binding Facts}" FontSize="12.5" Foreground="{DynamicResource MutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <Button Grid.Column="2" Tag="result" Style="{StaticResource SecondaryButton}" VerticalAlignment="Center" Click="Open_Click" Padding="12,6"
-                                        AutomationProperties.Name="{Binding Title, StringFormat=Open {0} on VNDB}" ToolTip="Opens the VNDB page in your browser">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="Open on VNDB" />
-                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="12" Margin="8,1,0,0" />
-                                    </StackPanel>
-                                </Button>
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                    <!-- v1.21: save the work to Want to read (offline list; never imports or launches anything) -->
+                                    <Button Tag="save" Click="Save_Click" Padding="12,6" Margin="0,0,0,8" HorizontalAlignment="Stretch"
+                                            AutomationProperties.Name="{Binding SaveName}" ToolTip="{Binding SaveTip}">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSaved}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource AccentHoverBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Icon}" Text="{Binding SaveGlyph}" FontSize="13" Margin="0,1,8,0" />
+                                            <TextBlock Text="{Binding SaveText}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Tag="result" Style="{StaticResource SecondaryButton}" Click="Open_Click" Padding="12,6" HorizontalAlignment="Stretch"
+                                            AutomationProperties.Name="{Binding Title, StringFormat=Open {0} on VNDB}" ToolTip="Opens the VNDB page in your browser">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Open on VNDB" />
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="12" Margin="8,1,0,0" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
                             </Grid>
                         </Border>
                     </DataTemplate>
@@ -119,9 +139,17 @@
 
         <Border Grid.Row="3" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,12">
             <Grid>
-                <TextBlock x:Name="FooterText" Style="{StaticResource Hint}" VerticalAlignment="Center" Text="Covers flagged as suggestive or violent on VNDB are hidden. Data from vndb.org." />
-                <Button x:Name="CloseButton" Style="{StaticResource SecondaryButton}" Content="Close" IsCancel="True" HorizontalAlignment="Right" MinWidth="100" Click="Close_Click"
-                        AutomationProperties.Name="Close Discover" />
+                <TextBlock x:Name="FooterText" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,300,0" TextWrapping="Wrap" Text="Covers flagged as suggestive or violent on VNDB are hidden. Data from vndb.org." />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="WishlistButton" Style="{StaticResource SecondaryButton}" Margin="0,0,10,0" Click="Wishlist_Click" AutomationProperties.Name="Open Want to read">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8A4;" FontSize="13" Margin="0,1,8,0" />
+                            <TextBlock x:Name="WishlistButtonText" Text="Want to read" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="CloseButton" Style="{StaticResource SecondaryButton}" Content="Close" IsCancel="True" MinWidth="100" Click="Close_Click"
+                            AutomationProperties.Name="Close Discover" />
+                </StackPanel>
             </Grid>
         </Border>
     </Grid>

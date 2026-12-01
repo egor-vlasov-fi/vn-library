@@ -91,6 +91,24 @@ public sealed class LibraryStore
         lock (_sidecarLock) { Sidecar.WriteCollections(items, active); Sidecar.Save(); }
     }
 
+    /// <summary>v1.21 Want to read (sidecar only; library.json never has it, so no build's save can drop it).</summary>
+    public List<WantToReadItem> LoadWantToRead()
+    {
+        lock (_sidecarLock) return Sidecar.ReadWantToRead();
+    }
+
+    public void SaveWantToRead(IEnumerable<WantToReadItem> items)
+    {
+        lock (_sidecarLock) { Sidecar.WriteWantToRead(items); Sidecar.Save(); }
+    }
+
+    /// <summary>v1.21: where a saved work's cover is cached (relative path under the data folder, and the full path).</summary>
+    public (string Relative, string Full) WantCoverPath(string vnId)
+    {
+        var rel = Path.Combine("art", "wishlist", $"{vnId}.jpg");
+        return (rel, Path.Combine(Paths.Root, rel));
+    }
+
     private void TrySaveSidecar()
     {
         try { Sidecar.Save(); }

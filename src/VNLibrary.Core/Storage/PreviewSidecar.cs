@@ -152,6 +152,35 @@ public sealed class PreviewSidecar
         _root[CollectionsSection] = new JsonObject { ["items"] = arr, ["active"] = active?.ToString(), ["savedUtc"] = DateTime.UtcNow };
     }
 
+    // ---- v1.21 Want to read: also only here (works outside the library, keyed by VNDB work id) ----
+
+    public const string WantToReadSection = "wantToRead";
+    private static readonly JsonSerializerOptions WantJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+
+    /// <summary>The saved works, newest first; unreadable or duplicate items are skipped.</summary>
+    public List<Models.WantToReadItem> ReadWantToRead()
+    {
+        var list = new List<Models.WantToReadItem>();
+        if (_root[WantToReadSection]?["items"] is not JsonArray items) return list;
+        foreach (var o in items.OfType<JsonObject>())
+        {
+            try
+            {
+                if (o.Deserialize<Models.WantToReadItem>(WantJson) is { } i && Models.WantToRead.NormalizeId(i.VnId) is { } id && !list.Any(x => x.VnId == id))
+                    list.Add(i with { VnId = id });
+            }
+            catch (JsonException) { }
+        }
+        return list;
+    }
+
+    public void WriteWantToRead(IEnumerable<Models.WantToReadItem> items)
+    {
+        var arr = new JsonArray();
+        foreach (var i in items) arr.Add(JsonSerializer.SerializeToNode(i, WantJson));
+        _root[WantToReadSection] = new JsonObject { ["items"] = arr, ["savedUtc"] = DateTime.UtcNow };
+    }
+
     private static bool Merge(JsonObject target, JsonObject rec, string[] fields, bool anchorSession)
     {
         bool adopted = false;

@@ -20,12 +20,24 @@ public interface IPadHost
 {
     /// <summary>Return true when the command was handled.</summary>
     bool HandlePad(NavCommand command);
+
+    /// <summary>
+    /// v1.21 right stick: scroll the content that reads like a page (Details, the full synopsis) by <paramref name="delta"/>
+    /// device-independent pixels, without moving focus. Returns a short name of what scrolled, or null when nothing can.
+    /// </summary>
+    string? ScrollPad(double delta, out double applied);
 }
 
 /// <summary>v1.20: a dialog with its own controller rules (Back to a predictable control, sidebar ↔ page). False = generic.</summary>
 public interface IPadDialog
 {
     bool HandlePad(NavCommand command);
+}
+
+/// <summary>v1.21: a dialog that chooses what the right stick scrolls (otherwise: the scroll area around focus, or the largest one).</summary>
+public interface IPadScrollDialog
+{
+    ScrollViewer? PadScrollTarget();
 }
 
 /// <summary>
@@ -54,6 +66,17 @@ public sealed class PadNavigator
     private bool _enabled;
     private FocusHalo? _halo;
     private Win32.POINT _cursorAtPad;
+    // v1.21 right stick (written on the input thread, read on the UI thread)
+    private double _stickVelocity;
+    private bool _stickArmed;
+    private int _stickLoopQueued;
+    private DispatcherTimer? _stickTimer;
+    private readonly System.Diagnostics.Stopwatch _stickClock = new();
+    private double _stickLast, _stickTotal;
+    private long _stickStartTick;
+    private string? _stickWhat;
+    private double _simVelocity;
+    private long _simUntil;
 
     /// <summary>Last input came from the controller (the focus halo is shown).</summary>
     public bool PadMode { get; private set; }
@@ -153,13 +176,114 @@ public sealed class PadNavigator
     {
         if (!_active) return;
         if (!WindowActivation.OwnsForeground()) { _disarm = true; return; } // a game or another app took over between UI checks
-        if (_disarm) { _input.Disarm(); _disarm = false; }
+        if (_disarm) { _input.Disarm(); _disarm = false; _stickArmed = false; }
         _buffer.Clear();
         _input.Update(snap, dt, _buffer);
+        // v1.21 right stick: after a disarm (start, a game handed back) it must rest once before it scrolls, like the buttons.
+        double v = snap.Connected ? StickScroll.Velocity(snap.RightX, snap.RightY) : 0;
+        if (!_stickArmed) { if (v == 0 && _input.Armed) _stickArmed = true; v = 0; }
+        Volatile.Write(ref _stickVelocity, v);
+        if (v != 0 && Interlocked.CompareExchange(ref _stickLoopQueued, 1, 0) == 0)
+            _main.Dispatcher.BeginInvoke(StartStickLoop, DispatcherPriority.Input);
         foreach (var c in _buffer)
         {
             var cmd = c;
             _main.Dispatcher.BeginInvoke(() => Handle(cmd, "pad"), DispatcherPriority.Input);
+        }
+    }
+
+    // ---------- v1.21 right-stick scrolling ----------
+
+    /// <summary>Verification hook: act as if the right stick were held at <paramref name="velocity"/> (px/s) for <paramref name="ms"/>.</summary>
+    public void SimulateStick(double velocity, int ms)
+    {
+        Volatile.Write(ref _simVelocity, velocity);
+        Volatile.Write(ref _simUntil, Environment.TickCount64 + ms);
+        Log.Info($"Stick scroll (debug): right stick held at {velocity:0} px/s for {ms} ms");
+        if (Interlocked.CompareExchange(ref _stickLoopQueued, 1, 0) == 0) StartStickLoop();
+    }
+
+    private double CurrentStickVelocity() =>
+        Environment.TickCount64 < Volatile.Read(ref _simUntil) ? Volatile.Read(ref _simVelocity) : Volatile.Read(ref _stickVelocity);
+
+    /// <summary>Fired while the right stick scrolls (prompts switch to the controller, like any controller input).</summary>
+    public event Action<string>? StickScrolled;
+
+    private void StartStickLoop()
+    {
+        _stickTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(12), DispatcherPriority.Input, (_, _) => StickFrame(), _main.Dispatcher);
+        if (_stickTimer.IsEnabled) return;
+        _stickClock.Restart();
+        _stickLast = 0;
+        _stickTotal = 0;
+        _stickWhat = null;
+        _stickTimer.Start();
+        StickFrame();
+    }
+
+    private void StickFrame()
+    {
+        double v = CurrentStickVelocity();
+        double now = _stickClock.Elapsed.TotalSeconds;
+        double dt = _stickLast == 0 ? 1 / 60.0 : now - _stickLast;
+        _stickLast = now;
+        if (v == 0 || (!_enabled && Environment.TickCount64 >= Volatile.Read(ref _simUntil)))
+        {
+            // Released: stop at once (no glide), and report what happened once per push.
+            _stickTimer?.Stop();
+            Interlocked.Exchange(ref _stickLoopQueued, 0);
+            if (_stickWhat is not null) Log.Info($"Stick scroll: {_stickWhat} scrolled {_stickTotal:+0;-0} px over {Environment.TickCount64 - _stickStartTick} ms stopped on release; focus stays on {DescribeFocus(_main)}");
+            _stickWhat = null;
+            return;
+        }
+        double delta = StickScroll.Step(v, dt);
+        string? what = ScrollTarget(delta, out double applied);
+        if (what is null) return;
+        if (_stickWhat is null) { _stickStartTick = Environment.TickCount64; SetPadMode(true); StickScrolled?.Invoke(what); }
+        _stickWhat = what;
+        _stickTotal += applied;
+    }
+
+    /// <summary>The topmost VN Library window scrolls: a dialog's scroll area, or the main window's reading content.</summary>
+    private string? ScrollTarget(double delta, out double applied)
+    {
+        applied = 0;
+        if (TryPopupOpen()) return null; // a menu or drop-down is open: the stick does nothing there
+        var windows = Application.Current.Windows.OfType<Window>().ToList();
+        var dialog = windows.LastOrDefault(w => w.IsVisible && w.Owner is not null && !ReferenceEquals(w, _main));
+        if (dialog is not null)
+        {
+            var sv = (dialog as IPadScrollDialog)?.PadScrollTarget() ?? DefaultScroll(dialog);
+            if (sv is null || sv.ScrollableHeight <= 0) return null;
+            double to = Math.Clamp(sv.VerticalOffset + delta, 0, sv.ScrollableHeight);
+            applied = to - sv.VerticalOffset;
+            sv.ScrollToVerticalOffset(to);
+            return $"{dialog.GetType().Name} {(sv.Name is { Length: > 0 } n ? n : "scroll area")}";
+        }
+        return _host.ScrollPad(delta, out applied);
+    }
+
+    private static bool TryPopupOpen() => Keyboard.FocusedElement is MenuItem or ComboBoxItem || MenuCursor is not null || ComboCursor is not null;
+
+    /// <summary>The scroll area around focus if it can scroll, else the largest scrollable one in the window.</summary>
+    public static ScrollViewer? DefaultScroll(Window w)
+    {
+        if (FocusOf(w) is DependencyObject f)
+            for (var sv = FindAncestor<ScrollViewer>(f); sv is not null; sv = FindAncestor<ScrollViewer>(VisualTreeHelper.GetParent(sv)))
+                if (sv.ScrollableHeight > 0 && sv.IsVisible) return sv;
+        ScrollViewer? best = null;
+        Walk(w);
+        return best;
+
+        void Walk(DependencyObject d)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+            {
+                var c = VisualTreeHelper.GetChild(d, i);
+                if (c is UIElement { IsVisible: false }) continue;
+                if (c is ScrollViewer sv && sv.ScrollableHeight > 0 && sv.ViewportHeight > (best?.ViewportHeight ?? 0) && sv is not { Parent: ComboBox }) best = sv;
+                Walk(c);
+            }
         }
     }
 

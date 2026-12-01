@@ -25,9 +25,31 @@ return args.FirstOrDefault() switch
     "labels" => Labels(args.Length > 1 ? int.Parse(args[1]) : 3),
     "steam-remap-e2e" => await SteamRemapE2E(int.Parse(args[1]), Opt(args, "--out") ?? Path.Combine(Path.GetTempPath(), "vnlib-e2e")),
     "probe" => await Probe(),
+    "ui-check" => UiCheck(args.Skip(1).ToArray()),
     "quit-test" => await QuitTest(Opt(args, "--exe")!, Opt(args, "--mode") ?? "dpad", int.Parse(Opt(args, "--downs") ?? "6")),
     _ => Usage(),
 };
+
+// v1.21: run the game-UI detector on image files (same small greyscale analysis as the app; System.Drawing decode here).
+static int UiCheck(string[] files)
+{
+    foreach (var f in files)
+    {
+        using var src = new System.Drawing.Bitmap(f);
+        int w = 320, h = Math.Max(1, src.Height * 320 / src.Width);
+        using var small = new System.Drawing.Bitmap(src, new System.Drawing.Size(w, h));
+        var data = small.LockBits(new System.Drawing.Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var px = new byte[w * h * 4];
+        for (int y = 0; y < h; y++) System.Runtime.InteropServices.Marshal.Copy(data.Scan0 + y * data.Stride, px, y * w * 4, w * 4);
+        small.UnlockBits(data);
+        var r = VNLibrary.Core.Models.GameUiDetector.Analyze(px, w, h);
+        Console.WriteLine($"{(r.HasUi ? "UI   " : "clean")} top {r.UiTop:0.000} score {r.Score,6:0.00}  {Path.GetFileName(f)} ({src.Width}x{src.Height})");
+        var busy = VNLibrary.Core.Models.GameUiDetector.RowDetail(VNLibrary.Core.Models.GameUiDetector.Luminance(px, w, h), w, h);
+        Console.WriteLine("   " + string.Join(" ", Enumerable.Range(0, 20).Select(i => { int a = h * i / 20, b = h * (i + 1) / 20; return busy[a..b].Average().ToString("0.000"); })));
+    }
+    return 0;
+}
+
 
 static string? Opt(string[] a, string name) { int i = Array.IndexOf(a, name); return i >= 0 && i + 1 < a.Length ? a[i + 1] : null; }
 static int Usage() { Console.WriteLine("usage: scan | steam-verify <appid> | steam-remap-e2e <appid> | remap-e2e --exe <path> | probe | gamepads | labels [s]"); return 2; }

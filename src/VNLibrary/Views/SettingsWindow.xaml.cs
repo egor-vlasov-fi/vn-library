@@ -8,14 +8,23 @@ using VNLibrary.Services;
 
 namespace VNLibrary.Views;
 
-public partial class SettingsWindow : Window, IPadDialog
+public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
 {
     private readonly bool _ready;
+    private readonly bool _navWasOn;
+    private readonly Func<Window, bool>? _openGameProfile;
+    /// <summary>v1.21: opened from TV Mode (couch-sized; the TV layout stays fullscreen behind it).</summary>
+    public bool Tv { get; }
 
-    public SettingsWindow()
+    /// <param name="scale">v1.21 TV Mode: the whole window is scaled up (text, focus ring, spacing), never beyond the screen.</param>
+    /// <param name="gameTitle">The focused game, for the path to its controller profile editor.</param>
+    /// <param name="openGameProfile">Opens that game's existing controller editor over Settings; true when something changed.</param>
+    public SettingsWindow(double scale = 1, string? gameTitle = null, Func<Window, bool>? openGameProfile = null)
     {
         InitializeComponent();
         DarkWindow.Apply(this);
+        Tv = scale > 1.01;
+        _openGameProfile = openGameProfile;
         TiltCheck.IsChecked = App.Services.Settings.TiltEnabled;
         GlassCheck.IsChecked = App.Services.Settings.GlassEnabled;
         TextSizeSlider.Value = Math.Round(TextScale.UserScale * 100);
@@ -24,8 +33,23 @@ public partial class SettingsWindow : Window, IPadDialog
         double k = Math.Max(1, TextScale.UserScale);
         Height = Math.Min(SystemParameters.WorkArea.Height - 40, 600 * k);
         Width = Math.Min(SystemParameters.WorkArea.Width - 40, 880 * Math.Max(1, k * 0.94));
+        if (Tv && Content is FrameworkElement root)
+        {
+            // v1.21 TV Settings: one scale for everything, sized for the TV and kept inside the screen (the page scrolls).
+            root.LayoutTransform = new System.Windows.Media.ScaleTransform(scale, scale);
+            Height = Math.Min(SystemParameters.WorkArea.Height - 60, 640 * scale);
+            Width = Math.Min(SystemParameters.WorkArea.Width - 80, 900 * scale);
+            Title = "Settings · TV Mode";
+        }
+        if (gameTitle is not null && openGameProfile is not null)
+        {
+            GameProfileButton.Visibility = Visibility.Visible;
+            GameProfileButtonText.Text = $"Controller profile for {gameTitle}…";
+            GameProfileText.Text = $"{gameTitle} has its own stick and button bindings (or uses Steam Input). They apply only while it runs; the launcher navigation above is unaffected.";
+        }
         ShutterCheck.IsChecked = App.Services.Settings.ShutterSound;
         PadNavCheck.IsChecked = App.Services.Settings.ControllerNavigation;
+        _navWasOn = App.Services.Settings.ControllerNavigation;
         ReturnCheck.IsChecked = App.Services.Settings.ReturnToLauncherOnExit;
         (App.Services.Settings.Theme == Core.Models.AppThemeMode.FollowArtwork ? ThemeArtwork : ThemeWarm).IsChecked = true;
         BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
@@ -42,6 +66,7 @@ public partial class SettingsWindow : Window, IPadDialog
         if (!Backdrop.BlurSupported) { AcrylicHint.Text = "Needs Windows 11 version 22H2 or later; what shows through stays unblurred."; }
         // Settings apply live; they are written once when the window closes.
         Closed += (_, _) => App.Services.SaveSettings();
+        Closing += ConfirmNavigationOff;
         DataText.Text = App.Services.Paths.Root;
         var v = typeof(App).Assembly.GetName().Version;
         AboutText.Text = $"VN Library {v?.ToString(3)} · .NET {Environment.Version} · {(Environment.Is64BitProcess ? "x64" : "x86")}";
@@ -233,7 +258,49 @@ public partial class SettingsWindow : Window, IPadDialog
         if (!_ready) return;
         App.Services.Settings.ControllerNavigation = PadNavCheck.IsChecked == true;
         App.Services.Settings.ReturnToLauncherOnExit = ReturnCheck.IsChecked == true;
+        // v1.21: the controller keeps working here until Settings closes; say so, with a one-press way back.
+        PadNavWarning.Visibility = _navWasOn && PadNavCheck.IsChecked != true ? Visibility.Visible : Visibility.Collapsed;
+        Log.Info($"Settings: controller navigation {(PadNavCheck.IsChecked == true ? "on" : "off (applies when Settings closes)")}, return to launcher {(ReturnCheck.IsChecked == true ? "on" : "off")}");
     }
+
+    private void PadNavKeep_Click(object sender, RoutedEventArgs e)
+    {
+        PadNavCheck.IsChecked = true;
+        PadNavigator.SetFocus(PadNavCheck);
+    }
+
+    /// <summary>The main window's controller mode (the last input came from the pad).</summary>
+    public static Func<bool>? PadModeActive { get; set; }
+
+    /// <summary>
+    /// v1.21 recovery: turning controller navigation off with the controller would leave the pad unable to reach Settings
+    /// again. Closing then asks first (Win32 message box, which the controller drives: arrows, A, B); Cancel (the default, also B)
+    /// keeps navigation on. Keyboard or mouse users are not asked.
+    /// </summary>
+    private void ConfirmNavigationOff(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (!_navWasOn || PadNavCheck.IsChecked == true || PadModeActive?.Invoke() != true) return;
+        var r = MessageBox.Show(this,
+            "Turn off controller navigation?\n\nAfter Settings closes, the controller will no longer move around VN Library; you'll need a keyboard or mouse to turn it back on (Settings → Controller & games). Games keep their own bindings.\n\nOK: turn it off.   Cancel (B): keep it on.",
+            "Controller navigation", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+        if (r != MessageBoxResult.OK)
+        {
+            PadNavCheck.IsChecked = true; // Controller_Changed stores it
+            Log.Info("Settings: turning controller navigation off was cancelled from the controller; it stays on");
+        }
+        else Log.Info("Settings: controller navigation turned off (confirmed with the controller)");
+    }
+
+    private void GameProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_openGameProfile is null) return;
+        Log.Info("Settings: opening the focused game's controller profile");
+        _openGameProfile(this);
+        PadNavigator.SetFocus(GameProfileButton);
+    }
+
+    /// <summary>v1.21 right stick: the section page scrolls (the sidebar is short).</summary>
+    public System.Windows.Controls.ScrollViewer? PadScrollTarget() => SettingsScroll;
 
     private void Done_Click(object sender, RoutedEventArgs e) => Close();
 

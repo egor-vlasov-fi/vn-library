@@ -25,8 +25,11 @@ public static class ScreenshotPicker
             .ToList();
 
     /// <summary>A screenshot wide and large enough to feature behind the title, or null. Only near-safe images qualify.</summary>
-    public static VndbImage? HeroCandidate(IEnumerable<VndbImage> shots) =>
-        Gallery(shots).FirstOrDefault(s => s.Sexual < 0.5 && s.Violence < 0.5 && Models.HeroArt.IsWide(new Models.ImageSize(s.Width, s.Height)));
+    public static VndbImage? HeroCandidate(IEnumerable<VndbImage> shots) => HeroCandidates(shots).FirstOrDefault();
+
+    /// <summary>v1.21: every screenshot that may be an automatic backdrop, best first (the app then prefers one without game UI).</summary>
+    public static IEnumerable<VndbImage> HeroCandidates(IEnumerable<VndbImage> shots) =>
+        Gallery(shots).Where(s => s.Sexual < 0.5 && s.Violence < 0.5 && Models.HeroArt.IsWide(new Models.ImageSize(s.Width, s.Height)));
 }
 
 /// <summary>Language lists for display.</summary>

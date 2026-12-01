@@ -59,6 +59,8 @@ public partial class MainWindow
                 Log.Info($"Window menu: {(WindowState == WindowState.Maximized ? "maximized" : "restored")} ({how})");
             }));
         }
+        // v1.21: Settings from the controller anywhere (TV Mode stays fullscreen; focus comes back to where the menu was opened).
+        menu.Items.Add(MenuEntry("", "Settings…", "Window: Settings", () => { chose = true; Dispatcher.BeginInvoke(() => OpenSettings(origin, $"Window menu ({how})"), DispatcherPriority.Loaded); }));
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuEntry("", "Exit VN Library…", "Window: Exit VN Library", () => { chose = true; Dispatcher.BeginInvoke(() => ConfirmExit(anchor, origin, how), DispatcherPriority.Loaded); }));
         // WPF closes the menu before it raises the chosen item's Click: decide afterwards.

@@ -115,6 +115,26 @@ public partial class MainWindow
                 Child = new TextBlock { Text = button, FontSize = 14 * scale, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             };
         }
+        if (button is "RS" or "LS")
+        {
+            // v1.21 a thumbstick: a dark round cap with a concave ring and the stick's name, with up / down notches.
+            var cap = new Grid { Width = 40 * scale, Height = 40 * scale };
+            cap.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(20 * scale), Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x34, 0x36)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1.5),
+            });
+            cap.Children.Add(new Border { Margin = new Thickness(6 * scale), CornerRadius = new CornerRadius(14 * scale), BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1) });
+            cap.Children.Add(new TextBlock { Text = button, FontSize = 13 * scale, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            var arrows = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 0,4 L 4,0 L 8,4 Z M 0,30 L 8,30 L 4,34 Z"), Fill = new SolidColorBrush(Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF)),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -2 * scale, 0, 0),
+                RenderTransform = new ScaleTransform(scale * 1.05, scale * 1.05), RenderTransformOrigin = new Point(0.5, 0.5),
+            };
+            cap.Children.Add(arrows);
+            return cap;
+        }
         if (button == "≡")
         {
             // v1.20 the Menu (Start) button: a small dark round button with three lines, like on the controller.
@@ -206,9 +226,15 @@ public partial class MainWindow
             if (row is not null && PickList.IsAncestorOf(f!) && tag != "pshow") Add("Y", "", "Details", () => HandlePickerPad(NavCommand.Details));
             Add("B", "Esc", "Close picker", () => ClosePicker("footer"));
         }
+        else if (TvSheetOpen)
+        {
+            Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
+            Add("B", "Esc", "Cancel", () => CloseTvSheet("footer", choose: null));
+        }
         else if (DetailsOverlay.Visibility == Visibility.Visible || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
                  || OwnedWindows.OfType<Window>().Any(w => w.IsVisible))
         {
+            if (DescriptionOverlay.Visibility == Visibility.Visible && TvCanStickScroll()) Add("RS", "PgUp/PgDn", "Scroll", () => { });
             Add("B", "Esc", "Close", CloseOverlays);
         }
         else if (TvDetailsOpen)
@@ -223,6 +249,8 @@ public partial class MainWindow
                 _ => null,
             };
             if (da is not null) Add("A", "Enter", da, Cmd(NavCommand.Accept));
+            // v1.21: the right stick reads About and Screenshots without leaving the focused button.
+            if (TvCanStickScroll()) Add("RS", "PgUp/PgDn", "Scroll", () => { });
             Add("X", "Menu", "Game menu", Cmd(NavCommand.Menu));
             Add("B", "Esc", "Close details", () => CloseTvDetails("footer"));
         }
@@ -239,6 +267,8 @@ public partial class MainWindow
                 "qremove" => "Remove from Play Next",
                 "pick" => "Pick from my library",
                 "discover" => "Discover on VNDB",
+                "wishlist" => "Open Want to read",
+                "settings" => "Open Settings",
                 "note" => (f!.DataContext as EntryViewModel)?.NoteActionText ?? "Note",
                 "status" => "Set status",
                 "details" => "Details",
@@ -264,9 +294,9 @@ public partial class MainWindow
             {
                 "note" or "status" or "details" => "Back to Play",
                 "qup" or "qdown" or "qremove" when qrow is { CanPlay: true } => "Back to Play",
-                "pick" or "discover" => "Back to games",
+                "pick" or "discover" or "wishlist" => "Back to games",
                 "search" or "statusfilter" or "clearfilter" or "collections" => "Back to games",
-                _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) => "Back to games",
+                _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) => "Back to games",
                 _ => "Exit TV Mode…",
             };
             if (pad) Add("B", "", back, Cmd(NavCommand.Back));
@@ -826,6 +856,7 @@ public partial class MainWindow
     /// </summary>
     private void OpenStatusChoiceMenu(FrameworkElement anchor, bool tv, string subtitle, StatusChoice? current, Action<StatusChoice> apply)
     {
+        if (tv && _tv && PickerOverlay.Visibility != Visibility.Visible && TvRoot.IsAncestorOf(anchor)) { OpenTvStatusFilterSheet(anchor, subtitle, current, apply); return; } // v1.21
         var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = anchor, Placement = PlacementMode.Bottom };
         if (tv && TvScale.ScaleX * 1.35 > 1) menu.LayoutTransform = new ScaleTransform(TvScale.ScaleX * 1.35, TvScale.ScaleX * 1.35);
         menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "Show", Tag = subtitle });

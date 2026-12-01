@@ -43,8 +43,12 @@ public partial class SteamImportWindow : Window
 
     public List<LibraryEntry> Imported { get; } = new();
 
-    public SteamImportWindow(HashSet<int> existingAppIds)
+    private readonly int? _preselect;
+
+    /// <param name="preselect">v1.21 (Want to read): this AppID is ticked and searched for; the user still confirms with Import.</param>
+    public SteamImportWindow(HashSet<int> existingAppIds, int? preselect = null)
     {
+        _preselect = preselect;
         InitializeComponent();
         DarkWindow.Apply(this);
         _existing = existingAppIds;
@@ -86,7 +90,12 @@ public partial class SteamImportWindow : Window
         ScanningText.Visibility = Visibility.Collapsed;
 
         foreach (var app in result.Apps)
-            _items.Add(new ImportItem(app, _existing.Contains(app.AppId)));
+            _items.Add(new ImportItem(app, _existing.Contains(app.AppId)) { IsChecked = app.AppId == _preselect });
+        if (_preselect is int pre && _items.Any(i => i.App.AppId == pre))
+        {
+            SearchBox.Text = pre.ToString(); // only that title is listed; clearing the search shows the rest
+            Log.Info($"Steam import: AppID {pre} pre-selected from Want to read (confirm with Import)");
+        }
         foreach (var i in _items) i.PropertyChanged += (_, _) => UpdateButtons();
 
         LibrariesText.Text = $"{result.Libraries.Count} {(result.Libraries.Count == 1 ? "library" : "libraries")} scanned";

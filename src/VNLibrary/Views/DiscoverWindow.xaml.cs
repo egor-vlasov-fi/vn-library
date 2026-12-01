@@ -14,9 +14,17 @@ namespace VNLibrary.Views;
 public sealed record DiscoverGame(string Title, string VnId);
 
 /// <summary>One suggestion row.</summary>
-public sealed class DiscoverRow
+public sealed class DiscoverRow : ViewModels.ObservableObject
 {
     public required DiscoverResult Result { get; init; }
+
+    // v1.21 Want to read
+    private bool _isSaved;
+    public bool IsSaved { get => _isSaved; set { if (Set(ref _isSaved, value)) { Raise(nameof(SaveText)); Raise(nameof(SaveGlyph)); Raise(nameof(SaveName)); Raise(nameof(SaveTip)); } } }
+    public string SaveText => IsSaved ? "Saved · Remove" : "Save to Want to read";
+    public string SaveGlyph => IsSaved ? "" : "";
+    public string SaveName => IsSaved ? $"{Title} is in Want to read. Remove it" : $"Save {Title} to Want to read";
+    public string SaveTip => IsSaved ? "Saved to Want to read. Press again to remove it." : "Keep this work in Want to read (browse it offline; nothing is imported or launched)";
     public string Title => Result.Vn.Title;
     public string Reason => Result.Reason;
     public bool Owned => Result.Owned;
@@ -81,6 +89,7 @@ public partial class DiscoverWindow : Window, IPadDialog
         else if (_games.Count > 0) { GameBox.SelectedIndex = 0; ModeGame.IsChecked = true; }
         else ModeFilters.IsChecked = true;
         Closed += (_, _) => _cts?.Cancel();
+        UpdateWishlistButton();
         Loaded += (_, _) =>
         {
             PadNavigator.SetFocus(SearchButton);
@@ -129,7 +138,9 @@ public partial class DiscoverWindow : Window, IPadDialog
             Log.Info($"Discover: {(refs.Count == 0 ? "filters only" : $"{refs.Count} reference(s) {string.Join(",", refs)}")}, language {lang ?? "any"}, length {length?.ToString() ?? "any"}, tags {string.Join(",", tags.Select(t => t.Id))}, owned {req.IncludeOwned}");
             var (refVns, results, cached) = await Service.RunAsync(req, ct, p => Dispatcher.Invoke(() => StatusText.Text = p));
             if (ct.IsCancellationRequested) return;
+            var saved = Wishlist.Items().Select(i => i.VnId).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var rows = results.Select(r => MakeRow(r)).ToList();
+            foreach (var row in rows) row.IsSaved = saved.Contains(row.Result.Vn.Id);
             Results.ItemsSource = rows;
             string basis = refs.Count == 0 ? "your filters" : refs.Count == 1 ? (refVns.FirstOrDefault()?.Title ?? "the game") : $"{refVns.Count} favorites";
             StatusText.Text = $"{rows.Count} suggestion{(rows.Count == 1 ? "" : "s")} based on {basis}{(cached ? " (from the last few minutes)" : "")}{(notes.Count > 0 ? $"; {string.Join(", ", notes)}" : "")}.";
@@ -138,6 +149,7 @@ public partial class DiscoverWindow : Window, IPadDialog
             else EmptyPanel.Visibility = Visibility.Collapsed;
             Log.Info($"Discover: {rows.Count} result(s){(cached ? " (cached)" : "")}");
             if (rows.Count > 0) Dispatcher.BeginInvoke(() => { ResultsScroll.ScrollToTop(); if (ResultButton(0) is { } first) PadNavigator.SetFocus(first); }, System.Windows.Threading.DispatcherPriority.Loaded);
+            Log.Info($"Discover: {rows.Count(r => r.IsSaved)} of the results already in Want to read");
         }
         catch (OperationCanceledException) { ShowEmpty("Search cancelled", "Nothing was changed.", retry: true); }
         catch (VndbException ex)
@@ -205,6 +217,49 @@ public partial class DiscoverWindow : Window, IPadDialog
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
+    /// <summary>v1.21: the user asked to open Want to read (the main window opens it once Discover has closed).</summary>
+    public bool WishlistRequested { get; private set; }
+
+    private void Wishlist_Click(object sender, RoutedEventArgs e)
+    {
+        WishlistRequested = true;
+        Close();
+    }
+
+    private void UpdateWishlistButton()
+    {
+        int n = Wishlist.Items().Count;
+        WishlistButtonText.Text = n == 0 ? "Want to read" : $"Want to read ({n})";
+    }
+
+    /// <summary>v1.21: Save to Want to read / remove it again. Saving only stores information; details are fetched in the background.</summary>
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not DiscoverRow row) return;
+        var vn = row.Result.Vn;
+        if (row.IsSaved || Wishlist.Contains(vn.Id))
+        {
+            Wishlist.Remove(vn.Id, "Discover");
+            row.IsSaved = false;
+            StatusText.Text = $"Removed “{vn.Title}” from Want to read.";
+        }
+        else
+        {
+            Wishlist.Save(WantToRead.FromDiscover(vn, row.Reason));
+            row.IsSaved = true;
+            StatusText.Text = $"Saved “{vn.Title}” to Want to read. Getting its synopsis and releases from VNDB…";
+            _ = FetchAsync(vn.Id, vn.Title);
+        }
+        UpdateWishlistButton();
+    }
+
+    private async Task FetchAsync(string id, string title)
+    {
+        var item = await Wishlist.RefreshDetailsAsync(id);
+        if (!IsLoaded) return;
+        StatusText.Text = item is null ? $"Saved “{title}”. Its details couldn't be fetched now; Want to read can try again." : $"Saved “{title}” to Want to read (available offline).";
+    }
+
     private Button? ResultButton(int index) =>
         Results.ItemContainerGenerator.ContainerFromIndex(index) is DependencyObject c ? PadNavigator.Collect(c, null).OfType<Button>().FirstOrDefault() : null;
 
@@ -217,6 +272,11 @@ public partial class DiscoverWindow : Window, IPadDialog
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         switch (cmd)
         {
+            case Core.Input.NavCommand.Back when f is { Tag: "save" or "result" } && Results.IsAncestorOf(f):
+                // v1.21: from a result's Open on VNDB, back to its Save button first; from Save, to Find suggestions.
+                if (f.Tag is "result" && FindRow(f) is { } r0 && PadNavigator.Collect(r0, null).FirstOrDefault(b => b.Tag as string == "save") is { } save) { PadNavigator.SetFocus(save); return true; }
+                PadNavigator.SetFocus(SearchButton);
+                return true;
             case Core.Input.NavCommand.Back:
                 if (CancelSearchButton.IsVisible)
                 {

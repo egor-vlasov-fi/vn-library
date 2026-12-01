@@ -161,6 +161,8 @@ public partial class MainWindow : Window
         InitCapture();
         InitPad();
         InitTv();
+        InitStick(); // v1.21 right-stick scrolling
+        InitV121();  // v1.21 TV status sheet, TV Settings, Want to read
         InitPlayNext();
         InitPicker();
         InitPlayInfo();
@@ -362,6 +364,8 @@ public partial class MainWindow : Window
     /// <summary>The status menu for a Continue row's status button (same choices as the cover menu).</summary>
     private void OpenStatusMenu(EntryViewModel vm, FrameworkElement anchor)
     {
+        // v1.21: TV Mode uses the couch-sized sheet (part of the scaled TV layout); the desktop keeps this compact menu.
+        if (_tv && PickerOverlay.Visibility != Visibility.Visible && TvRoot.IsAncestorOf(anchor)) { OpenTvStatusSheet(vm, anchor); return; }
         bool tv = _tv;
         var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
         if (tv && TvScale.ScaleX * 1.35 > 1) menu.LayoutTransform = new ScaleTransform(TvScale.ScaleX * 1.35, TvScale.ScaleX * 1.35);
@@ -959,10 +963,30 @@ public partial class MainWindow : Window
         var choice = HeroArt.Pick(background, Size(background), entry.BackgroundFraming, banner, Size(banner), entry.BannerFraming, shots, cover, Size(cover), explicitBanner);
         if (choice.Kind == HeroArtKind.Screenshot)
         {
-            var path = allowDownload ? screenshots.GetAsync(choice.ScreenshotUrl!).GetAwaiter().GetResult() : screenshots.TryGet(choice.ScreenshotUrl!);
-            if (path is null) // offline: fall back to the next choice
-                return HeroArt.Pick(background, Size(background), entry.BackgroundFraming, banner, Size(banner), entry.BannerFraming, null, cover, Size(cover), explicitBanner);
-            return choice with { Path = path };
+            // v1.21: an automatic screenshot backdrop should be clean. Prefer the first candidate without game UI (text box,
+            // SAVE / LOAD bar); with none, use the best one cropped from the top so the UI band is what falls outside.
+            string? firstPath = null;
+            VndbImage? firstShot = null;
+            GameUiReport firstUi = default;
+            int tried = 0;
+            foreach (var shot in ScreenshotPicker.HeroCandidates(shots!))
+            {
+                if (tried >= 4) break; // a few candidates at most (downloads are cached for the gallery anyway)
+                var p = allowDownload ? screenshots.GetAsync(shot.Url).GetAwaiter().GetResult() : screenshots.TryGet(shot.Url);
+                if (p is null) continue;
+                tried++;
+                var ui = Art.GameUi(p) ?? default;
+                if (!ui.HasUi)
+                    return choice with { Path = p, ScreenshotUrl = shot.Url, Size = new ImageSize(shot.Width, shot.Height) };
+                if (firstPath is null) { firstPath = p; firstShot = shot; firstUi = ui; }
+            }
+            if (firstPath is not null)
+            {
+                Log.Info($"Artwork for '{entry.Title}': no clean screenshot among {tried}; using one cropped above its game UI ({firstUi.UiTop:P0})");
+                return choice with { Path = firstPath, ScreenshotUrl = firstShot!.Url, Size = new ImageSize(firstShot.Width, firstShot.Height), Framing = GameUiDetector.CropAway(firstUi) };
+            }
+            // offline: fall back to the next choice
+            return HeroArt.Pick(background, Size(background), entry.BackgroundFraming, banner, Size(banner), entry.BannerFraming, null, cover, Size(cover), explicitBanner);
         }
         return choice;
     }
@@ -1725,8 +1749,10 @@ public partial class MainWindow : Window
         if (DescriptionOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible)
         {
             if (e.Key == Key.Escape) { CloseOverlays(); e.Handled = true; }
+            else if (PageKeyScroll(e.Key)) e.Handled = true; // v1.21
             return;
         }
+        if (_tv && TvSheetKey(e)) { e.Handled = true; return; } // v1.21 TV status sheet
         if (PickerOverlay.Visibility == Visibility.Visible) { if (PickerKey(e)) e.Handled = true; return; } // v1.18
         if (_tv) { if (TvKey(e)) e.Handled = true; return; }
         if (QueueKey(e)) { e.Handled = true; return; } // v1.18 Ctrl+Up / Ctrl+Down / Delete on a Play Next row
@@ -1942,17 +1968,31 @@ public partial class MainWindow : Window
         if (_vm.Selected is { } sel) EditEntry(sel, EditSection.Artwork);
     }
 
-    private void Settings_Click(object sender, RoutedEventArgs e)
+    private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings(PadNavigator.FocusOf(this) as FrameworkElement, "Settings button");
+
+    /// <summary>
+    /// Settings over the launcher. v1.21: also from TV Mode (header button or the ≡ Window menu): TV Mode stays fullscreen behind
+    /// a couch-sized Settings, and on close focus returns to the same TV page and control. Includes the path to the focused
+    /// game's controller profile editor.
+    /// </summary>
+    private void OpenSettings(FrameworkElement? focus, string how)
     {
-        var focus = PadNavigator.FocusOf(this) as FrameworkElement; // v1.20: focus returns to the Settings button (or what opened it)
-        var dlg = new SettingsWindow { Owner = this };
+        bool tv = _tv;
+        var tvPage = _tvPage;
+        var game = tv ? TvGameOf(focus) ?? _vm.Selected : _vm.Selected;
+        Log.Info($"Settings opened ({how}){(tv ? $" in TV Mode on {tvPage}" : "")}; focus {PadNavigator.DescribeFocus(this)}; game {(game is null ? "none" : $"'{game}'")}");
+        SettingsWindow.PadModeActive = () => _pad.PadMode;
+        var dlg = new SettingsWindow(tv ? Math.Max(1, TvScale.ScaleX * 1.45) : 1, game?.Title,
+            game is null ? null : owner => OpenController(game, owner)) { Owner = this };
         dlg.ShowDialog();
         Dispatcher.BeginInvoke(() =>
         {
+            if (_tv && _tvPage != tvPage) ShowTvPage(tvPage);
             if (focus is { IsVisible: true } && IsAncestorOf(focus)) PadNavigator.SetFocus(focus);
             else if (_tv) EnsureTvFocus();
             else FocusCover(null);
-            Log.Info($"Settings closed; focus back on {PadNavigator.DescribeFocus(this)} (was {(focus is null ? "nothing" : System.Windows.Automation.AutomationProperties.GetName(focus) is { Length: > 0 } n ? n : focus.GetType().Name)})");
+            if (_tv) QueueTvHints();
+            Log.Info($"Settings closed; {(_tv ? $"TV Mode on {_tvPage}, " : "")}focus back on {PadNavigator.DescribeFocus(this)} (was {(focus is null ? "nothing" : System.Windows.Automation.AutomationProperties.GetName(focus) is { Length: > 0 } n ? n : focus.GetType().Name)})");
         }, DispatcherPriority.Loaded);
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
@@ -1961,27 +2001,40 @@ public partial class MainWindow : Window
         ApplyVisualSettings();
         ApplyCaptureSettings();
         ApplyControllerSettings();
+        Log.Info($"Settings applied: controller navigation {(S.Settings.ControllerNavigation ? "on" : "off")}");
     }
+
+    private void TvSettings_Click(object sender, RoutedEventArgs e) => OpenSettings(sender as FrameworkElement, "TV header");
 
     private void Controller_Click(object sender, RoutedEventArgs e)
     {
         if (_vm.Selected is { } sel) OpenController(sel);
     }
 
-    /// <summary>Controller settings (and, for Steam editions, the mode selector) for one edition.</summary>
-    private void OpenController(EntryViewModel target)
+    /// <summary>Controller settings (and, for Steam editions, the mode selector) for one edition. v1.21: also over Settings.</summary>
+    private bool OpenController(EntryViewModel target, Window? owner = null)
     {
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == target.Id);
-        if (vm is null) return;
-        Log.Info($"Controller settings for {vm.Id} ('{vm}'){(ReferenceEquals(vm, _vm.Selected) ? "" : " (not the selected edition)")}");
-        var dlg = new ControllerWindow(vm.Model) { Owner = this };
+        if (vm is null) return false;
+        Log.Info($"Controller settings for {vm.Id} ('{vm}'){(ReferenceEquals(vm, _vm.Selected) ? "" : " (not the selected edition)")}{(owner is null ? "" : $" from {owner.GetType().Name}")}");
+        var dlg = new ControllerWindow(vm.Model) { Owner = owner ?? this };
+        if (_tv && dlg.Content is FrameworkElement croot)
+        {
+            // v1.21 from TV Mode: the same editor, couch-sized.
+            double k = Math.Max(1, TvScale.ScaleX * 1.35);
+            croot.LayoutTransform = new ScaleTransform(k, k);
+            dlg.Width = Math.Min(SystemParameters.WorkArea.Width - 80, dlg.Width * k);
+            dlg.Height = Math.Min(SystemParameters.WorkArea.Height - 60, dlg.Height * k);
+        }
         if (dlg.ShowDialog() == true && dlg.EntryChanged)
         {
             vm.Refresh();
             SaveLibrary();
             UpdateCaptureHook();
             UpdateGallery(selectionChanged: false);
+            return true;
         }
+        return false;
     }
 
     private void StopRemapper_Click(object sender, RoutedEventArgs e)

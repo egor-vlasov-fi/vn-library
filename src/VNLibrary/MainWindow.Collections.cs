@@ -191,6 +191,7 @@ public partial class MainWindow
         var focus = PadNavigator.FocusOf(this) as FrameworkElement;
         var dlg = new Views.DiscoverWindow(games, favorites, owned, referenceVnId, _tv ? Math.Max(1, TvScale.ScaleX * 1.3) : 1) { Owner = this };
         dlg.ShowDialog();
+        if (dlg.WishlistRequested) { OpenWishlist(focus, "Discover"); return; } // v1.21
         if (focus is { IsVisible: true }) PadNavigator.SetFocus(focus);
         else if (_tv) EnsureTvFocus();
     }

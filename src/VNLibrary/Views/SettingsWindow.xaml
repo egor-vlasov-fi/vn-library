@@ -141,12 +141,32 @@
                 <!-- Controller and games -->
                 <StackPanel x:Name="SecController" Visibility="Collapsed">
                     <TextBlock Text="Controller &amp; games" Style="{StaticResource SectionTitle}" />
+                    <!-- v1.21: launcher navigation (VN Library's own menus) and per-game bindings (inside a game) are separate things -->
+                    <TextBlock Text="LAUNCHER NAVIGATION · VN LIBRARY'S OWN SCREENS" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
                     <CheckBox x:Name="PadNavCheck" Content="Navigate VN Library with a controller" Checked="Controller_Changed" Unchecked="Controller_Changed"
                               AutomationProperties.Name="Navigate VN Library with a controller" />
-                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="A plays, B goes back, X opens the game menu, Y shows details, LB / RB switch tabs. Read only while VN Library is in front." />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="A plays, B goes back, X opens the game menu, Y shows details, LB / RB switch tabs, the right stick scrolls long text. Read only while VN Library is in front." />
+                    <Border x:Name="PadNavWarning" Margin="26,8,0,0" Padding="12,8" CornerRadius="8" Background="{DynamicResource T_26F2A488}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock TextWrapping="Wrap" FontSize="13" Text="When Settings closes, the controller will stop moving around VN Library (keyboard and mouse still work). Games keep their own controller bindings." />
+                            <Button x:Name="PadNavKeepButton" Style="{StaticResource SecondaryButton}" Content="Keep controller navigation on" HorizontalAlignment="Left" Margin="0,8,0,0" Click="PadNavKeep_Click"
+                                    AutomationProperties.Name="Keep controller navigation on" />
+                        </StackPanel>
+                    </Border>
                     <CheckBox x:Name="ReturnCheck" Content="Return to launcher when the game closes" Margin="0,14,0,0" Checked="Controller_Changed" Unchecked="Controller_Changed"
                               AutomationProperties.Name="Return to launcher when the game closes" />
                     <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Back on the same page and game. Stays behind if you're using another app." />
+
+                    <TextBlock Text="PER-GAME BINDINGS · INSIDE A GAME" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
+                    <TextBlock x:Name="GameProfileText" Style="{StaticResource Hint}" Margin="0,0,0,8" TextWrapping="Wrap"
+                               Text="Each game has its own stick and button bindings (or uses Steam Input). They apply only while that game runs." />
+                    <Button x:Name="GameProfileButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Click="GameProfile_Click" Visibility="Collapsed"
+                            AutomationProperties.Name="Edit this game's controller profile">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE7FC;" FontSize="14" Margin="0,1,9,0" />
+                            <TextBlock x:Name="GameProfileButtonText" Text="Controller profile…" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
 
                 <!-- Steam -->

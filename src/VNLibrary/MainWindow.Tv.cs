@@ -356,7 +356,7 @@ public partial class MainWindow
 
     private bool OverlayOpen => NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible
         || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
-        || PickerOverlay.Visibility == Visibility.Visible
+        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen
         || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
     private (Guid? Id, string Part)? TvFocusKey()
@@ -516,7 +516,7 @@ public partial class MainWindow
             FrameworkElement? el = p switch
             {
                 "browse" => TvBrowseButton, "add" => TvAddButton, "search" => TvSearchBox, "statusfilter" => TvStatusButton, "collections" => TvCollectionButton,
-                "clearfilter" => TvClearFilterButton.IsVisible ? TvClearFilterButton : TvNoResultsClear, "window" => TvWindowButton, _ => null,
+                "clearfilter" => TvClearFilterButton.IsVisible ? TvClearFilterButton : TvNoResultsClear, "window" => TvWindowButton, "settings" => TvSettingsButton, "wishlist" => TvWishlistButton, _ => null,
             };
             if (el is { IsVisible: true }) { PadNavigator.SetFocus(el); OnTvFocus(el); return; }
             if (ReferenceEquals(PadNavigator.FocusOf(this), TvDesktopButton) || p == "desktop") { PadNavigator.SetFocus(TvDesktopButton); return; }
@@ -530,6 +530,7 @@ public partial class MainWindow
     private bool HandleTvPad(NavCommand cmd)
     {
         if (_tvTransition) return true;
+        if (TvSheetOpen) { HandleTvSheetPad(cmd); return true; } // v1.21 status sheet
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inTv = f is not null && TvRoot.IsAncestorOf(f) && f.IsVisible;
         if (TvDetailsOpen)
@@ -590,9 +591,9 @@ public partial class MainWindow
         if (!inTv) { EnsureTvFocus(); return; }
         if (f!.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "play"); return; }
         if (f.Tag is "qup" or "qdown" or "qremove" && f.DataContext is PlayNextRowViewModel { CanPlay: true } qrow) { FocusQueue(qrow.Id, "qplay"); return; }
-        if (f.Tag is "pick" or "discover") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
+        if (f.Tag is "pick" or "discover" or "wishlist") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
         if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections") { FocusTvGame(null, "cover"); return; }
-        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue))
+        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue))
         {
             RestoreTvFocus(_tvFocus is { Part: not "desktop" } k ? k : null);
             return;
@@ -650,6 +651,7 @@ public partial class MainWindow
         if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { FocusTvSearch(); return true; }
         if (!TvDetailsOpen && QueueKey(e)) return true; // v1.18 Ctrl+Up / Ctrl+Down / Delete on a Play Next row
         if (TvDetailsOpen && key is Key.Escape or Key.I) { CloseTvDetails(key == Key.I ? "I" : "Esc"); return true; }
+        if (TvDetailsOpen && PageKeyScroll(key)) return true; // v1.21: Page Up / Down scroll About and Screenshots
         switch (key)
         {
             case Key.I when Keyboard.Modifiers == ModifierKeys.None: HandleTvPad(NavCommand.Details); return true;
@@ -689,18 +691,23 @@ public partial class MainWindow
         double w = Math.Max(1920, TvRoot.ActualWidth * VisualTreeHelperDpi());
         Task.Run(() =>
         {
-            if (entry is null) return (Choice: (HeroArtChoice?)null, Bmp: (BitmapSource?)null, Colors: Palette(null));
+            if (entry is null) return (Choice: (HeroArtChoice?)null, Bmp: (BitmapSource?)null, Colors: Palette(null), Ui: false);
             var choice = ResolveHeroArt(entry, paths, shots, allowDownload: false);
             // v1.19: never decode above the file's own width (DecodePixelWidth would upscale it, hiding how small it is).
             int native = choice.Path is not null && Art.PixelSize(choice.Path) is { } px ? px.Width : 0;
             int decode = (int)Math.Min(3840, w);
             if (native > 0) decode = Math.Min(decode, native);
             var bmp = choice.Display == HeroDisplay.Wide && choice.Path is not null ? LoadCached(choice.Path, decode) : null;
-            return (Choice: (HeroArtChoice?)choice, Bmp: bmp, Colors: Palette(choice.Path));
+            // v1.21: game UI in the backdrop (a screenshot, or a background the user chose): the artwork is kept as it is, and the
+            // backing under the footer gets stronger so the game's own buttons don't read as launcher controls.
+            bool ui = bmp is not null && choice.Kind is HeroArtKind.Screenshot or HeroArtKind.Background && Art.GameUi(choice.Path)?.HasUi == true;
+            return (Choice: (HeroArtChoice?)choice, Bmp: bmp, Colors: Palette(choice.Path), Ui: ui);
         }).ContinueWith(t =>
         {
             if (t.IsFaulted || v != _tvArtVersion || !_tv) return;
-            var (choice, bmp, (l, m, r)) = t.Result;
+            var (choice, bmp, (l, m, r), ui) = t.Result;
+            TvArtFootScrim.Opacity = ui ? 1 : 0.75;
+            if (ui) Log.Info($"TV Mode: backdrop for '{entry?.Title}' shows game UI at the bottom; stronger backing under the footer (artwork unchanged)");
             TvArtGradient.Background = new LinearGradientBrush(new GradientStopCollection
             {
                 new(ThemeService.Map(Darken(l)), 0), new(ThemeService.Map(Darken(m)), 0.55), new(ThemeService.Map(Darken(r)), 1),

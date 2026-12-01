@@ -1,0 +1,203 @@
+using VNLibrary.Core.Vndb;
+
+namespace VNLibrary.Core.Models;
+
+/// <summary>v1.21: one release of a saved work, as cached for offline browsing.</summary>
+public sealed record WantRelease
+{
+    public string Id { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string? Released { get; init; }
+    public List<string> Languages { get; init; } = new();
+    public List<string> Platforms { get; init; } = new();
+    /// <summary>Steam AppIDs VNDB lists as store links for this release.</summary>
+    public List<int> SteamAppIds { get; init; } = new();
+    public bool Official { get; init; } = true;
+    public bool Patch { get; init; }
+}
+
+/// <summary>
+/// v1.21 Want to read: a work saved from Discover on VNDB. It is not a library entry: saving never launches or imports anything.
+/// Keyed by VNDB work id; everything needed to browse it offline is cached here (title, plain synopsis without spoiler blocks,
+/// languages, releases, and the cover file when the cover may be shown).
+/// </summary>
+public sealed record WantToReadItem
+{
+    public string VnId { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string? AltTitle { get; init; }
+    public string? Released { get; init; }
+    /// <summary>Plain text, VNDB spoiler blocks removed (<see cref="VndbText.Clean"/>). Null until details were fetched.</summary>
+    public string? Description { get; init; }
+    public List<string> Languages { get; init; } = new();
+    public int? LengthCategory { get; init; }
+    public int? LengthMinutes { get; init; }
+    public double? Rating { get; init; }
+    public int VoteCount { get; init; }
+    public List<string> Developers { get; init; } = new();
+    public string? ImageUrl { get; init; }
+    public double ImageSexual { get; init; }
+    public double ImageViolence { get; init; }
+    /// <summary>Cached cover (relative to the data folder); never stored for a cover the content filter hides.</summary>
+    public string? CoverFile { get; init; }
+    public List<WantRelease> Releases { get; init; } = new();
+    /// <summary>Why Discover suggested it (shown as a reminder).</summary>
+    public string? Reason { get; init; }
+    public DateTime AddedUtc { get; init; }
+    /// <summary>When the synopsis and releases were last fetched (null: only what Discover had).</summary>
+    public DateTime? DetailsUtc { get; init; }
+    /// <summary>A library edition the user explicitly linked or imported for this work.</summary>
+    public List<Guid> LinkedEntries { get; init; } = new();
+
+    /// <summary>The same rule as library covers (<see cref="VndbImage.IsSensitive"/>): flagged covers are not shown or cached.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CoverHidden => ImageSexual >= 1 || ImageViolence >= 1.5;
+
+    /// <summary>Steam AppIDs from VNDB's release data for official, non-patch releases (a store page VNDB links to).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<int> SteamAppIds => Releases.Where(r => r.Official && !r.Patch).SelectMany(r => r.SteamAppIds).Distinct().ToList();
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string VndbUrl => $"https://vndb.org/{VnId}";
+}
+
+/// <summary>How a saved work relates to the playable library.</summary>
+public enum WantLinkKind { None, VndbLink, SteamAppId, Linked }
+
+public sealed record WantLibraryMatch(Guid EntryId, string Title, string? Edition, WantLinkKind Kind);
+
+/// <summary>v1.21 Want to read rules (dedup by work id, matching to the library). No UI, no I/O.</summary>
+public static class WantToRead
+{
+    /// <summary>"V123", " v123 " → "v123"; anything that isn't a VNDB work id → null.</summary>
+    public static string? NormalizeId(string? id)
+    {
+        var t = id?.Trim().ToLowerInvariant();
+        return t is { Length: > 1 } && t[0] == 'v' && t[1..].All(char.IsAsciiDigit) ? t : null;
+    }
+
+    public static bool Contains(IEnumerable<WantToReadItem> list, string? vnId) =>
+        NormalizeId(vnId) is { } id && list.Any(i => NormalizeId(i.VnId) == id);
+
+    /// <summary>Add or refresh (same work id: the newer details replace the old, keeping when it was added and its links).</summary>
+    public static List<WantToReadItem> Upsert(IEnumerable<WantToReadItem> list, WantToReadItem item, out bool added)
+    {
+        var id = NormalizeId(item.VnId) ?? throw new ArgumentException($"Not a VNDB work id: {item.VnId}");
+        var result = list.Where(i => NormalizeId(i.VnId) is { } x).ToList();
+        int at = result.FindIndex(i => NormalizeId(i.VnId) == id);
+        added = at < 0;
+        var normalized = item with { VnId = id };
+        if (added) result.Insert(0, normalized with { AddedUtc = item.AddedUtc == default ? DateTime.UtcNow : item.AddedUtc });
+        else
+        {
+            var old = result[at];
+            result[at] = normalized with
+            {
+                AddedUtc = old.AddedUtc,
+                LinkedEntries = old.LinkedEntries.Union(item.LinkedEntries).ToList(),
+                Reason = item.Reason ?? old.Reason,
+                CoverFile = item.CoverFile ?? old.CoverFile,
+                Description = item.Description ?? old.Description,
+                DetailsUtc = item.DetailsUtc ?? old.DetailsUtc,
+                Releases = item.Releases.Count > 0 ? item.Releases : old.Releases,
+            };
+        }
+        // Duplicates that came in some other way (an older file, a merge) collapse to the first occurrence.
+        return result.DistinctBy(i => i.VnId).ToList();
+    }
+
+    public static List<WantToReadItem> Remove(IEnumerable<WantToReadItem> list, string vnId) =>
+        list.Where(i => NormalizeId(i.VnId) != NormalizeId(vnId)).ToList();
+
+    /// <summary>
+    /// Library editions that are this work: linked to the same VNDB work, a Steam edition of a Steam AppID VNDB lists for one of
+    /// its releases, or explicitly linked. Separate editions stay separate matches (a Steam and a local copy are both listed).
+    /// </summary>
+    public static List<WantLibraryMatch> Match(WantToReadItem item, IEnumerable<LibraryEntry> library)
+    {
+        var id = NormalizeId(item.VnId);
+        var apps = item.SteamAppIds.ToHashSet();
+        var result = new List<WantLibraryMatch>();
+        foreach (var e in library)
+        {
+            WantLinkKind kind =
+                item.LinkedEntries.Contains(e.Id) ? WantLinkKind.Linked
+                : id is not null && NormalizeId(e.VndbId) == id ? WantLinkKind.VndbLink
+                : e.Source == EntrySource.Steam && e.SteamAppId is int app && apps.Contains(app) ? WantLinkKind.SteamAppId
+                : WantLinkKind.None;
+            if (kind != WantLinkKind.None) result.Add(new(e.Id, e.Title, e.Edition, kind));
+        }
+        return result;
+    }
+
+    /// <summary>Steam AppIDs of this work that are installed but not yet a Steam edition in the library (offer an import).</summary>
+    public static List<int> InstalledNotImported(WantToReadItem item, IEnumerable<int> installedAppIds, IEnumerable<LibraryEntry> library)
+    {
+        var have = Steam.SteamImportRules.SteamAppIds(library);
+        var installed = installedAppIds.ToHashSet();
+        return item.SteamAppIds.Where(a => installed.Contains(a) && !have.Contains(a)).ToList();
+    }
+
+    /// <summary>Only a vndb.org work page or a store.steampowered.com app page is ever opened (explicit action).</summary>
+    public static string SteamStoreUrl(int appId) => $"https://store.steampowered.com/app/{appId}/";
+
+    /// <summary>The release line shown on a saved work: languages (English, Russian first), first release date, platforms.</summary>
+    public static string ReleaseSummary(WantToReadItem item)
+    {
+        var parts = new List<string>();
+        var langs = LanguageOrder.Order(item.Languages).Select(LanguageNames.Display).Distinct().ToList();
+        if (langs.Count > 0) parts.Add($"Available in {string.Join(", ", langs.Take(5))}{(langs.Count > 5 ? $" +{langs.Count - 5}" : "")}");
+        if (item.Released is { Length: >= 4 } r) parts.Add($"First released {r}");
+        var platforms = item.Releases.SelectMany(x => x.Platforms).Distinct(StringComparer.OrdinalIgnoreCase).Select(PlatformName).Distinct().Take(4).ToList();
+        if (platforms.Count > 0) parts.Add(string.Join(" / ", platforms));
+        if (item.LengthMinutes is int m && m > 0) parts.Add($"about {PlayTimeText.Duration(TimeSpan.FromMinutes(m))} (VNDB estimate)");
+        else if (item.LengthCategory is int c) parts.Add(VndbDiscovery.LengthName(c));
+        return string.Join("  ·  ", parts);
+    }
+
+    private static string PlatformName(string p) => p.ToLowerInvariant() switch
+    {
+        "win" => "Windows", "lin" => "Linux", "mac" => "macOS", "and" => "Android", "ios" => "iOS", "swi" => "Switch",
+        "ps4" => "PS4", "ps5" => "PS5", "psv" => "PS Vita", "web" => "Browser", _ => p.ToUpperInvariant(),
+    };
+
+    /// <summary>A saved item from a Discover result (what Discover already knows; details are fetched separately).</summary>
+    public static WantToReadItem FromDiscover(DiscoverVn v, string? reason) => new()
+    {
+        VnId = NormalizeId(v.Id) ?? v.Id,
+        Title = v.Title,
+        AltTitle = v.AltTitle,
+        Released = v.Released,
+        Languages = v.Languages.ToList(),
+        LengthCategory = v.LengthCategory,
+        LengthMinutes = v.LengthVotes > 0 ? v.LengthMinutes : null,
+        Rating = v.Rating,
+        VoteCount = v.VoteCount,
+        Developers = v.Developers.Select(d => d.Name).ToList(),
+        ImageUrl = v.ImageUrl,
+        ImageSexual = v.ImageSexual,
+        ImageViolence = v.ImageViolence,
+        Reason = reason,
+        AddedUtc = DateTime.UtcNow,
+    };
+
+    /// <summary>Merge fetched details (work + releases) into a saved item.</summary>
+    public static WantToReadItem WithDetails(WantToReadItem item, VndbVn? vn, IEnumerable<VndbRelease> releases, DateTime nowUtc) => item with
+    {
+        Title = vn?.Title is { Length: > 0 } t ? t : item.Title,
+        AltTitle = vn?.AltTitle ?? item.AltTitle,
+        Released = vn?.Released ?? item.Released,
+        Description = vn is null ? item.Description : VndbText.Clean(vn.Description),
+        Languages = vn?.Languages.Count > 0 ? vn.Languages.ToList() : item.Languages,
+        ImageUrl = vn?.Image?.Url ?? item.ImageUrl,
+        ImageSexual = vn?.Image?.Sexual ?? item.ImageSexual,
+        ImageViolence = vn?.Image?.Violence ?? item.ImageViolence,
+        Releases = releases.Where(r => r.Vns.Count == 0 || r.Vns.Any(x => NormalizeId(x.Id) == NormalizeId(item.VnId)))
+            .Select(r => new WantRelease
+            {
+                Id = r.Id, Title = r.Title, Released = r.Released, Languages = r.Languages.Where(l => !l.Mtl).Select(l => l.Code).Distinct().ToList(),
+                Platforms = r.Platforms.ToList(), SteamAppIds = r.SteamAppIds.ToList(), Official = r.Official, Patch = r.Patch,
+            }).ToList(),
+        DetailsUtc = nowUtc,
+    };
+}
