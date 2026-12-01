@@ -397,6 +397,8 @@
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
                     <Grid>
+                    <!-- v1.20: controller focus ring (white while the controller is in use, see MenuFocusRing; mouse hover keeps the plain highlight) -->
+                    <Border x:Name="Ring" CornerRadius="9" Margin="3,-1" BorderThickness="2.5" BorderBrush="{DynamicResource MenuFocusRing}" Opacity="0" IsHitTestVisible="False" />
                     <Border x:Name="Bd" Background="Transparent" CornerRadius="7" Padding="10,8,18,8" Margin="5,1" SnapsToDevicePixels="True">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -433,6 +435,7 @@
                         <Trigger Property="IsHighlighted" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource GlassHoverBrush}" />
                             <Setter TargetName="IconHost" Property="TextElement.Foreground" Value="{DynamicResource AccentHoverBrush}" />
+                            <Setter TargetName="Ring" Property="Opacity" Value="1" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />

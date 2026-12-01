@@ -62,7 +62,13 @@ public partial class MainWindow : Window
         // own instant bring-into-view is skipped while the controller is in use.
         PageStack.RequestBringIntoView += (_, e) => { if (_pad is { PadMode: true }) e.Handled = true; };
         SearchHost.SizeChanged += (_, _) => CtrlFHint.Opacity = SearchHost.ActualWidth >= 250 ? 1 : 0;
-        _vm.SetStatus(_vm.IsEmpty ? $"Data folder: {S.Paths.Root}" : $"Loaded {_vm.CountText} from {S.Paths.Root}");
+        // v1.20: About follows the room in the details column (it changes when screenshots load or the shelf grows).
+        SizeChangedEventHandler refit = (_, e) => { if (Math.Abs(e.NewSize.Height - e.PreviousSize.Height) > 2) Dispatcher.BeginInvoke(UpdateHeroText, DispatcherPriority.Background); };
+        DetailsPanel.SizeChanged += refit;
+        Library.SizeChanged += refit;
+        // v1.20: the data folder is in Settings → Data; the status line (and TV Mode's footer) keeps to useful messages.
+        _vm.SetStatus(_vm.IsEmpty ? "Your library is empty. Import from Steam or add a novel." : $"Loaded {_vm.CountText}.");
+        Log.Info($"Data folder: {S.Paths.Root}");
         if (S.Settings.LastSelectedEntry is Guid last)
             _vm.Selected = _vm.Entries.FirstOrDefault(x => x.Id == last);
         _vm.Selected ??= _vm.View.Cast<EntryViewModel>().FirstOrDefault();
@@ -319,17 +325,64 @@ public partial class MainWindow : Window
         Enum.TryParse<ReadingStatus>(tag["status:".Length..], out var s) ? s : null;
 
     /// <summary>v1.15: a status menu item shows the status icon with its label; the current one is marked "Current".</summary>
-    private void PaintStatusItem(MenuItem item, ReadingStatus? status, ReadingStatus? current)
+    private void PaintStatusItem(MenuItem item, ReadingStatus? status, ReadingStatus? current, bool tv = false)
     {
         bool isCurrent = status is not null && status == current;
-        item.Icon = new StatusIcon { Status = status, Width = 18, Height = 18 };
+        double k = tv ? 1.45 : 1; // v1.20 TV: couch-sized rows, text and icons (the menu is also scaled with TV Mode)
         var label = new StackPanel { Orientation = Orientation.Horizontal };
-        label.Children.Add(new TextBlock { Text = status is null ? "Clear status" : ReadingStatusText.Name(status) });
+        // TV: the larger icon sits in the label with room beside it (the menu's icon column is sized for the desktop icon).
+        if (tv) label.Children.Add(new StatusIcon { Status = status, Width = 26, Height = 26, Margin = new Thickness(-22, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center });
+        else item.Icon = new StatusIcon { Status = status, Width = 18, Height = 18 };
+        label.Children.Add(new TextBlock { Text = status is null ? "Clear status" : ReadingStatusText.Name(status), VerticalAlignment = VerticalAlignment.Center });
         if (isCurrent)
-            label.Children.Add(new TextBlock { Text = "Current", FontSize = 11.5, Margin = new Thickness(10, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = StatusIcon.BrushOf(status) });
+        {
+            // The saved status: a "Current" pill with a check (the focused row is shown by the highlight and ring instead).
+            var pill = new Border
+            {
+                CornerRadius = new CornerRadius(9 * k), Padding = new Thickness(7 * k, 1, 8 * k, 2), Margin = new Thickness(12 * k, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)), BorderBrush = StatusIcon.BrushOf(status), BorderThickness = new Thickness(1.3),
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Children =
+                    {
+                        new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 10.5 * k, Margin = new Thickness(0, 1, 5 * k, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC") },
+                        new TextBlock { Text = "Current", FontSize = 11.5 * k, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC") },
+                    },
+                },
+            };
+            label.Children.Add(pill);
+        }
         item.Header = label;
         item.FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal;
+        if (tv) { item.FontSize = 13.5 * k; item.MinHeight = 34 * k; item.Padding = new Thickness(0, 3, 0, 3); }
         item.IsEnabled = status is not null || current is not null; // nothing to clear
+    }
+
+    /// <summary>The status menu for a Continue row's status button (same choices as the cover menu).</summary>
+    private void OpenStatusMenu(EntryViewModel vm, FrameworkElement anchor)
+    {
+        bool tv = _tv;
+        var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        if (tv && TvScale.ScaleX * 1.35 > 1) menu.LayoutTransform = new ScaleTransform(TvScale.ScaleX * 1.35, TvScale.ScaleX * 1.35);
+        if (tv) menu.MinWidth = 330;
+        var title = new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "Reading status", Tag = "Manual; launching never changes it" };
+        if (tv) title.LayoutTransform = new ScaleTransform(1.25, 1.25);
+        menu.Items.Add(title);
+        MenuItem? currentItem = null;
+        foreach (ReadingStatus? st in ReadingStatusText.All.Cast<ReadingStatus?>().Append(null))
+        {
+            var status = st;
+            var mi = new MenuItem { Style = (Style)FindResource("VnMenuItem") };
+            PaintStatusItem(mi, status, vm.Status, tv);
+            mi.Click += (_, _) => { menu.IsOpen = false; SetReadingStatus(vm, status); };
+            System.Windows.Automation.AutomationProperties.SetName(mi, $"Status: {(status is null ? "Clear status" : ReadingStatusText.Name(status))}{(status is not null && status == vm.Status ? " (current)" : "")}");
+            menu.Items.Add(mi);
+            if (status is not null && status == vm.Status) currentItem = mi;
+        }
+        // Focus starts on the saved status (or the first choice); focus returns to the button that opened it.
+        ShowChoiceMenu(menu, anchor, tv, currentItem);
+        Log.Info($"Reading status picker for '{vm}'{(tv ? " (TV Mode)" : "")}: current {ReadingStatusText.Name(vm.Status)}");
     }
 
     /// <summary>v1.15: set or clear an edition's reading status (manual only; launches never change it). Saved at once.</summary>
@@ -342,25 +395,6 @@ public partial class MainWindow : Window
         _vm.OnEntryChanged();
         Log.Info($"Reading status for '{vm}': {ReadingStatusText.Name(status)}");
         if (SaveLibrary()) _vm.SetStatus(status is null ? $"Cleared the reading status of \"{vm.Title}\"." : $"\"{vm.Title}\": {ReadingStatusText.Name(status)}.");
-    }
-
-    /// <summary>The status menu for a Continue row's status button (same choices as the cover menu).</summary>
-    private void OpenStatusMenu(EntryViewModel vm, FrameworkElement anchor)
-    {
-        var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-        menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "Reading status", Tag = "Manual; launching never changes it" });
-        foreach (ReadingStatus? st in ReadingStatusText.All.Cast<ReadingStatus?>().Append(null))
-        {
-            var status = st;
-            var mi = new MenuItem { Style = (Style)FindResource("VnMenuItem") };
-            PaintStatusItem(mi, status, vm.Status);
-            mi.Click += (_, _) => SetReadingStatus(vm, status);
-            System.Windows.Automation.AutomationProperties.SetName(mi, $"Status: {(status is null ? "Clear status" : ReadingStatusText.Name(status))}");
-            menu.Items.Add(mi);
-        }
-        menu.IsOpen = true;
-        if (_pad.PadMode)
-            Dispatcher.BeginInvoke(() => menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsEnabled)?.Focus(), DispatcherPriority.Loaded);
     }
 
     private void MenuFavorite_Click(object sender, RoutedEventArgs e)
@@ -633,10 +667,32 @@ public partial class MainWindow : Window
         // The tabs carry the meaning; in a very narrow column the serif heading steps aside so View all (N) is never clipped.
         double fullTextH = vm.HasDescription ? MeasureText(vm.Description, w) : 0;
         double lineH = DescriptionText.LineHeight is double l && l > 0 ? l : DescLineHeight; // follows Text size
-        DescriptionText.MaxHeight = DescLines * lineH;
-        ReadMoreButton.Visibility = vm.HasDescription && fullTextH > DescLines * lineH + 1 ? Visibility.Visible : Visibility.Collapsed;
+        // v1.20: About uses the room the details column really has (one screen beside the covers, or the covers' height when
+        // that is taller), not a fixed five lines; Read more appears only when text is really hidden.
+        int total = (int)Math.Round(fullTextH / lineH);
+        var (aboutLines, hidden) = AboutFit.Lines(DesktopAboutRoom(), lineH, total, minLines: DescLines);
+        if (aboutLines != _aboutLines) { _aboutLines = aboutLines; Log.Info($"About: {aboutLines} of {total} lines ({(hidden ? "Read more" : "complete")}) at {w:0} wide, text size {TextScale.UserScale:P0}"); }
+        DescriptionText.MaxHeight = Math.Max(1, aboutLines) * lineH + 0.5;
+        ReadMoreButton.Visibility = vm.HasDescription && hidden ? Visibility.Visible : Visibility.Collapsed;
         UpdateGalleryItems();
         FitGalleryHeader();
+    }
+
+    private int _aboutLines;
+
+    /// <summary>
+    /// Height (content units) the About text may take: one screen of the page below its top margin, or the covers column when
+    /// that is taller, minus everything else in the details column and a line for Read more. Infinite before the first layout.
+    /// </summary>
+    private double DesktopAboutRoom()
+    {
+        if (DetailsPanel.ActualHeight <= 0 || PageScroll.ViewportHeight <= 0) return double.NaN;
+        double scale = _contentScale.ScaleX > 0 ? _contentScale.ScaleX : 1;
+        double viewport = PageScroll.ViewportHeight / scale - 56;
+        double column = _layout.Stacked ? 0 : (Library.IsVisible ? Library.ActualHeight : RecentList.ActualHeight);
+        double readMore = ReadMoreButton.Visibility == Visibility.Visible ? ReadMoreButton.ActualHeight + ReadMoreButton.Margin.Top : 0;
+        double others = DetailsPanel.ActualHeight - DescriptionText.ActualHeight - DescriptionText.Margin.Top - readMore;
+        return Math.Max(viewport, column) - others - 36;
     }
 
     /// <summary>The Screenshots heading shows only when the tabs, folder button and View all (N) still fit beside it.</summary>
@@ -1888,8 +1944,16 @@ public partial class MainWindow : Window
 
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
+        var focus = PadNavigator.FocusOf(this) as FrameworkElement; // v1.20: focus returns to the Settings button (or what opened it)
         var dlg = new SettingsWindow { Owner = this };
         dlg.ShowDialog();
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (focus is { IsVisible: true } && IsAncestorOf(focus)) PadNavigator.SetFocus(focus);
+            else if (_tv) EnsureTvFocus();
+            else FocusCover(null);
+            Log.Info($"Settings closed; focus back on {PadNavigator.DescribeFocus(this)} (was {(focus is null ? "nothing" : System.Windows.Automation.AutomationProperties.GetName(focus) is { Length: > 0 } n ? n : focus.GetType().Name)})");
+        }, DispatcherPriority.Loaded);
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
         _vm.ShowContinueBanner = S.Settings.ShowContinueBanner;

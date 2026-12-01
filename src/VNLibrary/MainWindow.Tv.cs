@@ -64,6 +64,7 @@ public partial class MainWindow
         TvLibraryList.ItemsSource = _tvLibrary;
         PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot));
         InitTvPolish();
+        InitTvPointer();
         _vm.RecentChanged += () => { if (_tv) RefreshTvLists("Continue changed"); };
         _vm.EntryDataChanged += () => { if (_tv) RefreshTvLists("library changed"); };
         _vm.Entries.CollectionChanged += (_, _) => { if (_tv) RefreshTvLists("library changed"); };
@@ -132,6 +133,9 @@ public partial class MainWindow
             else OpenTvStart();
         }, DispatcherPriority.Loaded);
         Fade(TvRoot, 0, 1, 220, zoom: true, done: null);
+        // v1.20: once TV Mode has settled, prepare the Details panel so its first opening is as smooth as later ones.
+        var warm = new DispatcherTimer(TimeSpan.FromMilliseconds(700), DispatcherPriority.ApplicationIdle, (s, _) => { ((DispatcherTimer)s!).Stop(); WarmTvDetails(); }, Dispatcher);
+        warm.Start();
     }
 
     /// <summary>Continue with the first row's Play; no recent games: Library with a cover; empty library: Add.</summary>
@@ -147,6 +151,7 @@ public partial class MainWindow
     {
         if (!_tv || _tvTransition) return;
         Log.Info($"TV Mode off ({origin})");
+        ShowTvPointer("leaving TV Mode");
         ClosePicker("leaving TV Mode", refocus: false);
         Fade(TvRoot, 1, 0, 160, zoom: true, done: () =>
         {
@@ -375,7 +380,7 @@ public partial class MainWindow
             _tvFocus = (row.Id, qpart);
             if (row.Entry is { } qvm && !ReferenceEquals(_vm.Selected, qvm)) _vm.Selected = qvm;
         }
-        else if (f.Tag is string other && other.Length > 0 && other != "active") _tvFocus = (null, other);
+        else if (f.Tag is string other && other.Length > 0 && other is not ("active" or "window")) _tvFocus = (null, other); // v1.20: header buttons aren't a place to come back to
         QueueTvHints();
     }
 
@@ -432,14 +437,46 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>v1.19 Details panel: the actions bring the top (artwork and title) back; anything lower scrolls just into view.</summary>
+    /// <summary>
+    /// v1.20 Details panel: the actions live in the fixed top (never scrolled, never clipped). In the scrolling part a focused
+    /// control is shown whole with room for its outline, together with its section heading: Read more brings About back to
+    /// the top, a source tab shows the Screenshots heading above it. Works the same moving up and down.
+    /// </summary>
     private void TvDetailsReveal(FrameworkElement el)
     {
         Dispatcher.BeginInvoke(() =>
         {
-            if (!el.IsVisible) return;
-            if (TvDetailsActions.IsAncestorOf(el)) { TvDetailsScroll.ScrollToTop(); return; }
-            el.BringIntoView(new Rect(-20, -34, el.ActualWidth + 40, el.ActualHeight + 68));
+            if (!el.IsVisible || !TvDetailsScroll.IsAncestorOf(el)) return;
+            // Show the control with its section heading when both fit (a source tab, Read more, a first-row thumbnail).
+            FrameworkElement show = TvDetailsShotTabs.IsAncestorOf(el) || TvDetailsShots.IsAncestorOf(el) || ReferenceEquals(el, TvDetailsViewAll) ? TvDetailsShotsSection
+                : ReferenceEquals(el, TvDetailsMore) ? TvDetailsAboutHeading : el;
+            double top, bottom;
+            try
+            {
+                top = show.TransformToAncestor(TvDetailsScrollContent).Transform(new Point()).Y + TvDetailsScrollContent.Margin.Top;
+                bottom = el.TransformToAncestor(TvDetailsScrollContent).Transform(new Point(0, el.ActualHeight)).Y + TvDetailsScrollContent.Margin.Top;
+            }
+            catch (InvalidOperationException) { return; }
+            const double pad = 30; // the white ring and glow reach ~18 px outside a control
+            double off = TvDetailsScroll.VerticalOffset, view = TvDetailsScroll.ViewportHeight;
+            if (!ReferenceEquals(show, el) && bottom - top + 2 * pad > view)
+                top = el.TransformToAncestor(TvDetailsScrollContent).Transform(new Point()).Y + TvDetailsScrollContent.Margin.Top; // too tall: the control alone
+            double target = off;
+            if (bottom + pad > off + view) target = bottom + pad - view;     // below: scroll down just enough
+            if (top - pad < target) target = Math.Max(0, top - pad);          // above (or heading cut): scroll up to it
+            // No control is left cut by the top edge (no sliver of a button): include it whole if the focused one still fits,
+            // otherwise scroll it out of view entirely.
+            foreach (var c in PadNavigator.Collect(TvDetailsScrollContent, null))
+            {
+                if (ReferenceEquals(c, el)) continue;
+                double ct, cb;
+                try { ct = c.TransformToAncestor(TvDetailsScrollContent).Transform(new Point()).Y + TvDetailsScrollContent.Margin.Top; cb = ct + c.ActualHeight; }
+                catch (InvalidOperationException) { continue; }
+                if (ct - 8 >= target || cb + 8 <= target) continue;
+                target = bottom + pad - (ct - 12) <= view ? Math.Max(0, ct - 12) : cb + 10;
+            }
+            target = Math.Clamp(target, 0, Math.Max(0, TvDetailsScroll.ScrollableHeight));
+            if (Math.Abs(target - off) > 0.5) TvDetailsScroll.ScrollToVerticalOffset(target);
         }, DispatcherPriority.Loaded);
     }
 
@@ -479,7 +516,7 @@ public partial class MainWindow
             FrameworkElement? el = p switch
             {
                 "browse" => TvBrowseButton, "add" => TvAddButton, "search" => TvSearchBox, "statusfilter" => TvStatusButton, "collections" => TvCollectionButton,
-                "clearfilter" => TvClearFilterButton.IsVisible ? TvClearFilterButton : TvNoResultsClear, _ => null,
+                "clearfilter" => TvClearFilterButton.IsVisible ? TvClearFilterButton : TvNoResultsClear, "window" => TvWindowButton, _ => null,
             };
             if (el is { IsVisible: true }) { PadNavigator.SetFocus(el); OnTvFocus(el); return; }
             if (ReferenceEquals(PadNavigator.FocusOf(this), TvDesktopButton) || p == "desktop") { PadNavigator.SetFocus(TvDesktopButton); return; }
@@ -511,7 +548,11 @@ public partial class MainWindow
                     break;
                 default:
                     if (!inPanel) { PadNavigator.SetFocus(TvDetailsPlay); break; }
-                    var next = PadNavigator.Move(TvDetails, cmd, null, (sv, d) => sv.ScrollToVerticalOffset(sv.VerticalOffset + (d == NavCommand.Up ? -160 : 160)));
+                    // From the fixed top, controls scrolled away above the scrolling part (hidden under the top) don't count.
+                    Func<FrameworkElement, bool>? hiddenAbove = TvDetailsTop.IsAncestorOf(f!)
+                        ? fe => TvDetailsScroll.IsAncestorOf(fe) && PadNavigator.RectIn(fe, TvDetailsScroll) is { } r && r.Bottom <= 4
+                        : null;
+                    var next = PadNavigator.Move(TvDetails, cmd, hiddenAbove, (sv, d) => sv.ScrollToVerticalOffset(sv.VerticalOffset + (d == NavCommand.Up ? -160 : 160)));
                     if (next is not null) TvDetailsReveal(next);
                     break;
             }
@@ -551,7 +592,7 @@ public partial class MainWindow
         if (f.Tag is "qup" or "qdown" or "qremove" && f.DataContext is PlayNextRowViewModel { CanPlay: true } qrow) { FocusQueue(qrow.Id, "qplay"); return; }
         if (f.Tag is "pick" or "discover") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
         if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections") { FocusTvGame(null, "cover"); return; }
-        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue))
+        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue))
         {
             RestoreTvFocus(_tvFocus is { Part: not "desktop" } k ? k : null);
             return;
@@ -586,7 +627,7 @@ public partial class MainWindow
         }
         menu.Closed += Closed;
         menu.IsOpen = true;
-        Dispatcher.BeginInvoke(() => menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsVisible && m.IsEnabled)?.Focus(), DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(() => PadNavigator.FocusMenuItem(menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsVisible && m.IsEnabled)), DispatcherPriority.Loaded);
         Log.Info($"TV Mode: game menu for '{vm}'");
     }
 

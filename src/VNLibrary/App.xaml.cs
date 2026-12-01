@@ -34,6 +34,9 @@ public partial class App : Application
 
         ActivationGuard.Start();
         ThemeService.Init(this);
+        // v1.20: menu items show a white focus ring only while the controller is in use (set by the main window); added after
+        // the theme registered its brushes, so it stays app-wide and changes reach open menus.
+        Resources["MenuFocusRing"] = System.Windows.Media.Brushes.Transparent;
         TextScale.Init(Services.Settings.TextScale);
         var w = new MainWindow();
         MainWindow = w;

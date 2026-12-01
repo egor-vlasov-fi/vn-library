@@ -29,7 +29,7 @@
                                 <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
+                            <!-- v1.20: keyboard focus brightens the label; the controller ring (one outline) is drawn around it --><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Foreground" Value="{DynamicResource TextBrush}" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -174,7 +174,12 @@
             </Grid>
         </ScrollViewer>
         <Border Grid.Row="1" Grid.ColumnSpan="2" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
-            <Button x:Name="DoneButton" Style="{StaticResource AccentButton}" Content="Done" IsDefault="True" IsCancel="True" HorizontalAlignment="Right" MinWidth="110" Click="Done_Click" />
+            <Grid>
+                <!-- v1.20: what left / right do while a slider has controller focus -->
+                <TextBlock x:Name="PadHint" VerticalAlignment="Center" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,0,130,0"
+                           TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="DoneButton" Style="{StaticResource AccentButton}" Content="Done" IsDefault="True" IsCancel="True" HorizontalAlignment="Right" MinWidth="110" Click="Done_Click" />
+            </Grid>
         </Border>
     </Grid>
 </Window>

@@ -33,6 +33,7 @@ public partial class MainWindow : IPadHost
     private void InitPad()
     {
         _pad = new PadNavigator(this, this);
+        _pad.PadModeChanged += () => Application.Current.Resources["MenuFocusRing"] = _pad.PadMode ? Brushes.White : Brushes.Transparent;
         Loaded += (_, _) => _pad.Enabled = S.Settings.ControllerNavigation;
         Library.GotKeyboardFocus += (_, e) =>
         {
@@ -128,6 +129,12 @@ public partial class MainWindow : IPadHost
 
     public bool HandlePad(NavCommand cmd)
     {
+        if (cmd == NavCommand.Window)
+        {
+            // v1.20 Menu ≡: the Window menu (minimize / maximize / exit), from anywhere but the note editor (it is typing).
+            if (NoteOverlay.Visibility != Visibility.Visible) OpenWindowMenu(null, "Menu button");
+            return true;
+        }
         if (NoteOverlay.Visibility == Visibility.Visible)
         {
             // The note editor: B cancels; the D-pad moves between the text, Cancel and Save; A types (focuses the text) or presses.
@@ -151,8 +158,9 @@ public partial class MainWindow : IPadHost
         }
         if (DescriptionOverlay.Visibility == Visibility.Visible)
         {
-            if (cmd == NavCommand.Up) DescriptionScroll.LineUp();
-            else if (cmd == NavCommand.Down) DescriptionScroll.LineDown();
+            // v1.20: a few lines per press, so the full synopsis reads comfortably from the couch.
+            if (cmd is NavCommand.Up or NavCommand.Down)
+                DescriptionScroll.ScrollToVerticalOffset(DescriptionScroll.VerticalOffset + (cmd == NavCommand.Down ? 1 : -1) * Math.Max(84, DescriptionScroll.ViewportHeight * 0.4));
             else if (cmd is NavCommand.Back or NavCommand.Accept or NavCommand.Menu) CloseOverlays();
             return true;
         }

@@ -3,8 +3,8 @@ using VNLibrary.Core.Models;
 namespace VNLibrary.Core.Input;
 
 /// <summary>What a controller press means inside VN Library's own windows (v1.14 controller navigation).</summary>
-/// <summary>Launcher commands. v1.17: Details (Y). Values are fixed (the debug hook sends them as numbers).</summary>
-public enum NavCommand { Up, Down, Left, Right, Accept, Back, Menu, PrevTab, NextTab, Details }
+/// <summary>Launcher commands. v1.17: Details (Y). v1.20: Window (Start / ≡: minimize, maximize, exit). Values are fixed (the debug hook sends them as numbers).</summary>
+public enum NavCommand { Up, Down, Left, Right, Accept, Back, Menu, PrevTab, NextTab, Details, Window }
 
 /// <summary>
 /// Turns controller snapshots into launcher navigation commands: D-pad and left stick move (with hold-to-repeat), A accepts,
@@ -68,6 +68,7 @@ public sealed class PadNavInput
             if ((pressed & GamepadSnapshot.Bit(PadButton.North)) != 0) output.Add(NavCommand.Details);
             if ((pressed & GamepadSnapshot.Bit(PadButton.LeftShoulder)) != 0) output.Add(NavCommand.PrevTab);
             if ((pressed & GamepadSnapshot.Bit(PadButton.RightShoulder)) != 0) output.Add(NavCommand.NextTab);
+            if ((pressed & GamepadSnapshot.Bit(PadButton.Start)) != 0) output.Add(NavCommand.Window); // v1.20: free in the launcher
         }
 
         if (dir != _dir)
@@ -172,6 +173,41 @@ public static class SpatialNav
             if (dir is NavCommand.Left or NavCommand.Right && ortho > Math.Max(Math.Max(from.H, c.H) * 1.5, 48)) continue;
             // Lined-up controls win clearly; among them the nearest, then the most centred.
             double score = primary + ortho * 3 + offAxis * 0.01;
+            if (score < bestScore) { bestScore = score; best = i; }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// v1.20 forms (Settings, Discover): Up / Down go to the nearest row first, then to the control in it lined up with where
+    /// focus came from (its left edge when coming from a much wider control such as a slider), so a short control just below
+    /// is never skipped for a wider one further down. Left / Right are the same as <see cref="Pick"/>.
+    /// </summary>
+    public static int PickRowFirst(NavRect from, NavCommand dir, IReadOnlyList<NavRect> candidates)
+    {
+        if (dir is not (NavCommand.Up or NavCommand.Down)) return Pick(from, dir, candidates);
+        bool down = dir == NavCommand.Down;
+        int nearest = -1;
+        double nearestGap = double.MaxValue;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            var c = candidates[i];
+            if (c.W <= 0 || c.H <= 0) continue;
+            if (down ? c.CY <= from.CY + 1 || c.Y <= from.Y + 1 : c.CY >= from.CY - 1 || c.Bottom >= from.Bottom - 1) continue;
+            double gap = down ? Math.Max(0, c.Y - from.Bottom) : Math.Max(0, from.Y - c.Bottom);
+            if (gap < nearestGap - 0.5 || (Math.Abs(gap - nearestGap) <= 0.5 && Math.Abs(c.CX - from.CX) < Math.Abs(candidates[nearest].CX - from.CX))) { nearestGap = gap; nearest = i; }
+        }
+        if (nearest < 0) return -1;
+        var row = candidates[nearest];
+        int best = -1;
+        double bestScore = double.MaxValue;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            var c = candidates[i];
+            if (c.W <= 0 || c.H <= 0) continue;
+            if (down ? c.CY <= from.CY + 1 || c.Y <= from.Y + 1 : c.CY >= from.CY - 1 || c.Bottom >= from.Bottom - 1) continue;
+            if (Gap(row.Y, row.Bottom, c.Y, c.Bottom) > 0 || Math.Abs(c.CY - row.CY) > Math.Max(row.H, c.H)) continue; // not on that row
+            double score = from.W > c.W * 2 ? Math.Abs(c.X - from.X) : Math.Abs(c.CX - from.CX);
             if (score < bestScore) { bestScore = score; best = i; }
         }
         return best;

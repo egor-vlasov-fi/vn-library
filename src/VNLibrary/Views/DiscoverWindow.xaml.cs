@@ -45,7 +45,7 @@ public sealed class DiscoverRow
 /// v1.19 Phase 4B: Discover on VNDB and More like this. User-initiated only, cancellable, with loading, empty, offline,
 /// rate-limit and retry states. The local picker keeps working whatever happens here.
 /// </summary>
-public partial class DiscoverWindow : Window
+public partial class DiscoverWindow : Window, IPadDialog
 {
     private readonly List<DiscoverGame> _games;
     private readonly List<string> _favorites;
@@ -137,7 +137,7 @@ public partial class DiscoverWindow : Window
                 ShowEmpty("No suggestions", "Nothing matched. Try another language or length, fewer tags, or include games you own.", retry: false);
             else EmptyPanel.Visibility = Visibility.Collapsed;
             Log.Info($"Discover: {rows.Count} result(s){(cached ? " (cached)" : "")}");
-            if (rows.Count > 0) Dispatcher.BeginInvoke(() => { if (Results.ItemContainerGenerator.ContainerFromIndex(0) is ListBoxItem first) PadNavigator.SetFocus(first); }, System.Windows.Threading.DispatcherPriority.Loaded);
+            if (rows.Count > 0) Dispatcher.BeginInvoke(() => { ResultsScroll.ScrollToTop(); if (ResultButton(0) is { } first) PadNavigator.SetFocus(first); }, System.Windows.Threading.DispatcherPriority.Loaded);
         }
         catch (OperationCanceledException) { ShowEmpty("Search cancelled", "Nothing was changed.", retry: true); }
         catch (VndbException ex)
@@ -204,4 +204,42 @@ public partial class DiscoverWindow : Window
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
+
+    private Button? ResultButton(int index) =>
+        Results.ItemContainerGenerator.ContainerFromIndex(index) is DependencyObject c ? PadNavigator.Collect(c, null).OfType<Button>().FirstOrDefault() : null;
+
+    /// <summary>
+    /// v1.20 controller rules. B: from a result, a filter or the tags field back to Find suggestions (a running search is
+    /// cancelled first); from Find suggestions or Close, the window closes. Moving between results keeps the whole row in view.
+    /// </summary>
+    public bool HandlePad(Core.Input.NavCommand cmd)
+    {
+        var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        switch (cmd)
+        {
+            case Core.Input.NavCommand.Back:
+                if (CancelSearchButton.IsVisible)
+                {
+                    CancelSearch_Click(this, new RoutedEventArgs());
+                    PadNavigator.SetFocus(SearchButton.IsEnabled ? SearchButton : CloseButton);
+                    return true;
+                }
+                if (f is null || ReferenceEquals(f, SearchButton) || ReferenceEquals(f, CloseButton)) return false; // generic: Close
+                PadNavigator.SetFocus(SearchButton);
+                Log.Info("Discover: B → Find suggestions");
+                return true;
+            case Core.Input.NavCommand.Up or Core.Input.NavCommand.Down or Core.Input.NavCommand.Left or Core.Input.NavCommand.Right:
+                var moved = PadNavigator.Move(Root, cmd, null, (sv, d) => { if (d == Core.Input.NavCommand.Up) sv.LineUp(); else sv.LineDown(); }, rowFirst: true);
+                if (moved is not null && Results.IsAncestorOf(moved) && FindRow(moved) is { } row)
+                    row.BringIntoView(new Rect(-10, -14, row.ActualWidth + 20, row.ActualHeight + 28));
+                return true;
+        }
+        return false;
+
+        static FrameworkElement? FindRow(DependencyObject? d)
+        {
+            while (d is not null and not ContentPresenter) { if (d is Border { Name: "Row" } b) return b; d = VisualTreeHelper.GetParent(d); }
+            return null;
+        }
+    }
 }

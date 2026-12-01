@@ -8,7 +8,7 @@ using VNLibrary.Services;
 
 namespace VNLibrary.Views;
 
-public partial class SettingsWindow : Window
+public partial class SettingsWindow : Window, IPadDialog
 {
     private readonly bool _ready;
 
@@ -52,6 +52,7 @@ public partial class SettingsWindow : Window
         _ready = true;
         (_lastSection switch { "Screenshots" => NavScreenshots, "Controller" => NavController, "Steam" => NavSteam, "Data" => NavData, _ => NavAppearance }).IsChecked = true;
         Loaded += (_, _) => Services.PadNavigator.SetFocus(SelectedNav());
+        AddHandler(GotFocusEvent, new RoutedEventHandler((_, _) => Dispatcher.BeginInvoke(UpdatePadHint, System.Windows.Threading.DispatcherPriority.Loaded)), true);
     }
 
     /// <summary>The section shown last (kept while VN Library runs).</summary>
@@ -235,4 +236,62 @@ public partial class SettingsWindow : Window
     }
 
     private void Done_Click(object sender, RoutedEventArgs e) => Close();
+
+    /// <summary>
+    /// v1.20 controller rules: B from a control on the page goes back to its section in the sidebar (B there, or on Done,
+    /// closes Settings). Moving keeps the focused control in view with room for its focus ring when the page scrolls. On a
+    /// slider, left / right change the value (its ring shows arrows); up / down move on.
+    /// </summary>
+    public bool HandlePad(Core.Input.NavCommand cmd)
+    {
+        var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        switch (cmd)
+        {
+            case Core.Input.NavCommand.Back when f is not null && SettingsScroll.IsAncestorOf(f):
+                PadNavigator.SetFocus(SelectedNav());
+                Log.Info($"Settings: B → {_lastSection} in the sidebar");
+                return true;
+            case Core.Input.NavCommand.Up or Core.Input.NavCommand.Down or Core.Input.NavCommand.Left or Core.Input.NavCommand.Right:
+                if (f is null || !IsAncestorOf(f)) { PadNavigator.SetFocus(SelectedNav()); return true; }
+                // From the sidebar, Right enters the open section at its first control.
+                if (cmd == Core.Input.NavCommand.Right && SectionNav.IsAncestorOf(f) && FirstControl() is { } first)
+                {
+                    PadNavigator.SetFocus(first);
+                    Reveal(first);
+                    return true;
+                }
+                // Up / Down stay in the column they start in (sidebar or page); Done is reachable from both.
+                bool inPage = SettingsScroll.IsAncestorOf(f);
+                Func<FrameworkElement, bool>? otherColumn = cmd is Core.Input.NavCommand.Up or Core.Input.NavCommand.Down
+                    ? fe => inPage ? SectionNav.IsAncestorOf(fe) : SettingsScroll.IsAncestorOf(fe)
+                    : null;
+                var moved = PadNavigator.Move(this, cmd, otherColumn, (sv, d) => { if (d == Core.Input.NavCommand.Up) sv.LineUp(); else sv.LineDown(); }, rowFirst: true);
+                if (moved is not null) Reveal(moved);
+                UpdatePadHint();
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>The footer says what left / right do while a slider has focus (and that the value changes right away).</summary>
+    private void UpdatePadHint()
+    {
+        var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        PadHint.Text = f is System.Windows.Controls.Slider s
+            ? $"◀ ▶  Left / right change {System.Windows.Automation.AutomationProperties.GetName(s).ToLowerInvariant()} (applies at once) · up / down move on"
+            : "";
+    }
+
+    private FrameworkElement? FirstControl()
+    {
+        var sec = new FrameworkElement[] { SecAppearance, SecScreenshots, SecController, SecSteam, SecData }.FirstOrDefault(x => x.Visibility == Visibility.Visible);
+        return sec is null ? null : PadNavigator.Collect(sec, null).FirstOrDefault();
+    }
+
+    private void Reveal(FrameworkElement el)
+    {
+        if (!SettingsScroll.IsAncestorOf(el)) return;
+        if (ReferenceEquals(el, FirstControl())) { SettingsScroll.ScrollToTop(); return; } // the section title comes back too
+        el.BringIntoView(new Rect(-16, -24, el.ActualWidth + 32, el.ActualHeight + 48));
+    }
 }

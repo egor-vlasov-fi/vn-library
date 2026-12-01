@@ -22,6 +22,12 @@ public interface IPadHost
     bool HandlePad(NavCommand command);
 }
 
+/// <summary>v1.20: a dialog with its own controller rules (Back to a predictable control, sidebar ↔ page). False = generic.</summary>
+public interface IPadDialog
+{
+    bool HandlePad(NavCommand command);
+}
+
 /// <summary>
 /// v1.14 controller navigation for VN Library's own windows. The controller is opened only while a VN Library window (the main
 /// window, a dialog, a menu or a message box) is in front, so a game, Steam Input and other apps never see VN Library holding
@@ -58,12 +64,48 @@ public sealed class PadNavigator
     /// <summary>v1.16: controls that draw their own focus outline (TV Mode); the halo is not added on top of them.</summary>
     public static Func<FrameworkElement, bool>? OwnsFocusVisual { get; set; }
 
+    // ---------- v1.20 verification fallback for menus ----------
+    // A test instance runs on a separate, never-active desktop, so a menu item can't take keyboard focus there. In verification
+    // launches only (ActivationGuard.Enabled), the navigator then keeps its own "menu cursor": the item is highlighted exactly
+    // as when focused (same ring), and A / B / arrows act on it. Normal launches always use real keyboard focus.
+    private static ContextMenu? _openMenu;
+    private static MenuItem? _menuCursor;
+    private static readonly System.Reflection.PropertyInfo? Highlighted = typeof(MenuItem).GetProperty("IsHighlighted");
+
+    /// <summary>Focus a menu item (or, in a verification launch that can't focus it, highlight it as the menu cursor).</summary>
+    public static void FocusMenuItem(MenuItem? mi)
+    {
+        if (mi is null) return;
+        mi.Focus();
+        if (mi.IsKeyboardFocused || !ActivationGuard.Enabled) return;
+        if (_menuCursor is not null && !ReferenceEquals(_menuCursor, mi)) Highlighted?.SetValue(_menuCursor, false);
+        _menuCursor = mi;
+        Highlighted?.SetValue(mi, true);
+    }
+
+    private static ComboBoxItem? _comboCursor;
+
+    /// <summary>Focus a drop-down item (verification launches: the combo cursor, outlined by the halo, when focus can't move).</summary>
+    private static void FocusComboItem(ComboBoxItem? item)
+    {
+        if (item is null) return;
+        item.Focus();
+        _comboCursor = item.IsKeyboardFocused || !ActivationGuard.Enabled ? null : item;
+    }
+
+    private static ComboBoxItem? ComboCursor =>
+        _comboCursor is { IsVisible: true } c && ItemsControl.ItemsControlFromItemContainer(c) is ComboBox { IsDropDownOpen: true } ? c : null;
+
+    private static MenuItem? MenuCursor => _menuCursor is { IsVisible: true } c && _openMenu is { IsOpen: true } ? c : null;
+
     public PadNavigator(Window main, IPadHost host)
     {
         _main = main;
         _host = host;
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) => UpdateLease(), main.Dispatcher);
         InputManager.Current.PreProcessInput += OnPreProcessInput;
+        EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent, new RoutedEventHandler((s, _) => { _openMenu = s as ContextMenu; _menuCursor = null; }));
+        EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.ClosedEvent, new RoutedEventHandler((s, _) => { if (ReferenceEquals(_openMenu, s)) { _openMenu = null; _menuCursor = null; } }));
         EventManager.RegisterClassHandler(typeof(UIElement), Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, _) => { if (PadMode) QueueHalo(); }), true);
         main.Closed += (_, _) => { _timer.Stop(); ReleaseLease("window closed"); };
     }
@@ -133,7 +175,9 @@ public sealed class PadNavigator
         Window scope = _main;
         try
         {
-            if (TryWin32Dialog(cmd)) where = "message box";
+            if (cmd == NavCommand.Window && (Keyboard.FocusedElement is MenuItem or ComboBoxItem || MenuCursor is not null || GetActiveWindow() is var aw && aw != 0 && WindowActivation.ClassName(aw) == "#32770"))
+                where = "ignored (menu or message box open)";
+            else if (TryWin32Dialog(cmd)) where = "message box";
             else if (TryPopup(cmd)) where = "menu";
             else
             {
@@ -160,7 +204,11 @@ public sealed class PadNavigator
     public static IInputElement? FocusOf(DependencyObject? inWindow)
     {
         var w = inWindow as Window ?? (inWindow is null ? null : Window.GetWindow(inWindow));
-        if (w is null || w.IsActive || Keyboard.FocusedElement is MenuItem or ComboBoxItem) return Keyboard.FocusedElement;
+        if (Keyboard.FocusedElement is MenuItem or ComboBoxItem) return Keyboard.FocusedElement;
+        if (w is null) return Keyboard.FocusedElement;
+        // v1.20: an active window without keyboard focus anywhere (during activation, or a window that can't take it) still
+        // has its logical focus; a controller command starts from there.
+        if (w.IsActive && Keyboard.FocusedElement is { } kf) return kf;
         return FocusManager.GetFocusedElement(w);
     }
 
@@ -168,13 +216,15 @@ public sealed class PadNavigator
     public static void SetFocus(FrameworkElement e)
     {
         var w = Window.GetWindow(e);
-        if (w is null || w.IsActive) e.Focus();
-        else FocusManager.SetFocusedElement(FocusManager.GetFocusScope(e) ?? w, e);
+        if (w is null || w.IsActive) { if (e.Focus() || w is null) return; } // v1.20: fall through when keyboard focus can't move
+        FocusManager.SetFocusedElement(FocusManager.GetFocusScope(e) ?? w, e);
     }
 
     public static string DescribeFocus(DependencyObject? inWindow = null)
     {
         var f = FocusOf(inWindow ?? Application.Current?.MainWindow);
+        if (f is not MenuItem && MenuCursor is { } cursor) f = cursor;
+        else if (f is not ComboBoxItem && ComboCursor is { } ccursor) f = ccursor;
         return f switch
         {
             null => "(none)",
@@ -214,6 +264,8 @@ public sealed class PadNavigator
     private static bool TryPopup(NavCommand cmd)
     {
         var focused = Keyboard.FocusedElement as DependencyObject;
+        if (focused is not (MenuItem or ContextMenu) && ActivationGuard.Enabled && _openMenu is { IsOpen: true } om)
+            focused = (DependencyObject?)MenuCursor ?? om; // verification launch: the menu cursor stands in for keyboard focus
         if (focused is MenuItem or ContextMenu)
         {
             var menu = focused as ContextMenu ?? ItemsControl.ItemsControlFromItemContainer(focused) as ItemsControl;
@@ -227,39 +279,42 @@ public sealed class PadNavigator
                     if (items.Count == 0) break;
                     int i = item is null ? -1 : items.IndexOf(item);
                     int next = i < 0 ? (cmd == NavCommand.Down ? 0 : items.Count - 1) : (i + (cmd == NavCommand.Down ? 1 : -1) + items.Count) % items.Count;
-                    items[next].Focus();
+                    FocusMenuItem(items[next]);
                     break;
                 case NavCommand.Right:
-                    if (item is { HasItems: true }) { item.IsSubmenuOpen = true; item.Dispatcher.BeginInvoke(() => FirstItem(item)?.Focus(), DispatcherPriority.Loaded); }
+                    if (item is { HasItems: true }) { item.IsSubmenuOpen = true; item.Dispatcher.BeginInvoke(() => FocusMenuItem(FirstItem(item)), DispatcherPriority.Loaded); }
                     break;
                 case NavCommand.Accept:
                     if (item is null) break;
-                    if (item.HasItems) { item.IsSubmenuOpen = true; item.Dispatcher.BeginInvoke(() => FirstItem(item)?.Focus(), DispatcherPriority.Loaded); }
+                    if (item.HasItems) { item.IsSubmenuOpen = true; item.Dispatcher.BeginInvoke(() => FocusMenuItem(FirstItem(item)), DispatcherPriority.Loaded); }
                     else if (UIElementAutomationPeer.CreatePeerForElement(item)?.GetPattern(PatternInterface.Invoke) is IInvokeProvider inv) inv.Invoke();
                     break;
                 case NavCommand.Left or NavCommand.Back or NavCommand.Menu:
-                    if (menu is MenuItem parent) { parent.IsSubmenuOpen = false; parent.Focus(); }
+                    if (menu is MenuItem parent) { parent.IsSubmenuOpen = false; FocusMenuItem(parent); }
                     else if (menu is ContextMenu cm) cm.IsOpen = false;
                     break;
             }
             return true;
         }
+        if (focused is not ComboBoxItem && ComboCursor is { } ccur) focused = ccur;
         if (focused is ComboBoxItem cbi && ItemsControl.ItemsControlFromItemContainer(cbi) is ComboBox combo)
         {
             switch (cmd)
             {
                 case NavCommand.Up or NavCommand.Down:
                     int idx = combo.ItemContainerGenerator.IndexFromContainer(cbi) + (cmd == NavCommand.Down ? 1 : -1);
-                    if (idx >= 0 && idx < combo.Items.Count && combo.ItemContainerGenerator.ContainerFromIndex(idx) is ComboBoxItem n) n.Focus();
+                    if (idx >= 0 && idx < combo.Items.Count && combo.ItemContainerGenerator.ContainerFromIndex(idx) is ComboBoxItem n) FocusComboItem(n);
                     break;
                 case NavCommand.Accept:
                     combo.SelectedItem = combo.ItemContainerGenerator.ItemFromContainer(cbi);
                     combo.IsDropDownOpen = false;
-                    combo.Focus();
+                    _comboCursor = null;
+                    SetFocus(combo);
                     break;
                 case NavCommand.Back or NavCommand.Menu:
                     combo.IsDropDownOpen = false;
-                    combo.Focus();
+                    _comboCursor = null;
+                    SetFocus(combo);
                     break;
             }
             return true;
@@ -274,6 +329,7 @@ public sealed class PadNavigator
     /// <summary>A WPF dialog (Edit, Controller, Settings, VNDB, Steam import): spatial focus, A activates, B cancels, LB/RB change tabs.</summary>
     private static void DialogCommand(Window dialog, NavCommand cmd)
     {
+        if (dialog is IPadDialog own && own.HandlePad(cmd)) return;
         switch (cmd)
         {
             case NavCommand.Back:
@@ -308,7 +364,8 @@ public sealed class PadNavigator
 
     /// <summary>Spatial move from the focused control to the nearest one in <paramref name="dir"/>; returns the new focus.</summary>
     /// <param name="edgeScroll">Called instead of a line scroll when nothing lies further up or down (v1.15: the main page glides).</param>
-    public static FrameworkElement? Move(FrameworkElement root, NavCommand dir, Func<FrameworkElement, bool>? exclude, Action<ScrollViewer, NavCommand>? edgeScroll = null)
+    /// <param name="rowFirst">v1.20 forms: Up / Down by rows (<see cref="SpatialNav.PickRowFirst"/>).</param>
+    public static FrameworkElement? Move(FrameworkElement root, NavCommand dir, Func<FrameworkElement, bool>? exclude, Action<ScrollViewer, NavCommand>? edgeScroll = null, bool rowFirst = false)
     {
         var focused = FocusOf(root) as FrameworkElement;
         if (focused is Slider s && dir is NavCommand.Left or NavCommand.Right && IsWithin(root, s))
@@ -328,7 +385,7 @@ public sealed class PadNavigator
         }
         else
         {
-            int i = SpatialNav.Pick(from, dir, rects);
+            int i = rowFirst ? SpatialNav.PickRowFirst(from, dir, rects) : SpatialNav.Pick(from, dir, rects);
             target = i < 0 ? null : cands[i];
             if (target is null)
             {
@@ -396,7 +453,7 @@ public sealed class PadNavigator
                 cb.Dispatcher.BeginInvoke(() =>
                 {
                     var c = cb.SelectedIndex >= 0 ? cb.ItemContainerGenerator.ContainerFromIndex(cb.SelectedIndex) : cb.ItemContainerGenerator.ContainerFromIndex(0);
-                    (c as UIElement)?.Focus();
+                    FocusComboItem(c as ComboBoxItem);
                 }, DispatcherPriority.Loaded);
                 return true;
             case TextBoxBase tb:
@@ -474,9 +531,22 @@ public sealed class PadNavigator
     /// <summary>The cover that currently shows the controller focus ring (diagnostics).</summary>
     public Controls.TiltPoster? FocusRingPoster => _ringPoster;
 
+    /// <summary>
+    /// v1.20: the window whose focus the halo shows: an owned dialog (Settings, Discover…) when it is in front or modal,
+    /// else the main window. Before, only the main window's focus was outlined, so dialogs showed no controller focus.
+    /// </summary>
+    private Window HaloScope()
+    {
+        var windows = Application.Current?.Windows.OfType<Window>().ToList() ?? new();
+        var active = windows.FirstOrDefault(w => w.IsActive);
+        if (active is not null && !ReferenceEquals(active, _main) && active.IsVisible) return active;
+        var dialog = windows.LastOrDefault(w => w.IsVisible && w.Owner is not null && !ReferenceEquals(w, _main));
+        return dialog is not null && (ComponentDispatcher.IsThreadModal || active is null) ? dialog : _main;
+    }
+
     private void UpdateHalo()
     {
-        var focused = PadMode ? FocusOf(_main) as FrameworkElement : null;
+        var focused = PadMode ? (Keyboard.FocusedElement is ComboBoxItem cbi ? cbi : (FrameworkElement?)ComboCursor ?? FocusOf(HaloScope()) as FrameworkElement) : null;
         var poster = focused is ListBoxItem li && PresentationSource.FromVisual(li)?.RootVisual is Window ? FindDescendantPoster(li) as Controls.TiltPoster : null;
         if (!ReferenceEquals(_ringPoster, poster))
         {
@@ -494,15 +564,16 @@ public sealed class PadNavigator
         if (target is null) return;
         var layer = AdornerLayer.GetAdornerLayer(target);
         if (layer is null) return;
-        var accent = (_main.TryFindResource("AccentBrush") as SolidColorBrush)?.Color ?? Color.FromRgb(0xF2, 0xA4, 0x88);
+        var accent = (Application.Current?.TryFindResource("AccentBrush") as SolidColorBrush)?.Color ?? Color.FromRgb(0xF2, 0xA4, 0x88);
         _halo = new FocusHalo(target, accent);
         layer.Add(_halo);
     }
 
     private static UIElement? HaloTarget(FrameworkElement? f)
     {
-        if (f is null || f is MenuItem or ContextMenu or ComboBoxItem or Window || f is ListBox) return null;
-        if (PresentationSource.FromVisual(f)?.RootVisual is not Window) return null; // popups draw their own highlight
+        if (f is null || f is MenuItem or ContextMenu or Window || f is ListBox) return null;
+        // Menus draw their own highlight; v1.20: a combo box's open list gets the halo too (its own highlight is faint).
+        if (f is not ComboBoxItem && PresentationSource.FromVisual(f)?.RootVisual is not Window) return null;
         if (OwnsFocusVisual?.Invoke(f) == true) return null;
         if (f is ListBoxItem li && FindDescendantPoster(li) is { } poster) return poster;
         return f;
@@ -510,26 +581,36 @@ public sealed class PadNavigator
 
     private static UIElement? FindDescendantPoster(DependencyObject root) => FindDescendant<Controls.TiltPoster>(root);
 
-    /// <summary>A clear ring around the control the controller is on: white core with a soft accent glow.</summary>
+    /// <summary>
+    /// One clear ring around the control the controller is on (the TV focus style): a dark edge, a white core and a soft accent
+    /// glow, so it reads on light and dark surfaces alike and differs from the selected, checked and hover looks (which never
+    /// use white outlines). v1.20: combo box items get an inset ring that stays inside their list (a dialog explains what
+    /// left / right do on a focused slider in its own footer).
+    /// </summary>
     private sealed class FocusHalo : Adorner
     {
-        private readonly Pen _core, _glow;
-        private readonly double _radius;
+        private readonly Pen _core, _glow, _edge;
+        private readonly double _radius, _inflate;
 
         public FocusHalo(UIElement adorned, Color accent) : base(adorned)
         {
             IsHitTestVisible = false;
-            _core = new Pen(new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF)), 3); _core.Freeze();
-            _glow = new Pen(new SolidColorBrush(Color.FromArgb(0x8C, accent.R, accent.G, accent.B)), 7); _glow.Freeze();
-            _radius = adorned is Controls.TiltPoster p ? p.CornerRadius + 5 : adorned is FrameworkElement { ActualHeight: < 44 } ? 9 : 12;
+            _core = new Pen(new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)), 3); _core.Freeze();
+            _edge = new Pen(new SolidColorBrush(Color.FromArgb(0xB0, 0x0A, 0x06, 0x07)), 6.5); _edge.Freeze();
+            _glow = new Pen(new SolidColorBrush(Color.FromArgb(0x8C, accent.R, accent.G, accent.B)), 10); _glow.Freeze();
+            _inflate = adorned is ComboBoxItem ? -2.5 : 5;
+            _radius = adorned is Controls.TiltPoster p ? p.CornerRadius + 5 : adorned is ComboBoxItem ? 6 : adorned is FrameworkElement { ActualHeight: < 44 } ? 9 : 12;
         }
 
         protected override void OnRender(DrawingContext dc)
         {
             var r = new Rect(AdornedElement.RenderSize);
-            r.Inflate(5, 5);
+            r.Inflate(_inflate, _inflate);
+            if (r.Width <= 0 || r.Height <= 0) return;
             dc.DrawRoundedRectangle(null, _glow, r, _radius, _radius);
+            dc.DrawRoundedRectangle(null, _edge, r, _radius, _radius);
             dc.DrawRoundedRectangle(null, _core, r, _radius, _radius);
+
         }
     }
 }

@@ -64,19 +64,14 @@
 
         <!-- Results -->
         <Grid Grid.Row="2" Margin="28,0,28,12">
-            <ListBox x:Name="Results" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Suggestions"
-                     KeyboardNavigation.DirectionalNavigation="Contained">
-                <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-                        <Setter Property="Padding" Value="0" />
-                        <Setter Property="Margin" Value="0,0,0,10" />
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                        <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
-                    </Style>
-                </ListBox.ItemContainerStyle>
-                <ListBox.ItemTemplate>
+            <!-- v1.20: a plain list whose rows hold the actions, so the controller lands on each result's Open on VNDB button
+                 (a ListBox item took focus itself and its button could never be reached) -->
+            <ScrollViewer x:Name="ResultsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" Padding="0,0,6,0">
+            <ItemsControl x:Name="Results" Focusable="False" AutomationProperties.Name="Suggestions" Margin="8,8,8,0">
+                <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border CornerRadius="10" Padding="12" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1">
+                        <Border x:Name="Row" CornerRadius="10" Padding="12" Margin="0,0,0,10" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1"
+                                AutomationProperties.Name="{Binding AccessibleName}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
@@ -100,7 +95,7 @@
                                     <TextBlock Text="{Binding Reason}" FontSize="13.5" Foreground="{DynamicResource AccentHoverBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
                                     <TextBlock Text="{Binding Facts}" FontSize="12.5" Foreground="{DynamicResource MutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" VerticalAlignment="Center" Click="Open_Click" Padding="12,6"
+                                <Button Grid.Column="2" Tag="result" Style="{StaticResource SecondaryButton}" VerticalAlignment="Center" Click="Open_Click" Padding="12,6"
                                         AutomationProperties.Name="{Binding Title, StringFormat=Open {0} on VNDB}" ToolTip="Opens the VNDB page in your browser">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="Open on VNDB" />
@@ -110,8 +105,9 @@
                             </Grid>
                         </Border>
                     </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            </ScrollViewer>
             <StackPanel x:Name="EmptyPanel" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="520">
                 <TextBlock x:Name="EmptyTitle" Text="Choose what to base suggestions on" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
                 <TextBlock x:Name="EmptyText" Style="{StaticResource Muted}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0"
@@ -124,7 +120,8 @@
         <Border Grid.Row="3" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,12">
             <Grid>
                 <TextBlock x:Name="FooterText" Style="{StaticResource Hint}" VerticalAlignment="Center" Text="Covers flagged as suggestive or violent on VNDB are hidden. Data from vndb.org." />
-                <Button Style="{StaticResource SecondaryButton}" Content="Close" IsCancel="True" HorizontalAlignment="Right" MinWidth="100" Click="Close_Click" />
+                <Button x:Name="CloseButton" Style="{StaticResource SecondaryButton}" Content="Close" IsCancel="True" HorizontalAlignment="Right" MinWidth="100" Click="Close_Click"
+                        AutomationProperties.Name="Close Discover" />
             </Grid>
         </Border>
     </Grid>
