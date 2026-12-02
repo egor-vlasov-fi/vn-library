@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using VNLibrary.Core.Steam;
 
@@ -58,14 +58,55 @@ public static class LibrarySearch
     }
 }
 
-/// <summary>Shelf filters (v1.5): favorites and reading status. Combined with AND; statuses with OR.</summary>
+/// <summary>
+/// Shelf filters (v1.5): favorites and reading status. Combined with AND; statuses with OR. v1.26: personal tags (any of the
+/// ticked tags), source (Steam / on this PC) and launch history, used by the Library filter, saved filters and user smart
+/// collections alike.
+/// </summary>
 public sealed record LibraryFilter(bool FavoritesOnly = false, IReadOnlySet<ReadingStatus?>? Statuses = null)
 {
     public static readonly LibraryFilter None = new();
-    public bool IsActive => FavoritesOnly || Statuses is { Count: > 0 };
+    /// <summary>v1.26 personal tag ids: an edition matches when it has any of them.</summary>
+    public IReadOnlySet<Guid>? Tags { get; init; }
+    public SourceFilter Source { get; init; }
+    public PlayedFilter Played { get; init; }
 
-    public bool Matches(LibraryEntry e) =>
-        (!FavoritesOnly || e.Favorite) && (Statuses is not { Count: > 0 } s || s.Contains(e.ReadingStatus));
+    public bool IsActive => FavoritesOnly || Statuses is { Count: > 0 } || Tags is { Count: > 0 } || Source != SourceFilter.Any || Played != PlayedFilter.Any;
+
+    /// <summary>Without tag lookup (no tag rule can match then).</summary>
+    public bool Matches(LibraryEntry e) => Matches(e, null);
+
+    /// <param name="tagsOf">The edition's personal tag ids (null: tag rules never match).</param>
+    public bool Matches(LibraryEntry e, Func<Guid, IReadOnlySet<Guid>>? tagsOf) =>
+        (!FavoritesOnly || e.Favorite)
+        && (Statuses is not { Count: > 0 } s || s.Contains(e.ReadingStatus))
+        && (Tags is not { Count: > 0 } t || (tagsOf?.Invoke(e.Id) is { } mine && t.Overlaps(mine)))
+        && Source switch { SourceFilter.Steam => e.Source == EntrySource.Steam, SourceFilter.Local => e.Source == EntrySource.Local, _ => true }
+        && Played switch { PlayedFilter.Played => e.LastPlayedUtc is not null, PlayedFilter.NeverPlayed => e.LastPlayedUtc is null, _ => true };
+
+    /// <summary>Same criteria (sets compared by content), e.g. the shelf filter still equals a saved filter.</summary>
+    public bool SameAs(LibraryFilter? o) =>
+        o is not null && FavoritesOnly == o.FavoritesOnly && Source == o.Source && Played == o.Played
+        && SetEq(Statuses, o.Statuses) && SetEq(Tags, o.Tags);
+
+    private static bool SetEq<T>(IReadOnlySet<T>? a, IReadOnlySet<T>? b) =>
+        (a is not { Count: > 0 } && b is not { Count: > 0 }) || (a is { Count: > 0 } && b is { Count: > 0 } && a.SetEquals(b));
+
+    public LibraryFilter WithTag(Guid tag, bool on)
+    {
+        var set = new HashSet<Guid>(Tags ?? new HashSet<Guid>());
+        if (on) set.Add(tag); else set.Remove(tag);
+        return this with { Tags = set.Count == 0 ? null : set };
+    }
+
+    public LibraryFilter WithoutTag(Guid tag) => WithTag(tag, false);
+
+    public LibraryFilter WithStatusToggled(ReadingStatus? status)
+    {
+        var set = new HashSet<ReadingStatus?>(Statuses ?? new HashSet<ReadingStatus?>());
+        if (!set.Remove(status)) set.Add(status);
+        return this with { Statuses = set.Count == 0 ? null : set };
+    }
 
     /// <summary>
     /// v1.17 status picker (beside search): one choice — All, one status, or No status. Keeps the favorites part, so the picker
@@ -91,14 +132,42 @@ public sealed record LibraryFilter(bool FavoritesOnly = false, IReadOnlySet<Read
         ? string.Join(", ", s.OrderBy(ReadingStatusText.Order).Select(ReadingStatusText.Name))
         : "All statuses";
 
-    /// <summary>Short label for the filter button: "Favorites · Reading, On hold".</summary>
-    public string Describe()
+    /// <summary>Short label for the filter button: "Favorites · Reading, On hold · #comfy".</summary>
+    public string Describe() => Describe(null);
+
+    /// <param name="tagName">Name of a personal tag id (null or unknown ids are skipped).</param>
+    public string Describe(Func<Guid, string?>? tagName)
     {
         var parts = new List<string>();
         if (FavoritesOnly) parts.Add("Favorites");
         if (Statuses is { Count: > 0 } s)
             parts.Add(string.Join(", ", s.OrderBy(ReadingStatusText.Order).Select(ReadingStatusText.Name)));
+        if (Tags is { Count: > 0 } t && tagName is not null)
+        {
+            var names = t.Select(id => tagName(id) ?? "(deleted tag)").OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).Select(n => "#" + n).ToList();
+            if (names.Count > 0) parts.Add(string.Join(" or ", names));
+        }
+        if (Source != SourceFilter.Any) parts.Add(Source == SourceFilter.Steam ? "Steam" : "On this PC");
+        if (Played != PlayedFilter.Any) parts.Add(Played == PlayedFilter.Played ? "Played" : "Never played");
         return parts.Count == 0 ? "All" : string.Join(" · ", parts);
+    }
+
+    /// <summary>v1.26 a smart collection's rule in words: "Favorites, with status Reading, tagged #comfy, on Steam".</summary>
+    public string RuleText(Func<Guid, string?>? tagName)
+    {
+        var parts = new List<string>();
+        if (FavoritesOnly) parts.Add("favorites");
+        if (Statuses is { Count: > 0 } s) parts.Add("status " + string.Join(" or ", s.OrderBy(ReadingStatusText.Order).Select(ReadingStatusText.Name)));
+        if (Tags is { Count: > 0 } t && tagName is not null)
+        {
+            var names = t.Select(id => tagName(id) ?? "(deleted tag)").OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).Select(n => "#" + n).ToList();
+            if (names.Count > 0) parts.Add("tagged " + string.Join(" or ", names));
+        }
+        if (Source != SourceFilter.Any) parts.Add(Source == SourceFilter.Steam ? "Steam editions" : "on this PC");
+        if (Played != PlayedFilter.Any) parts.Add(Played == PlayedFilter.Played ? "played" : "never played");
+        if (parts.Count == 0) return "Every game";
+        var text = string.Join(", ", parts);
+        return char.ToUpperInvariant(text[0]) + text[1..];
     }
 }
 

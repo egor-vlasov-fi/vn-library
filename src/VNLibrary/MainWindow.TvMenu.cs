@@ -58,6 +58,10 @@ public partial class MainWindow
                 () => TogglePlayNext(vm, "TV game menu")) { Glyph = queued >= 0 ? "" : "", Key = "playnext" },
             new(null, false, "Collections", false, inCollections > 0 ? $"Collections: in {inCollections}" : "Collections",
                 () => OpenTvGameCollections(vm, anchor, part, rowId)) { Glyph = "", Note = inCollections > 0 ? $"In {inCollections}" : "", Opens = true, Key = "collections" },
+            new(null, false, "Bookmarks", false, vm.HasBookmarks ? $"Bookmarks: {vm.BookmarkSummary}" : "Bookmarks", // v1.26
+                () => OpenTvBookmarks(vm, anchor, part, rowId)) { Glyph = "\uE8A4", Note = _marks.Count(vm.Id) is int bn and > 0 ? $"{bn}" : "", Opens = true, Key = "bookmarks" },
+            new(null, false, "Tags", false, vm.HasPersonalTags ? $"Tags: {vm.PersonalTags}" : "Tags", // v1.26 personal tags
+                () => OpenTvGameTags(vm, anchor, part, rowId)) { Glyph = "", Note = vm.HasPersonalTags ? vm.PersonalTagsText : "", Opens = true, Key = "tags" },
             new(null, false, "Artwork & more", false, "Artwork and more",
                 () => OpenTvGameMore(vm, anchor, part, rowId)) { Glyph = "", Note = "Artwork, settings, VNDB", Opens = true, Key = "more" },
         };
@@ -131,6 +135,7 @@ public partial class MainWindow
                 { Glyph = "", Note = n == 0 ? "Empty" : $"{n}", SavedText = "Showing", Key = id.ToString() });
         }
         rows.Add(new SheetRow(null, false, "New collection…", false, "New collection", () => NewCollection(null)) { Glyph = "", Key = "new" });
+        rows.Add(new SheetRow(null, false, "New smart collection…", false, "New smart collection", () => NewEmptySmart(anchor)) { Glyph = "", Note = "fills itself by a rule", Key = "newsmart" }); // v1.26
         if (_vm.ActiveCollectionId is Guid active && _vm.Collections.Get(active) is { } cur)
         {
             rows.Add(new SheetRow(null, false, $"Rename “{cur.Name}”…", false, $"Rename {cur.Name}", () => RenameCollection(active)) { Glyph = "", Key = "rename" });

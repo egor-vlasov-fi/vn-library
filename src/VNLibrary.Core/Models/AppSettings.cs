@@ -1,4 +1,4 @@
-namespace VNLibrary.Core.Models;
+﻿namespace VNLibrary.Core.Models;
 
 /// <summary>v1.13 Library shelf order. Pinned editions come first in both.</summary>
 public enum LibrarySort { Title = 0, LastPlayed = 1 }
@@ -64,6 +64,17 @@ public sealed class AppSettings
     public bool TvLaunchSheet { get; set; } = true;
     /// <summary>v1.25 TV Mode motion: Off, Subtle (default) or Full. Windows' reduced-motion setting takes precedence.</summary>
     public string TvMotion { get; set; } = Motion.Default;
+    /// <summary>v1.26 TV Mode accent (<see cref="TvAppearance.Accents"/>); "Theme" = the app's own accent.</summary>
+    public string TvAccent { get; set; } = TvAppearance.ThemeAccent;
+    /// <summary>v1.26 what fills TV Mode's background: Artwork (the selected game's, default), Image (<see cref="TvBackgroundImage"/>) or Theme.</summary>
+    public string TvBackground { get; set; } = TvAppearance.BackgroundArtwork;
+    public string? TvBackgroundImage { get; set; }
+    /// <summary>v1.26 optional welcome screen when TV Mode starts; A / Start goes to <see cref="TvWelcomeStart"/>.</summary>
+    public bool TvWelcome { get; set; }
+    public string? TvWelcomeImage { get; set; }
+    public string TvWelcomeStart { get; set; } = TvAppearance.StartLast;
+    /// <summary>v1.26 the TV page last shown (Library, Continue, WantToRead), for the welcome screen's "Where I left off".</summary>
+    public string? TvLastPage { get; set; }
     /// <summary>v1.24 TV UI size as a scale factor of the 1920×1080 design.</summary>
     public double TvUiScale => TvUiSize switch { "Compact" => 0.88, "Large" => 1.14, _ => 1.0 };
 

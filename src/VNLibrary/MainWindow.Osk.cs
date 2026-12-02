@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -25,6 +25,10 @@ public partial class MainWindow
     private bool _oskShift;
     private readonly List<Button> _oskLetterKeys = new();
     private bool OskOpen => _osk is { Visibility: Visibility.Visible };
+    /// <summary>v1.26 naming (tags, collections, saved filters): a heading above the field, and who gets the result.</summary>
+    private string? _oskTitle;
+    private Action<bool, string>? _oskDone;
+    private TextBlock? _oskHeading;
 
     private static readonly string[] OskRows = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.-"];
 
@@ -38,6 +42,8 @@ public partial class MainWindow
         _oskShift = false;
         UpdateOskKeys();
         UpdateOskText();
+        _oskHeading!.Text = _oskTitle ?? "";
+        _oskHeading.Visibility = _oskTitle is null ? Visibility.Collapsed : Visibility.Visible;
         double s = Math.Max(0.8, TvScale.ScaleX);
         _oskCard!.LayoutTransform = new ScaleTransform(s, s);
         _oskCard.Margin = new Thickness(0, 0, 0, 104 * TvScale.ScaleY); // above the footer, so its hints stay readable
@@ -55,6 +61,15 @@ public partial class MainWindow
         if (!keep) t.Text = _oskOriginal;
         _osk!.Visibility = Visibility.Collapsed;
         _oskTarget = null;
+        if (_oskDone is { } done)
+        {
+            // v1.26 naming: the caller decides where focus goes next (back to the sheet row it came from).
+            _oskDone = null; _oskTitle = null;
+            Log.Info($"On-screen keyboard closed ({how}; {(keep ? "kept" : "cancelled")}): '{t.Text}'");
+            done(keep, t.Text);
+            if (_tv) QueueTvHints();
+            return;
+        }
         PadNavigator.SetFocus(t); // exact focus return: the field
         t.CaretIndex = t.Text.Length;
         if (_tv) QueueTvHints();
@@ -93,7 +108,7 @@ public partial class MainWindow
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 40), Padding = new Thickness(30, 24, 30, 20),
             CornerRadius = new CornerRadius(26), Background = (Brush)FindResource("T_F51D1518"), BorderBrush = (Brush)FindResource("T_40F2A488"), BorderThickness = new Thickness(1.5),
-            Child = new StackPanel { Children = { field, keys, hint } },
+            Child = new StackPanel { Children = { (_oskHeading = new TextBlock { FontSize = 26, FontWeight = FontWeights.SemiBold, Margin = new Thickness(4, 0, 0, 12), Foreground = (Brush)FindResource("T_FFF8F1EC") }), field, keys, hint } },
             Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 40, ShadowDepth = 8, Direction = 270, Opacity = 0.55, Color = Colors.Black },
         };
         System.Windows.Automation.AutomationProperties.SetName(_oskCard, "On-screen keyboard");

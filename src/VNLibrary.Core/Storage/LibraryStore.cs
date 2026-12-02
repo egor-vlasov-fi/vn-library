@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Nodes;
 using VNLibrary.Core.Models;
 
@@ -101,6 +101,21 @@ public sealed class LibraryStore
     {
         lock (_sidecarLock) { Sidecar.WriteWantToRead(items); Sidecar.Save(); }
     }
+
+    // ---- v1.26 personal tags, saved filters, user smart collections (preview-data.json only) ----
+
+    public List<PersonalTag> LoadTags() { lock (_sidecarLock) return Sidecar.ReadTags(); }
+    public void SaveTags(IEnumerable<PersonalTag> tags) { lock (_sidecarLock) { Sidecar.WriteTags(tags); Sidecar.Save(); } }
+    public List<NamedFilter> LoadNamed(string section) { lock (_sidecarLock) return Sidecar.ReadNamed(section); }
+    public List<Bookmark> LoadBookmarks() { lock (_sidecarLock) return Sidecar.ReadBookmarks(); }
+    public void SaveBookmarks(IEnumerable<Bookmark> items) { lock (_sidecarLock) { Sidecar.WriteBookmarks(items); Sidecar.Save(); } }
+    /// <summary>v1.26 portable backup: a copy of a whole preview-data.json section.</summary>
+    public System.Text.Json.Nodes.JsonNode? RawSection(string section) { lock (_sidecarLock) return Sidecar.Raw(section); }
+    public void SetRawSections(IReadOnlyDictionary<string, System.Text.Json.Nodes.JsonNode?> sections)
+    {
+        lock (_sidecarLock) { foreach (var (k, v) in sections) Sidecar.SetRaw(k, v); Sidecar.Save(); }
+    }
+    public void SaveNamed(string section, IEnumerable<NamedFilter> items) { lock (_sidecarLock) { Sidecar.WriteNamed(section, items); Sidecar.Save(); } }
 
     /// <summary>v1.21: where a saved work's cover is cached (relative path under the data folder, and the full path).</summary>
     public (string Relative, string Full) WantCoverPath(string vnId)

@@ -87,6 +87,7 @@ public partial class MainWindow
         }
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("New collection…", "", () => NewCollection(null)));
+        menu.Items.Add(Item("New smart collection…", "", () => NewEmptySmart(anchor), note: "fills itself by a rule")); // v1.26
         if (_vm.ActiveCollectionId is Guid active && _vm.Collections.Get(active) is { } cur)
         {
             menu.Items.Add(Item($"Rename “{cur.Name}”…", "", () => RenameCollection(active)));

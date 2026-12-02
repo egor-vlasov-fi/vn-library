@@ -111,6 +111,7 @@ public partial class MainWindow : IPadHost
             t.Tick += (_, _) =>
             {
                 // Half size, kept in memory; encoded after the last frame so the capture barely disturbs the animation.
+                root.UpdateLayout(); // v1.26: what the next real frame shows (children added this tick are laid out)
                 int w = (int)(root.ActualWidth / 2), h = (int)(root.ActualHeight / 2);
                 var dv = new System.Windows.Media.DrawingVisual();
                 using (var dc = dv.RenderOpen()) dc.DrawRectangle(new System.Windows.Media.VisualBrush(root), null, new Rect(0, 0, w, h));
@@ -131,6 +132,15 @@ public partial class MainWindow : IPadHost
             if (press is { } cmd0) _pad.Handle(cmd0, "debug");
             sw.Restart();
             t.Start();
+            handled = true;
+            return 1;
+        }
+        if (msg == WM_COPYDATA && System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam) is { dwData: 4 } byName)
+        {
+            // v1.26 verification hook: "focus:Name" focuses, "click:Name" clicks the first visible control whose automation name
+            // (or x:Name) is Name, in the main window (stable targets instead of long D-pad walks).
+            var text = System.Runtime.InteropServices.Marshal.PtrToStringUni(byName.lpData, byName.cbData / 2);
+            Dispatcher.BeginInvoke(() => DebugByName(text), DispatcherPriority.Input);
             handled = true;
             return 1;
         }
@@ -160,6 +170,30 @@ public partial class MainWindow : IPadHost
         return IntPtr.Zero;
     }
 
+    private void DebugByName(string text)
+    {
+        int colon = text.IndexOf(':');
+        if (colon < 0) return;
+        string verb = text[..colon], name = text[(colon + 1)..];
+        FrameworkElement? found = null;
+        bool Match(string an) => name.EndsWith('*') ? an.StartsWith(name[..^1], StringComparison.Ordinal) : an == name;
+        void Walk(DependencyObject d)
+        {
+            if (found is not null) return;
+            if (d is FrameworkElement fe && fe.IsVisible && (Match(System.Windows.Automation.AutomationProperties.GetName(fe)) || fe.Name == name)) { found = fe; return; }
+            int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(d);
+            for (int i = 0; i < n; i++) Walk(System.Windows.Media.VisualTreeHelper.GetChild(d, i));
+        }
+        foreach (var w in OwnedWindows.OfType<Window>().Where(w => w.IsVisible).Reverse()) Walk(w); // dialogs first (Settings, import preview)
+        Walk(this);
+        if (found is null) { Log.Warn($"Debug by name: '{name}' not found"); return; }
+        if (verb == "click" && found is System.Windows.Controls.RadioButton rb) { rb.IsChecked = true; PadNavigator.SetFocus(rb); }
+        else if (verb == "click" && found is System.Windows.Controls.CheckBox cb) { cb.IsChecked = cb.IsChecked != true; PadNavigator.SetFocus(cb); }
+        else if (verb == "click" && found is System.Windows.Controls.Primitives.ButtonBase bb) { PadNavigator.SetFocus(bb); bb.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, bb)); }
+        else PadNavigator.SetFocus(found);
+        Log.Info($"Debug {verb}: '{name}' → focus {PadNavigator.DescribeFocus(this)}");
+    }
+
     public void ApplyControllerSettings() => _pad.Enabled = S.Settings.ControllerNavigation;
 
     // ---------- Commands ----------
@@ -170,6 +204,7 @@ public partial class MainWindow : IPadHost
     public bool HandlePad(NavCommand cmd)
     {
         if (OskOpen) { HandleOskPad(cmd); return true; } // v1.25 on-screen keyboard
+        if (_tv && HandleWelcomePad(cmd)) return true;    // v1.26 welcome screen: Start (≡) starts, it doesn't open the Window menu
         if (cmd == NavCommand.Window)
         {
             // v1.20 Menu ≡: the Window menu (minimize / maximize / exit), from anywhere but the note editor (it is typing).

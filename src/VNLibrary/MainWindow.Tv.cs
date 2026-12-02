@@ -131,6 +131,7 @@ public partial class MainWindow
         _tvClockTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(15), DispatcherPriority.Background, (_, _) => TvClock.Text = DateTime.Now.ToString("t"), Dispatcher);
         TvClock.Text = DateTime.Now.ToString("t");
         _tvClockTimer.Start();
+        ApplyTvAccent(); // v1.26
         UpdateTvArt();
         UpdateTvScale();
         Log.Info($"TV Mode on ({origin}) on {info.szDevice} {info.rcMonitor.Right - info.rcMonitor.Left}x{info.rcMonitor.Bottom - info.rcMonitor.Top} at {info.rcMonitor.Left},{info.rcMonitor.Top}, scale {VisualTreeHelperDpi():0.##}; desktop window {_tvDesktop.Value.Bounds} {_tvDesktop.Value.State}; motion {TvMotion} (setting {S.Settings.TvMotion}, Windows animations {(SystemParameters.ClientAreaAnimation ? "on" : "off")})");
@@ -147,8 +148,9 @@ public partial class MainWindow
     }
 
     /// <summary>Continue with the first row's Play; no recent games: Library with a cover; empty library: Add.</summary>
-    private void OpenTvStart()
+    private void OpenTvStart(bool skipWelcome = false)
     {
+        if (!skipWelcome && S.Settings.TvWelcome) { ShowTvWelcome(); return; } // v1.26
         if (_tvRecent.Count > 0) { ShowTvPage(LibraryPage.Continue); FocusTvGame(_tvRecent[0], "play"); }
         else if (_vm.PlayNext.Count > 0) { ShowTvPage(LibraryPage.Continue); FocusTvGame(null, "qplay"); } // v1.18: nothing played yet, but games are queued
         else { ShowTvPage(LibraryPage.Library); FocusTvGame(null, "cover"); }
@@ -333,6 +335,7 @@ public partial class MainWindow
         bool changed = page != _tvPage;
         var from = _tvPage;
         _tvPage = page;
+        if (!TvWelcomeOpen) RememberTvPage(page); // v1.26 "Where I left off" for the welcome screen
         if (changed) UpdateTvGlyphs(); // v1.22: the bumper glyphs follow the page
         OnTvPageShown(from, page);   // v1.23: Want to read list, scroll position and backdrop
         UpdateTvEmptyStates();
@@ -371,6 +374,17 @@ public partial class MainWindow
     private void TvStatus_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm && sender is FrameworkElement fe) OpenStatusMenu(vm, fe); }
 
     // ---------- Focus ----------
+
+    /// <summary>v1.26 which overlays are open (bit per overlay), to tell "a choice opened something new" from "a page was already open".</summary>
+    private int OverlaySignature()
+    {
+        bool[] open = [NoteOverlay.Visibility == Visibility.Visible, DetailsOverlay.Visibility == Visibility.Visible, DescriptionOverlay.Visibility == Visibility.Visible,
+            ViewerOverlay.Visibility == Visibility.Visible, PickerOverlay.Visibility == Visibility.Visible, TvControllerOpen, TvCollectionsOpen, DiscoverOpen, ShuffleOpen,
+            OwnedWindows.OfType<Window>().Any(w => w.IsVisible)];
+        int sig = 0;
+        for (int i = 0; i < open.Length; i++) if (open[i]) sig |= 1 << i;
+        return sig;
+    }
 
     private bool OverlayOpen => NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible
         || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
@@ -620,6 +634,7 @@ public partial class MainWindow
     private bool HandleTvPad(NavCommand cmd)
     {
         if (_tvTransition) return true;
+        if (HandleWelcomePad(cmd)) return true; // v1.26 welcome screen
         _tvDetailsFinishClose?.Invoke(); // v1.25: transitions never swallow a press
         SkipTvReveal();                  // v1.25: a press shows an opening collection at once
         if (TvControllerOpen) { HandleTvControllerPad(cmd); return true; } // v1.24 controller settings page
@@ -782,6 +797,7 @@ public partial class MainWindow
     {
         if (!_tv) return;
         int v = ++_tvArtVersion;
+        if (ApplyTvBackgroundOverride(v)) return; // v1.26 fixed image or theme background
         var wantArt = WantArtSubject(); // v1.23: on Want to read, the focused saved work's cached wide art (or the theme)
         var entry = _tvPage == LibraryPage.WantToRead ? null : _vm.Selected?.Model;
         var paths = S.Paths; var shots = S.Screenshots;

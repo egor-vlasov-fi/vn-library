@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -34,6 +34,7 @@ public sealed class PreviewSidecar
     [
         "glassEnabled", "theme", "showContinueBanner", "screenshotKey", "shutterSound", "librarySort", "textScale",
         "controllerNavigation", "returnToLauncherOnExit", "tvUiSize", "tvLaunchSheet", "tvMotion",
+        "tvAccent", "tvBackground", "tvBackgroundImage", "tvWelcome", "tvWelcomeImage", "tvWelcomeStart", "tvLastPage", // v1.26
     ];
 
     /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>
@@ -179,6 +180,37 @@ public sealed class PreviewSidecar
         var arr = new JsonArray();
         foreach (var i in items) arr.Add(JsonSerializer.SerializeToNode(i, WantJson));
         _root[WantToReadSection] = new JsonObject { ["items"] = arr, ["savedUtc"] = DateTime.UtcNow };
+    }
+
+    // ---- v1.26 personal tags, saved filters, user smart collections: own sections, only here ----
+
+    public const string TagsSection = "tags", SavedFiltersSection = "savedFilters", SmartCollectionsSection = "smartCollections", BookmarksSection = "bookmarks";
+
+    /// <summary>Every section a portable backup carries besides the entries (all of them live only in this file).</summary>
+    public static readonly string[] PersonalSections = [CollectionsSection, PlayNextSection, WantToReadSection, TagsSection, SavedFiltersSection, SmartCollectionsSection, BookmarksSection];
+
+    public List<Models.Bookmark> ReadBookmarks() => Models.BookmarkSet.FromJson(_root[BookmarksSection]?["items"]);
+
+    public void WriteBookmarks(IEnumerable<Models.Bookmark> items) =>
+        _root[BookmarksSection] = new JsonObject { ["items"] = Models.BookmarkSet.ToJson(items), ["savedUtc"] = DateTime.UtcNow };
+
+    public List<Models.PersonalTag> ReadTags() => Models.PersonalJson.Tags(_root[TagsSection]?["items"]);
+
+    public void WriteTags(IEnumerable<Models.PersonalTag> tags) =>
+        _root[TagsSection] = new JsonObject { ["items"] = Models.PersonalJson.Tags(tags), ["savedUtc"] = DateTime.UtcNow };
+
+    public List<Models.NamedFilter> ReadNamed(string section) => Models.PersonalJson.Named(_root[section]?["items"]);
+
+    public void WriteNamed(string section, IEnumerable<Models.NamedFilter> items) =>
+        _root[section] = new JsonObject { ["items"] = Models.PersonalJson.Named(items), ["savedUtc"] = DateTime.UtcNow };
+
+    /// <summary>v1.26 portable backup: a copy of a whole section (null when absent).</summary>
+    public JsonNode? Raw(string section) => _root[section]?.DeepClone();
+
+    /// <summary>v1.26 portable backup: replace a whole section.</summary>
+    public void SetRaw(string section, JsonNode? value)
+    {
+        if (value is null) _root.Remove(section); else _root[section] = value.DeepClone();
     }
 
     private static bool Merge(JsonObject target, JsonObject rec, string[] fields, bool anchorSession)

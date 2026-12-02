@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -52,16 +52,9 @@ public partial class MainWindow
             if (path is null) { _vm.SetStatus("Couldn't get this picture. You may be offline: try again when you're connected.", error: true); Log.Warn($"Copy image ({how}): no file"); return; }
             var bmp = await Task.Run(() => Art.Load(path, 0));
             if (bmp is null) { _vm.SetStatus("Couldn't read this picture.", error: true); return; }
-            var data = new DataObject();
-            data.SetImage(bmp);
-            data.SetFileDropList(new System.Collections.Specialized.StringCollection { path });
-            for (int attempt = 0; ; attempt++)
-            {
-                try { Clipboard.SetDataObject(data, copy: true); break; }
-                catch (System.Runtime.InteropServices.COMException) when (attempt < 4) { await Task.Delay(60); } // the clipboard is briefly busy
-            }
+            var where = await ClipboardSink.SetImageAsync(bmp, path, S.Paths.Root); // v1.26: test runs never touch the real clipboard
             _vm.SetStatus("Image copied.");
-            Log.Info($"Copy image ({how}): {bmp.PixelWidth}x{bmp.PixelHeight} from {Path.GetFileName(path)}");
+            Log.Info($"Copy image ({how}): {bmp.PixelWidth}x{bmp.PixelHeight} from {Path.GetFileName(path)} ({where})");
         }
         catch (Exception ex) { Log.Warn($"Copy image failed: {ex.Message}"); _vm.SetStatus("Couldn't copy the picture. Try again.", error: true); }
         finally { _shotBusy = false; }
@@ -179,9 +172,9 @@ public partial class MainWindow
     /// <summary>Viewer keys: H hides / shows the controls, Ctrl+C copies, Ctrl+S saves (F12 keeps its capture job).</summary>
     private bool ViewerKey(KeyEventArgs e)
     {
-        if (e.Key == Key.H && Keyboard.Modifiers == ModifierKeys.None) { SetViewerClean(!_viewerClean); return true; }
-        if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && CurrentViewerItem is { } c) { CopyShot(c, "Ctrl+C"); return true; }
-        if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control && CurrentViewerItem is { } s) { SaveShotAs(s, "Ctrl+S", ViewerTitle); return true; }
+        if (e.Key == Key.H && Mods == ModifierKeys.None) { SetViewerClean(!_viewerClean); return true; }
+        if (e.Key == Key.C && Mods == ModifierKeys.Control && CurrentViewerItem is { } c) { CopyShot(c, "Ctrl+C"); return true; }
+        if (e.Key == Key.S && Mods == ModifierKeys.Control && CurrentViewerItem is { } s) { SaveShotAs(s, "Ctrl+S", ViewerTitle); return true; }
         if (e.Key == Key.Escape && _viewerClean) { SetViewerClean(false); return true; }
         return false;
     }
@@ -216,16 +209,77 @@ public partial class MainWindow
     /// <summary>Desktop: right click on a Details thumbnail.</summary>
     private void Shot_PreviewRightDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not FrameworkElement thumb || ShotItemOf(thumb) is not { } item) return;
+        if (sender is not FrameworkElement thumb || ShotItemOf(thumb) is null) return;
         e.Handled = true;
+        OpenShotMenu(thumb, atPointer: true, "right click");
+    }
+
+    /// <summary>The thumbnail's menu: Open, Copy image, Save image as… (right click at the pointer; the Menu key / Shift+F10 below it).</summary>
+    private void OpenShotMenu(FrameworkElement thumb, bool atPointer, string how)
+    {
+        if (ShotItemOf(thumb) is not { } item) return;
         string title = _vm.Selected?.Title ?? "Screenshot";
-        var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = thumb, Placement = PlacementMode.MousePoint };
+        var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = thumb, Placement = atPointer ? PlacementMode.MousePoint : PlacementMode.Bottom };
         menu.Items.Add(Item("Open", "", () => (thumb as Button)?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Item("Copy image", "", () => CopyShot(item, "right click")));
-        menu.Items.Add(Item("Save image as…", "", () => SaveShotAs(item, "right click", title)));
-        menu.Opened += (_, _) => AnimateMenuIn(menu);
+        menu.Items.Add(Item("Copy image", "", () => CopyShot(item, how)));
+        menu.Items.Add(Item("Save image as…", "", () => SaveShotAs(item, how, title)));
+        menu.Opened += (_, _) => { AnimateMenuIn(menu); if (!atPointer && menu.Items.OfType<MenuItem>().FirstOrDefault() is { } first) first.Focus(); };
         menu.Closed += (_, _) => Dispatcher.BeginInvoke(() => { if (thumb.IsVisible && !OverlayOpen && Keyboard.FocusedElement is not MenuItem) thumb.Focus(); }, DispatcherPriority.Loaded);
         menu.IsOpen = true;
+        Log.Info($"Screenshot menu ({how}) on thumbnail {(thumb.DataContext as ShotItem)?.Index}");
+    }
+
+    /// <summary>v1.26 Desktop keys on a focused Details thumbnail: Menu key / Shift+F10 = its menu, Ctrl+C = Copy image, Ctrl+S = Save image as….</summary>
+    private bool ShotThumbKey(KeyEventArgs e)
+    {
+        if (_tv || Keyboard.FocusedElement is not Button { DataContext: ShotItem } thumb || ShotItemOf(thumb) is not { } item) return false;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.Apps || (key == Key.F10 && Mods == ModifierKeys.Shift)) { OpenShotMenu(thumb, atPointer: false, key == Key.Apps ? "Menu key" : "Shift+F10"); return true; }
+        if (key == Key.C && Mods == ModifierKeys.Control) { CopyShot(item, "Ctrl+C on thumbnail"); return true; }
+        if (key == Key.S && Mods == ModifierKeys.Control) { SaveShotAs(item, "Ctrl+S on thumbnail", _vm.Selected?.Title ?? "Screenshot"); return true; }
+        return false;
+    }
+
+    // ---------- v1.26 verification: key chords (posted keys can't carry Ctrl / Shift) ----------
+
+    /// <summary>Modifiers for key handling: the keyboard's, or a verification hook's simulated chord.</summary>
+    private ModifierKeys Mods => _debugMods ?? Keyboard.Modifiers;
+    private ModifierKeys? _debugMods;
+
+    /// <summary>Verification hook (VNLIBRARY_DEBUG_WINDOW only): WM_APP+0x5A, wParam = virtual key, lParam = modifiers
+    /// (1 Ctrl, 2 Shift, 4 Alt) runs the window's key handling as if that chord were pressed. wParam 2 (VK_RBUTTON) = a right
+    /// click on the focused Details thumbnail (the same handler as the mouse).</summary>
+    private IntPtr ChordHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg != 0x8000 + 0x5A) return IntPtr.Zero;
+        handled = true;
+        int vk = (int)wParam, m = (int)lParam;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (vk == 2)
+            {
+                if (Keyboard.FocusedElement is FrameworkElement { DataContext: ShotItem } t) OpenShotMenu(t, atPointer: false, "right click (debug)");
+                else Log.Warn("Chord hook: right click needs a focused thumbnail");
+                return;
+            }
+            var mods = ((m & 1) != 0 ? ModifierKeys.Control : 0) | ((m & 2) != 0 ? ModifierKeys.Shift : 0) | ((m & 4) != 0 ? ModifierKeys.Alt : 0);
+            var key = KeyInterop.KeyFromVirtualKey(vk);
+            if (PresentationSource.FromVisual(this) is not { } src) return;
+            _debugMods = mods;
+            try
+            {
+                var args = new KeyEventArgs(Keyboard.PrimaryDevice, src, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                OnPreviewKeyDown(this, args);
+                Log.Info($"Debug chord {mods}+{key}: {(args.Handled ? "handled" : "not handled")}");
+            }
+            finally { _debugMods = null; }
+        }, DispatcherPriority.Input);
+        return IntPtr.Zero;
+    }
+
+    private void InitShotActions()
+    {
+        if (DebugHooks) SourceInitialized += (_, _) => (PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource)?.AddHook(ChordHook);
     }
 }

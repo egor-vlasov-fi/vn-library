@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using VNLibrary.Core;
@@ -24,6 +24,11 @@ public partial class App : Application
         }
         Log.Init(paths.LogsDir);
         Log.Info($"VN Library {typeof(App).Assembly.GetName().Version} starting; data at {paths.Root}");
+        StartArgs = e.Args.ToArray();
+        // v1.26: after "Import and restart", wait for the previous instance to finish writing, then apply the staged import
+        // before anything reads the data folder (so a running app never holds stale data while files change underneath it).
+        WaitForPrevious(e.Args);
+        ImportOutcome = PortableBackup.ApplyPending(paths);
         Services = new AppServices(paths);
 
         // Whatever happens, never leave an injected key held down.
@@ -43,6 +48,41 @@ public partial class App : Application
         w.Show();
         // Know when a move/resize drag is in progress, so an error during it never opens a modal dialog mid-drag.
         HwndSource.FromHwnd(new WindowInteropHelper(w).Handle)?.AddHook(SizeMoveHook);
+    }
+
+    /// <summary>v1.26 the arguments this instance started with (a restart reuses them, e.g. --tv and --data-dir).</summary>
+    public static string[] StartArgs { get; private set; } = [];
+    /// <summary>v1.26 the result of an import applied at this start (null when none was pending).</summary>
+    public static (ImportResult? Result, string? Error, string Source)? ImportOutcome { get; private set; }
+
+    private static void WaitForPrevious(string[] args)
+    {
+        int i = Array.FindIndex(args, a => string.Equals(a, "--wait-pid", StringComparison.OrdinalIgnoreCase));
+        if (i < 0 || i + 1 >= args.Length || !int.TryParse(args[i + 1], out var pid)) return;
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            if (!p.WaitForExit(20000)) Log.Warn($"Previous instance {pid} still running after 20 s");
+        }
+        catch (ArgumentException) { } // already gone
+        Log.Info($"Restarted after instance {pid}");
+    }
+
+    /// <summary>v1.26 starts a new instance with the same arguments (it waits for this one to exit), then closes this one.</summary>
+    public static void Restart(string why)
+    {
+        var args = new List<string>();
+        for (int i = 0; i < StartArgs.Length; i++)
+        {
+            if (string.Equals(StartArgs[i], "--wait-pid", StringComparison.OrdinalIgnoreCase)) { i++; continue; }
+            args.Add(StartArgs[i]);
+        }
+        args.Add("--wait-pid"); args.Add(Environment.ProcessId.ToString());
+        var psi = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        Log.Info($"Restarting ({why}) with: {string.Join(' ', args)}");
+        System.Diagnostics.Process.Start(psi)?.Dispose();
+        Current.Shutdown();
     }
 
     private const int WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;

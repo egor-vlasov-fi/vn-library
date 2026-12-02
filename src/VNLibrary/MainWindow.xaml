@@ -46,6 +46,16 @@
                 <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE8F1;" FontSize="14" /></MenuItem.Icon>
                 <MenuItem Header="(loading)" IsEnabled="False" />
             </MenuItem>
+            <!-- v1.26 bookmarks: filled when the menu opens -->
+            <MenuItem Tag="bookmarks" Header="Bookmarks" AutomationProperties.Name="Bookmarks">
+                <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE8A4;" FontSize="14" /></MenuItem.Icon>
+                <MenuItem Header="(loading)" IsEnabled="False" />
+            </MenuItem>
+            <!-- v1.26 personal tags: filled when the menu opens -->
+            <MenuItem Tag="tags" Header="Tags" AutomationProperties.Name="Tags">
+                <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE8EC;" FontSize="14" /></MenuItem.Icon>
+                <MenuItem Header="(loading)" IsEnabled="False" />
+            </MenuItem>
             <Separator />
             <MenuItem Header="Controller…" Click="MenuController_Click" AutomationProperties.Name="Controller">
                 <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE7FC;" FontSize="14" /></MenuItem.Icon>
@@ -766,14 +776,14 @@
                             </Button>
                         </WrapPanel>
                         <!-- Plain text, no badge: "2 h 15 min played · Last played 4 hours ago" -->
-                        <StackPanel x:Name="PlayLine" Orientation="Horizontal" Margin="2,16,0,0" TextElement.FontSize="15" TextElement.Foreground="{DynamicResource T_FFEADFD9}"
+                        <WrapPanel x:Name="PlayLine" Orientation="Horizontal" Margin="2,16,0,0" TextElement.FontSize="15" TextElement.Foreground="{DynamicResource T_FFEADFD9}"
                                     Visibility="{Binding HasPlayLine, Converter={StaticResource BoolVis}}">
                             <TextBlock x:Name="PlayedText" Text="{Binding PlayedText}" Effect="{StaticResource SoftTextShadow}"
                                        Visibility="{Binding HasPlayedText, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Play time" />
                             <TextBlock Text="  ·  " Foreground="{DynamicResource T_B3EADFD9}" Visibility="{Binding HasPlayLineSeparator, Converter={StaticResource BoolVis}}" />
                             <TextBlock x:Name="LastPlayedText" Text="{Binding LastPlayedLong}" ToolTip="{Binding LastPlayedExact}" Effect="{StaticResource SoftTextShadow}" Background="Transparent"
                                        Visibility="{Binding HasLastPlayed, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Last played" />
-                        </StackPanel>
+                        </WrapPanel>
                         <!-- Running session -->
                         <StackPanel Orientation="Horizontal" Margin="2,10,0,0" Visibility="{Binding IsRunning, Converter={StaticResource BoolVis}}">
                             <Ellipse Width="7" Height="7" Fill="{StaticResource OkBrush}" VerticalAlignment="Center" Margin="0,1,8,0" />
@@ -1223,6 +1233,21 @@
             <!-- Details of the selected novel: Screenshots first, then About, languages and VNDB. Directly on the shared gradient. -->
             <StackPanel x:Name="DetailsPanel" Grid.Column="2" VerticalAlignment="Top" DataContext="{Binding Selected}" AutomationProperties.Name="Novel details"
                         Visibility="{Binding DataContext.ShowEntryDetails, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}">
+                        <!-- v1.26 the edition's personal tags (set from its menu: Tags) -->
+                        <StackPanel x:Name="DetailsTags" Orientation="Horizontal" Margin="0,0,0,18" Visibility="{Binding HasPersonalTags, Converter={StaticResource BoolVis}}"
+                                    AutomationProperties.Name="{Binding PersonalTags, StringFormat=Your tags: {0}}" ToolTip="Your tags (right click the cover › Tags to change them)">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8EC;" FontSize="14" Margin="0,2,10,0" VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}" />
+                            <TextBlock Text="{Binding PersonalTagsText}" FontSize="15" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource T_FFEADFD9}" Effect="{DynamicResource TextHalo}" />
+                        </StackPanel>
+                        <!-- v1.26 bookmarks: the newest one; a click opens the list (add, edit, delete) -->
+                        <Button x:Name="DetailsBookmarks" Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Margin="0,-8,0,18" Click="DetailsBookmarks_Click"
+                                Visibility="{Binding HasBookmarks, Converter={StaticResource BoolVis}}" AutomationProperties.Name="{Binding BookmarkSummary, StringFormat=Bookmarks: {0}}"
+                                ToolTip="Your bookmarks for this edition (add more from its menu: Bookmarks)">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE8A4;" FontSize="14" Margin="0,2,10,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding BookmarkSummary}" FontSize="15" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Button>
                         <!-- Screenshots: VNDB and My screenshots, two equal tiles that use the column's width -->
                         <StackPanel x:Name="ScreenshotsBlock" Margin="0,0,0,26" Visibility="Collapsed">
                             <Grid x:Name="GalleryHeader" Height="44" HorizontalAlignment="Left">
@@ -1548,7 +1573,7 @@
                 <Grid Grid.Column="4" VerticalAlignment="Center" Margin="0,8" WindowChrome.IsHitTestVisibleInChrome="True">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                 <!-- v1.17: reading-status picker beside search (both apply together) -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
+                <StackPanel x:Name="StatusFilterHost" Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
                     <Button x:Name="StatusFilterButton" Height="34" Padding="10,0" FontSize="13" Click="StatusFilter_Click" WindowChrome.IsHitTestVisibleInChrome="True"
                             ToolTip="Show one reading status (works together with the search)" AutomationProperties.Name="{Binding StatusFilterLabel, StringFormat=Status filter: {0}}">
                         <Button.Style>
@@ -1579,7 +1604,7 @@
                     <TextBox x:Name="SearchBox" Style="{StaticResource SearchBox}" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Height="34"
                              ToolTip="Search titles and editions (Ctrl+F)" AutomationProperties.Name="Search library" />
                     <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="14" Margin="14,0,0,0" HorizontalAlignment="Left" Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False" />
-                    <TextBlock Text="Search library" Margin="38,0,0,1" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False">
+                    <TextBlock x:Name="SearchPlaceholder" Text="Search library" Margin="38,0,0,1" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False" TextTrimming="CharacterEllipsis">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -1659,7 +1684,7 @@
                 <c:FramedImage x:Name="TvArtB" Opacity="0" ForceFit="Fill" MaxUpscale="1.6" MaxOverflow="1.35" />
                 <Border Background="{StaticResource HeroLeftShade}" />
                 <Border Background="{StaticResource HeroBottomShade}" />
-                <Border Background="{DynamicResource T_8C150F11}" />
+                <Border x:Name="TvArtDim" Background="{DynamicResource T_8C150F11}" />
                 <!-- v1.21: a restrained backing along the bottom edge, under the footer, so a game's own menu bar in a screenshot
                      (SAVE / LOAD / CONFIG…) doesn't read as launcher controls; stronger when the artwork is a screenshot -->
                 <Border x:Name="TvArtFootScrim" VerticalAlignment="Bottom" Height="250" Opacity="0.75">

@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -32,6 +32,12 @@ public partial class MainWindow
             list.Add(new(c.Id, c.Name, games, _vm.Collections.Count(c.Id, ids), _vm.ActiveCollectionId == c.Id));
         }
         // v1.25 smart collections: their games follow the rule (favorite, reading status, last played, source).
+        // v1.26 the user's own smart collections (their rule is shown on the tile), then the built-in ones.
+        foreach (var r in _vm.SmartRules.Sorted)
+        {
+            var games = _vm.Entries.Where(e => _vm.InCollection(r.Id, e)).ToList();
+            list.Add(new(r.Id, r.Name, games, games.Count, _vm.ActiveCollectionId == r.Id, r.Filter.RuleText(_vm.TagName), ""));
+        }
         foreach (var s in SmartCollections.All)
         {
             var games = _vm.Entries.Where(e => _vm.InCollection(s.Id, e)).ToList();
@@ -131,8 +137,8 @@ public partial class MainWindow
         TvCollectionHead.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show) return;
         TvCollectionHeadName.Text = _vm.CollectionLabel;
-        var smart = SmartCollections.Get(_vm.ActiveCollectionId);
-        TvCollectionHeadCount.Text = CollectionMosaic.CountText(_vm.ActiveCollectionId is Guid g ? _vm.CollectionCount(g) : _vm.Entries.Count) + (smart is not null ? $" · {smart.Rule}" : "");
+        string? rule = SmartCollections.Get(_vm.ActiveCollectionId)?.Rule ?? _vm.SmartRules.Get(_vm.ActiveCollectionId)?.Filter.RuleText(_vm.TagName); // v1.26: user rules too
+        TvCollectionHeadCount.Text = CollectionMosaic.CountText(_vm.ActiveCollectionId is Guid g ? _vm.CollectionCount(g) : _vm.Entries.Count) + (rule is not null ? $" · {rule}" : "");
     }
 
     /// <summary>Header first, then the poster rows: all posters of a row together, a small shared rise; rows further down start together.</summary>
@@ -204,12 +210,14 @@ public partial class MainWindow
         {
             var b = BuildCollectionTile(t, tv: false);
             b.Click += (_, _) => EnterDeskCollection(t.Id);
+            b.PreviewMouseRightButtonDown += (_, e) => { e.Handled = true; DeskTile_RightClick(b, t); }; // v1.26 edit rule / rename / delete
             DeskCollectionsGrid.Children.Add(b);
             if (t.Id == (focusId ?? _deskCollectionsFocus ?? _vm.ActiveCollectionId)) focus = b;
         }
-        int n = _vm.Collections.Items.Count;
-        DeskCollectionsSub.Text = n == 0 ? "No collections yet. Make one with New, then add games from a game's menu (right click → Collections)."
-            : $"{n} collection{(n == 1 ? "" : "s")}. Click one to show it in the Library; Esc goes back.";
+        int n = _vm.Collections.Items.Count, smartN = _vm.SmartRules.Items.Count;
+        string yours = $"{n} collection{(n == 1 ? "" : "s")}" + (smartN > 0 ? $" and {smartN} smart collection{(smartN == 1 ? "" : "s")} of yours" : ""); // v1.26
+        DeskCollectionsSub.Text = n + smartN == 0 ? "No collections yet. Make one with New, then add games from a game's menu (right click → Collections)."
+            : $"{yours}. Click one to show it in the Library; right click for its rule, name or delete; Esc goes back.";
         bool wasOpen = DeskCollectionsOpen;
         DeskCollectionsPage.Visibility = Visibility.Visible;
         if (!wasOpen && SystemParameters.ClientAreaAnimation)
@@ -259,6 +267,8 @@ public partial class MainWindow
     /// <summary>Esc / Backspace on the desktop page.</summary>
     private bool DeskCollectionsKey(KeyEventArgs e)
     {
+        if (DeskCollectionsOpen && (e.Key == Key.Apps || (e.Key == Key.System && e.SystemKey == Key.F10)) && Keyboard.FocusedElement is Button { DataContext: CollectionTile ct } tb)
+        { e.Handled = true; DeskTile_RightClick(tb, ct); return true; } // v1.26 the tile menu from the keyboard
         if (!DeskCollectionsOpen || e.Key is not (Key.Escape or Key.Back)) return false;
         e.Handled = true;
         CloseDeskCollectionsPage(refocus: true);

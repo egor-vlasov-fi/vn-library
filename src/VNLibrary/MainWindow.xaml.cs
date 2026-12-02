@@ -62,6 +62,7 @@ public partial class MainWindow : Window
         // own instant bring-into-view is skipped while the controller is in use.
         PageStack.RequestBringIntoView += (_, e) => { if (_pad is { PadMode: true }) e.Handled = true; };
         SearchHost.SizeChanged += (_, _) => CtrlFHint.Opacity = SearchHost.ActualWidth >= 250 ? 1 : 0;
+        ((FrameworkElement)SearchHost.Parent).SizeChanged += (_, _) => FitTitleSearch(); // v1.26 narrow window / large text
         // v1.20: About follows the room in the details column (it changes when screenshots load or the shelf grows).
         SizeChangedEventHandler refit = (_, e) => { if (Math.Abs(e.NewSize.Height - e.PreviousSize.Height) > 2) Dispatcher.BeginInvoke(UpdateHeroText, DispatcherPriority.Background); };
         DetailsPanel.SizeChanged += refit;
@@ -157,6 +158,7 @@ public partial class MainWindow : Window
         WatchSelectedGallery();
         _vm.Selected?.RefreshPersonal();
         Loaded += (_, _) => UpdateGallery(selectionChanged: true);
+        Loaded += (_, _) => Dispatcher.BeginInvoke(ShowImportOutcome, DispatcherPriority.ApplicationIdle); // v1.26
         // Steam (or another tool) may have added screenshots while VN Library was in the background.
         Activated += (_, _) => _vm.Selected?.RefreshPersonal();
         InitCapture();
@@ -164,12 +166,15 @@ public partial class MainWindow : Window
         InitTv();
         InitStick(); // v1.21 right-stick scrolling
         InitV121();  // v1.21 TV status sheet, TV Settings, Want to read
+        InitShotActions(); // v1.26 verification chord hook
         _vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.Page) && _vm.Page != LibraryPage.Library) CloseDeskCollectionsPage(refocus: false); }; // v1.25
         InitWantPage(); // v1.23 Want to read as a page of this window
         InitSaves();    // v1.23 Phase 5A read-only save detection
         InitPlayNext();
         InitPicker();
         InitPlayInfo();
+        InitPersonal();   // v1.26 tags, saved filters, smart collections (before collections: the shown one may be a smart rule)
+        InitBookmarks();  // v1.26
         InitCollections();
         _vm.UpdateSharedTitles();
         // Text size changes apply live: re-fit the banner title, the About excerpt and the languages line.
@@ -302,6 +307,8 @@ public partial class MainWindow : Window
                 System.Windows.Automation.AutomationProperties.SetName(item, vm.HasStatus ? $"Reading status: {vm.StatusText}" : "Reading status");
             }
             else if (item.Tag is "collections") FillCollectionsMenu(item, vm);
+            else if (item.Tag is "tags") FillTagsMenu(item, vm); // v1.26
+            else if (item.Tag is "bookmarks") FillBookmarksMenu(item, vm); // v1.26
             else if (item.Tag is "more" && item.Items.OfType<MenuItem>().FirstOrDefault(m => m.Tag is "morelike") is { } ml)
             {
                 ml.IsEnabled = !string.IsNullOrWhiteSpace(vm.Model.VndbId);
@@ -496,6 +503,8 @@ public partial class MainWindow : Window
                 _vm.Filter = _vm.Filter with { Statuses = set.Count == 0 ? null : set };
             }, $"Filter: {ReadingStatusText.Name(status)}", statusRow: true, status: status));
         }
+        AddFilterSections(menu, () => _vm.Filter, f => _vm.Filter = f); // v1.26 tags, source, played
+        AddSavedFilterItems(menu); // v1.26 saved filters, save as smart collection
         menu.Items.Add(new Separator());
         var clear = new MenuItem { Header = "Clear filters", Style = (Style)FindResource("VnMenuItem") };
         clear.Icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = "\uE711", FontSize = 12 };
@@ -626,6 +635,7 @@ public partial class MainWindow : Window
         BannerTargetFraction = target;
         UpdateHeroShades(width, titleEnd);
         UpdateHeroText();
+        FitTitleSearch();
         QueueBackToSelected();
     }
 
@@ -721,13 +731,30 @@ public partial class MainWindow : Window
         // The actions row may wrap with a larger Text size: use its real height (and scaled text lines) for the fit.
         HeroActions.Measure(new Size(Math.Max(10, leftW), double.PositiveInfinity));
         double f = TextScale.Factor;
-        double fixedLeft = (vm.HasEditionSubtitle ? 40 * f : 0) + 24 + HeroActions.DesiredSize.Height + (vm.HasPlayLine ? 38 * f : 0) + (vm.IsRunning ? 30 * f : 0);
+        // v1.26: the play-time line wraps in a narrow column, so its real height counts too.
+        PlayLine.Measure(new Size(Math.Max(10, leftW), double.PositiveInfinity));
+        double playH = vm.HasPlayLine ? Math.Max(38 * f, PlayLine.DesiredSize.Height + 16) : 0;
+        double fixedLeft = (vm.HasEditionSubtitle ? 40 * f : 0) + 24 + HeroActions.DesiredSize.Height + playH + (vm.IsRunning ? 30 * f : 0);
         double chosen = 34;
+        bool fits = false;
         foreach (var size in new double[] { 62, 56, 50, 45, 40, 36, 34 })
         {
             int lines = TitleLines(vm.Title, size, leftW);
             int maxLines = size >= 50 ? 2 : 3;
-            if (lines <= maxLines && lines * size * 0.97 + fixedLeft <= avail) { chosen = size; break; }
+            if (lines <= maxLines && lines * size * 0.97 + fixedLeft <= avail) { chosen = size; fits = true; break; }
+        }
+        if (!fits)
+        {
+            // v1.26: large text in a short banner: rather than clip the title or the play line, the banner grows to fit them
+            // (the page scrolls; the artwork keeps its framing and simply shows more of itself).
+            double need = Math.Ceiling(Math.Min(3, TitleLines(vm.Title, 34, leftW)) * 34 * 0.97 + fixedLeft + 18 + HeroLeft.Margin.Top + HeroLeft.Margin.Bottom);
+            if (need > heroH + 0.5)
+            {
+                HeroHost.Height = need;
+                AmbientA.HeroHeight = AmbientB.HeroHeight = need;
+                LibrarySurface.MinHeight = Math.Max(0, ContentGrid.ActualHeight - need);
+                Log.Info($"Banner grown to {need:0} (was {heroH:0}) so the title, actions and play line fit at text size {TextScale.UserScale:P0}");
+            }
         }
         HeroTitle.FontSize = chosen;
         HeroTitle.LineHeight = Math.Round(chosen * 0.97);
@@ -757,6 +784,26 @@ public partial class MainWindow : Window
     }
 
     private int _aboutLines;
+
+    /// <summary>
+    /// v1.26 title bar in a narrow window or with a larger Text size: the search box keeps room for what is typed. The status
+    /// picker first drops its label (its icon and tooltip still say which status is shown), then the placeholder shortens.
+    /// </summary>
+    private void FitTitleSearch()
+    {
+        if (SearchHost.Parent is not FrameworkElement host || host.ActualWidth <= 0) return;
+        double f = TextScale.Factor;
+        StatusFilterText.Visibility = Visibility.Visible;
+        StatusFilterHost.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        bool compact = host.ActualWidth - StatusFilterHost.DesiredSize.Width < 200 * f;
+        StatusFilterText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        StatusFilterHost.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double searchW = host.ActualWidth - StatusFilterHost.DesiredSize.Width;
+        SearchPlaceholder.Text = searchW < 190 * f ? "Search" : "Search library";
+        var sig = (compact, SearchPlaceholder.Text);
+        if (sig != _titleSearchFit) { _titleSearchFit = sig; Log.Info($"Title bar search: {Math.Round(searchW)} px{(compact ? ", status picker shows its icon only" : "")}"); }
+    }
+    private (bool, string)? _titleSearchFit;
 
     /// <summary>
     /// Height (content units) the About text may take: one screen of the page below its top margin, or the covers column when
@@ -1816,6 +1863,7 @@ public partial class MainWindow : Window
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (OskKeyDown(e)) return; // v1.25
+        if (_tv && WelcomeKey(e)) return; // v1.26
         if (!_tv && DeskCollectionsKey(e)) return; // v1.25
         if (NoteOverlay.Visibility == Visibility.Visible)
         {
@@ -1844,6 +1892,7 @@ public partial class MainWindow : Window
         if (PickerOverlay.Visibility == Visibility.Visible) { if (PickerKey(e)) e.Handled = true; return; } // v1.18
         if (_tv) { if (TvKey(e)) e.Handled = true; return; }
         if (QueueKey(e)) { e.Handled = true; return; } // v1.18 Ctrl+Up / Ctrl+Down / Delete on a Play Next row
+        if (ShotThumbKey(e)) { e.Handled = true; return; } // v1.26 Menu key / Shift+F10 / Ctrl+C / Ctrl+S on a Details thumbnail
         if (e.Key == Key.F11) { EnterTvMode("F11"); e.Handled = true; return; }
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { SearchBox.Focus(); SearchBox.SelectAll(); e.Handled = true; }
         else if (e.Key == Key.Escape && SearchBox.IsKeyboardFocused) { _vm.SearchText = ""; Library.Focus(); e.Handled = true; }
@@ -2073,6 +2122,7 @@ public partial class MainWindow : Window
         var dlg = new SettingsWindow(tv ? Math.Max(1, TvScale.ScaleX * 1.45) : 1, game?.Title,
             game is null ? null : owner => OpenController(game, owner)) { Owner = this };
         dlg.ShowDialog();
+        if (dlg.ImportRequested is { } importFile) { Dispatcher.BeginInvoke(() => OpenImportPreview(importFile, focus), DispatcherPriority.Loaded); } // v1.26
         Dispatcher.BeginInvoke(() =>
         {
             if (_tv && _tvPage != tvPage) ShowTvPage(tvPage);

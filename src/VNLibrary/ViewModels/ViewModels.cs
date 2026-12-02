@@ -205,6 +205,25 @@ public sealed class EntryViewModel : ObservableObject
 
     // ---- v1.5: favorites and reading status ----
     public bool IsFavorite => Model.Favorite;
+
+    private string _personalTags = "";
+    /// <summary>v1.26 the edition's personal tags ("comfy, rainy day"); set by the window from the tag list.</summary>
+    public string PersonalTags
+    {
+        get => _personalTags;
+        set { if (Set(ref _personalTags, value ?? "")) { Raise(nameof(HasPersonalTags)); Raise(nameof(PersonalTagsText)); } }
+    }
+    public bool HasPersonalTags => _personalTags.Length > 0;
+
+    private string _bookmarkSummary = "";
+    /// <summary>v1.26 "Chapter 3 (+1 more)": the newest bookmark, for Details; empty when there are none.</summary>
+    public string BookmarkSummary
+    {
+        get => _bookmarkSummary;
+        set { if (Set(ref _bookmarkSummary, value ?? "")) Raise(nameof(HasBookmarks)); }
+    }
+    public bool HasBookmarks => _bookmarkSummary.Length > 0;
+    public string PersonalTagsText => _personalTags.Length == 0 ? "" : string.Join("  ", _personalTags.Split(", ").Select(t => "#" + t));
     /// <summary>v1.13: pinned editions stay first on the Library shelf.</summary>
     public bool IsPinned => Model.Pinned;
     public ReadingStatus? Status => Model.ReadingStatus;
@@ -521,7 +540,7 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>The Library shelf (v1.15: the Continue tab has its own recent list, so the shelf no longer depends on the page).</summary>
     private bool Matches(EntryViewModel e)
     {
-        if (!_filter.Matches(e.Model)) return false;
+        if (!_filter.Matches(e.Model, TagsOf)) return false; // v1.26: with personal tags
         if (_activeCollection is Guid c && !InCollection(c, e)) return false; // v1.19 (v1.25: or a smart collection's rule)
         return LibrarySearch.Matches(e.Model, SearchText);
     }
@@ -531,20 +550,57 @@ public sealed class MainViewModel : ObservableObject
     public CollectionSet Collections { get; private set; } = new();
     private Guid? _activeCollection;
 
-    /// <summary>v1.25: a manual collection's list, or a smart collection's rule (computed now, so it follows every change).</summary>
-    public bool InCollection(Guid id, EntryViewModel e) => SmartCollections.Get(id) is { } s ? s.Match(e.Model, DateTime.UtcNow) : Collections.Contains(id, e.Id);
+    /// <summary>v1.25: a manual collection's list, or a smart collection's rule (computed now, so it follows every change).
+    /// v1.26: or a user smart collection's rule (the same filter the Library uses, personal tags included).</summary>
+    public bool InCollection(Guid id, EntryViewModel e) =>
+        SmartCollections.Get(id) is { } s ? s.Match(e.Model, DateTime.UtcNow)
+        : SmartRules.Get(id) is { } r ? r.Filter.Matches(e.Model, TagsOf)
+        : Collections.Contains(id, e.Id);
 
     /// <summary>v1.25: games shown by a collection (manual or smart), in library order.</summary>
     public int CollectionCount(Guid id) => Entries.Count(e => InCollection(id, e));
 
-    private bool KnownCollection(Guid id) => Collections.Get(id) is not null || SmartCollections.IsSmart(id);
+    private bool KnownCollection(Guid id) => Collections.Get(id) is not null || SmartCollections.IsSmart(id) || SmartRules.Get(id) is not null;
 
     public void LoadCollections(CollectionSet set, Guid? active)
     {
         Collections = set;
-        _activeCollection = active is Guid a && (set.Get(a) is not null || SmartCollections.IsSmart(a)) ? a : null;
+        _activeCollection = active is Guid a && KnownCollection(a) ? a : null;
         RaiseCollection();
     }
+
+    // ---------- v1.26 personal tags, saved filters, user smart collections ----------
+
+    public TagSet Tags { get; private set; } = new();
+    public NamedFilterSet SavedFilters { get; private set; } = new("Saved filter");
+    public NamedFilterSet SmartRules { get; private set; } = new("Smart collection");
+
+    public IReadOnlySet<Guid> TagsOf(Guid entryId) => Tags.IdsOf(entryId);
+    public string? TagName(Guid id) => Tags.Get(id)?.Name;
+
+    public void LoadPersonal(TagSet tags, NamedFilterSet saved, NamedFilterSet smart, Guid? activeCollection)
+    {
+        Tags = tags; SavedFilters = saved; SmartRules = smart;
+        if (activeCollection is Guid a && smart.Get(a) is not null) _activeCollection = a; // a user smart collection shown at exit
+        RefreshPersonal();
+    }
+
+    /// <summary>After a tag, a rule or a game's tags changed: membership, counts and labels follow at once.</summary>
+    public void RefreshPersonal()
+    {
+        foreach (var e in Entries) e.PersonalTags = Tags.Label(e.Id);
+        if (_activeCollection is Guid g && !KnownCollection(g)) _activeCollection = null;
+        RaiseCollection();
+        Raise(nameof(FilterLabel)); Raise(nameof(HasActiveFilter)); Raise(nameof(ShowClearFilter));
+    }
+
+    /// <summary>The saved filter the shelf filter came from (kept while it still matches it exactly).</summary>
+    public Guid? ActiveSavedFilterId
+    {
+        get => SavedFilters.Get(_savedFilterId) is { } f && f.Filter.SameAs(_filter) ? _savedFilterId : null;
+        set { _savedFilterId = value; Raise(nameof(FilterLabel)); }
+    }
+    private Guid? _savedFilterId;
 
     /// <summary>The collection the shelf shows (null = all games). Works together with the search and the status filter.</summary>
     public Guid? ActiveCollectionId
@@ -567,7 +623,7 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public bool HasActiveCollection => _activeCollection is not null;
-    public string CollectionLabel => _activeCollection is Guid g ? (SmartCollections.Get(g)?.Name ?? Collections.Get(g)?.Name ?? "All games") : "All games";
+    public string CollectionLabel => _activeCollection is Guid g ? (SmartCollections.Get(g)?.Name ?? SmartRules.Get(g)?.Name ?? Collections.Get(g)?.Name ?? "All games") : "All games";
     /// <summary>v1.22: the toolbar button says what it is ("Collections: All games") and which collection is shown.</summary>
     public string CollectionButtonLabel => HasActiveCollection ? $"My Collections · {CollectionLabel}" : "My Collections"; // v1.24
 
@@ -597,7 +653,9 @@ public sealed class MainViewModel : ObservableObject
     public bool HasActiveFilter => _filter.IsActive;
     /// <summary>Filters belong to the Library shelf; the Continue tab doesn't show them.</summary>
     public bool ShowClearFilter => _filter.IsActive && Page == LibraryPage.Library;
-    public string FilterLabel => _filter.IsActive ? _filter.Describe() : "Filter";
+    public string FilterLabel => !_filter.IsActive ? "Filter"
+        : SavedFilters.Get(ActiveSavedFilterId) is { } saved ? $"{saved.Name}: {_filter.Describe(TagName)}" // v1.26: which saved filter is on
+        : _filter.Describe(TagName);
 
     private void ApplySort()
     {

@@ -192,6 +192,7 @@ public partial class MainWindow
         // v1.22: "restore" puts focus back where the sheet was opened from (the game), also after a choice.
         var restore = _tvSheetOnCancel;
         bool detailsBefore = TvDetailsOpen;
+        int overlayBefore = OverlaySignature(); // v1.26: a sheet over a page (My Collections) still restores focus on that page
         var focusBefore = PadNavigator.FocusOf(this);
         _tvSheetAnchor = null;
         _tvSheetBack = null;
@@ -200,7 +201,7 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(() =>
         {
             // v1.22: a choice that opened another sheet, an overlay, Details or a screen keeps its own focus.
-            if (OverlayOpen || (TvDetailsOpen && !detailsBefore)) { QueueTvHints(); return; }
+            if (TvSheetOpen || OskOpen || OverlaySignature() != overlayBefore || (TvDetailsOpen && !detailsBefore)) { QueueTvHints(); return; }
             // The choice already put focus somewhere on screen (e.g. Open collection → its first game): keep it.
             if (choose is not null && PadNavigator.FocusOf(this) is FrameworkElement now && !ReferenceEquals(now, focusBefore) && now.IsVisible
                 && TvRoot.IsAncestorOf(now) && !TvSheet.IsAncestorOf(now)) { QueueTvHints(); return; }

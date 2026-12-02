@@ -1,4 +1,4 @@
-<Window x:Class="VNLibrary.Views.SettingsWindow"
+﻿<Window x:Class="VNLibrary.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Settings" Width="880" Height="600" MinWidth="680" MinHeight="420" ResizeMode="CanResize"
@@ -174,6 +174,31 @@
                         <RadioButton x:Name="TvMotionFull" GroupName="TvMotion" Content="Full" Checked="TvSize_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV motion: full" />
                     </WrapPanel>
                     <TextBlock x:Name="TvMotionHint" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Short fades and small movements when pages, panels and menus open. Full adds a little more depth. Off keeps everything else the same." />
+                    <!-- v1.26 TV look: accent, background, welcome screen -->
+                    <TextBlock Text="Accent" Margin="0,14,0,6" />
+                    <WrapPanel x:Name="TvAccentPanel" />
+                    <TextBlock Text="Background" Margin="0,14,0,6" />
+                    <WrapPanel>
+                        <RadioButton x:Name="TvBgArtwork" GroupName="TvBg" Content="Selected game's artwork" Checked="TvLook_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV background: selected game's artwork" />
+                        <RadioButton x:Name="TvBgImage" GroupName="TvBg" Content="A picture of mine" Checked="TvLook_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV background: a picture of mine" />
+                        <RadioButton x:Name="TvBgTheme" GroupName="TvBg" Content="Quiet theme colours" Checked="TvLook_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV background: quiet theme colours" />
+                    </WrapPanel>
+                    <Button x:Name="TvBgChoose" Style="{StaticResource GhostButton}" Content="Choose picture…" HorizontalAlignment="Left" Margin="0,4,0,0" Click="TvBgChoose_Click" AutomationProperties.Name="Choose TV background picture" />
+                    <TextBlock x:Name="TvBgStatus" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                    <CheckBox x:Name="TvWelcomeCheck" Content="Welcome screen when TV Mode starts" Margin="0,14,0,0" Checked="TvLook_Changed" Unchecked="TvLook_Changed"
+                              AutomationProperties.Name="Welcome screen when TV Mode starts" />
+                    <StackPanel x:Name="TvWelcomeOptions" Margin="26,6,0,0">
+                        <TextBlock Text="A or Start opens" Margin="0,0,0,6" />
+                        <WrapPanel x:Name="TvWelcomeStartPanel" />
+                        <WrapPanel Margin="0,6,0,0">
+                            <Button x:Name="TvWelcomeChoose" Style="{StaticResource GhostButton}" Content="Choose welcome picture…" Margin="0,0,8,0" Click="TvWelcomeChoose_Click" AutomationProperties.Name="Choose welcome picture" />
+                            <Button x:Name="TvWelcomeBuiltIn" Style="{StaticResource GhostButton}" Content="Use the built-in one" Click="TvWelcomeBuiltIn_Click" AutomationProperties.Name="Use the built-in welcome picture" />
+                        </WrapPanel>
+                        <TextBlock x:Name="TvWelcomeStatus" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button x:Name="TvLookReset" Style="{StaticResource SecondaryButton}" Content="Reset TV appearance" HorizontalAlignment="Left" Margin="0,12,0,0" Click="TvLookReset_Click"
+                            AutomationProperties.Name="Reset TV appearance" ToolTip="Theme accent, the selected game's artwork, no welcome screen" />
+                    <StackPanel x:Name="TvPicturePicks" Margin="0,8,0,0" />
                     <CheckBox x:Name="TvLaunchSheetCheck" Content="A on a Library cover opens a launch menu" Margin="0,14,0,0" Checked="TvSize_Changed" Unchecked="TvSize_Changed"
                               AutomationProperties.Name="A on a Library cover opens a launch menu" />
                     <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="Play, Details (Y), Favorites, Newest save, Controller and Game settings; X there opens the full game menu. Off: A starts the game at once. Play buttons always start it directly." />
@@ -210,6 +235,17 @@
                         <Button Style="{StaticResource SecondaryButton}" Content="Open data folder" Click="OpenData_Click" Margin="0,0,8,8" />
                         <Button Style="{StaticResource GhostButton}" Content="Open log" Click="OpenLog_Click" Margin="0,0,0,8" />
                     </WrapPanel>
+
+                    <!-- v1.26 portable backup -->
+                    <TextBlock Text="Back up or move to another PC" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
+                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="One file with your games' launcher data: editions, notes, favorites, pins, statuses, tags, saved filters, collections and smart rules, Want to read, Play Next, bookmarks, settings and controller profiles. Game installations and save files are not included." />
+                    <CheckBox x:Name="ExportArtCheck" Content="Include artwork (covers, banners, backgrounds)" IsChecked="True" Margin="0,10,0,0" AutomationProperties.Name="Include artwork in the backup" />
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button x:Name="ExportButton" Style="{StaticResource SecondaryButton}" Content="Export library…" Click="Export_Click" Margin="0,0,8,8" AutomationProperties.Name="Export library" />
+                        <Button x:Name="ImportButton" Style="{StaticResource SecondaryButton}" Content="Import library…" Click="Import_Click" Margin="0,0,8,8" AutomationProperties.Name="Import library" />
+                    </WrapPanel>
+                    <TextBlock x:Name="BackupStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite" />
+                    <StackPanel x:Name="BackupPicks" Margin="0,8,0,0" />
                     <TextBlock x:Name="AboutText" Style="{StaticResource Hint}" Margin="0,24,0,0" />
                 </StackPanel>
             </Grid>

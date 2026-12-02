@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
@@ -99,7 +99,9 @@ public sealed class PadNavigator
     public static void FocusMenuItem(MenuItem? mi)
     {
         if (mi is null) return;
-        mi.Focus();
+        // v1.26 verification launches: focusing a submenu item of an unfocused menu makes WPF close that submenu, so only the
+        // cursor moves there (normal runs always focus).
+        if (!(ActivationGuard.Enabled && mi.Parent is MenuItem)) mi.Focus();
         if (mi.IsKeyboardFocused || !ActivationGuard.Enabled) return;
         if (_menuCursor is not null && !ReferenceEquals(_menuCursor, mi)) Highlighted?.SetValue(_menuCursor, false);
         _menuCursor = mi;
@@ -318,6 +320,9 @@ public sealed class PadNavigator
         }
         catch (Exception ex) { Log.Error($"Controller command {cmd} failed", ex); return; }
         Log.Info($"Pad {cmd} ({source}, {where}) → focus {DescribeFocus(scope)}");
+        // v1.26 verification: where focus settles once deferred work (sheet close, page switch) has run.
+        if (source == "debug")
+            _main.Dispatcher.BeginInvoke(() => Log.Info($"Pad {cmd} settled → focus {DescribeFocus(scope)}"), System.Windows.Threading.DispatcherPriority.ContextIdle);
         QueueHalo();
     }
 
@@ -390,6 +395,8 @@ public sealed class PadNavigator
         var focused = Keyboard.FocusedElement as DependencyObject;
         if (focused is not (MenuItem or ContextMenu) && ActivationGuard.Enabled && _openMenu is { IsOpen: true } om)
             focused = (DependencyObject?)MenuCursor ?? om; // verification launch: the menu cursor stands in for keyboard focus
+        else if (ActivationGuard.Enabled && MenuCursor is { IsVisible: true } mc && focused is MenuItem fm && !ReferenceEquals(fm, mc) && !mc.IsKeyboardFocused)
+            focused = mc; // v1.26 verification: a submenu item the cursor is on (its parent may hold real focus)
         if (focused is MenuItem or ContextMenu)
         {
             var menu = focused as ContextMenu ?? ItemsControl.ItemsControlFromItemContainer(focused) as ItemsControl;
@@ -409,8 +416,18 @@ public sealed class PadNavigator
                     if (item is { HasItems: true }) { item.IsSubmenuOpen = true; item.Dispatcher.BeginInvoke(() => FocusMenuItem(FirstItem(item)), DispatcherPriority.Loaded); }
                     break;
                 case NavCommand.Accept:
+                    if (ActivationGuard.Enabled) Log.Info($"Menu accept: item '{(item is null ? "(none)" : System.Windows.Automation.AutomationProperties.GetName(item))}', cursor '{(MenuCursor is null ? "(none)" : System.Windows.Automation.AutomationProperties.GetName(MenuCursor))}', keyboard {Keyboard.FocusedElement?.GetType().Name}");
                     if (item is null) break;
                     if (item.HasItems) { item.IsSubmenuOpen = true; item.Dispatcher.BeginInvoke(() => FocusMenuItem(FirstItem(item)), DispatcherPriority.Loaded); }
+                    else if (ActivationGuard.Enabled && !item.IsKeyboardFocusWithin)
+                    {
+                        // v1.26 verification launches only: the menu never has keyboard focus there, and automation Invoke doesn't
+                        // raise Click for a submenu item in an unfocused popup. Click it the way the mouse would: close, then click.
+                        Log.Info($"Menu item '{System.Windows.Automation.AutomationProperties.GetName(item)}' clicked (verification: no menu focus)");
+                        for (DependencyObject? d = item; d is not null && !item.StaysOpenOnClick; d = ItemsControl.ItemsControlFromItemContainer(d))
+                            if (d is ContextMenu cmenu) { cmenu.IsOpen = false; break; } else if (d is MenuItem { Parent: ContextMenu root }) { root.IsOpen = false; break; }
+                        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
+                    }
                     else if (UIElementAutomationPeer.CreatePeerForElement(item)?.GetPattern(PatternInterface.Invoke) is IInvokeProvider inv) inv.Invoke();
                     break;
                 case NavCommand.Left or NavCommand.Back or NavCommand.Menu:

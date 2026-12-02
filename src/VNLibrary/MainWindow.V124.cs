@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -278,10 +278,11 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(manage, "Manage collections");
         manage.Click += (_, _) => OpenTvCollectionsSheet(manage);
         TvCollectionsGrid.Children.Add(manage);
-        int n = _vm.Collections.Items.Count;
-        TvCollectionsSub.Text = n == 0
+        int n = _vm.Collections.Items.Count, smartN = _vm.SmartRules.Items.Count;
+        string yours = $"{n} collection{(n == 1 ? "" : "s")}" + (smartN > 0 ? $" and {smartN} smart one{(smartN == 1 ? "" : "s")} of yours" : ""); // v1.26
+        TvCollectionsSub.Text = n + smartN == 0
             ? "No collections yet. Choose New to make one, then add games from a game's menu (X → Collections)."
-            : $"{n} collection{(n == 1 ? "" : "s")}. A opens one; B in a collection comes back to its tile.";
+            : $"{yours}. A opens one; X edits yours; B in a collection comes back to its tile.";
         bool wasOpen = TvCollectionsOpen;
         TvCollectionsPage.Visibility = Visibility.Visible;
         if (!wasOpen && Animate) PageEntrance(TvCollectionsPage, dir: 0, subtleMs: 200);
@@ -306,8 +307,18 @@ public partial class MainWindow
         CloseTvCollectionsPage(refocus: false);
         _tvRevealPending = true; // v1.25: the header settles, then the rows fade in
         if (Animate) { TvLibraryList.Opacity = 0; TvCollectionHead.Opacity = 0; } // no frame of the previous list before the reveal
-        if (id is Guid g) OpenCollectionInLibrary(g, "My Collections");
-        else { ShowCollection(null, "My Collections"); Dispatcher.BeginInvoke(() => { FocusTvGame(null, "cover"); StartTvCollectionReveal(); }, DispatcherPriority.Loaded); }
+        // v1.26: everything up to the first focused cover happens before the next frame, so the footer never shows the overview's
+        // hints (or a removed tile's) while the collection opens: it names the destination's controls as soon as it takes input.
+        ShowCollection(id, "My Collections");
+        UpdateTvFilterBar();
+        UpdateTvEmptyStates();
+        TvRoot.UpdateLayout();
+        if (_tvLibrary.Count > 0) FocusTvGame(_tvLibrary[0], "cover");
+        else FocusTvGame(null, "cover");
+        StartTvCollectionReveal();
+        _tvHintsQueued = false;
+        UpdateTvHints();
+        Log.Info($"Collection '{_vm.CollectionLabel}' opened in TV Library ({_tvLibrary.Count} shown); focus {PadNavigator.DescribeFocus(this)}; hints: {System.Windows.Automation.AutomationProperties.GetHelpText(TvHints)}");
     }
 
     private void CloseTvCollectionsPage(bool refocus)
@@ -324,8 +335,9 @@ public partial class MainWindow
             _tvCollectionsPrev = null;
             if (prev is { } pv && pv.Collection != _vm.ActiveCollectionId) ShowCollection(pv.Collection, "back from My Collections");
             Dispatcher.BeginInvoke(() => FocusTvGame(prev?.Game is Guid gid ? _vm.Entries.FirstOrDefault(x => x.Id == gid) : null, "cover"), DispatcherPriority.Loaded);
+            QueueTvHints();
         }
-        QueueTvHints();
+        // refocus: false — the caller moves focus and updates the footer itself (a queued update here would read the removed tile).
     }
 
     private void HandleTvCollectionsPad(NavCommand cmd)
@@ -335,6 +347,9 @@ public partial class MainWindow
             case NavCommand.Back: CloseTvCollectionsPage(refocus: true); Log.Info("TV My Collections closed (B)"); break;
             case NavCommand.Accept:
                 if (PadNavigator.FocusOf(this) is FrameworkElement f && TvCollectionsPage.IsAncestorOf(f)) PadNavigator.Activate(f);
+                break;
+            case NavCommand.Menu: // v1.26 X on a tile: edit rule / rename / delete
+                if (PadNavigator.FocusOf(this) is FrameworkElement tf && TvCollectionsPage.IsAncestorOf(tf)) OpenTvTileMenu(tf);
                 break;
             case NavCommand.PrevTab or NavCommand.NextTab:
                 _tvCollectionsPrev = null;

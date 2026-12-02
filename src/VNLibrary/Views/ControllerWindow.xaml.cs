@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -290,9 +290,17 @@ public partial class ControllerWindow : Window
         TriggerThreshold = _draftTriggerThreshold,
     }.Normalize();
 
+    private static readonly PadButton? DebugHeld =
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW")) &&
+        Enum.TryParse<PadButton>(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_PAD_HELD"), out var h) ? h : null;
+
     private void Poll()
     {
         var st = GamepadService.Shared.Status;
+        // v1.26 verification only (VNLIBRARY_DEBUG_WINDOW runs): VNLIBRARY_DEBUG_PAD_HELD=DpadDown pretends that physical button is
+        // held, so the held-button indicator can be checked against the focus ring without hardware. Never set in normal use.
+        if (DebugHeld is PadButton held)
+            st = st with { LastButton = held, LastButtonTime = DateTime.Now, Snapshot = st.Snapshot with { Buttons = st.Snapshot.Buttons | GamepadSnapshot.Bit(held) } };
         if (st.Error is not null)
         {
             StatusDot.Fill = (System.Windows.Media.Brush)FindResource("DangerBrush");

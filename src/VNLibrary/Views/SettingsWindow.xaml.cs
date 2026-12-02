@@ -1,16 +1,17 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using Microsoft.Win32;
 using VNLibrary.Core;
 using VNLibrary.Core.Steam;
+using VNLibrary.Core.Storage;
 using VNLibrary.Services;
 
 namespace VNLibrary.Views;
 
 public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
 {
-    private readonly bool _ready;
+    private bool _ready;
     private readonly bool _navWasOn;
     private readonly Func<Window, bool>? _openGameProfile;
     /// <summary>v1.21: opened from TV Mode (couch-sized; the TV layout stays fullscreen behind it).</summary>
@@ -78,6 +79,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         SteamPlayText.Text = ViewModels.EntryViewModel.SteamPlay is null
             ? "Play time for Steam editions: Steam's local records weren't found for one clear account, so VN Library's own tracked time is shown."
             : $"Play time for Steam editions comes from Steam on this PC (read only){(ViewModels.EntryViewModel.SteamPlayWrittenUtc is DateTime w ? $", last written {w.ToLocalTime():g}" : "")}. VN Library doesn't add its own sessions on top.";
+        InitTvLook(); // v1.26
         _ready = true;
         (_lastSection switch { "Screenshots" => NavScreenshots, "Controller" => NavController, "Steam" => NavSteam, "Data" => NavData, _ => NavAppearance }).IsChecked = true;
         Loaded += (_, _) => Services.PadNavigator.SetFocus(SelectedNav());
@@ -246,6 +248,82 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         UpdateSteamText();
     }
 
+    // ---------- v1.26 portable backup ----------
+
+    /// <summary>Set when the user chose a backup to import: the main window shows the preview after Settings closes.</summary>
+    public string? ImportRequested { get; private set; }
+
+    /// <summary>Where backups go by default (TV Mode saves there without a file dialog; Import lists it first).</summary>
+    public static string BackupFolder => Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_SAVE_AS") is { Length: > 0 } d && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW"))
+        ? d : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "VN Library backups");
+
+    private bool CouchSize => Tv;
+
+    private async void Export_Click(object sender, RoutedEventArgs e)
+    {
+        string name = $"VN Library backup {DateTime.Now:yyyy-MM-dd HH.mm}{PortableBackup.Extension}";
+        string? dest;
+        if (CouchSize || BackupFolder != Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "VN Library backups"))
+            dest = Path.Combine(BackupFolder, name); // TV Mode (and verification runs): no file dialog
+        else
+        {
+            Directory.CreateDirectory(BackupFolder);
+            var dlg = new Microsoft.Win32.SaveFileDialog { Title = "Export library", FileName = name, DefaultExt = PortableBackup.Extension, AddExtension = true, OverwritePrompt = true,
+                Filter = $"VN Library backup|*{PortableBackup.Extension}", InitialDirectory = BackupFolder };
+            dest = dlg.ShowDialog(this) == true ? dlg.FileName : null;
+        }
+        if (dest is null) return;
+        bool art = ExportArtCheck.IsChecked == true;
+        ExportButton.IsEnabled = ImportButton.IsEnabled = false;
+        BackupStatus.Text = "Exporting…";
+        try
+        {
+            var version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "";
+            var sum = await Task.Run(() => PortableBackup.Export(App.Services.Store, dest, art, version));
+            BackupStatus.Text = $"Saved {sum.Entries} edition{(sum.Entries == 1 ? "" : "s")}{(art ? $" and {sum.ArtFiles} artwork file{(sum.ArtFiles == 1 ? "" : "s")}" : "")} ({Math.Max(1, sum.Bytes / 1024):N0} KB) to {dest}";
+        }
+        catch (Exception ex) { Log.Error("Export failed", ex); BackupStatus.Text = $"Couldn't export: {ex.Message}"; }
+        finally { ExportButton.IsEnabled = ImportButton.IsEnabled = true; }
+    }
+
+    private void Import_Click(object sender, RoutedEventArgs e)
+    {
+        if (Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_IMPORT_FILE") is { Length: > 0 } dbg && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW")))
+        { ChooseImport(dbg); return; }
+        if (!CouchSize)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Import library", Filter = $"VN Library backup|*{PortableBackup.Extension}|All files|*.*",
+                InitialDirectory = Directory.Exists(BackupFolder) ? BackupFolder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) };
+            if (dlg.ShowDialog(this) == true) ChooseImport(dlg.FileName);
+            return;
+        }
+        // TV Mode: the backups in the usual places, newest first, as buttons (no file dialog from the couch).
+        BackupPicks.Children.Clear();
+        var places = new[] { BackupFolder, Environment.GetFolderPath(Environment.SpecialFolder.Desktop), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads") };
+        var files = places.Where(Directory.Exists).SelectMany(d => { try { return Directory.EnumerateFiles(d, "*" + PortableBackup.Extension); } catch { return []; } })
+            .Distinct(StringComparer.OrdinalIgnoreCase).Select(f => new FileInfo(f)).OrderByDescending(f => f.LastWriteTimeUtc).Take(8).ToList();
+        if (files.Count == 0) { BackupStatus.Text = $"No backups found in {BackupFolder}, on the desktop or in Downloads. Copy the .vnlbackup file to one of them."; return; }
+        BackupStatus.Text = "Choose a backup to preview (nothing changes until you confirm):";
+        System.Windows.Controls.Button? first = null;
+        foreach (var f in files)
+        {
+            var b = new System.Windows.Controls.Button { Style = (Style)FindResource("SecondaryButton"), Content = $"{Path.GetFileNameWithoutExtension(f.Name)}   ·   {f.LastWriteTime:d MMM yyyy HH:mm}   ·   {Path.GetFileName(f.DirectoryName)}", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+            System.Windows.Automation.AutomationProperties.SetName(b, $"Import {f.Name}");
+            var path = f.FullName;
+            b.Click += (_, _) => ChooseImport(path);
+            BackupPicks.Children.Add(b);
+            first ??= b;
+        }
+        if (first is not null) PadNavigator.SetFocus(first);
+    }
+
+    private void ChooseImport(string file)
+    {
+        ImportRequested = file;
+        Log.Info($"Import chosen: {file}");
+        DialogResult = true;
+    }
+
     private void OpenData_Click(object sender, RoutedEventArgs e) =>
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{App.Services.Paths.Root}\"") { UseShellExecute = true })?.Dispose();
 
@@ -279,6 +357,141 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         (Application.Current.MainWindow as MainWindow)?.ApplyTvUiSize();
         Log.Info($"Settings: TV UI size {st.TvUiSize}, motion {st.TvMotion}, TV launch menu on A {(st.TvLaunchSheet ? "on" : "off")}");
     }
+
+    // ---------- v1.26 TV look ----------
+
+    private void InitTvLook()
+    {
+        var st = App.Services.Settings;
+        TvAccentPanel.Children.Clear();
+        foreach (var a in Core.Models.TvAppearance.Accents)
+        {
+            bool on = a.Hex is null ? Core.Models.TvAppearance.AccentOf(st.TvAccent).Hex is null : string.Equals(st.TvAccent, a.Name, StringComparison.OrdinalIgnoreCase);
+            var rb = new System.Windows.Controls.RadioButton { GroupName = "TvAccent", Margin = new Thickness(0, 0, 18, 4), Tag = a.Name, IsChecked = on };
+            var sp = new System.Windows.Controls.StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+            if (a.Hex is { } hex)
+                sp.Children.Add(new System.Windows.Shapes.Ellipse { Width = 14, Height = 14, Margin = new Thickness(0, 1, 7, 0), VerticalAlignment = VerticalAlignment.Center,
+                    Fill = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex)) });
+            sp.Children.Add(new System.Windows.Controls.TextBlock { Text = a.Label, VerticalAlignment = VerticalAlignment.Center });
+            rb.Content = sp;
+            System.Windows.Automation.AutomationProperties.SetName(rb, $"TV accent: {a.Label}");
+            rb.Checked += TvLook_Changed;
+            TvAccentPanel.Children.Add(rb);
+        }
+        (Core.Models.TvAppearance.Background(st.TvBackground) switch
+        {
+            Core.Models.TvAppearance.BackgroundImage => TvBgImage,
+            Core.Models.TvAppearance.BackgroundTheme => TvBgTheme,
+            _ => TvBgArtwork,
+        }).IsChecked = true;
+        TvWelcomeCheck.IsChecked = st.TvWelcome;
+        TvWelcomeStartPanel.Children.Clear();
+        foreach (var (value, label) in Core.Models.TvAppearance.StartPages)
+        {
+            var rb = new System.Windows.Controls.RadioButton { GroupName = "TvWelcomeStart", Content = label, Tag = value, Margin = new Thickness(0, 0, 18, 4), IsChecked = Core.Models.TvAppearance.StartPage(st.TvWelcomeStart) == value };
+            System.Windows.Automation.AutomationProperties.SetName(rb, $"Welcome opens: {label}");
+            rb.Checked += TvLook_Changed;
+            TvWelcomeStartPanel.Children.Add(rb);
+        }
+        UpdateTvLookText();
+    }
+
+    private void UpdateTvLookText()
+    {
+        var st = App.Services.Settings;
+        TvBgChoose.Visibility = TvBgImage.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        TvBgStatus.Text = TvBgImage.IsChecked != true
+            ? (TvBgTheme.IsChecked == true ? "A calm background in the theme's colours; the artwork stays in the panels." : "The focused game's banner or screenshot, as before.")
+            : string.IsNullOrWhiteSpace(st.TvBackgroundImage) ? "Choose a picture. Until then the quiet theme colours are used."
+            : File.Exists(st.TvBackgroundImage) ? $"Picture: {st.TvBackgroundImage}"
+            : $"Can't find {st.TvBackgroundImage}, so the quiet theme colours are used. Choose another picture.";
+        TvWelcomeOptions.Visibility = TvWelcomeCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        TvWelcomeStatus.Text = string.IsNullOrWhiteSpace(st.TvWelcomeImage) ? "Built-in picture (the theme's colours)."
+            : File.Exists(st.TvWelcomeImage) ? $"Picture: {st.TvWelcomeImage}" : $"Can't find {st.TvWelcomeImage}; the built-in picture is shown.";
+    }
+
+    private void TvLook_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        var st = App.Services.Settings;
+        st.TvAccent = TvAccentPanel.Children.OfType<System.Windows.Controls.RadioButton>().FirstOrDefault(r => r.IsChecked == true)?.Tag as string ?? Core.Models.TvAppearance.ThemeAccent;
+        st.TvBackground = TvBgImage.IsChecked == true ? Core.Models.TvAppearance.BackgroundImage : TvBgTheme.IsChecked == true ? Core.Models.TvAppearance.BackgroundTheme : Core.Models.TvAppearance.BackgroundArtwork;
+        st.TvWelcome = TvWelcomeCheck.IsChecked == true;
+        st.TvWelcomeStart = TvWelcomeStartPanel.Children.OfType<System.Windows.Controls.RadioButton>().FirstOrDefault(r => r.IsChecked == true)?.Tag as string ?? Core.Models.TvAppearance.StartLast;
+        App.Services.SaveSettings();
+        (Application.Current.MainWindow as MainWindow)?.ApplyTvLook();
+        UpdateTvLookText();
+        Log.Info($"Settings: TV accent {st.TvAccent}, background {st.TvBackground}{(st.TvBackground == "Image" ? $" ({st.TvBackgroundImage ?? "none"})" : "")}, welcome {(st.TvWelcome ? $"on, opens {st.TvWelcomeStart}" : "off")}");
+    }
+
+    /// <summary>A picture: Desktop shows the file dialog; TV Mode lists recent pictures as buttons (no file dialog from the couch).</summary>
+    private void PickPicture(string what, Action<string> chosen)
+    {
+        if (Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_PICK_IMAGE") is { Length: > 0 } dbg && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW")))
+        { chosen(dbg); return; }
+        var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        if (!Tv)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog { Title = what, Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All files|*.*", InitialDirectory = pictures };
+            if (dlg.ShowDialog(this) == true) chosen(dlg.FileName);
+            return;
+        }
+        TvPicturePicks.Children.Clear();
+        var exts = new[] { ".png", ".jpg", ".jpeg", ".bmp", ".webp" };
+        var folders = new[] { pictures, Path.Combine(pictures, "Screenshots"), Path.Combine(pictures, "VN Library") };
+        var files = folders.Where(Directory.Exists)
+            .SelectMany(d => { try { return Directory.EnumerateFiles(d).ToList(); } catch { return new List<string>(); } })
+            .Where(f => exts.Contains(Path.GetExtension(f).ToLowerInvariant())).Select(f => new FileInfo(f)).OrderByDescending(f => f.LastWriteTimeUtc).Take(8).ToList();
+        if (files.Count == 0)
+        {
+            TvPicturePicks.Children.Add(new System.Windows.Controls.TextBlock { Text = $"No pictures in {pictures}. Put one there (or in Pictures › VN Library) and try again.", TextWrapping = TextWrapping.Wrap });
+            return;
+        }
+        System.Windows.Controls.Button? first = null;
+        foreach (var f in files)
+        {
+            var b = new System.Windows.Controls.Button { Style = (Style)FindResource("SecondaryButton"), Content = $"{f.Name}   ·   {f.LastWriteTime:d MMM yyyy}", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 6) };
+            var path = f.FullName;
+            b.Click += (_, _) => { TvPicturePicks.Children.Clear(); chosen(path); };
+            System.Windows.Automation.AutomationProperties.SetName(b, $"Use picture {f.Name}");
+            TvPicturePicks.Children.Add(b);
+            first ??= b;
+        }
+        if (first is not null) PadNavigator.SetFocus(first);
+    }
+
+    private void TvBgChoose_Click(object sender, RoutedEventArgs e) => PickPicture("TV background picture", path =>
+    {
+        App.Services.Settings.TvBackgroundImage = path;
+        if (TvBgImage.IsChecked != true) TvBgImage.IsChecked = true; // saves through TvLook_Changed
+        else TvLook_Changed(sender, e);
+    });
+
+    private void TvWelcomeChoose_Click(object sender, RoutedEventArgs e) => PickPicture("Welcome picture", path =>
+    {
+        App.Services.Settings.TvWelcomeImage = path;
+        TvLook_Changed(sender, e);
+    });
+
+    private void TvWelcomeBuiltIn_Click(object sender, RoutedEventArgs e)
+    {
+        App.Services.Settings.TvWelcomeImage = null;
+        TvLook_Changed(sender, e);
+    }
+
+    private void TvLookReset_Click(object sender, RoutedEventArgs e)
+    {
+        var st = App.Services.Settings;
+        st.TvAccent = Core.Models.TvAppearance.ThemeAccent; st.TvBackground = Core.Models.TvAppearance.BackgroundArtwork; st.TvBackgroundImage = null;
+        st.TvWelcome = false; st.TvWelcomeImage = null; st.TvWelcomeStart = Core.Models.TvAppearance.StartLast;
+        _ready = false;
+        InitTvLook();
+        _ready = true;
+        App.Services.SaveSettings();
+        (Application.Current.MainWindow as MainWindow)?.ApplyTvLook();
+        Log.Info("Settings: TV appearance reset (theme accent, artwork background, no welcome screen)");
+    }
+
 
     private void PadNavKeep_Click(object sender, RoutedEventArgs e)
     {

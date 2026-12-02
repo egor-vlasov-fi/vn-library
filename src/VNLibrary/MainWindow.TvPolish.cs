@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -198,7 +198,12 @@ public partial class MainWindow
         void Add(string p, string k, string text, Action run) => hints.Add(new TvHint(p, k, text, run));
         Action Cmd(NavCommand c) => () => HandleTvPad(c);
 
-        if (OskOpen) // v1.25 on-screen keyboard
+        if (TvWelcomeOpen) // v1.26 welcome screen
+        {
+            Add("A", "Enter", "Start", () => LeaveTvWelcome("footer"));
+            Add("≡", "", "Start", () => LeaveTvWelcome("footer"));
+        }
+        else if (OskOpen) // v1.25 on-screen keyboard
         {
             Add("A", "", "Type", () => HandleOskPad(NavCommand.Accept));
             Add("X", "Backspace", "Delete", () => HandleOskPad(NavCommand.Menu));
@@ -228,6 +233,11 @@ public partial class MainWindow
         {
             // v1.24 My Collections
             Add("A", "Enter", f?.Tag is "colmanage" ? "Manage collections" : "Show its games", Cmd(NavCommand.Accept));
+            if (f?.DataContext is CollectionTile { Id: Guid tid }) // v1.26
+            {
+                if (_vm.SmartRules.Get(tid) is not null) Add("X", "Menu", "Edit rule, rename or delete", Cmd(NavCommand.Menu));
+                else if (_vm.Collections.Get(tid) is not null) Add("X", "Menu", "Rename or delete", Cmd(NavCommand.Menu));
+            }
             Add("B", "Esc", "Back", Cmd(NavCommand.Back));
         }
         else if (TvControllerOpen && f is not ComboBoxItem)
@@ -350,6 +360,8 @@ public partial class MainWindow
             if (!pad && qrow is not null && tag != "qremove") Add("", "Del", "Remove", () => RemoveFromPlayNext(qrow.Id, "footer", refocus: true, tag));
             string back = tag switch
             {
+                // v1.26: B in an opened collection goes back to its My Collections tile (TvBack), so say so.
+                "cover" or "allgames" or "noresultsclear" when _tvPage == LibraryPage.Library && _vm.HasActiveCollection => "My Collections",
                 "note" or "status" or "details" => "Back to Play",
                 "qup" or "qdown" or "qremove" when qrow is { CanPlay: true } => "Back to Play",
                 "pick" or "discover" or "wishlist" => "Back to games",
@@ -917,13 +929,13 @@ public partial class MainWindow
         _vm.Filter = _vm.Filter.WithStatus(StatusChoice.All);
         Log.Info("Status filter cleared");
     }
-    private void TvStatusFilter_Click(object sender, RoutedEventArgs e) => OpenStatusFilterMenu(TvStatusButton, tv: true);
+    private void TvStatusFilter_Click(object sender, RoutedEventArgs e) => OpenTvFilterSheet(TvStatusButton); // v1.26: status + more filters + saved filters
 
     private void TvClearFilter_Click(object sender, RoutedEventArgs e)
     {
         _vm.SearchText = "";
-        _vm.Filter = _vm.Filter.WithStatus(StatusChoice.All);
-        Log.Info("TV Mode: search and status filter cleared");
+        _vm.Filter = LibraryFilter.None; // v1.26: every criterion (status, favorites, tags, source, played)
+        Log.Info("TV Mode: search and filters cleared");
         Dispatcher.BeginInvoke(() => { RefreshTvLists(null); FocusTvGame(null, "cover"); }, DispatcherPriority.Loaded);
     }
 
@@ -990,18 +1002,25 @@ public partial class MainWindow
     {
         bool searching = !string.IsNullOrWhiteSpace(_vm.SearchText);
         TvSearchHint.Visibility = string.IsNullOrEmpty(TvSearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-        TvClearFilterButton.Visibility = searching || _vm.HasStatusFilter ? Visibility.Visible : Visibility.Collapsed;
+        TvClearFilterButton.Visibility = searching || _vm.HasActiveFilter ? Visibility.Visible : Visibility.Collapsed;
         int shown = _vm.View.Cast<object>().Count(), all = _vm.Entries.Count;
-        TvFilterCount.Text = shown == all ? $"{all} {(all == 1 ? "edition" : "editions")}"
-            : $"{shown} of {all}{(_vm.Filter.FavoritesOnly ? " · favorites only" : "")}";
+        // v1.26: the criteria besides the status (which its own button shows): favorites, tags, source, played, saved filter name.
+        var rest = _vm.Filter with { Statuses = null };
+        string criteria = rest.IsActive ? " · " + rest.Describe(_vm.TagName) : "";
+        if (_vm.SavedFilters.Get(_vm.ActiveSavedFilterId) is { } savedF) criteria = $" · {savedF.Name}" + criteria;
+        TvFilterCount.Text = shown == all && criteria.Length == 0 ? $"{all} {(all == 1 ? "edition" : "editions")}" : $"{shown} of {all}{criteria}";
         TvNoResultsText.Text = searching && _vm.HasStatusFilter ? $"Nothing titled \"{_vm.SearchText.Trim()}\" with status {_vm.StatusFilterLabel}."
             : searching ? $"Nothing matches \"{_vm.SearchText.Trim()}\"."
             : _vm.HasStatusFilter ? $"No editions with status {_vm.StatusFilterLabel}." : "No editions match the current filter.";
         // v1.22: a collection with nothing in it says so, and how to add games (with the controller: X → Collections).
-        bool emptyCollection = _vm.HasActiveCollection && !searching && !_vm.HasStatusFilter;
-        if (_vm.HasActiveCollection && (searching || _vm.HasStatusFilter)) TvNoResultsText.Text += $" (in the collection “{_vm.CollectionLabel}”)";
+        bool emptyCollection = _vm.HasActiveCollection && !searching && !_vm.HasActiveFilter;
+        if (_vm.HasActiveCollection && (searching || _vm.HasActiveFilter)) TvNoResultsText.Text += $" (in the collection “{_vm.CollectionLabel}”)";
         TvNoResultsTitle.Text = emptyCollection ? $"“{_vm.CollectionLabel}” is empty" : "No games match";
-        if (emptyCollection)
+        // v1.26: a smart collection fills itself; say which rule nothing matches instead of how to add games.
+        string? smartRule = SmartCollections.Get(_vm.ActiveCollectionId)?.Rule ?? _vm.SmartRules.Get(_vm.ActiveCollectionId)?.Filter.RuleText(_vm.TagName);
+        if (emptyCollection && smartRule is not null)
+            TvNoResultsText.Text = $"No games match its rule yet: {smartRule}. It fills itself as your games change.";
+        else if (emptyCollection)
             TvNoResultsText.Text = _tvPadPrompts
                 ? "To add a game: choose Show all games, focus a game, press X, choose Collections, then pick this collection."
                 : "To add a game: choose Show all games, open a game's menu (Menu key), choose Collections, then pick this collection.";
