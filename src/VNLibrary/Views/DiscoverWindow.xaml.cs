@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -147,6 +147,37 @@ public partial class DiscoverWindow : Window, IPadDialog
 
     /// <summary>v1.24 the results of the last search (a pool for Pick something).</summary>
     public IReadOnlyList<DiscoverRow> CurrentRows => Results.ItemsSource as IReadOnlyList<DiscoverRow> ?? [];
+
+    /// <summary>v1.27 the results list changed (a search started, finished or failed): the TV poster strip follows it.</summary>
+    public event Action? ResultsChanged;
+
+    /// <summary>v1.27 TV strip: Save to / Remove from Want to read, exactly as the row's button does.</summary>
+    public void ToggleSave(DiscoverRow row) => Save_Click(new FrameworkElement { DataContext = row }, new RoutedEventArgs());
+
+    /// <summary>v1.27 TV strip: open the work's VNDB page (explicit; vndb.org only).</summary>
+    public void OpenOnVndb(DiscoverRow row) => Open_Click(new FrameworkElement { DataContext = row }, new RoutedEventArgs());
+
+    /// <summary>v1.27 a result's Save button (TV: Show in results).</summary>
+    public FrameworkElement? ResultButton(DiscoverRow row)
+    {
+        Results.UpdateLayout();
+        return Results.ItemContainerGenerator.ContainerFromItem(row) is DependencyObject c ? PadNavigator.Collect(c, null).FirstOrDefault(b => b.Tag as string == "save") : null;
+    }
+
+    /// <summary>v1.27 Find suggestions (the main window can't look names up once the form is detached).</summary>
+    public FrameworkElement FindButton => SearchButton;
+
+    /// <summary>v1.27 TV tab: no Close button (it is a tab, not a window).</summary>
+    public void SetTabMode(bool tab) => CloseButton.Visibility = tab ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>v1.27 verification without VNDB (debug builds and VNLIBRARY_DEBUG_DISCOVER_FAKE only): show these rows as results.</summary>
+    public void DebugShow(List<DiscoverRow> rows, string status)
+    {
+        Results.ItemsSource = rows;
+        EmptyPanel.Visibility = rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        StatusText.Text = status;
+        ResultsChanged?.Invoke();
+    }
 
     private void Finish()
     {
@@ -303,6 +334,7 @@ public partial class DiscoverWindow : Window, IPadDialog
         }
         SetBusy(true);
         Results.ItemsSource = null;
+        ResultsChanged?.Invoke();
         ShowEmpty("Searching VNDB…", "This takes a few seconds.", retry: false);
         var notes = new List<string>();
         try
@@ -316,6 +348,7 @@ public partial class DiscoverWindow : Window, IPadDialog
             var rows = results.Select(r => MakeRow(r)).ToList();
             foreach (var row in rows) row.IsSaved = saved.Contains(row.Result.Vn.Id);
             Results.ItemsSource = rows;
+            ResultsChanged?.Invoke();
             string basis = refs.Count == 0 ? "your filters" : refs.Count == 1 ? (refVns.FirstOrDefault()?.Title ?? "the game") : $"{refVns.Count} favorites";
             StatusText.Text = $"{rows.Count} suggestion{(rows.Count == 1 ? "" : "s")} based on {basis}{(cached ? " (from the last few minutes)" : "")}{(notes.Count > 0 ? $"; {string.Join(", ", notes)}" : "")}.";
             if (rows.Count == 0)

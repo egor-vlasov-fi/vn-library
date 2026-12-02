@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -49,7 +49,7 @@ public partial class MainWindow
     /// <summary>A tile button (TV: couch size with the TV cover focus ring; Desktop: smaller, the desktop focus visuals).</summary>
     private Button BuildCollectionTile(CollectionTile t, bool tv)
     {
-        double w = tv ? 360 : 260, h = tv ? 236 : 170;
+        double w = tv ? 250 : 260, h = tv ? 356 : 170; // v1.27 TV: poster-shaped tiles (a 2 × 2 mosaic of covers keeps their shape)
         var face = new Grid { ClipToBounds = true };
         face.Children.Add(BuildMosaic(t.Games, tv));
         face.Children.Add(new Border
@@ -60,15 +60,15 @@ public partial class MainWindow
             {
                 Children =
                 {
-                    new TextBlock { Text = t.Name, FontSize = tv ? 27 : 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = t.Name },
-                    new TextBlock { Text = CollectionMosaic.CountText(t.Count) + (t.Rule is { } rule ? $" · {rule}" : "") + (t.Showing ? " · showing" : ""), FontSize = tv ? 20 : 13,
+                    new TextBlock { Text = t.Name, FontSize = tv ? 25 : 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = t.Name },
+                    new TextBlock { Text = CollectionMosaic.CountText(t.Count) + (t.Rule is { } rule ? $" · {rule}" : "") + (t.Showing ? " · showing" : ""), FontSize = tv ? 18 : 13,
                         TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(Color.FromRgb(0xEA, 0xDF, 0xD9)), Margin = new Thickness(0, 2, 0, 0) },
                 },
             },
         });
         var b = new Button
         {
-            Width = w, Height = h, Margin = tv ? new Thickness(0, 0, 40, 40) : new Thickness(0, 0, 22, 22), Content = face, Tag = "colcard", DataContext = t,
+            Width = w, Height = h, Margin = tv ? new Thickness(0, 0, 34, 34) : new Thickness(0, 0, 22, 22), Content = face, Tag = "colcard", DataContext = t,
             Style = (Style)FindResource(tv ? "TvCover" : "CollectionTileButton"),
         };
         if (t.Glyph is { } glyph) // smart: a small badge saying it's a rule, not a hand-made list
@@ -133,7 +133,7 @@ public partial class MainWindow
     /// <summary>The header above the filters while a collection is shown in the TV Library.</summary>
     private void UpdateTvCollectionHead()
     {
-        bool show = _tv && _tvPage == LibraryPage.Library && _vm.HasActiveCollection && !TvCollectionsOpen;
+        bool show = _tv && _tvPage == LibraryPage.Library && _vm.HasActiveCollection && !TvCollectionsOpen && !DiscoverOpen;
         TvCollectionHead.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show) return;
         TvCollectionHeadName.Text = _vm.CollectionLabel;

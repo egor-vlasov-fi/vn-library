@@ -250,6 +250,7 @@ public partial class MainWindow
         TvWantPrimaryIcon.Text = pglyph;
         System.Windows.Automation.AutomationProperties.SetName(TvWantPrimary, $"TV {ptext}");
         TvWantVndb.Visibility = primary == WantPrimary.OpenOnVndb ? Visibility.Collapsed : Visibility.Visible;
+        LayoutTvWantActions(); // v1.27 one full-width action, the others in two columns
 
         PaintWantRefresh();
         if (WantPageShown)

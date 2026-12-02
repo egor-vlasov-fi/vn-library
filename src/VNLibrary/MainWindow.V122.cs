@@ -19,6 +19,7 @@ public partial class MainWindow
     /// <summary>LB / RB: one tab left or right; the ends stay where they are.</summary>
     private void StepTab(int dir, string how)
     {
+        if (_tv) { StepTvTab(dir, how); return; } // v1.27 five TV tabs
         var page = _tv ? _tvPage : _vm.Page;
         int at = Math.Max(0, Array.IndexOf(TabOrder, page));
         int to = Math.Clamp(at + dir, 0, TabOrder.Length - 1);

@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -90,16 +90,11 @@ public partial class MainWindow
     {
         // v1.22: the bumper glyphs sit on the tab each bumper goes to (Library ↔ Continue ↔ Want to read).
         bool onLibrary = _tvPage == LibraryPage.Library, onContinue = _tvPage == LibraryPage.Continue, onWant = _tvPage == LibraryPage.WantToRead;
-        TvLbGlyph.Content = _tvPadPrompts && onContinue ? PadGlyph("LB") : null;
-        // v1.23: the glyph beside Continue is RB from Library and LB from Want to read (the tab each bumper goes to).
-        TvRbGlyphContinue.Content = _tvPadPrompts && onLibrary ? PadGlyph("RB") : _tvPadPrompts && onWant ? PadGlyph("LB") : null;
-        TvRbGlyph.Content = _tvPadPrompts && onContinue ? PadGlyph("RB") : null;
+        UpdateTvTabGlyphs(); // v1.27 five tabs: LB / RB on the neighbouring tabs
         TvEscGlyph.Content = _tvPadPrompts ? null : KeyGlyph("Esc", 0.85);
         TvWindowGlyph.Content = _tvPadPrompts ? PadGlyph("≡", 0.8) : null;
         TvWantMoreGlyph.Content = _tvPadPrompts ? PadGlyph("X", 0.8) : null;
-        TvTabLibrary.ToolTip = onLibrary ? "Library" : onContinue ? (_tvPadPrompts ? "Library (LB)" : "Library (Ctrl+Shift+Tab)") : "Library";
-        TvTabContinue.ToolTip = onContinue ? "Continue" : _tvPadPrompts ? (onLibrary ? "Continue (RB)" : "Continue (LB)") : (onLibrary ? "Continue (Ctrl+Tab)" : "Continue (Ctrl+Shift+Tab)");
-        TvTabWishlist.ToolTip = onWant ? "Want to read" : onContinue ? (_tvPadPrompts ? "Want to read (RB)" : "Want to read (Ctrl+Tab)") : "Want to read";
+        _ = (onLibrary, onContinue, onWant);
     }
 
     // ---------- Glyphs ----------
@@ -223,13 +218,21 @@ public partial class MainWindow
             Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
             Add("B", "Esc", "Close", () => CloseShuffle("footer"));
         }
-        else if (DiscoverOpen && f is not ComboBoxItem)
+        else if (DiscoverOpen && f is not ComboBoxItem && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
         {
-            // v1.24 Discover page
-            Add("A", "Enter", f is TextBox ? "Type (on-screen keyboard)" : "Select", Cmd(NavCommand.Accept));
-            Add("B", "Esc", "Back", Cmd(NavCommand.Back));
+            // v1.24 Discover page (v1.27 a tab with a poster strip)
+            string? da = (f?.Tag as string) switch
+            {
+                "dposter" => "Actions", "dshuffle" => "Shuffle", "dnext" => "Next suggestions", "dfind" => "Find suggestions",
+                _ => f is TextBox ? "Type (on-screen keyboard)" : "Select",
+            };
+            Add("A", "Enter", da, Cmd(NavCommand.Accept));
+            if (f?.Tag is "dposter") Add("", "←/→", "Browse", () => { });
+            bool top = f is not null && TvDiscoverInStrip(f);
+            if (pad) Add("B", "", top ? "Tabs" : "Back", Cmd(NavCommand.Back));
+            else Add("", "Esc", top ? "Desktop Mode" : "Back", Cmd(NavCommand.Back));
         }
-        else if (TvCollectionsOpen && !TvSheetOpen)
+        else if (TvCollectionsOpen && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
         {
             // v1.24 My Collections
             Add("A", "Enter", f?.Tag is "colmanage" ? "Manage collections" : "Show its games", Cmd(NavCommand.Accept));
@@ -238,7 +241,8 @@ public partial class MainWindow
                 if (_vm.SmartRules.Get(tid) is not null) Add("X", "Menu", "Edit rule, rename or delete", Cmd(NavCommand.Menu));
                 else if (_vm.Collections.Get(tid) is not null) Add("X", "Menu", "Rename or delete", Cmd(NavCommand.Menu));
             }
-            Add("B", "Esc", "Back", Cmd(NavCommand.Back));
+            if (pad) Add("B", "", "Exit TV Mode…", Cmd(NavCommand.Back)); // v1.27 a tab like the others
+            else Add("", "Esc", "Desktop Mode", () => ExitTvMode("footer"));
         }
         else if (TvControllerOpen && f is not ComboBoxItem)
         {
@@ -319,8 +323,9 @@ public partial class MainWindow
             string? a = tag switch
             {
                 "play" or "cover" or "qplay" => "Play",
-                "qup" => "Move up",
-                "qdown" => "Move down",
+                "qposter" => (f!.DataContext as PlayNextRowViewModel)?.CanPlay == true ? "Play" : "Actions", // v1.27
+                "qup" => "Move earlier",
+                "qdown" => "Move later",
                 "qremove" => "Remove from Play Next",
                 "pick" => "Pick from my library",
                 "discover" => "Discover on VNDB",
@@ -346,28 +351,26 @@ public partial class MainWindow
                 "search" => pad ? "Type (on-screen keyboard)" : null,
                 _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
                 "window" => "Window menu",
-                _ when ReferenceEquals(f, TvTabLibrary) => _tvPage == LibraryPage.Library ? null : "Open Library",
-                _ when ReferenceEquals(f, TvTabContinue) => _tvPage == LibraryPage.Continue ? null : "Open Continue",
-                _ when ReferenceEquals(f, TvTabWishlist) => _tvPage == LibraryPage.WantToRead ? null : "Open Want to read",
+                _ when IsTvTabButton(f) => TvTabOrder.First(t => ReferenceEquals(TvTabButton(t), f)) is var ft && ft == CurrentTvTab ? null : $"Open {TvTabName(ft)}", // v1.27
                 _ => null,
             };
             if (a is not null) Add("A", "Enter", a, Cmd(NavCommand.Accept));
             if (onGame && tag != "details") Add("Y", "I", "Details", Cmd(NavCommand.Details));
             if (onGame) Add("X", "Menu", "Game menu", Cmd(NavCommand.Menu));
             if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover" or "wprimary" or "wrefresh" or "wvndb" or "wshots") Add("X", "Menu", "Manage saved title", Cmd(NavCommand.Menu)); // v1.25: same sheet as the button
-            if (!pad && _tvPage != LibraryPage.WantToRead) Add("", "Ctrl+Tab", _tvPage == LibraryPage.Library ? "Continue" : "Want to read", Cmd(NavCommand.NextTab));
+            if (!pad && CurrentTvTab != TvTab.Discover) Add("", "Ctrl+Tab", TvTabName(TvTabOrder[TvTabIndex(CurrentTvTab) + 1]), Cmd(NavCommand.NextTab)); // v1.27 the next tab
             // (Controller: the tabs show LB / RB on the tab each one goes to, so the footer doesn't repeat them.)
             if (!pad && qrow is not null && tag != "qremove") Add("", "Del", "Remove", () => RemoveFromPlayNext(qrow.Id, "footer", refocus: true, tag));
             string back = tag switch
             {
                 // v1.26: B in an opened collection goes back to its My Collections tile (TvBack), so say so.
-                "cover" or "allgames" or "noresultsclear" when _tvPage == LibraryPage.Library && _vm.HasActiveCollection => "My Collections",
+                "cover" or "allgames" or "noresultsclear" when _tvPage == LibraryPage.Library && (_vm.HasActiveCollection || _tvColSub) => "My Collections",
                 "note" or "status" or "details" => "Back to Play",
-                "qup" or "qdown" or "qremove" when qrow is { CanPlay: true } => "Back to Play",
+                _ when f is not null && TvQueueBar.IsAncestorOf(f) => "Back to poster", // v1.27
                 "pick" or "discover" or "wishlist" => "Back to games",
                 "wprimary" or "wrefresh" or "wvndb" or "wmore" => "Back to posters",
                 "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" => "Back to games",
-                _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) || ReferenceEquals(f, TvTabWishlist) => "Back to games",
+                _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || IsTvTabButton(f) => DiscoverOpen ? "Back to Discover" : TvCollectionsOpen ? "Back to collections" : "Back to games",
                 _ => "Exit TV Mode…",
             };
             if (pad) Add("B", "", back, Cmd(NavCommand.Back));

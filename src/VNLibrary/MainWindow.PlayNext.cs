@@ -59,7 +59,7 @@ public partial class MainWindow
         var rows = PlayNextRows.Build(_queue, _vm.Entries.Select(e => e.Model));
         var list = _vm.PlayNext;
         // Focus on a queue row comes back to the same row if a rebuild (a move, a deleted game) re-creates its buttons.
-        var had = PadNavigator.FocusOf(this) is FrameworkElement hf && QueueList.IsAncestorOf(hf) && hf is { DataContext: PlayNextRowViewModel hr, Tag: string hp }
+        var had = PadNavigator.FocusOf(this) is FrameworkElement hf && IsQueueControl(hf) && hf is { DataContext: PlayNextRowViewModel hr, Tag: string hp }
             ? (hr.Id, hp) : ((Guid, string)?)null;
         if (had is null && !_tv && _queueFocus is { } qf && PadNavigator.FocusOf(this) is null or Window) had = qf;
         var existing = list.ToDictionary(r => r.Id);
@@ -72,10 +72,11 @@ public partial class MainWindow
             else if (list.IndexOf(vm) is int at && at != i) list.Move(at, i);
             vm.Update(rows[i], _vm.Entries.FirstOrDefault(e => e.Id == id), rows.Count);
         }
+        if (_tv) LayoutTvQueue(); // v1.27 one large poster or a row
         if (had is { } keep)
             Dispatcher.BeginInvoke(() =>
             {
-                if (PadNavigator.FocusOf(this) is FrameworkElement now && QueueList.IsAncestorOf(now) && now.IsVisible) return; // still there
+                if (PadNavigator.FocusOf(this) is FrameworkElement now && IsQueueControl(now) && now.IsVisible) return; // still there
                 if (OverlayOpen || NoteOverlay.Visibility == Visibility.Visible) return;
                 if (_queue.Contains(keep.Item1)) FocusQueue(keep.Item1, keep.Item2);
             }, DispatcherPriority.Loaded);
@@ -127,6 +128,7 @@ public partial class MainWindow
         if (SaveQueue("removed")) _vm.SetStatus($"Removed \"{title}\" from Play Next. It's still in your library.");
         if (!refocus) return;
         var next = _queue.NearestTo(at);
+        if (_tv) part = "qposter"; // v1.27: the nearest poster, never the next game's Remove
         Dispatcher.BeginInvoke(() =>
         {
             bool ok = next is Guid n ? FocusQueue(n, part) : FocusPickButton();
@@ -140,6 +142,7 @@ public partial class MainWindow
         int to = _queue.Move(id, delta);
         if (to < 0 || to == from) return;
         SyncPlayNext();
+        AnimateTvQueueSwap(from, to); // v1.27 the posters trade places
         var title = _queue.Items[to].Title;
         Log.Info($"Play Next: moved '{title}' #{from + 1} → #{to + 1} ({origin})");
         if (SaveQueue("reordered")) _vm.SetStatus($"Moved \"{title}\" to #{to + 1} in Play Next.");
@@ -211,6 +214,13 @@ public partial class MainWindow
         var list = QueueList;
         var row = _vm.PlayNext.FirstOrDefault(r => r.Id == id);
         if (row is null) return null;
+        if (_tv && part != "qposter")
+        {
+            // v1.27 TV: Play / Earlier / Later / Remove live in one bar for the focused poster
+            if (!ReferenceEquals(TvQueueBar.DataContext, row)) TvQueueBar.DataContext = row;
+            TvQueueBar.UpdateLayout();
+            return PadNavigator.Collect(TvQueueBar, null).FirstOrDefault(b => b.Tag as string == part);
+        }
         if (list.ItemContainerGenerator.ContainerFromItem(row) is not DependencyObject c)
         {
             list.UpdateLayout();
@@ -227,7 +237,9 @@ public partial class MainWindow
         var row = (id is Guid g ? _vm.PlayNext.FirstOrDefault(r => r.Id == g) : null) ?? _vm.PlayNext[0];
         FrameworkElement? target = null;
         // Fallbacks never prefer Remove: Play, then the row itself (Desktop) or the arrows (TV), Remove last.
-        foreach (var p in _tv ? new[] { part, "qplay", "qdown", "qup", "qremove" } : new[] { part, "qplay", "qshow", "qremove" })
+        int index = _vm.PlayNext.IndexOf(row);
+        if (_tv) FollowTvQueue(index); // v1.27 in view first (only posters in view take focus)
+        foreach (var p in _tv ? new[] { part, "qposter", "qplay", "qremove" } : new[] { part, "qplay", "qshow", "qremove" })
             if ((target = QueuePart(row.Id, p)) is not null) break;
         if (target is null) { Log.Warn($"Play Next: no button found for '{row}'"); return false; }
         PadNavigator.SetFocus(target);
@@ -256,7 +268,7 @@ public partial class MainWindow
     {
         if (f is null) return null;
         if (TvRecentList.IsAncestorOf(f) || TvLibraryList.IsAncestorOf(f)) return f.DataContext as EntryViewModel;
-        if (TvPlayNextList.IsAncestorOf(f)) return (f.DataContext as PlayNextRowViewModel)?.Entry;
+        if (TvPlayNextList.IsAncestorOf(f) || TvQueueBar.IsAncestorOf(f)) return (f.DataContext as PlayNextRowViewModel)?.Entry;
         return null;
     }
 
@@ -294,8 +306,13 @@ public partial class MainWindow
     /// <summary>Ctrl+Up / Ctrl+Down move the focused queue row; Delete removes it (Desktop and TV).</summary>
     private bool QueueKey(KeyEventArgs e)
     {
-        if (PadNavigator.FocusOf(this) is not FrameworkElement { DataContext: PlayNextRowViewModel row, Tag: string part } f || !QueueList.IsAncestorOf(f)) return false;
+        if (PadNavigator.FocusOf(this) is not FrameworkElement { DataContext: PlayNextRowViewModel row, Tag: string part } f || !IsQueueControl(f)) return false;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (_tv && key is Key.Left or Key.Right && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            MovePlayNext(row.Id, key == Key.Left ? -1 : +1, part, key == Key.Left ? "Ctrl+Left" : "Ctrl+Right"); // v1.27 TV: the row is horizontal
+            return true;
+        }
         if (key is Key.Up or Key.Down && Keyboard.Modifiers == ModifierKeys.Control)
         {
             MovePlayNext(row.Id, key == Key.Up ? -1 : +1, part, key == Key.Up ? "Ctrl+Up" : "Ctrl+Down");

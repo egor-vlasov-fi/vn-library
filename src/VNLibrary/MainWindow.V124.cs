@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -255,6 +255,9 @@ public partial class MainWindow
     private void OpenTvCollectionsPage(Guid? focusId, string how)
     {
         if (TvDetailsOpen) CloseTvDetails("My Collections", refocus: false, animate: false);
+        if (DiscoverOpen) HideDiscoverPage(); // v1.27 tabs
+        var fromTab = CurrentTvTab;
+        _tvColSub = false;
         if (_tvPage != LibraryPage.Library) ShowTvPage(LibraryPage.Library);
         bool back = how == "B in a collection";
         // v1.25: remember the view it was opened from (the shown collection and the focused game), so B on the overview returns there.
@@ -285,12 +288,14 @@ public partial class MainWindow
             : $"{yours}. A opens one; X edits yours; B in a collection comes back to its tile.";
         bool wasOpen = TvCollectionsOpen;
         TvCollectionsPage.Visibility = Visibility.Visible;
-        if (!wasOpen && Animate) PageEntrance(TvCollectionsPage, dir: 0, subtleMs: 200);
+        // v1.27: from another tab it slides along the tabs (GoTvTab); back from a collection it rises as before
+        if (!wasOpen && Animate && fromTab == TvTab.Collections) PageEntrance(TvCollectionsPage, dir: 0, subtleMs: 200);
         UpdateTvEmptyStates();
         double offset = back ? _tvCollectionsScroll : 0;
         TvCollectionsScroll.UpdateLayout();
         TvCollectionsScroll.ScrollToVerticalOffset(offset); // v1.25: back from a collection: where the overview was
         var first = focus ?? TvCollectionsGrid.Children.OfType<Button>().First();
+        if (first.DataContext is CollectionTile ft) _tvColLast = ft.Id;
         PadNavigator.SetFocus(first);
         Dispatcher.BeginInvoke(() => { PadNavigator.SetFocus(first); first.BringIntoView(new Rect(-30, -30, first.ActualWidth + 60, first.ActualHeight + 60)); QueueTvHints(); }, DispatcherPriority.Loaded);
         Log.Info($"TV My Collections opened ({how}): {n} collection(s), showing '{_vm.CollectionLabel}'; focus '{(first.DataContext as CollectionTile)?.Name ?? "Manage"}'{(back ? $", scroll {offset:0}" : "")}");
@@ -305,6 +310,7 @@ public partial class MainWindow
     {
         _tvCollectionsScroll = TvCollectionsScroll.VerticalOffset;
         CloseTvCollectionsPage(refocus: false);
+        _tvColSub = true; _tvColLast = id; // v1.27 the My Collections tab stays lit; B comes back to this tile
         _tvRevealPending = true; // v1.25: the header settles, then the rows fade in
         if (Animate) { TvLibraryList.Opacity = 0; TvCollectionHead.Opacity = 0; } // no frame of the previous list before the reveal
         // v1.26: everything up to the first focused cover happens before the next frame, so the footer never shows the overview's
@@ -344,7 +350,8 @@ public partial class MainWindow
     {
         switch (cmd)
         {
-            case NavCommand.Back: CloseTvCollectionsPage(refocus: true); Log.Info("TV My Collections closed (B)"); break;
+            case NavCommand.Back: // v1.27 a tab like the others: B goes to the header (Desktop Mode), B there comes back to the tile
+                PadNavigator.SetFocus(TvDesktopButton); QueueTvHints(); Log.Info("TV My Collections: B → header"); break;
             case NavCommand.Accept:
                 if (PadNavigator.FocusOf(this) is FrameworkElement f && TvCollectionsPage.IsAncestorOf(f)) PadNavigator.Activate(f);
                 break;
@@ -353,12 +360,21 @@ public partial class MainWindow
                 break;
             case NavCommand.PrevTab or NavCommand.NextTab:
                 _tvCollectionsPrev = null;
-                CloseTvCollectionsPage(refocus: false);
-                StepTab(cmd == NavCommand.NextTab ? 1 : -1, cmd == NavCommand.NextTab ? "RB" : "LB");
+                StepTvTab(cmd == NavCommand.NextTab ? 1 : -1, cmd == NavCommand.NextTab ? "RB" : "LB"); // v1.27 tabs
                 break;
             case NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right:
-                var moved = PadNavigator.Move(TvCollectionsPage, cmd, null, (sv, d) => sv.ScrollToVerticalOffset(sv.VerticalOffset + (d == NavCommand.Up ? -160 : 160)));
+                var moved = PadNavigator.Move(TvCollectionsPage, cmd, null, (sv, d) => { if (d == NavCommand.Down) sv.ScrollToVerticalOffset(sv.VerticalOffset + 160); });
+                if (moved is null && cmd == NavCommand.Up)
+                {
+                    // v1.27 above the first row: the header (the tabs), after showing the page from its top
+                    TvCollectionsScroll.ScrollToVerticalOffset(0);
+                    PadNavigator.SetFocus(TvTabCollections);
+                    QueueTvHints();
+                    break;
+                }
                 moved?.BringIntoView(new Rect(-30, -30, moved.ActualWidth + 60, moved.ActualHeight + 60));
+                if (moved?.DataContext is CollectionTile mt) _tvColLast = mt.Id;
+                QueueTvHints();
                 break;
         }
     }
@@ -382,6 +398,9 @@ public partial class MainWindow
             _discover = new Views.DiscoverWindow(games, favorites, owned, referenceVnId: null);
             _discoverRoot = _discover.Detach();
             _discover.Finished += OnDiscoverFinished;
+            _discover.ResultsChanged += OnDiscoverResultsChanged; // v1.27 TV poster strip
+            _dSource = null;
+            DebugFillDiscover(_discover);
             _discoverKey = key;
             _discoverFocus = null;
         }
@@ -400,21 +419,31 @@ public partial class MainWindow
         DiscoverHost.Child = null; TvDiscoverHost.Child = null;
         if (_tv)
         {
+            // v1.27 Discover is a tab: the strip on top, the form below it, the header and the other tabs stay.
+            var fromTab = CurrentTvTab;
+            if (TvDetailsOpen) CloseTvDetails("Discover", refocus: false, animate: false);
+            if (TvCollectionsOpen) CloseTvCollectionsPage(refocus: false);
             _discoverRoot.LayoutTransform = new ScaleTransform(1.3, 1.3);
+            _discover?.SetTabMode(true);
             TvDiscoverHost.Child = _discoverRoot;
             TvDiscoverPage.Visibility = Visibility.Visible;
-            if (Animate) PanelEntrance(TvDiscoverCard, 180, 16); // v1.25
+            UpdateTvEmptyStates();
+            SyncTvDiscoverStrip(arrive: false);
+            if (fromTab != TvTab.Discover && Animate) PageEntrance(TvPages, dir: Math.Sign(TvTabIndex(TvTab.Discover) - TvTabIndex(fromTab)));
+            Dispatcher.BeginInvoke(() => { FocusTvDiscover(); QueueTvHints(); }, DispatcherPriority.Loaded);
+            return;
         }
         else
         {
             _discoverRoot.LayoutTransform = Transform.Identity;
+            _discover?.SetTabMode(false);
             DiscoverHost.Child = _discoverRoot;
             DiscoverPage.Visibility = Visibility.Visible;
         }
         Dispatcher.BeginInvoke(() =>
         {
             var target = _discoverFocus is { IsVisible: true } f && _discoverRoot.IsAncestorOf(f) ? f
-                : _discoverRoot.FindName("SearchButton") as FrameworkElement;
+                : _discover?.FindButton;
             if (target is not null) PadNavigator.SetFocus(target);
             target?.BringIntoView();
             if (_tv) QueueTvHints();
@@ -423,7 +452,7 @@ public partial class MainWindow
 
     private void HideDiscoverPage()
     {
-        _discoverFocus = PadNavigator.FocusOf(this) as FrameworkElement is { } f && _discoverRoot?.IsAncestorOf(f) == true ? f : _discoverFocus;
+        _discoverFocus = PadNavigator.FocusOf(this) as FrameworkElement is { } f && (_discoverRoot?.IsAncestorOf(f) == true || (_tv && TvDiscoverInStrip(f))) ? f : _discoverFocus;
         DiscoverPage.Visibility = TvDiscoverPage.Visibility = Visibility.Collapsed;
         DiscoverHost.Child = null; TvDiscoverHost.Child = null;
     }
@@ -440,6 +469,7 @@ public partial class MainWindow
         }
         _discoverParked = false;
         Log.Info("Discover page closed");
+        if (_tv) { GoTvTab(TvTab.Library, "Discover closed"); return; } // v1.27 (a tab has no Close; kept as a fallback)
         if (_discoverOrigin is { IsVisible: true } o) PadNavigator.SetFocus(o);
         else if (_tv) EnsureTvFocus();
         else FocusCover(null);
@@ -487,6 +517,20 @@ public partial class MainWindow
     private bool DiscoverKey(KeyEventArgs e)
     {
         if (!DiscoverOpen) return false;
+        if (_tv)
+        {
+            // v1.27 TV tab: sheets, the on-screen keyboard, the strip and the header use the TV keys; the form keeps its own typing.
+            if (TvSheetOpen || OskOpen) return false;
+            if (e.Key == Key.Tab && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            {
+                e.Handled = true;
+                StepTvTab(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? "Ctrl+Shift+Tab" : "Ctrl+Tab");
+                return true;
+            }
+            if (!(Keyboard.FocusedElement is DependencyObject kf && _discoverRoot?.IsAncestorOf(kf) == true)) return false;
+            if (e.Key == Key.Escape) { e.Handled = true; HandleTvDiscoverPad(NavCommand.Back); }
+            return true;
+        }
         if (e.Key == Key.Escape) { e.Handled = true; HandleDiscoverPad(NavCommand.Back); }
         return true; // TV / shelf shortcuts never act behind the page
     }

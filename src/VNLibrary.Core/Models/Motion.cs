@@ -27,20 +27,44 @@ public static class Motion
     /// <summary>What actually plays: the preference, unless Windows asks for reduced motion.</summary>
     public static MotionLevel Effective(MotionLevel chosen, bool systemAnimations) => systemAnimations ? chosen : MotionLevel.Off;
 
-    /// <summary>Duration for a transition designed at <paramref name="subtleMs"/> for Subtle.</summary>
-    public static int Duration(MotionLevel level, int subtleMs) => level switch
+    /// <summary>
+    /// Duration for a transition designed at <paramref name="designMs"/>. v1.27: Subtle is a little shorter than the design
+    /// (quick, barely there), Full clearly longer (noticeable), Off is instant.
+    /// </summary>
+    public static int Duration(MotionLevel level, int designMs) => level switch
     {
         MotionLevel.Off => 0,
-        MotionLevel.Full => (int)Math.Round(subtleMs * 1.35),
-        _ => Math.Max(0, subtleMs),
+        MotionLevel.Full => (int)Math.Round(Math.Max(0, designMs) * FullTime),
+        _ => (int)Math.Round(Math.Max(0, designMs) * SubtleTime),
     };
 
-    /// <summary>A position shift (pixels) designed for Subtle.</summary>
+    public const double SubtleTime = 0.8, FullTime = 1.7;
+
+    /// <summary>A position shift (pixels) designed for Subtle (v1.27: Full moves well over twice as far, so it reads from a couch).</summary>
     public static double Offset(MotionLevel level, double subtle) => level switch
     {
         MotionLevel.Off => 0,
-        MotionLevel.Full => subtle * 1.8,
+        MotionLevel.Full => subtle * 2.6,
         _ => subtle,
+    };
+
+    /// <summary>
+    /// v1.27 horizontal poster strips (Discover suggestions, Play Next): how long posters glide when the strip steps, shuffles
+    /// or follows focus. Full is a slow, visible glide; Subtle a short one; Off jumps.
+    /// </summary>
+    public static int StripGlide(MotionLevel level) => level switch
+    {
+        MotionLevel.Off => 0,
+        MotionLevel.Full => 460,
+        _ => 170,
+    };
+
+    /// <summary>v1.27 how far (fraction of a poster pitch) new posters start beyond the strip's edge when a set arrives.</summary>
+    public static double StripArrival(MotionLevel level) => level switch
+    {
+        MotionLevel.Off => 0,
+        MotionLevel.Full => 1.0,
+        _ => 0.35,
     };
 
     /// <summary>Starting scale for an entrance ("depth"): 1 = none.</summary>

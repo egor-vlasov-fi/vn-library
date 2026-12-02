@@ -75,9 +75,9 @@ public sealed class V125MotionTests
         Assert.Equal(0, VNLibrary.Core.Models.Motion.Duration(VNLibrary.Core.Models.MotionLevel.Off, 200));
         Assert.Equal(0, VNLibrary.Core.Models.Motion.Offset(VNLibrary.Core.Models.MotionLevel.Off, 10));
         Assert.Equal(1, VNLibrary.Core.Models.Motion.EntranceScale(VNLibrary.Core.Models.MotionLevel.Off));
-        Assert.Equal(200, VNLibrary.Core.Models.Motion.Duration(VNLibrary.Core.Models.MotionLevel.Subtle, 200));
+        Assert.Equal(160, VNLibrary.Core.Models.Motion.Duration(VNLibrary.Core.Models.MotionLevel.Subtle, 200)); // v1.27: Subtle is shorter
         int full = VNLibrary.Core.Models.Motion.Duration(VNLibrary.Core.Models.MotionLevel.Full, 200);
-        Assert.InRange(full, 201, 320); // longer, still short
+        Assert.InRange(full, 300, 400); // v1.27: Full is clearly longer
         Assert.True(VNLibrary.Core.Models.Motion.EntranceScale(VNLibrary.Core.Models.MotionLevel.Full) < VNLibrary.Core.Models.Motion.EntranceScale(VNLibrary.Core.Models.MotionLevel.Subtle));
     }
 

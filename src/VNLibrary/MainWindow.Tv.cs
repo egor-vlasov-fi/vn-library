@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -322,16 +322,19 @@ public partial class MainWindow
         // v1.23: Want to read is a page here too (posters + the focused work's panel).
         TvWantPage.Visibility = want && _wantCards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvWantEmpty.Visibility = want && _wantCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        // v1.19: the covers keep both columns; the details panel slides over the space beside them (no reflow, no jump).
-        TvTabContinue.Tag = cont ? "active" : "";
-        TvTabLibrary.Tag = lib ? "active" : "";
-        TvTabWishlist.Tag = want ? "active" : "";
+        // v1.27 the Discover tab is a page of its own: nothing of the other pages shows behind it.
+        if (DiscoverOpen)
+            foreach (var el in new UIElement[] { TvContinueScroll, TvContinueEmpty, TvFeature, TvLibraryScroll, TvLibraryEmpty, TvNoResults, TvFilterBar, TvCollectionHead, TvWantPage, TvWantEmpty })
+                el.Visibility = Visibility.Collapsed;
+        LayoutTvQueue(); // v1.27 Play Next poster row
+        UpdateTvTabs();  // v1.27 five tabs
     }
 
     private void ShowTvPage(LibraryPage page)
     {
         if (page != _tvPage && TvDetailsOpen) CloseTvDetails("page changed", refocus: false, animate: false);
         if (page != LibraryPage.Library && TvCollectionsOpen) CloseTvCollectionsPage(refocus: false); // v1.24
+        if (DiscoverOpen) HideDiscoverPage(); // v1.27 Discover is a tab: another page replaces it (its state is kept)
         bool changed = page != _tvPage;
         var from = _tvPage;
         _tvPage = page;
@@ -345,13 +348,16 @@ public partial class MainWindow
 
     private void TvSwitch(LibraryPage page, string how)
     {
-        if (_tvPage != page)
+        var fromTab = CurrentTvTab;
+        if (page != LibraryPage.Library) _tvColSub = false;
+        ShowTvPage(page);
+        var toTab = CurrentTvTab;
+        if (fromTab != toTab)
         {
             Log.Info($"TV Mode: {page} ({how})");
             // v1.19: a short fade-in of the new page (navigation itself is immediate; repeated presses never wait for it).
-            if (Animate) PageEntrance(TvPages, dir: Math.Sign(TvPageOrder(page) - TvPageOrder(_tvPage))); // v1.25: along the tabs
+            if (Animate) PageEntrance(TvPages, dir: Math.Sign(TvTabIndex(toTab) - TvTabIndex(fromTab))); // v1.27: along the five tabs
         }
-        ShowTvPage(page);
         Dispatcher.BeginInvoke(() =>
         {
             var sel = _vm.Selected;
@@ -361,8 +367,9 @@ public partial class MainWindow
 
     private void TvTab_Click(object sender, RoutedEventArgs e)
     {
-        var page = ReferenceEquals(sender, TvTabWishlist) ? LibraryPage.WantToRead : ReferenceEquals(sender, TvTabContinue) ? LibraryPage.Continue : LibraryPage.Library;
-        TvSwitch(page, "tab");
+        // v1.27 five tabs
+        var tab = TvTabOrder.FirstOrDefault(t => ReferenceEquals(TvTabButton(t), sender));
+        GoTvTab(tab, "tab");
     }
 
     private void TvBrowse_Click(object sender, RoutedEventArgs e) => TvSwitch(LibraryPage.Library, "Browse Library");
@@ -406,11 +413,13 @@ public partial class MainWindow
             _tvFocus = (vm.Id, part);
             if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm; // the background and the game menu follow the focus
         }
-        else if (f.DataContext is PlayNextRowViewModel row && f.Tag is string qpart && TvPlayNextList.IsAncestorOf(f))
+        else if (f.DataContext is PlayNextRowViewModel row && f.Tag is string qpart && (TvPlayNextList.IsAncestorOf(f) || TvQueueBar.IsAncestorOf(f)))
         {
             // v1.18 Play Next row: keyed by the row id (the game may have been deleted); a live game becomes the selection.
             _tvFocus = (row.Id, qpart);
             if (row.Entry is { } qvm && !ReferenceEquals(_vm.Selected, qvm)) _vm.Selected = qvm;
+            // v1.27 the bar acts on the focused poster; the row glides to keep it in view
+            if (qpart == "qposter") { if (!ReferenceEquals(TvQueueBar.DataContext, row)) TvQueueBar.DataContext = row; FollowTvQueue(_vm.PlayNext.IndexOf(row)); }
         }
         else if (f.DataContext is WantCard wc && f.Tag is "wcover" && TvWantList.IsAncestorOf(f))
         {
@@ -432,7 +441,7 @@ public partial class MainWindow
         if (_tvPage == LibraryPage.Continue && part == "pick") return FocusPickButton();
         if (_tvPage == LibraryPage.Continue)
         {
-            if (_tvRecent.Count == 0 && _vm.PlayNext.Count > 0) return FocusQueue(null, "qplay");
+            if (_tvRecent.Count == 0 && _vm.PlayNext.Count > 0) return FocusQueue(null, "qposter"); // v1.27 the first poster
             if (_tvRecent.Count == 0) target = TvBrowseButton;
             else
             {
@@ -464,7 +473,8 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(() =>
         {
             FrameworkElement show = el;
-            if (TvRecentList.IsAncestorOf(el) || TvPlayNextList.IsAncestorOf(el)) show = FindCard(el) ?? el;
+            if (TvRecentList.IsAncestorOf(el)) show = FindCard(el) ?? el;
+            else if (TvPlayNextList.IsAncestorOf(el) || TvQueueBar.IsAncestorOf(el)) show = TvQueueArea; // v1.27 posters and their bar together
             else if ((TvLibraryList.IsAncestorOf(el) || TvWantList.IsAncestorOf(el)) && VisualTreeHelper.GetParent(el) is FrameworkElement caption) show = caption;
             if (!show.IsVisible) return;
             show.BringIntoView(new Rect(-24, -28, show.ActualWidth + 48, show.ActualHeight + 56));
@@ -539,7 +549,14 @@ public partial class MainWindow
             PadNavigator.SetFocus(TvWantPrimary); OnTvFocus(TvWantPrimary); TvReveal(TvWantPrimary);
             return true;
         }
-        if (inPanel && cmd == NavCommand.Left) { FocusWantCard(null); return true; }
+        if (inPanel && cmd is NavCommand.Left or NavCommand.Right)
+        {
+            // v1.27 two columns: Left / Right move between them; Left from the left column goes back to the poster.
+            var side = PadNavigator.Move(TvWantActions, cmd, null, (_, _) => { });
+            if (side is not null) { OnTvFocus(side); return true; }
+            if (cmd == NavCommand.Left) FocusWantCard(null);
+            return true;
+        }
         if (inPanel && cmd is NavCommand.Down or NavCommand.Up)
         {
             var moved = PadNavigator.Move(TvWantActions, cmd, null, (_, _) => { });
@@ -601,6 +618,8 @@ public partial class MainWindow
 
     private void RestoreTvFocus((Guid? Id, string Part)? key)
     {
+        if (DiscoverOpen) { FocusTvDiscover(); return; } // v1.27 Discover tab: where it was left
+        if (TvCollectionsOpen) { FocusTvCollectionTile(_tvColLast); return; } // v1.27 My Collections tab: the last tile
         if (key is { Part: var qp } && qp.StartsWith('q') && _tvPage == LibraryPage.Continue && _vm.PlayNext.Count > 0)
         {
             FocusQueue(key.Value.Id, qp); // v1.18: by row id, so a deleted game's row is found too
@@ -639,8 +658,10 @@ public partial class MainWindow
         SkipTvReveal();                  // v1.25: a press shows an opening collection at once
         if (TvControllerOpen) { HandleTvControllerPad(cmd); return true; } // v1.24 controller settings page
         if (TvSheetOpen) { HandleTvSheetPad(cmd); return true; } // v1.21 status sheet
-        if (TvCollectionsOpen) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        bool inHeader = f is not null && TvHeader.IsAncestorOf(f) && f.IsVisible; // v1.27: the header is the same on every tab
+        if (TvCollectionsOpen && !inHeader) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
+        if (DiscoverOpen && !inHeader) { HandleTvDiscoverPad(cmd); return true; }       // v1.27 Discover tab
         bool inTv = f is not null && TvRoot.IsAncestorOf(f) && f.IsVisible;
         if (TvDetailsOpen)
         {
@@ -689,7 +710,7 @@ public partial class MainWindow
                 return true;
             default:
                 if (!inTv) { EnsureTvFocus(); return true; }
-                if (QueueVerticalMove(cmd)) return true; // v1.18 Play Next: row by row
+                if (TvQueueMove(f!, cmd)) return true; // v1.27 Play Next posters and their bar
                 if (_tvPage == LibraryPage.WantToRead && WantPanelMove(f!, cmd)) return true; // v1.25
                 if (f!.Tag is "cover" && cmd is NavCommand.Left or NavCommand.Right && TvLibraryList.IsAncestorOf(f))
                 {
@@ -715,11 +736,11 @@ public partial class MainWindow
         if (f.Tag is "wcover" && ResumeParkedDiscover("B on Want to read")) return; // v1.24: came from Discover → back to it
         if (f.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "play"); return; }
         // v1.24: B on a game inside a collection goes back one level, to My Collections on that collection's card.
-        if (f.Tag is "cover" or "allgames" or "noresultsclear" && _tvPage == LibraryPage.Library && _vm.ActiveCollectionId is Guid col) { OpenTvCollectionsPage(col, "B in a collection"); return; }
-        if (f.Tag is "qup" or "qdown" or "qremove" && f.DataContext is PlayNextRowViewModel { CanPlay: true } qrow) { FocusQueue(qrow.Id, "qplay"); return; }
-        if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); return; }
+        if (f.Tag is "cover" or "allgames" or "noresultsclear" && _tvPage == LibraryPage.Library && (_vm.ActiveCollectionId is not null || _tvColSub)) { OpenTvCollectionsPage(_vm.ActiveCollectionId, "B in a collection"); return; }
+        if (TvQueueBar.IsAncestorOf(f) && f.DataContext is PlayNextRowViewModel qrow) { FocusQueue(qrow.Id, "qposter"); return; } // v1.27 the bar → its poster
+        if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle") { FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qposter"); return; }
         if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames") { FocusTvGame(null, "cover"); return; }
-        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvTabLibrary) || ReferenceEquals(f, TvTabContinue) || ReferenceEquals(f, TvTabWishlist))
+        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || IsTvTabButton(f))
         {
             RestoreTvFocus(_tvFocus is { Part: not "desktop" } k ? k : null);
             return;

@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -225,7 +225,7 @@ public partial class MainWindow : IPadHost
             return true;
         }
         if (ShuffleOpen) { HandleShufflePad(cmd); return true; } // v1.24 Pick something
-        if (DiscoverOpen) { HandleDiscoverPad(cmd); return true; } // v1.24 Discover page
+        if (DiscoverOpen && !_tv) { HandleDiscoverPad(cmd); return true; } // v1.24 Discover page (v1.27 TV: a tab, handled with the TV pages)
         if (PickerOverlay.Visibility == Visibility.Visible) { HandlePickerPad(cmd); return true; } // v1.18
         if (ViewerOverlay.Visibility == Visibility.Visible) { HandleViewerPad(cmd); return true; } // v1.25 toolbar, Y clean view
         if (DescriptionOverlay.Visibility == Visibility.Visible)

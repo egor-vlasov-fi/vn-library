@@ -73,6 +73,7 @@ public partial class MainWindow
         WishlistButtonText.Text = text;
         TvWishlistButtonText.Text = text;
         TvTabWishlistText.Text = text;   // v1.22 TV tab
+        FitTvHeader();                   // v1.27 a longer count can push the header
         NavWishlistText.Text = text;     // v1.22 Desktop top bar
     }
 

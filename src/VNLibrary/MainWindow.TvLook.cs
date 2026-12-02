@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -141,9 +141,11 @@ public partial class MainWindow
 
     // ---------- Last page ----------
 
-    private void RememberTvPage(LibraryPage page)
+    private void RememberTvPage(LibraryPage page) => RememberTvPage(page.ToString());
+
+    /// <summary>v1.27 also "Collections" and "Discover" (older builds read those as unknown and start as usual).</summary>
+    private void RememberTvPage(string v)
     {
-        var v = page.ToString();
         if (S.Settings.TvLastPage == v) return;
         S.Settings.TvLastPage = v;
         _tvPageSave ??= new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (s, _) => { ((DispatcherTimer)s!).Stop(); S.SaveSettings(); }, Dispatcher);
@@ -245,9 +247,11 @@ public partial class MainWindow
         switch (start)
         {
             case TvAppearance.StartLibrary: ShowTvPage(LibraryPage.Library); FocusTvGame(null, "cover"); break;
-            case TvAppearance.StartContinue: ShowTvPage(LibraryPage.Continue); FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qplay"); break;
+            case TvAppearance.StartContinue: ShowTvPage(LibraryPage.Continue); FocusTvGame(null, _tvRecent.Count > 0 ? "play" : "qposter"); break;
             case TvAppearance.StartCollections: ShowTvPage(LibraryPage.Library); OpenTvCollectionsPage(_vm.ActiveCollectionId, "welcome screen"); break;
             default:
+                if (S.Settings.TvLastPage == "Discover") { GoTvTab(TvTab.Discover, "welcome: where I left off"); break; }      // v1.27 tabs
+                if (S.Settings.TvLastPage == "Collections") { GoTvTab(TvTab.Collections, "welcome: where I left off"); break; }
                 if (Enum.TryParse<LibraryPage>(S.Settings.TvLastPage, out var last))
                 {
                     ShowTvPage(last);

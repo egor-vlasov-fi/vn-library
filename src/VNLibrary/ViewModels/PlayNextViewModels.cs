@@ -78,8 +78,13 @@ public sealed class PlayNextRowViewModel : ObservableObject
     public bool CanMoveDown { get => _canMoveDown; private set => Set(ref _canMoveDown, value); }
 
     public string PlayName => $"Play {Title}";
-    public string UpName => $"Move {Title} up";
-    public string DownName => $"Move {Title} down";
+    public string UpName => $"Move {Title} earlier";
+    public string DownName => $"Move {Title} later";
+    /// <summary>v1.27 the only game in the queue (TV: one large poster).</summary>
+    private bool _isOnly;
+    public bool IsOnly { get => _isOnly; private set => Set(ref _isOnly, value); }
+    /// <summary>v1.27 TV poster: its place in the queue, the title and its state.</summary>
+    public string PosterName => $"Play Next {Position}: {Title}. {StateLabel}";
     public string RemoveName => $"Remove {Title} from Play Next";
 
     public void Update(PlayNextRow row, EntryViewModel? entry, int count)
@@ -94,6 +99,8 @@ public sealed class PlayNextRowViewModel : ObservableObject
         IsUpNext = row.IsUpNext;
         CanMoveUp = row.Position > 1;
         CanMoveDown = row.Position < count;
+        IsOnly = count == 1;
+        Raise(nameof(PosterName));
         Raise(nameof(PlayName)); Raise(nameof(UpName)); Raise(nameof(DownName)); Raise(nameof(RemoveName));
     }
 
