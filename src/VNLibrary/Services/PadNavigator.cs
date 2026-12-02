@@ -201,6 +201,33 @@ public sealed class PadNavigator
         }
     }
 
+    /// <summary>v1.30 verification hook: the left stick held horizontally at <paramref name="x"/> for <paramref name="ms"/>, then released;
+    /// fed through the same <see cref="PadNavInput"/> as a real controller (press threshold, hold delay, repeat rate).</summary>
+    public void SimulateLeftStick(float x, int ms)
+    {
+        var input = new PadNavInput();
+        var buf = new List<NavCommand>();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double last = 0;
+        int sent = 0;
+        Log.Info($"Left stick (debug): held at {x:0.00} for {ms} ms");
+        input.Update(GamepadSnapshot.Disconnected with { Connected = true }, 0.016, buf); // rest first (arms the input)
+        buf.Clear();
+        var t = new DispatcherTimer(DispatcherPriority.Input, _main.Dispatcher) { Interval = TimeSpan.FromMilliseconds(16) };
+        t.Tick += (_, _) =>
+        {
+            double now = clock.Elapsed.TotalSeconds;
+            bool held = now * 1000 < ms;
+            var snap = new GamepadSnapshot(true, 0, held ? x : 0, 0, 0, 0, 0, 0);
+            buf.Clear();
+            input.Update(snap, now - last, buf);
+            last = now;
+            foreach (var c in buf) { sent++; Handle(c, "pad"); }
+            if (!held) { t.Stop(); Log.Info($"Left stick (debug): released after {ms} ms, {sent} command(s)"); }
+        };
+        t.Start();
+    }
+
     // ---------- v1.21 right-stick scrolling ----------
 
     /// <summary>Verification hook: act as if the right stick were held at <paramref name="velocity"/> (px/s) for <paramref name="ms"/>.</summary>

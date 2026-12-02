@@ -353,7 +353,7 @@ public partial class MainWindow
             TvRoot.UpdateLayout();
             room = Room();
         }
-        int lines = Math.Clamp((int)Math.Floor(room / lh), 1, 5);
+        int lines = Math.Clamp((int)Math.Floor(room / lh), 1, 6); // v1.30: up to six lines at rest
         bool hidden = total > lines;
         int shown = Math.Min(lines, total);
         TvDetailsReadHost.BeginAnimation(HeightProperty, null);
@@ -593,7 +593,8 @@ public partial class MainWindow
     {
         int n = _tvFrames.Count;
         bool focused = PadNavigator.FocusOf(this) is FrameworkElement { DataContext: TvShot } && TvDetailsShots.IsKeyboardFocusWithin;
-        TvDetailsShotsCount.Text = n == 0 ? "" : focused ? $"{_tvStripFocus + 1} of {n}" : n == 1 ? "1 picture" : $"{n} pictures";
+        _ = focused; // v1.30: plain metadata for the active source (the frame ring shows which picture has focus)
+        TvDetailsShotsCount.Text = n == 0 ? "" : n == 1 ? "1 picture" : $"{n} pictures";
     }
 
     /// <summary>Keep frame <paramref name="index"/> in view (the strip glides one frame at a time at the edges); frames out of view take no focus.</summary>

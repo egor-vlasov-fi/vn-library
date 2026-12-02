@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -653,6 +653,6 @@ public partial class MainWindow
             double back = _wantScrollTv;
             Dispatcher.BeginInvoke(() => { if (_tvPage == LibraryPage.WantToRead) TvWantScroll.ScrollToVerticalOffset(back); }, DispatcherPriority.Loaded);
         }
-        if (from != to) { _heroKey = null; UpdateTvArt(); }
+        if (from != to && !DebugNoFx("artskip")) { _heroKey = null; UpdateTvArt(); }
     }
 }

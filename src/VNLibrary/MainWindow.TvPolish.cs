@@ -217,6 +217,16 @@ public partial class MainWindow
             Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
             Add("B", "Esc", "Close", () => CloseShuffle("footer"));
         }
+        else if (TvDdOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem))
+        {
+            // v1.30 Discover details
+            foreach (var (hp, hk, ht, hr) in TvDdHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
+        else if (TvRefineOpen)
+        {
+            // v1.30 Discover Refine
+            foreach (var (hp, hk, ht, hr) in TvRefineHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
         else if (DiscoverOpen && f is not ComboBoxItem && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
         {
             // v1.24 Discover page (v1.27 a tab with a poster strip)
@@ -227,6 +237,7 @@ public partial class MainWindow
             };
             Add("A", "Enter", da, Cmd(NavCommand.Accept));
             if (f?.Tag is "dposter") Add("", "←/→", "Browse", () => { });
+            if (f?.Tag is "dposter") Add("Y", "I", "Details", Cmd(NavCommand.Details)); // v1.30
             bool top = f is not null && TvDiscoverInStrip(f);
             if (pad) Add("B", "", top ? "Tabs" : "Back", Cmd(NavCommand.Back));
             else Add("", "Esc", top ? "Desktop Mode" : "Back", Cmd(NavCommand.Back));
@@ -243,14 +254,10 @@ public partial class MainWindow
             if (pad) Add("B", "", "Exit TV Mode…", Cmd(NavCommand.Back)); // v1.27 a tab like the others
             else Add("", "Esc", "Desktop Mode", () => ExitTvMode("footer"));
         }
-        else if (TvSettingsOpen && f is not ComboBoxItem)
+        else if (TvSettingsOpen && f is not (ComboBoxItem or MenuItem) && !TvControllerOpen)
         {
-            // v1.29 Settings page: A on the control, the stick scrolls the page, B goes back one level (page → sidebar → close)
-            bool sidebar = f is not null && _tvSettings?.InSidebar(f) == true;
-            Add("A", "Enter", f is Slider ? "" : f is CheckBox ? "Turn on / off" : f is RadioButton && !sidebar ? "Choose" : sidebar ? "Open section" : "Select", Cmd(NavCommand.Accept));
-            if (f is Slider) Add("", "←/→", "Change value", () => { });
-            if (TvCanStickScroll()) Add("RS", "PgUp/PgDn", "Scroll", () => { });
-            Add("B", "Esc", sidebar || (f is not null && _tvSettings?.IsDone(f) == true) ? "Close Settings" : "Back to sections", Cmd(NavCommand.Back));
+            // v1.30 native Settings page: only what works on the focused part (sections, a value row, an action, a picker)
+            foreach (var (hp, hk, ht, hr) in TvSettingsHints()) Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr);
         }
         else if (TvControllerOpen && f is not ComboBoxItem)
         {

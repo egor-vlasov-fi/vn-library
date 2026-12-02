@@ -306,6 +306,7 @@ public partial class DiscoverWindow : Window, IPadDialog
             FillTagButtons(TagMatches, _lastMatches, "tagmatch");
             if (_lastMatches.Count == 0) TagMatches.Children.Add(new TextBlock { Text = $"No VNDB tag matches “{q}”.", Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center });
             Log.Info($"Discover: tag search '{q}': {_lastMatches.Count} match(es)");
+            TagMatchesChanged?.Invoke();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -313,6 +314,7 @@ public partial class DiscoverWindow : Window, IPadDialog
             TagMatches.Children.Clear();
             TagMatches.Children.Add(new TextBlock { Text = "VNDB can't be reached for tag names right now; the tags above still work.", Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center });
             Log.Warn($"Discover: tag search failed: {ex.Message}");
+            TagMatchesChanged?.Invoke();
         }
     }
 
@@ -339,10 +341,12 @@ public partial class DiscoverWindow : Window, IPadDialog
             ShowEmpty("Choose something to go on", "Pick a game or your favorites, or set a language, length or tags.", retry: false);
             return;
         }
+        // v1.30: the last successful results stay listed while searching and when the request fails (Retry is offered).
+        bool hadRows = CurrentRows.Count > 0;
+        LastError = null;
         SetBusy(true);
-        Results.ItemsSource = null;
-        ResultsChanged?.Invoke();
-        ShowEmpty("Searching VNDB…", "This takes a few seconds.", retry: false);
+        if (!hadRows) ShowEmpty("Searching VNDB…", "This takes a few seconds.", retry: false);
+        else StatusText.Text = "Searching VNDB…";
         var notes = new List<string>();
         try
         {
@@ -355,6 +359,7 @@ public partial class DiscoverWindow : Window, IPadDialog
             var rows = results.Select(r => MakeRow(r)).ToList();
             foreach (var row in rows) row.IsSaved = saved.Contains(row.Result.Vn.Id);
             Results.ItemsSource = rows;
+            LastError = null;
             ResultsChanged?.Invoke();
             string basis = refs.Count == 0 ? "your filters" : refs.Count == 1 ? (refVns.FirstOrDefault()?.Title ?? "the game") : $"{refVns.Count} favorites";
             StatusText.Text = $"{rows.Count} suggestion{(rows.Count == 1 ? "" : "s")} based on {basis}{(cached ? " (from the last few minutes)" : "")}{(notes.Count > 0 ? $"; {string.Join(", ", notes)}" : "")}.";
@@ -366,7 +371,11 @@ public partial class DiscoverWindow : Window, IPadDialog
             if (rows.Count > 0) Dispatcher.BeginInvoke(() => { ResultsScroll.ScrollToTop(); if (!_tabMode && ResultButton(0) is { } first) PadNavigator.SetFocus(first); }, System.Windows.Threading.DispatcherPriority.Loaded);
             Log.Info($"Discover: {rows.Count(r => r.IsSaved)} of the results already in Want to read");
         }
-        catch (OperationCanceledException) { ShowEmpty("Search cancelled", "Nothing was changed.", retry: true); }
+        catch (OperationCanceledException)
+        {
+            if (CurrentRows.Count == 0) ShowEmpty("Search cancelled", "Nothing was changed.", retry: true);
+            else StatusText.Text = "Search cancelled; the previous suggestions are still here.";
+        }
         catch (VndbException ex)
         {
             Log.Warn($"Discover failed ({ex.Kind}): {ex.Message}");
@@ -377,10 +386,11 @@ public partial class DiscoverWindow : Window, IPadDialog
                 VndbErrorKind.Timeout => "VNDB didn't answer in time",
                 _ => "VNDB couldn't answer",
             };
-            ShowEmpty(title, ex.Message + " Pick from my library still works offline.", retry: true);
-            StatusText.Text = "";
+            LastError = $"{title}. {ex.Message}";
+            if (CurrentRows.Count == 0) { ShowEmpty(title, ex.Message + " Pick from my library still works offline.", retry: true); StatusText.Text = ""; }
+            else StatusText.Text = $"{title}; the previous suggestions are still here. Try again in a moment.";
         }
-        finally { if (ReferenceEquals(_cts, cts)) SetBusy(false); }
+        finally { if (ReferenceEquals(_cts, cts)) SetBusy(false); SearchStateChanged?.Invoke(); }
     }
 
     private static DiscoverRow MakeRow(DiscoverResult r)
@@ -416,6 +426,8 @@ public partial class DiscoverWindow : Window, IPadDialog
     {
         SearchButton.IsEnabled = !busy;
         CancelSearchButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        SearchStateChanged?.Invoke();
+        if (_tabMode) return; // v1.30 TV: the Discover tab owns focus (the form is hidden)
         if (busy) PadNavigator.SetFocus(CancelSearchButton);
         else if (Results.Items.Count == 0) PadNavigator.SetFocus(RetryButton.IsVisible ? RetryButton : SearchButton);
     }
@@ -524,7 +536,8 @@ public partial class DiscoverWindow : Window, IPadDialog
 
     private async Task FetchAsync(string id, string title)
     {
-        var item = await Wishlist.RefreshDetailsAsync(id);
+        var item = await Wishlist.RefreshDetailsAsync(id); // also returned when already up to date
+        if (item is not null) _ = Wishlist.PrefetchMediaAsync(item); // v1.30: cover, backdrop and thumbnails without Update from VNDB
         if (_finished && !Embedded) return;
         StatusText.Text = item is null ? $"Saved “{title}”. Its details couldn't be fetched now; Want to read can try again." : $"Saved “{title}” to Want to read (available offline).";
     }

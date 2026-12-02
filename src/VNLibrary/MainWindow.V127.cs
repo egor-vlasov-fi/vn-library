@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -74,6 +74,7 @@ public partial class MainWindow
     private void GoTvTab(TvTab tab, string how)
     {
         var from = CurrentTvTab;
+        var swTab = System.Diagnostics.Stopwatch.StartNew(); // v1.30 hitch measurement
         if (TvDetailsOpen) CloseTvDetails("page changed", refocus: false, animate: false);
         switch (tab)
         {
@@ -97,6 +98,7 @@ public partial class MainWindow
             if (tab is TvTab.Collections or TvTab.Discover && Animate) PageEntrance(TvPages, dir: Math.Sign(TvTabIndex(now) - TvTabIndex(from)));
         }
         UpdateTvTabs();
+        if (from != CurrentTvTab) WatchTvFrames($"{TvTabName(from)} → {TvTabName(CurrentTvTab)} ({how})", swTab);
     }
 
     /// <summary>Back on the My Collections tab: the tile focused last (or the first one).</summary>
@@ -208,7 +210,7 @@ public partial class MainWindow
     // Section 2: Discover tab (poster strip + the existing form)
     // =====================================================================================================================
 
-    private const double DItemW = 220, DItemH = 314, DGap = 28, DPitch = DItemW + DGap;
+    private const double DItemW = 236, DItemH = 337, DGap = 28, DPitch = DItemW + DGap;
     private List<Views.DiscoverRow> _dPool = new();
     /// <summary>Pool indexes in strip order (Next and Right at the end append; Shuffle appends a new order).</summary>
     private readonly List<int> _dSeq = new();
@@ -223,7 +225,7 @@ public partial class MainWindow
     private void SetDiscoverX(double x) { TvDiscoverStrip.BeginAnimation(Canvas.LeftProperty, null); Canvas.SetLeft(TvDiscoverStrip, x); }
     private object? _dSource;
 
-    private bool TvDiscoverInStrip(DependencyObject? d) => d is Visual v && (TvDiscoverStrip.IsAncestorOf(v) || TvDiscoverStripHead.IsAncestorOf(v) || TvDiscoverStripEmpty.IsAncestorOf(v));
+    private bool TvDiscoverInStrip(DependencyObject? d) => d is Visual v && (TvDiscoverStrip.IsAncestorOf(v) || TvDiscoverStripHead.IsAncestorOf(v) || TvDiscoverStripEmpty.IsAncestorOf(v) || TvDiscoverStatus.IsAncestorOf(v));
 
     private int TvDiscoverVisible => PosterStrip.Visible(Math.Max(DItemW, TvDiscoverStripClip.ActualWidth - 46 - 40), DPitch, DItemW);
 
@@ -242,7 +244,7 @@ public partial class MainWindow
         var had = PadNavigator.FocusOf(this) as FrameworkElement;
         bool hadPosterFocus = TvDiscoverPage.IsVisible && (had is null or Window || had is { Tag: "dposter" } || ReferenceEquals(had, TvDiscoverFind) || !had.IsVisible
             || (_dStripFallback && ReferenceEquals(had, _discover?.FindButton)) // v1.29: the empty strip had sent focus to Find; the first set takes it back
-            || (arrive && (ReferenceEquals(had, _discover?.FindButton) || ReferenceEquals(had, _discover?.CancelSearchButton)))); // a search just finished: its posters
+            || (arrive && (ReferenceEquals(had, _discover?.FindButton) || ReferenceEquals(had, _discover?.CancelSearchButton) || ReferenceEquals(had, TvDiscoverRefine) || ReferenceEquals(had, TvDiscoverRetry)))); // a search just finished: its posters
         _dStripFallback = false;
         _dSource = rows;
         _dPool = rows.ToList();
@@ -376,9 +378,10 @@ public partial class MainWindow
     {
         if (_dSeq.Count > 0) { FocusTvDiscoverPoster(_dFocus); return; }
         // v1.29: no suggestions yet: the one Find suggestions, in the filters (the page shows from its top when it fits)
-        _dStripFallback = true;
+        // v1.30: no suggestions yet: the empty strip's Refine and find (the form is gone from TV)
         TvDiscoverScroll.ScrollToVerticalOffset(0);
-        FocusDiscoverForm();
+        PadNavigator.SetFocus(TvDiscoverFind.IsVisible ? TvDiscoverFind : TvDiscoverRefine);
+        QueueTvHints();
     }
 
     /// <summary>Right at the last poster: with more suggestions than fit, the next ones keep coming in from the right (they repeat).</summary>
@@ -483,7 +486,7 @@ public partial class MainWindow
 
     private void TvDiscoverFind_Click(object sender, RoutedEventArgs e)
     {
-        if (_discover?.FindButton is FrameworkElement sb) { PadNavigator.SetFocus(sb); RevealInTvDiscover(sb, top: false); QueueTvHints(); }
+        OpenTvRefine(TvDiscoverFind, "empty strip"); // v1.30
     }
 
     /// <summary>Posters glide to the window (from wherever they are now, so rapid presses never wait or jump).</summary>
@@ -580,10 +583,7 @@ public partial class MainWindow
                 : new SheetRow(null, false, mine.Count > 1 ? $"Add to Play Next ({e.EditionSourceText})" : "Add to Play Next", false, "Add to Play Next",
                     () => { AddToPlayNext(e, "Discover suggestion (TV)"); RefreshTvDiscoverBadges(); Again("queue"); }) { Glyph = "", Key = "queue" });
         }
-        rows.Add(new(null, false, "Show in results", false, "Show in results", () => Dispatcher.BeginInvoke(() =>
-        {
-            if (d.ResultButton(r) is { } rb) { PadNavigator.SetFocus(rb); RevealInTvDiscover(rb, top: false); QueueTvHints(); }
-        }, DispatcherPriority.Loaded)) { Glyph = "", Key = "results" });
+        rows.Add(new(null, false, "Details", false, "Details: synopsis, screenshots and actions", () => Dispatcher.BeginInvoke(() => OpenTvDiscoverDetails(r, "actions menu"), DispatcherPriority.Loaded)) { Glyph = "\uE946", Key = "details" }); // v1.30
         rows.Add(new(null, false, "Open on VNDB", false, "Open on VNDB in the browser", () => { d.OpenOnVndb(r); Back(); }) { Glyph = "", Key = "vndb" });
         string sub = r.Reason + (mine.Count > 0 ? " · In your library" : "");
         Log.Info($"TV Discover: actions for {r.Result.Vn.Id} '{r.Title}' ({(saved ? "saved" : "not saved")}, {mine.Count} edition(s) owned)");
@@ -635,8 +635,9 @@ public partial class MainWindow
             {
                 case NavCommand.Left or NavCommand.Right: TvDiscoverStep(cmd == NavCommand.Right ? 1 : -1); return;
                 case NavCommand.Up: PadNavigator.SetFocus(TvDiscoverShuffle.IsVisible ? TvDiscoverShuffle : TvDiscoverNext); TvDiscoverScroll.ScrollToVerticalOffset(0); QueueTvHints(); return;
-                case NavCommand.Down: FocusDiscoverForm(); return;
+                case NavCommand.Down: if (TvDiscoverRetry.IsVisible) { PadNavigator.SetFocus(TvDiscoverRetry); QueueTvHints(); } return; // v1.30 the form is gone
                 case NavCommand.Accept or NavCommand.Menu: if (f.DataContext is Views.DiscoverRow r) OpenTvDiscoverSheet(r, f); return;
+                case NavCommand.Details: if (f.DataContext is Views.DiscoverRow dr) OpenTvDiscoverDetails(dr, "Y"); return; // v1.30
                 case NavCommand.Back: PadNavigator.SetFocus(TvTabDiscover); QueueTvHints(); return;
             }
             return;
@@ -648,11 +649,14 @@ public partial class MainWindow
                 if (side is not null) QueueTvHints();
                 return;
             case NavCommand.Up:
-                if (ReferenceEquals(f, TvDiscoverFind)) { PadNavigator.SetFocus(TvTabDiscover); QueueTvHints(); return; }
+                if (ReferenceEquals(f, TvDiscoverRetry) || (ReferenceEquals(f, TvDiscoverFind) && TvDiscoverRefine.IsVisible)) { FocusTvDiscoverStrip(); if (ReferenceEquals(PadNavigator.FocusOf(this), TvDiscoverFind)) PadNavigator.SetFocus(TvDiscoverRefine); QueueTvHints(); return; }
                 PadNavigator.SetFocus(TvTabDiscover); QueueTvHints(); return;
             case NavCommand.Down:
+                if (ReferenceEquals(f, TvDiscoverRetry)) return;
                 if (_dSeq.Count > 0 && !ReferenceEquals(f, TvDiscoverFind)) FocusTvDiscoverPoster(_dFocus);
-                else FocusDiscoverForm();
+                else if (TvDiscoverFind.IsVisible && !ReferenceEquals(f, TvDiscoverFind)) PadNavigator.SetFocus(TvDiscoverFind);
+                else if (TvDiscoverRetry.IsVisible) PadNavigator.SetFocus(TvDiscoverRetry);
+                QueueTvHints();
                 return;
             case NavCommand.Accept: PadNavigator.Activate(f); QueueTvHints(); return;
             case NavCommand.Back: PadNavigator.SetFocus(TvTabDiscover); QueueTvHints(); return;

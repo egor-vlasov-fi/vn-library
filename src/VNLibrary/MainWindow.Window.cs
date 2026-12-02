@@ -41,7 +41,7 @@ public partial class MainWindow
     }
 
     /// <summary>Open the Window menu under its button; <paramref name="origin"/> (default: the focused control) gets focus back on close.</summary>
-    public void OpenWindowMenu(FrameworkElement? anchor, string how, FrameworkElement? origin = null)
+    public void OpenWindowMenu(FrameworkElement? anchor, string how, FrameworkElement? origin = null, string? focusName = null)
     {
         origin ??= PadNavigator.FocusOf(this) as FrameworkElement;
         anchor ??= WindowMenuAnchor;
@@ -67,7 +67,9 @@ public partial class MainWindow
         menu.Closed += (_, _) => Dispatcher.BeginInvoke(() => { if (!chose) RestoreMenuOrigin(origin, "Window menu closed"); }, DispatcherPriority.Background);
         menu.IsOpen = true;
         if (_tv || _pad.PadMode)
-            Dispatcher.BeginInvoke(() => PadNavigator.FocusMenuItem(menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsEnabled)), DispatcherPriority.Loaded);
+            Dispatcher.BeginInvoke(() => PadNavigator.FocusMenuItem(
+                menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsEnabled && focusName is not null && System.Windows.Automation.AutomationProperties.GetName(m) == focusName)
+                ?? menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsEnabled)), DispatcherPriority.Loaded); // v1.30 back from Settings: its own row
         Log.Info($"Window menu opened ({how}){(_tv ? " in TV Mode" : "")}; origin {PadNavigator.DescribeFocus(this)}");
         QueueTvHints();
     }

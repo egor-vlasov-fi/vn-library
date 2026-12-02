@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -440,7 +440,7 @@ public partial class MainWindow
             _tvFocus = (null, "wcover");
             if (!ReferenceEquals(_want, wc)) ShowWant(wc, keepScroll: true);
         }
-        else if (f.Tag is string other && other.Length > 0 && other is not ("active" or "window")) _tvFocus = (null, other); // v1.20: header buttons aren't a place to come back to
+        else if (f.Tag is string other && other.Length > 0 && other is not ("active" or "window" or "settings")) _tvFocus = (null, other); // v1.20: header buttons aren't a place to come back to
         QueueTvHints();
     }
 
@@ -620,7 +620,9 @@ public partial class MainWindow
         SkipTvReveal();                  // v1.25: a press shows an opening collection at once
         if (TvControllerOpen) { HandleTvControllerPad(cmd); return true; } // v1.24 controller settings page
         if (TvSettingsOpen) { HandleTvSettingsPad(cmd); return true; }     // v1.29 Settings page
+        if (TvRefineOpen) { HandleTvRefinePad(cmd); return true; }         // v1.30 Discover Refine
         if (TvSheetOpen) { HandleTvSheetPad(cmd); return true; } // v1.21 status sheet
+        if (TvDdOpen) { HandleTvDdPad(cmd); return true; }               // v1.30 Discover details
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inHeader = f is not null && TvHeader.IsAncestorOf(f) && f.IsVisible; // v1.27: the header is the same on every tab
         if (TvCollectionsOpen && !inHeader) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
@@ -710,7 +712,7 @@ public partial class MainWindow
         if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames") { FocusTvGame(null, "cover"); return; }
         if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || IsTvTabButton(f))
         {
-            RestoreTvFocus(_tvFocus is { Part: not "desktop" } k ? k : null);
+            LeaveTvHeader("B"); // v1.30: never back onto a header button
             return;
         }
         PadNavigator.SetFocus(TvDesktopButton);
@@ -749,6 +751,8 @@ public partial class MainWindow
         }
         if (TvCollectionsOpen && key is Key.Escape or Key.Back) { HandleTvPad(NavCommand.Back); return true; } // v1.24: Esc goes back, never leaves TV Mode here
         if (TvSettingsOpen && TvSettingsKey(e)) return true; // v1.29
+        if (TvRefineOpen && TvRefineKey(e)) return true;     // v1.30
+        if (TvDdOpen && !TvSheetOpen && TvDdKey(e)) return true; // v1.30
         if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { FocusTvSearch(); return true; }
         if (!TvDetailsOpen && QueueKey(e)) return true; // v1.18 Ctrl+Up / Ctrl+Down / Delete on a Play Next row
         if (TvDetailsOpen && key is Key.Escape or Key.Back) { HandleTvPad(NavCommand.Back); return true; } // v1.29: Read more closes first
@@ -831,7 +835,7 @@ public partial class MainWindow
         static Color Darken(Color c) => Color.FromRgb((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55));
         void CrossFade(UIElement e, double to)
         {
-            if (!Animate) { e.BeginAnimation(OpacityProperty, null); e.Opacity = to; return; }
+            if (!Animate || DebugNoFx("art")) { e.BeginAnimation(OpacityProperty, null); e.Opacity = to; return; }
             e.BeginAnimation(OpacityProperty, new DoubleAnimation(to, Ms(300)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut } });
         }
     }

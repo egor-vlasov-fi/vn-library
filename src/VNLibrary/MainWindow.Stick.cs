@@ -18,7 +18,7 @@ namespace VNLibrary;
 public partial class MainWindow
 {
     /// <summary>Verification hook (VNLIBRARY_DEBUG_WINDOW only): WM_APP+0x57, wParam = signed speed in px/s, lParam = duration in ms.</summary>
-    private const int WM_APP_DEBUG_STICK = 0x8000 + 0x57;
+    private const int WM_APP_DEBUG_STICK = 0x8000 + 0x57, WM_APP_DEBUG_LSTICK = 0x8000 + 0x5C;
 
     private void InitStick()
     {
@@ -37,6 +37,15 @@ public partial class MainWindow
 
     private IntPtr StickHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == WM_APP_DEBUG_LSTICK)
+        {
+            // v1.30 verification: the left stick held at x (thousandths, signed) for lParam ms, through the real repeat logic.
+            handled = true;
+            float x = (int)(long)wParam / 1000f;
+            int lms = Math.Clamp((int)(long)lParam, 16, 10_000);
+            Dispatcher.BeginInvoke(() => _pad.SimulateLeftStick(x, lms), DispatcherPriority.Input);
+            return IntPtr.Zero;
+        }
         if (msg != WM_APP_DEBUG_STICK) return IntPtr.Zero;
         handled = true;
         double v = (int)(long)wParam;
@@ -50,7 +59,8 @@ public partial class MainWindow
     {
         if (NoteOverlay.Visibility == Visibility.Visible || PickerOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible) return null;
         if (TvSheetOpen) return null; // v1.21 TV status sheet: rows are chosen with the D-pad
-        if (TvSettingsOpen && _tvSettings?.PadScrollTarget() is { } ssv) { _tvSettings.StopScrollGlide(); return (ssv, "TV Settings"); } // v1.29
+        if (TvSettingsOpen) return (TvSetScroll, "TV Settings"); // v1.30 the native page
+        if (TvDdOpen) return _ddReadMore ? (TvDdSynScroll, "Discover details synopsis") : null; // v1.30
         if (DescriptionOverlay.Visibility == Visibility.Visible) return (DescriptionScroll, "full synopsis");
         if (DetailsOverlay.Visibility == Visibility.Visible) return ScrollIn(DetailsOverlay) is { } d ? (d, "technical details") : null;
         if (_tv) return TvDetailsOpen && _tvReadMore ? (TvDetailsScroll, "TV Details synopsis (Read more)") : null; // v1.29: the art and the rest stay still

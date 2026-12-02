@@ -380,6 +380,8 @@ public partial class MainWindow
             _discoverRoot = _discover.Detach();
             _discover.Finished += OnDiscoverFinished;
             _discover.ResultsChanged += OnDiscoverResultsChanged; // v1.27 TV poster strip
+            _discover.SearchStateChanged += () => Dispatcher.BeginInvoke(UpdateTvDiscoverStatus, DispatcherPriority.Background); // v1.30
+            _discover.TagMatchesChanged += BuildRefMatches;
             _dSource = null;
             DebugFillDiscover(_discover);
             _discoverKey = key;
@@ -397,19 +399,22 @@ public partial class MainWindow
     private void HostDiscover()
     {
         if (_discoverRoot is null) return;
-        DiscoverHost.Child = null; TvDiscoverHost.Child = null;
+        // v1.30: TV keeps the page attached between visits; re-hosting it re-templated and re-measured the whole
+        // page (~110–180 ms stall right after entering the Discover tab).
+        if (!(_tv && ReferenceEquals(TvDiscoverHost.Child, _discoverRoot)) || DebugNoFx("rehost")) { DiscoverHost.Child = null; TvDiscoverHost.Child = null; }
         if (_tv)
         {
             // v1.27 Discover is a tab: the strip on top, the form below it, the header and the other tabs stay.
             var fromTab = CurrentTvTab;
             if (TvDetailsOpen) CloseTvDetails("Discover", refocus: false, animate: false);
             if (TvCollectionsOpen) CloseTvCollectionsPage(refocus: false);
-            _discoverRoot.LayoutTransform = new ScaleTransform(1.3, 1.3);
+            if (_discoverRoot.LayoutTransform is not ScaleTransform { ScaleX: 1.3 }) _discoverRoot.LayoutTransform = new ScaleTransform(1.3, 1.3);
             _discover?.SetTabMode(true);
-            TvDiscoverHost.Child = _discoverRoot;
+            if (!ReferenceEquals(TvDiscoverHost.Child, _discoverRoot)) TvDiscoverHost.Child = _discoverRoot;
             TvDiscoverPage.Visibility = Visibility.Visible;
             UpdateTvEmptyStates();
             SyncTvDiscoverStrip(arrive: false);
+            UpdateTvDiscoverStatus();
             if (fromTab != TvTab.Discover && Animate) PageEntrance(TvPages, dir: Math.Sign(TvTabIndex(TvTab.Discover) - TvTabIndex(fromTab)));
             Dispatcher.BeginInvoke(() => { FocusTvDiscover(); QueueTvHints(); }, DispatcherPriority.Loaded);
             return;
@@ -435,7 +440,8 @@ public partial class MainWindow
     {
         _discoverFocus = PadNavigator.FocusOf(this) as FrameworkElement is { } f && (_discoverRoot?.IsAncestorOf(f) == true || (_tv && TvDiscoverInStrip(f))) ? f : _discoverFocus;
         DiscoverPage.Visibility = TvDiscoverPage.Visibility = Visibility.Collapsed;
-        DiscoverHost.Child = null; TvDiscoverHost.Child = null;
+        DiscoverHost.Child = null; // TV keeps it attached (collapsed): see HostDiscover
+        if (DebugNoFx("rehost")) TvDiscoverHost.Child = null;
     }
 
     private void OnDiscoverFinished()

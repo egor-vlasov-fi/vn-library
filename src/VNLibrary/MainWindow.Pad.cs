@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -175,6 +175,7 @@ public partial class MainWindow : IPadHost
         int colon = text.IndexOf(':');
         if (colon < 0) return;
         string verb = text[..colon], name = text[(colon + 1)..];
+        if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
         FrameworkElement? found = null;
         bool Match(string an) => name.EndsWith('*') ? an.StartsWith(name[..^1], StringComparison.Ordinal) : an == name;
         void Walk(DependencyObject d)
@@ -243,7 +244,7 @@ public partial class MainWindow : IPadHost
             return true;
         }
 
-        if (_tv) return HandleTvPad(cmd);
+        if (_tv) return HandleTvPadRouted(cmd); // v1.30 header row first
         if (HandleDeskCollectionsPad(cmd)) return true; // v1.25 Desktop My Collections page
         switch (cmd)
         {
