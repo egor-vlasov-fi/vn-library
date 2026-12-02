@@ -80,6 +80,10 @@ public sealed class AppSettings
     public string TvWelcomeStart { get; set; } = TvAppearance.StartLast;
     /// <summary>v1.26 the TV page last shown (Library, Continue, WantToRead), for the welcome screen's "Where I left off".</summary>
     public string? TvLastPage { get; set; }
+    /// <summary>v1.29 My Collections: the user's collections sorted by Name or Created (newest first); pinned ones stay first.</summary>
+    public string CollectionSort { get; set; } = CollectionOrder.ByName;
+    /// <summary>v1.29 pinned collections (manual and smart ones of the user's), shown right after All games and Favorites.</summary>
+    public List<Guid> PinnedCollections { get; set; } = new();
     /// <summary>v1.24 TV UI size as a scale factor of the 1920×1080 design.</summary>
     public double TvUiScale => TvUiSize switch { "Compact" => 0.88, "Large" => 1.14, _ => 1.0 };
 

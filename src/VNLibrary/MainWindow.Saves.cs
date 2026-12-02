@@ -88,6 +88,7 @@ public partial class MainWindow
         }
         // (The install folder itself is resolved off the UI thread below: a Steam library scan.)
         SaveSection.Visibility = TvSaveSection.Visibility = Visibility.Visible;
+        if (_tv && TvDetailsOpen) Dispatcher.BeginInvoke(FitTvAbout, DispatcherPriority.Loaded); // v1.29: Read more also opens the newest save
         bool sameGame = _saves?.Id == vm.Id;
         if (!sameGame) { FillSaves(null, checking: true); HideSaveThumb(); }
         else SaveBusyText.Visibility = Visibility.Visible;

@@ -24,7 +24,7 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <StackPanel Margin="28,20,28,8">
+        <StackPanel x:Name="TitlePanel" Margin="28,20,28,8">
             <TextBlock Text="Discover on VNDB" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" />
             <TextBlock Style="{StaticResource Hint}" FontSize="13" TextWrapping="Wrap"
                        Text="Suggestions for works outside your library, from VNDB's tags, related works and developers. Only public VNDB ids and these filters are sent; your notes and play history stay on this PC." />
@@ -75,7 +75,7 @@
                         <WrapPanel x:Name="TagMatches" />
                     </WrapPanel>
                     <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
-                               Text="Results match any of the chosen tags; works with more of them rank higher. Up to 5 tags. Spoiler tags and tags that barely apply are never used." />
+                               Text="Up to 5 tags: results match any of them, and works with more of them rank higher (spoiler and barely-applying tags are never used)." />
                 </StackPanel>
                 <WrapPanel Margin="0,6,0,0">
                     <Button x:Name="SearchButton" Style="{StaticResource AccentButton}" Content="Find suggestions" MinWidth="150" Click="Search_Click" Margin="0,0,8,0"

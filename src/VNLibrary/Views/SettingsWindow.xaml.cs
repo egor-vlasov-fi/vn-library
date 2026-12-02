@@ -84,23 +84,25 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
             : $"Play time for Steam editions comes from Steam on this PC (read only){(ViewModels.EntryViewModel.SteamPlayWrittenUtc is DateTime w ? $", last written {w.ToLocalTime():g}" : "")}. VN Library doesn't add its own sessions on top.";
         InitTvLook(); // v1.26
         _ready = true;
-        (_lastSection switch { "Screenshots" => NavScreenshots, "Controller" => NavController, "Steam" => NavSteam, "Data" => NavData, _ => NavAppearance }).IsChecked = true;
+        if (Tv && !_tvSectionShown) { _lastSection = "TV"; _tvSectionShown = true; } // v1.29: from TV Mode, the TV Mode section first (once per run)
+        (_lastSection switch { "Screenshots" => NavScreenshots, "Controller" => NavController, "TV" => NavTv, "Steam" => NavSteam, "Data" => NavData, _ => NavAppearance }).IsChecked = true;
         Loaded += (_, _) => Services.PadNavigator.SetFocus(SelectedNav());
         AddHandler(GotFocusEvent, new RoutedEventHandler((_, _) => Dispatcher.BeginInvoke(UpdatePadHint, System.Windows.Threading.DispatcherPriority.Loaded)), true);
     }
 
     /// <summary>The section shown last (kept while VN Library runs).</summary>
     private static string _lastSection = "Appearance";
+    private static bool _tvSectionShown;
 
     private System.Windows.Controls.RadioButton SelectedNav() =>
-        new[] { NavAppearance, NavScreenshots, NavController, NavSteam, NavData }.FirstOrDefault(r => r.IsChecked == true) ?? NavAppearance;
+        new[] { NavAppearance, NavScreenshots, NavController, NavTv, NavSteam, NavData }.FirstOrDefault(r => r.IsChecked == true) ?? NavAppearance;
 
     private void Section_Checked(object sender, RoutedEventArgs e)
     {
         var map = new (System.Windows.Controls.RadioButton Nav, FrameworkElement Sec, string Name)[]
         {
             (NavAppearance, SecAppearance, "Appearance"), (NavScreenshots, SecScreenshots, "Screenshots"), (NavController, SecController, "Controller"),
-            (NavSteam, SecSteam, "Steam"), (NavData, SecData, "Data"),
+            (NavTv, SecTv, "TV"), (NavSteam, SecSteam, "Steam"), (NavData, SecData, "Data"),
         };
         foreach (var (nav, sec, name) in map)
         {
@@ -232,10 +234,10 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
     private void ChooseSteam_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFolderDialog { Title = "Choose your Steam folder (contains steam.exe and steamapps)" };
-        if (dlg.ShowDialog(this) != true) return;
+        if (dlg.ShowDialog(DialogOwner) != true) return;
         if (!SteamLocator.IsSteamRoot(dlg.FolderName))
         {
-            MessageBox.Show(this, "That folder doesn't look like a Steam installation. It should contain steam.exe or steamapps\\libraryfolders.vdf.",
+            MessageBox.Show(DialogOwner, "That folder doesn't look like a Steam installation. It should contain steam.exe or steamapps\\libraryfolders.vdf.",
                 "Not a Steam folder", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -273,7 +275,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
             Directory.CreateDirectory(BackupFolder);
             var dlg = new Microsoft.Win32.SaveFileDialog { Title = "Export library", FileName = name, DefaultExt = PortableBackup.Extension, AddExtension = true, OverwritePrompt = true,
                 Filter = $"VN Library backup|*{PortableBackup.Extension}", InitialDirectory = BackupFolder };
-            dest = dlg.ShowDialog(this) == true ? dlg.FileName : null;
+            dest = dlg.ShowDialog(DialogOwner) == true ? dlg.FileName : null;
         }
         if (dest is null) return;
         bool art = ExportArtCheck.IsChecked == true;
@@ -297,7 +299,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         {
             var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Import library", Filter = $"VN Library backup|*{PortableBackup.Extension}|All files|*.*",
                 InitialDirectory = Directory.Exists(BackupFolder) ? BackupFolder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) };
-            if (dlg.ShowDialog(this) == true) ChooseImport(dlg.FileName);
+            if (dlg.ShowDialog(DialogOwner) == true) ChooseImport(dlg.FileName);
             return;
         }
         // TV Mode: the backups in the usual places, newest first, as buttons (no file dialog from the couch).
@@ -324,6 +326,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
     {
         ImportRequested = file;
         Log.Info($"Import chosen: {file}");
+        if (Embedded) { Finish(); return; } // v1.29 TV page
         DialogResult = true;
     }
 
@@ -477,7 +480,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         if (!Tv)
         {
             var dlg = new Microsoft.Win32.OpenFileDialog { Title = what, Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All files|*.*", InitialDirectory = pictures };
-            if (dlg.ShowDialog(this) == true) chosen(dlg.FileName);
+            if (dlg.ShowDialog(DialogOwner) == true) chosen(dlg.FileName);
             return;
         }
         TvPicturePicks.Children.Clear();
@@ -554,7 +557,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
     private void ConfirmNavigationOff(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (!_navWasOn || PadNavCheck.IsChecked == true || PadModeActive?.Invoke() != true) return;
-        var r = MessageBox.Show(this,
+        var r = MessageBox.Show(DialogOwner,
             "Turn off controller navigation?\n\nAfter Settings closes, the controller will no longer move around VN Library; you'll need a keyboard or mouse to turn it back on (Settings → Controller & games). Games keep their own bindings.\n\nOK: turn it off.   Cancel (B): keep it on.",
             "Controller navigation", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
         if (r != MessageBoxResult.OK)
@@ -569,14 +572,53 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
     {
         if (_openGameProfile is null) return;
         Log.Info("Settings: opening the focused game's controller profile");
-        _openGameProfile(this);
+        _openGameProfile(DialogOwner);
         PadNavigator.SetFocus(GameProfileButton);
     }
 
     /// <summary>v1.21 right stick: the section page scrolls (the sidebar is short).</summary>
     public System.Windows.Controls.ScrollViewer? PadScrollTarget() => SettingsScroll;
 
-    private void Done_Click(object sender, RoutedEventArgs e) => Close();
+    private void Done_Click(object sender, RoutedEventArgs e) { if (Embedded) Finish(); else Close(); }
+
+    // ---------- v1.29 Settings as a page of TV Mode ----------
+
+    /// <summary>True when the form lives in the main window (<see cref="Detach"/>); Done raises <see cref="Finished"/>.</summary>
+    public bool Embedded { get; private set; }
+    public event Action? Finished;
+    private FrameworkElement? _root;
+    private Window DialogOwner => Embedded ? Application.Current.MainWindow : this;
+
+    /// <summary>Takes the form out of this (never shown) window so TV Mode can host it: same controls, same live settings.</summary>
+    public FrameworkElement Detach()
+    {
+        Embedded = true;
+        var root = (FrameworkElement)Content;
+        Content = null;
+        root.Resources.MergedDictionaries.Add(Resources);
+        _root = root;
+        SettingsScroll.VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Hidden;
+        DoneButton.IsCancel = false; DoneButton.IsDefault = false; // keys are the TV page's (Esc / B go back one level)
+        root.Loaded += (_, _) => PadNavigator.SetFocus(SelectedNav());
+        return root;
+    }
+
+    /// <summary>Embedded: leave Settings (asks first when it would turn controller navigation off from the controller), then save.</summary>
+    public void Finish()
+    {
+        if (!Embedded) { Close(); return; }
+        var args = new System.ComponentModel.CancelEventArgs();
+        ConfirmNavigationOff(this, args);
+        StopScrollGlide();
+        App.Services.SaveSettings();
+        Finished?.Invoke();
+    }
+
+    /// <summary>The control the page holds focus on is part of this form.</summary>
+    public bool Owns(DependencyObject d) => _root is not null ? _root.IsAncestorOf(d) : IsAncestorOf(d);
+    public bool InSidebar(DependencyObject d) => SectionNav.IsAncestorOf(d);
+    public bool IsDone(DependencyObject d) => ReferenceEquals(d, DoneButton);
+    public System.Windows.Controls.Button ProfileButton => GameProfileButton;
 
     /// <summary>
     /// v1.20 controller rules: B from a control on the page goes back to its section in the sidebar (B there, or on Done,
@@ -585,7 +627,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
     /// </summary>
     public bool HandlePad(Core.Input.NavCommand cmd)
     {
-        var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        var f = PadNavigator.FocusOf(DialogOwner) as FrameworkElement;
         switch (cmd)
         {
             case Core.Input.NavCommand.Back when f is not null && SettingsScroll.IsAncestorOf(f):
@@ -593,7 +635,14 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
                 Log.Info($"Settings: B → {_lastSection} in the sidebar");
                 return true;
             case Core.Input.NavCommand.Up or Core.Input.NavCommand.Down or Core.Input.NavCommand.Left or Core.Input.NavCommand.Right:
-                if (f is null || !IsAncestorOf(f)) { PadNavigator.SetFocus(SelectedNav()); return true; }
+                if (f is null || !Owns(f)) { PadNavigator.SetFocus(SelectedNav()); return true; }
+                // v1.29: Up from Done goes back to the last control of the open section (never into the sidebar, which would switch sections).
+                if (cmd == Core.Input.NavCommand.Up && ReferenceEquals(f, DoneButton) && LastControl() is { } back)
+                {
+                    PadNavigator.SetFocus(back);
+                    Reveal(back);
+                    return true;
+                }
                 // From the sidebar, Right enters the open section at its first control.
                 if (cmd == Core.Input.NavCommand.Right && SectionNav.IsAncestorOf(f) && FirstControl() is { } first)
                 {
@@ -603,10 +652,13 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
                 }
                 // Up / Down stay in the column they start in (sidebar or page); Done is reachable from both.
                 bool inPage = SettingsScroll.IsAncestorOf(f);
+                // v1.29: inside the page, Done (always on screen) is reached only from the section's last control, so Down walks every
+                // control, also those below the visible part (the page glides to each), instead of jumping to Done.
+                bool lastInPage = inPage && LastControl() is { } lc && Math.Abs(lc.TransformToAncestor(SettingsScroll).Transform(new Point()).Y - f.TransformToAncestor(SettingsScroll).Transform(new Point()).Y) < 6; // f is on the last row
                 Func<FrameworkElement, bool>? otherColumn = cmd is Core.Input.NavCommand.Up or Core.Input.NavCommand.Down
-                    ? fe => inPage ? SectionNav.IsAncestorOf(fe) : SettingsScroll.IsAncestorOf(fe)
+                    ? fe => inPage ? SectionNav.IsAncestorOf(fe) || (ReferenceEquals(fe, DoneButton) && !lastInPage) : SettingsScroll.IsAncestorOf(fe)
                     : null;
-                var moved = PadNavigator.Move(this, cmd, otherColumn, (sv, d) => { if (d == Core.Input.NavCommand.Up) sv.LineUp(); else sv.LineDown(); }, rowFirst: true);
+                var moved = PadNavigator.Move(_root ?? (FrameworkElement)this, cmd, otherColumn, (sv, d) => GlideBy(d == Core.Input.NavCommand.Up ? -90 : 90), rowFirst: true);
                 if (moved is not null) Reveal(moved);
                 UpdatePadHint();
                 return true;
@@ -617,22 +669,76 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
     /// <summary>The footer says what left / right do while a slider has focus (and that the value changes right away).</summary>
     private void UpdatePadHint()
     {
-        var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        var f = PadNavigator.FocusOf(DialogOwner) as FrameworkElement;
         PadHint.Text = f is System.Windows.Controls.Slider s
             ? $"◀ ▶  Left / right change {System.Windows.Automation.AutomationProperties.GetName(s).ToLowerInvariant()} (applies at once) · up / down move on"
             : "";
     }
 
+    private FrameworkElement? LastControl()
+    {
+        var sec = new FrameworkElement[] { SecAppearance, SecScreenshots, SecController, SecTv, SecSteam, SecData }.FirstOrDefault(x => x.Visibility == Visibility.Visible);
+        return sec is null ? null : PadNavigator.Collect(sec, null).OrderBy(c => c.TransformToAncestor(sec).Transform(new Point()).Y).LastOrDefault();
+    }
+
     private FrameworkElement? FirstControl()
     {
-        var sec = new FrameworkElement[] { SecAppearance, SecScreenshots, SecController, SecSteam, SecData }.FirstOrDefault(x => x.Visibility == Visibility.Visible);
+        var sec = new FrameworkElement[] { SecAppearance, SecScreenshots, SecController, SecTv, SecSteam, SecData }.FirstOrDefault(x => x.Visibility == Visibility.Visible);
         return sec is null ? null : PadNavigator.Collect(sec, null).FirstOrDefault();
     }
 
     private void Reveal(FrameworkElement el)
     {
         if (!SettingsScroll.IsAncestorOf(el)) return;
-        if (ReferenceEquals(el, FirstControl())) { SettingsScroll.ScrollToTop(); return; } // the section title comes back too
-        el.BringIntoView(new Rect(-16, -24, el.ActualWidth + 32, el.ActualHeight + 48));
+        if (ReferenceEquals(el, FirstControl())) { GlideTo(0); return; } // the section title comes back too
+        // v1.29: the focused control (with room for its ring) glides fully into view, once: no BringIntoView snap per press, and a
+        // new press while gliding retargets the same glide instead of restarting from a jump.
+        el.UpdateLayout();
+        double top, bottom;
+        try
+        {
+            top = el.TransformToAncestor(SettingsScroll).Transform(new Point()).Y + SettingsScroll.VerticalOffset; // content coordinates
+            bottom = top + el.ActualHeight;
+        }
+        catch (InvalidOperationException) { return; }
+        double cur = _glideOn ? _glideTo : SettingsScroll.VerticalOffset;
+        double target = Core.Input.ScrollLogic.RevealOffset(cur, SettingsScroll.ViewportHeight, SettingsScroll.ScrollableHeight, top, bottom, 26, false);
+        if (Math.Abs(target - cur) > 0.5) GlideTo(target);
+    }
+
+    // A short eased glide of the settings page (D-pad / arrow focus moves; the right stick scrolls continuously by itself).
+    private double _glideFrom, _glideTo;
+    private long _glideStart;
+    private bool _glideOn;
+    public static Func<int>? GlideMs { get; set; }
+
+    private void GlideBy(double delta) => GlideTo((_glideOn ? _glideTo : SettingsScroll.VerticalOffset) + delta);
+
+    private void GlideTo(double target)
+    {
+        target = Math.Clamp(target, 0, Math.Max(0, SettingsScroll.ScrollableHeight));
+        int ms = GlideMs?.Invoke() ?? 140;
+        if (ms <= 0) { StopScrollGlide(); SettingsScroll.ScrollToVerticalOffset(target); return; }
+        _glideFrom = SettingsScroll.VerticalOffset;
+        _glideTo = target;
+        _glideStart = Environment.TickCount64;
+        if (!_glideOn) { System.Windows.Media.CompositionTarget.Rendering += OnGlideFrame; _glideOn = true; }
+    }
+
+    private void OnGlideFrame(object? sender, EventArgs e)
+    {
+        int ms = Math.Max(1, GlideMs?.Invoke() ?? 140);
+        double t = Math.Clamp((Environment.TickCount64 - _glideStart) / (double)ms, 0, 1);
+        double k = 1 - Math.Pow(1 - t, 3);
+        SettingsScroll.ScrollToVerticalOffset(_glideFrom + (_glideTo - _glideFrom) * k);
+        if (t >= 1) StopScrollGlide();
+    }
+
+    /// <summary>The right stick took over (or Settings closes): the glide stops where it is.</summary>
+    public void StopScrollGlide()
+    {
+        if (!_glideOn) return;
+        System.Windows.Media.CompositionTarget.Rendering -= OnGlideFrame;
+        _glideOn = false;
     }
 }

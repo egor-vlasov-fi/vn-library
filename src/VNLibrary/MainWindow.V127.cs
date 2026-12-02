@@ -240,7 +240,10 @@ public partial class MainWindow
         if (ReferenceEquals(rows, _dSource) && TvDiscoverStrip.Children.Count == _dSeq.Count) { RefreshTvDiscoverBadges(); return; }
         // A poster, the empty strip's button or nothing had focus: the strip keeps it (on the first poster when a new set arrives).
         var had = PadNavigator.FocusOf(this) as FrameworkElement;
-        bool hadPosterFocus = TvDiscoverPage.IsVisible && (had is null or Window || had is { Tag: "dposter" } || ReferenceEquals(had, TvDiscoverFind) || !had.IsVisible);
+        bool hadPosterFocus = TvDiscoverPage.IsVisible && (had is null or Window || had is { Tag: "dposter" } || ReferenceEquals(had, TvDiscoverFind) || !had.IsVisible
+            || (_dStripFallback && ReferenceEquals(had, _discover?.FindButton)) // v1.29: the empty strip had sent focus to Find; the first set takes it back
+            || (arrive && (ReferenceEquals(had, _discover?.FindButton) || ReferenceEquals(had, _discover?.CancelSearchButton)))); // a search just finished: its posters
+        _dStripFallback = false;
         _dSource = rows;
         _dPool = rows.ToList();
         _dOrder = Enumerable.Range(0, _dPool.Count).ToList();
@@ -250,7 +253,7 @@ public partial class MainWindow
         SetDiscoverX(0);
         if (arrive && _dPool.Count > 0 && TvDiscoverPage.IsVisible && !TvSheetOpen) ArriveFromRight(TvDiscoverStrip, DPitch);
         if (hadPosterFocus) { if (_dSeq.Count > 0) FocusTvDiscoverPoster(_dFocus); else FocusTvDiscoverStrip(); }
-        Log.Info($"TV Discover strip: {_dPool.Count} suggestion(s){(arrive ? " arrived" : "")}");
+        Log.Info($"TV Discover strip: {_dPool.Count} suggestion(s){(arrive ? " arrived" : "")}; focus was {(had is null ? "none" : System.Windows.Automation.AutomationProperties.GetName(had))}{(hadPosterFocus ? " → first poster" : "")}; now {PadNavigator.DescribeFocus(this)}");
     }
 
     private void RebuildTvDiscoverStrip()
@@ -368,12 +371,14 @@ public partial class MainWindow
     }
 
     /// <summary>The strip (the remembered poster), or its first button when there are no suggestions yet.</summary>
+    private bool _dStripFallback;
     private void FocusTvDiscoverStrip()
     {
         if (_dSeq.Count > 0) { FocusTvDiscoverPoster(_dFocus); return; }
-        PadNavigator.SetFocus(TvDiscoverFind);
+        // v1.29: no suggestions yet: the one Find suggestions, in the filters (the page shows from its top when it fits)
+        _dStripFallback = true;
         TvDiscoverScroll.ScrollToVerticalOffset(0);
-        QueueTvHints();
+        FocusDiscoverForm();
     }
 
     /// <summary>Right at the last poster: with more suggestions than fit, the next ones keep coming in from the right (they repeat).</summary>
@@ -537,10 +542,17 @@ public partial class MainWindow
         {
             if (!el.IsVisible || !TvDiscoverScroll.IsAncestorOf(el)) return;
             if (top) { TvDiscoverScroll.ScrollToVerticalOffset(0); return; }
-            double y;
-            try { y = el.TransformToAncestor(TvDiscoverStack).Transform(new Point()).Y; } catch (InvalidOperationException) { return; }
+            double y, section;
+            try { y = el.TransformToAncestor(TvDiscoverStack).Transform(new Point()).Y; section = TvDiscoverRefineHead.TransformToAncestor(TvDiscoverStack).Transform(new Point()).Y - 6; }
+            catch (InvalidOperationException) { return; }
             double h = el.ActualHeight, off = TvDiscoverScroll.VerticalOffset, view = TvDiscoverScroll.ViewportHeight;
             double target = ScrollLogic.RevealOffset(off, view, TvDiscoverScroll.ScrollableHeight, y, y + h, TvRevealPad + 10, preferTop: false);
+            // v1.29: in the filters / results, the page never rests with the strip half scrolled away: at most the strip is shown
+            // whole (offset 0, when the control fits that way) or the Refine section starts right under the fixed heading.
+            if (target < section) target = y + h + TvRevealPad + 10 <= view ? 0 : section;
+            // A filter control (not a result row) shows the whole Refine section from its start whenever it fits that way.
+            else if (DiscoverRowOf(el) is null && y + h + TvRevealPad + 10 - section <= view) target = section;
+            target = Math.Clamp(target, 0, TvDiscoverScroll.ScrollableHeight);
             if (Math.Abs(target - off) > 0.5) TvDiscoverScroll.ScrollToVerticalOffset(target);
         }, DispatcherPriority.Loaded);
     }
@@ -599,7 +611,8 @@ public partial class MainWindow
                 var moved = PadNavigator.Move(_discoverRoot!, cmd, null, (_, _) => { }, rowFirst: true);
                 if (moved is null)
                 {
-                    if (cmd == NavCommand.Up) FocusTvDiscoverStrip();
+                    if (cmd == NavCommand.Up && _dSeq.Count == 0) { TvDiscoverScroll.ScrollToVerticalOffset(0); PadNavigator.SetFocus(TvTabDiscover); QueueTvHints(); } // v1.29 nothing above but the tabs
+                    else if (cmd == NavCommand.Up) FocusTvDiscoverStrip();
                     else if (cmd == NavCommand.Down) TvDiscoverScroll.ScrollToVerticalOffset(TvDiscoverScroll.VerticalOffset + 160);
                     return;
                 }
@@ -699,21 +712,15 @@ public partial class MainWindow
     private void LayoutTvQueue()
     {
         int n = _vm.PlayNext.Count;
+        UpdateTvQueueEntry(); // v1.29 the compact entry
         TvQueueArea.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvQueueBar.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvQueueBar.Visibility = Visibility.Collapsed; // v1.29: a poster's actions are in its X menu
         if (n == 0) { TvQueueBar.DataContext = null; return; }
-        if (n == 1)
-        {
-            Grid.SetRow(TvQueueBar, 0); Grid.SetColumn(TvQueueBar, 1);
-            TvQueueBar.Margin = new Thickness(4, 0, 0, 60);
-            TvQueueClip.Width = 32 + 262 + 30; // the large poster and room for its ring
-        }
+        if (n == 1) TvQueueClip.Width = 32 + 262 + 30; // the large poster and room for its ring
         else
         {
-            Grid.SetRow(TvQueueBar, 1); Grid.SetColumn(TvQueueBar, 0);
-            TvQueueBar.Margin = new Thickness(16, 0, 0, 0);
             double room = TvContinueScroll.ActualWidth > 0 ? TvContinueScroll.ActualWidth - 8 : 1100;
-            TvQueueClip.Width = Math.Max(QPitch * 2 + 62, Math.Min(1180, room));
+            TvQueueClip.Width = Math.Max(QPitch * 2 + 62, Math.Min(1700, room));
         }
         if (TvQueueBar.DataContext is not PlayNextRowViewModel shown || !_vm.PlayNext.Contains(shown)) TvQueueBar.DataContext = _vm.PlayNext[0];
         _qStart = PosterStrip.Clamp(_qStart, TvQueueVisible, n);
@@ -770,47 +777,11 @@ public partial class MainWindow
 
     private void QueuePoster_Click(object sender, RoutedEventArgs e)
     {
-        if (QueueRowOf(sender) is not { } row) return;
-        if (row.CanPlay) { QueuePlay_Click(sender, e); return; }
-        FocusQueue(row.Id, "qremove"); // unavailable or deleted: its actions (Remove is the one that applies)
-    }
-
-    /// <summary>D-pad on the queue: Left / Right go poster to poster (the bar follows), Down / Up move between a poster and its bar.</summary>
-    private bool TvQueueMove(FrameworkElement f, NavCommand cmd)
-    {
-        // Down from the Play Next buttons enters the row on the poster the bar shows (first time: #1), not the one that happens to be below.
-        if (cmd == NavCommand.Down && TvPlayNextHeader.IsAncestorOf(f) && _vm.PlayNext.Count > 0)
-            return FocusQueue((TvQueueBar.DataContext as PlayNextRowViewModel)?.Id ?? _vm.PlayNext[0].Id, "qposter");
-        if (f.DataContext is not PlayNextRowViewModel row) return false;
-        int n = _vm.PlayNext.Count, i = _vm.PlayNext.IndexOf(row);
-        if (i < 0) return false;
-        if (f.Tag is "qposter" && TvPlayNextList.IsAncestorOf(f))
-        {
-            switch (cmd)
-            {
-                case NavCommand.Left when i > 0: return FocusQueue(_vm.PlayNext[i - 1].Id, "qposter");
-                case NavCommand.Right when i < n - 1: return FocusQueue(_vm.PlayNext[i + 1].Id, "qposter");
-                case NavCommand.Left: return true; // the first poster: stay
-                case NavCommand.Right when n == 1: return FocusQueue(row.Id, row.CanPlay ? "qplay" : "qremove"); // the bar beside it
-                case NavCommand.Right: return true;
-                case NavCommand.Down when n > 1: return FocusQueue(row.Id, row.CanPlay ? "qplay" : "qremove");
-                default: return false;
-            }
-        }
-        if (TvQueueBar.IsAncestorOf(f))
-        {
-            switch (cmd)
-            {
-                case NavCommand.Up when n > 1: return FocusQueue(row.Id, "qposter");
-                case NavCommand.Left or NavCommand.Right:
-                    var side = PadNavigator.Move(TvQueueButtons, cmd, null, (_, _) => { });
-                    if (side is not null) { OnTvFocus(side); return true; }
-                    if (cmd == NavCommand.Left && n == 1) return FocusQueue(row.Id, "qposter");
-                    return true;
-                default: return false;
-            }
-        }
-        return false;
+        if (QueueRowOf(sender) is not { } row || sender is not FrameworkElement poster) return;
+        // v1.29: A goes through the TV launch menu (Play first), like a rail or Library cover; a game that can't start: its actions
+        if (row.CanPlay && row.Entry is { } vm) { TvCoverAccept(vm, poster); return; }
+        if (row.Entry is { } other) OpenTvGameSheet(other, poster, "qposter", row.Id);
+        else OpenTvQueueRowSheet(row, poster);
     }
 
     /// <summary>A reorder: the two posters trade places with a glide (the row follows the moved one).</summary>

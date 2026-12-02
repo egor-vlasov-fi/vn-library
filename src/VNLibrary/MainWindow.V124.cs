@@ -23,40 +23,6 @@ namespace VNLibrary;
 /// </summary>
 public partial class MainWindow
 {
-    /// <summary>The header button Up from the body returns to (the one last used before moving down).</summary>
-    private FrameworkElement? _tvDetailsLastHeader;
-
-    private FrameworkElement? TvDetailsNavMove(FrameworkElement f, NavCommand cmd)
-    {
-        var header = PadNavigator.Collect(TvDetailsActions, null);
-        // About's text is a stop of its own only when there is no Read more (Read more is then About's stop).
-        var body = PadNavigator.Collect(TvDetailsScrollContent, fe => ReferenceEquals(fe, TvDetailsAbout) && TvDetailsMore.IsVisible);
-        var hr = header.Select(h => PadNavigator.RectIn(h, TvDetailsActions)).ToList();
-        var br = body.Select(b => PadNavigator.RectIn(b, TvDetailsScrollContent)).ToList();
-        bool fromHeader = TvDetailsTop.IsAncestorOf(f);
-        int from = fromHeader ? header.IndexOf(f) : body.IndexOf(f);
-        int last = _tvDetailsLastHeader is { } lh ? header.IndexOf(lh) : -1;
-        double top = TvDetailsScroll.VerticalOffset - TvDetailsScrollContent.Margin.Top;
-        var step = OrderedNav.Step(hr, br, fromHeader, from, cmd, last, top, top + TvDetailsScroll.ViewportHeight);
-        if (step is not { } s)
-        {
-            // Nothing further down: let the rest of the text glide into view (the end of a long gallery stays readable).
-            if (cmd == NavCommand.Down && !fromHeader) TvDetailsScroll.ScrollToVerticalOffset(Math.Min(TvDetailsScroll.ScrollableHeight, TvDetailsScroll.VerticalOffset + 160));
-            return null;
-        }
-        var target = s.Header ? header[s.Index] : body[s.Index];
-        // Entering the source tabs from above or below reaches the source being shown, not whichever tab is nearer.
-        if (target is RadioButton && TvDetailsShotTabs.IsAncestorOf(target) && !TvDetailsShotTabs.IsAncestorOf(f))
-            target = TvShotTabMine.IsChecked == true ? TvShotTabMine : TvShotTabVndb;
-        if (fromHeader && !s.Header) _tvDetailsLastHeader = f;
-        PadNavigator.SetFocus(target);
-        if (s.Header && !fromHeader) TvDetailsScroll.ScrollToVerticalOffset(0); // back at the top: About shows whole under the header
-        else if (!s.Header) TvDetailsReveal(target);
-        return target;
-    }
-
-    /// <summary>About's text as a reading target: A opens the full synopsis, like Read more.</summary>
-    private void TvDetailsAbout_Click(object sender, RoutedEventArgs e) => TvDetailsMore_Click(sender, e);
 
     // ---------- Game menu children: B goes back to the menu row that opened them ----------
 
@@ -196,7 +162,8 @@ public partial class MainWindow
     /// </summary>
     private void OpenTvLaunchSheet(EntryViewModel vm, FrameworkElement cover, string? focusKey)
     {
-        var restore = TvGameRestore(vm, "cover", null);
+        // v1.29: back to where A was pressed (a rail cover, a Library cover or a Play Next poster)
+        var restore = TvGameRestore(vm, cover.Tag as string is { Length: > 0 } ct ? ct : "cover", (cover.DataContext as PlayNextRowViewModel)?.Id);
         void Back(string key) => OpenTvLaunchSheet(vm, cover, key);
         var rows = new List<SheetRow>
         {
@@ -237,13 +204,12 @@ public partial class MainWindow
     private void FocusTvSaveSection()
     {
         if (!_tvFocusSaveWhenReady || !TvDetailsOpen) return;
-        if (TvSaveThumbButton.IsVisible) { _tvFocusSaveWhenReady = false; PadNavigator.SetFocus(TvSaveThumbButton); TvDetailsReveal(TvSaveThumbButton); QueueTvHints(); return; }
-        if (TvSaveSection.IsVisible && TvSaveWhen.Text is { Length: > 0 } t && t != "Checking…")
+        // v1.29: the newest save is part of Read more; it opens with the save in view once the saves have been read.
+        if (TvSaveSection.Visibility == Visibility.Visible && TvSaveWhen.Text is { Length: > 0 } t && t != "Checking…")
         {
-            // No picture in this save: the section's text is shown; focus stays on Play.
             _tvFocusSaveWhenReady = false;
-            TvDetailsReveal(TvDetailsAbout.IsVisible ? TvDetailsAbout : TvDetailsMore);
-            Dispatcher.BeginInvoke(() => TvSaveSection.BringIntoView(), DispatcherPriority.Loaded);
+            FitTvAbout();
+            SetTvReadMore(true, "launch menu: Newest save", focusSave: true);
         }
     }
 
@@ -252,7 +218,7 @@ public partial class MainWindow
     private bool TvCollectionsOpen => TvCollectionsPage.Visibility == Visibility.Visible;
 
     /// <summary>My Collections: All games, every collection (cover mosaic, name, count) and Manage…; focus on <paramref name="focusId"/>'s card.</summary>
-    private void OpenTvCollectionsPage(Guid? focusId, string how)
+    private void OpenTvCollectionsPage(Guid? focusId, string how, bool focusSection = false, bool focusSort = false)
     {
         if (TvDetailsOpen) CloseTvDetails("My Collections", refocus: false, animate: false);
         if (DiscoverOpen) HideDiscoverPage(); // v1.27 tabs
@@ -265,14 +231,28 @@ public partial class MainWindow
             _tvCollectionsPrev = (_vm.ActiveCollectionId, (TvGameOf(PadNavigator.FocusOf(this) as FrameworkElement) ?? _vm.Selected)?.Id);
         TvCollectionsGrid.Children.Clear();
         Button? focus = null;
-        foreach (var t in CollectionTiles())
+        // v1.29: All games, Favorites, your collections; then the built-in smart collections in a collapsed section
+        var tiles = CollectionTiles();
+        if (focusId is Guid fg && tiles.FirstOrDefault(x => x.Id == fg) is { } ft0 && InSmartSection(ft0)) _tvSmartOpen = true; // B from one of them: its tile
+        var main = tiles.Where(x => !InSmartSection(x)).ToList();
+        var smartTiles = tiles.Where(InSmartSection).ToList();
+        void AddTile(CollectionTile t)
         {
             var b = BuildCollectionTile(t, tv: true);
             b.Click += (_, _) => EnterTvCollection(t.Id);
             TvCollectionsGrid.Children.Add(b);
-            if (t.Id == focusId) focus = b;
+            if (t.Id == focusId && (focusId is not null || focus is null)) focus = b;
         }
-        var manage = new Button { Style = (Style)FindResource("TvButton"), Tag = "colmanage", Height = 60, Padding = new Thickness(26, 0, 26, 0), Margin = new Thickness(0, 88, 40, 40), VerticalAlignment = VerticalAlignment.Top,
+        foreach (var t in main) AddTile(t);
+        TvCollectionsGrid.Children.Add(GridBreak());
+        var section = BuildSmartSectionHeader(smartTiles.Count);
+        TvCollectionsGrid.Children.Add(section);
+        TvCollectionsGrid.Children.Add(GridBreak());
+        if (_tvSmartOpen) foreach (var t in smartTiles) AddTile(t);
+        if (focusSection) focus = section;
+        if (focusSort) focus = TvColSortButton;
+        UpdateTvColSortText();
+        var manage = new Button { Style = (Style)FindResource("TvButton"), Tag = "colmanage", Height = 60, Padding = new Thickness(26, 0, 26, 0), Margin = new Thickness(0, 88, 40, 40), VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed,
             Content = new StackPanel { Orientation = Orientation.Horizontal, Children =
             {
                 new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 19, Margin = new Thickness(0, 1, 12, 0), VerticalAlignment = VerticalAlignment.Center },
@@ -280,12 +260,12 @@ public partial class MainWindow
             } } };
         System.Windows.Automation.AutomationProperties.SetName(manage, "Manage collections");
         manage.Click += (_, _) => OpenTvCollectionsSheet(manage);
-        TvCollectionsGrid.Children.Add(manage);
+        _ = manage; // v1.29: New collection and the sort are toolbar actions; rename / delete are in Y on a tile
         int n = _vm.Collections.Items.Count, smartN = _vm.SmartRules.Items.Count;
         string yours = $"{n} collection{(n == 1 ? "" : "s")}" + (smartN > 0 ? $" and {smartN} smart one{(smartN == 1 ? "" : "s")} of yours" : ""); // v1.26
         TvCollectionsSub.Text = n + smartN == 0
             ? "No collections yet. Choose New to make one, then add games from a game's menu (X → Collections)."
-            : $"{yours}. A opens one; X edits yours; B in a collection comes back to its tile.";
+            : $"{yours}. A opens one, Y shows its menu; B inside a collection comes back to its tile.";
         bool wasOpen = TvCollectionsOpen;
         TvCollectionsPage.Visibility = Visibility.Visible;
         // v1.27: from another tab it slides along the tabs (GoTvTab); back from a collection it rises as before
@@ -294,7 +274,7 @@ public partial class MainWindow
         double offset = back ? _tvCollectionsScroll : 0;
         TvCollectionsScroll.UpdateLayout();
         TvCollectionsScroll.ScrollToVerticalOffset(offset); // v1.25: back from a collection: where the overview was
-        var first = focus ?? TvCollectionsGrid.Children.OfType<Button>().First();
+        var first = focus ?? TvCollectionsGrid.Children.OfType<Button>().First(b => b.IsVisible);
         if (first.DataContext is CollectionTile ft) _tvColLast = ft.Id;
         PadNavigator.SetFocus(first);
         Dispatcher.BeginInvoke(() => { PadNavigator.SetFocus(first); first.BringIntoView(new Rect(-30, -30, first.ActualWidth + 60, first.ActualHeight + 60)); QueueTvHints(); }, DispatcherPriority.Loaded);
@@ -356,8 +336,8 @@ public partial class MainWindow
             case NavCommand.Accept:
                 if (PadNavigator.FocusOf(this) is FrameworkElement f && TvCollectionsPage.IsAncestorOf(f)) PadNavigator.Activate(f);
                 break;
-            case NavCommand.Menu: // v1.26 X on a tile: edit rule / rename / delete
-                if (PadNavigator.FocusOf(this) is FrameworkElement tf && TvCollectionsPage.IsAncestorOf(tf)) OpenTvTileMenu(tf);
+            case NavCommand.Menu or NavCommand.Details: // v1.29 Y (and X, as before) on a tile: its collection menu
+                if (PadNavigator.FocusOf(this) is FrameworkElement tf && TvCollectionsPage.IsAncestorOf(tf) && tf.DataContext is CollectionTile) OpenTvCollectionMenu(tf);
                 break;
             case NavCommand.PrevTab or NavCommand.NextTab:
                 _tvCollectionsPrev = null;

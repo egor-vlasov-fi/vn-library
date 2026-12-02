@@ -50,9 +50,10 @@ public partial class MainWindow
     {
         if (NoteOverlay.Visibility == Visibility.Visible || PickerOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible) return null;
         if (TvSheetOpen) return null; // v1.21 TV status sheet: rows are chosen with the D-pad
+        if (TvSettingsOpen && _tvSettings?.PadScrollTarget() is { } ssv) { _tvSettings.StopScrollGlide(); return (ssv, "TV Settings"); } // v1.29
         if (DescriptionOverlay.Visibility == Visibility.Visible) return (DescriptionScroll, "full synopsis");
         if (DetailsOverlay.Visibility == Visibility.Visible) return ScrollIn(DetailsOverlay) is { } d ? (d, "technical details") : null;
-        if (_tv) return TvDetailsOpen ? (TvDetailsScroll, "TV Details (About / Screenshots)") : null;
+        if (_tv) return TvDetailsOpen && _tvReadMore ? (TvDetailsScroll, "TV Details synopsis (Read more)") : null; // v1.29: the art and the rest stay still
         return (PageScroll, "Desktop page (details)");
     }
 

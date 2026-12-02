@@ -146,7 +146,9 @@ public partial class MainWindow
     /// <summary>v1.27 also "Collections" and "Discover" (older builds read those as unknown and start as usual).</summary>
     private void RememberTvPage(string v)
     {
-        if (S.Settings.TvLastPage == v) return;
+        // v1.29: nothing is remembered while TV Mode is still starting (its default page would overwrite "Where I left off"
+        // before the welcome screen had read it).
+        if (_tvStarting || S.Settings.TvLastPage == v) return;
         S.Settings.TvLastPage = v;
         _tvPageSave ??= new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (s, _) => { ((DispatcherTimer)s!).Stop(); S.SaveSettings(); }, Dispatcher);
         _tvPageSave.Stop(); _tvPageSave.Start(); // saved shortly after, not on every quick tab change
@@ -242,6 +244,7 @@ public partial class MainWindow
     {
         if (!TvWelcomeOpen) return;
         _welcome!.Visibility = Visibility.Collapsed;
+        _tvStarting = false;
         Cue(UiCue.Confirm, $"welcome: {how}"); // v1.28
         string start = TvAppearance.StartPage(S.Settings.TvWelcomeStart);
         Log.Info($"TV welcome: {how} → {start}");

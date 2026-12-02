@@ -236,6 +236,7 @@ public partial class MainWindow
         if (_vm.PlayNext.Count == 0) return FocusPickButton();
         var row = (id is Guid g ? _vm.PlayNext.FirstOrDefault(r => r.Id == g) : null) ?? _vm.PlayNext[0];
         FrameworkElement? target = null;
+        if (_tv && !_tvQueueOpen && _tvPage == LibraryPage.Continue) { SetTvQueueOpen(true, "focus on a queued game", focus: false); TvRoot.UpdateLayout(); } // v1.29
         // Fallbacks never prefer Remove: Play, then the row itself (Desktop) or the arrows (TV), Remove last.
         int index = _vm.PlayNext.IndexOf(row);
         if (_tv) FollowTvQueue(index); // v1.27 in view first (only posters in view take focus)
@@ -256,6 +257,7 @@ public partial class MainWindow
 
     private bool FocusPickButton()
     {
+        if (_tv && !_tvQueueOpen && _tvPage == LibraryPage.Continue && !TvEmptyPickButton.IsVisible) { SetTvQueueOpen(true, "focus on Pick", focus: false); TvRoot.UpdateLayout(); } // v1.29
         FrameworkElement b = _tv ? (TvPickButton.IsVisible ? TvPickButton : TvEmptyPickButton) : PickButton;
         if (!b.IsVisible) return false;
         PadNavigator.SetFocus(b);

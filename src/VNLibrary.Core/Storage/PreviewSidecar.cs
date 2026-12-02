@@ -36,6 +36,7 @@ public sealed class PreviewSidecar
         "controllerNavigation", "returnToLauncherOnExit", "tvUiSize", "tvLaunchSheet", "tvMotion",
         "tvAccent", "tvBackground", "tvBackgroundImage", "tvWelcome", "tvWelcomeImage", "tvWelcomeStart", "tvLastPage", // v1.26
         "tvSounds", "tvSoundVolume", // v1.28
+        "collectionSort", "pinnedCollections", // v1.29
     ];
 
     /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>

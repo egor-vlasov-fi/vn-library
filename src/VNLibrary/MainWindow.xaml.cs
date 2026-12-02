@@ -1787,7 +1787,8 @@ public partial class MainWindow : Window
         if (wasDetails && _tvOverlayReturn is { } back && _tv) { _tvOverlayReturn = null; back(); return; }
         _tvOverlayReturn = null;
         // v1.19 TV Details: Read more and the screenshots return to the control that opened them.
-        if (_tv && TvDetailsOpen && _focusBeforeOverlay is FrameworkElement { IsVisible: true } tvf && TvDetails.IsAncestorOf(tvf)) { PadNavigator.SetFocus(tvf); TvDetailsReveal(tvf); QueueTvHints(); }
+        if (_tv && TvDetailsOpen && wasViewer && ReturnFromViewerToStrip(_viewerIndex)) { QueueTvHints(); } // v1.29: the exact frame it showed last
+        else if (_tv && TvDetailsOpen && _focusBeforeOverlay is FrameworkElement { IsVisible: true } tvf && TvDetails.IsAncestorOf(tvf)) { PadNavigator.SetFocus(tvf); TvDetailsReveal(tvf); QueueTvHints(); }
         else if (wasDescription && ReadMoreButton.IsVisible) ReadMoreButton.Focus();
         else if ((wasViewer || wasDetails) && _focusBeforeOverlay is UIElement { IsVisible: true } f) f.Focus();
         else if (_tv) EnsureTvFocus();
@@ -2139,6 +2140,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void OpenSettings(FrameworkElement? focus, string how)
     {
+        if (_tv) { OpenTvSettings(focus, how); return; } // v1.29: a page of TV Mode, not a separate window
         bool tv = _tv;
         var tvPage = _tvPage;
         var game = tv ? TvGameOf(focus) ?? _vm.Selected : _vm.Selected;
@@ -2157,6 +2159,12 @@ public partial class MainWindow : Window
             if (_tv) QueueTvHints();
             Log.Info($"Settings closed; {(_tv ? $"TV Mode on {_tvPage}, " : "")}focus back on {PadNavigator.DescribeFocus(this)} (was {(focus is null ? "nothing" : System.Windows.Automation.AutomationProperties.GetName(focus) is { Length: > 0 } n ? n : focus.GetType().Name)})");
         }, DispatcherPriority.Loaded);
+        ApplySettingsAfterClose();
+    }
+
+    /// <summary>What Settings changed that the main window applies when it closes (window or TV page).</summary>
+    private void ApplySettingsAfterClose()
+    {
         _vm.TiltEnabled = S.Settings.TiltEnabled;
         _vm.PosterWidth = S.Settings.EffectivePosterWidth;
         _vm.ShowContinueBanner = S.Settings.ShowContinueBanner;

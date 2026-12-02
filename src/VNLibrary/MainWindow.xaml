@@ -552,6 +552,171 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- ===== v1.29 matte TV controls (Continue rail, Details): a clean outline for focus and almost no glow ===== -->
+        <!-- A primary action (Play): accent fill from the theme; focus = white ring, a faint accent halo -->
+        <Style x:Key="TvMattePrimary" TargetType="Button" BasedOn="{StaticResource TvAccentButton}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="Halo" Margin="-9" CornerRadius="20" BorderThickness="5" BorderBrush="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False" />
+                            <Border x:Name="Bd" CornerRadius="14" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1.5"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
+                            </Border>
+                            <Border x:Name="Ring" Margin="-6" CornerRadius="19" BorderThickness="4" BorderBrush="White" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.92" /></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.8" /></Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Ring" Property="Opacity" Value="1" />
+                                <Setter TargetName="Halo" Property="Opacity" Value="0.28" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.32" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- A secondary action (Read more, Status, Note): no fill at rest, a soft matte fill on focus with the white ring -->
+        <Style x:Key="TvQuietButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Foreground" Value="{DynamicResource T_FFF8F1EC}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource T_40F4ECE7}" />
+            <Setter Property="FontSize" Value="22" />
+            <Setter Property="Padding" Value="20,0" />
+            <Setter Property="Height" Value="56" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="Bd" CornerRadius="14" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1.2"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
+                            </Border>
+                            <Border x:Name="Ring" Margin="-6" CornerRadius="19" BorderThickness="4" BorderBrush="White" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource T_66150F11}" /></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.8" /></Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Ring" Property="Opacity" Value="1" />
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource T_B3150F11}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="Transparent" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.32" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- A focus stop with no look of its own (the expanded synopsis: the footer and the scroll indicator explain it) -->
+        <Style x:Key="TvPlainTarget" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Arrow" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- Screenshot source (My screenshots / VNDB): text tabs; the chosen one is bright and underlined with the accent, focus is the white ring -->
+        <Style x:Key="TvTextTab" TargetType="RadioButton">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Foreground" Value="{DynamicResource T_FFEADFD9}" />
+            <Setter Property="FontSize" Value="23" />
+            <Setter Property="Height" Value="54" />
+            <Setter Property="Padding" Value="16,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid>
+                            <Border x:Name="Bd" CornerRadius="12" Background="Transparent" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
+                            </Border>
+                            <Border x:Name="Bar" Height="4" CornerRadius="2" Margin="16,0,16,4" VerticalAlignment="Bottom" Background="{DynamicResource AccentBrush}" Opacity="0" />
+                            <Border x:Name="Ring" Margin="-3" CornerRadius="15" BorderThickness="4" BorderBrush="White" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource T_66150F11}" /></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bar" Property="Opacity" Value="1" />
+                                <Setter Property="Foreground" Value="{DynamicResource T_FFF8F1EC}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Ring" Property="Opacity" Value="1" />
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource T_B3150F11}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- A filmstrip frame: sharp 16:9 picture; focus = an accent outline flush on the frame with a thin white inner line (legible on any picture) -->
+        <Style x:Key="TvFrame" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border CornerRadius="8" Background="#000000" Margin="0,5,0,-8" Opacity="0.22" IsHitTestVisible="False" />
+                            <Border x:Name="Bd" CornerRadius="6" Background="{DynamicResource T_B30E0A0B}" c:RoundClip.Radius="6">
+                                <ContentPresenter />
+                            </Border>
+                            <Border x:Name="Edge" CornerRadius="6" BorderBrush="{DynamicResource T_40F4ECE7}" BorderThickness="1" IsHitTestVisible="False" />
+                            <Border x:Name="Ring" Margin="-6" CornerRadius="11" BorderThickness="4.5" BorderBrush="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False" />
+                            <Border x:Name="Inner" Margin="-1.5" CornerRadius="7" BorderThickness="1.5" BorderBrush="#E6FFFFFF" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource T_8CF4ECE7}" /></Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Edge" Property="Opacity" Value="0" />
+                                <Setter TargetName="Ring" Property="Opacity" Value="1" />
+                                <Setter TargetName="Inner" Property="Opacity" Value="1" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- A Continue rail cover: the art, a matte shadow, and for focus the white ring flush on the edge (no blur) -->
+        <Style x:Key="TvRailCover" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border CornerRadius="16" Background="#000000" Margin="-2,8,-2,-16" Opacity="0.16" IsHitTestVisible="False" />
+                            <Border CornerRadius="13" Background="#000000" Margin="2,6,2,-8" Opacity="0.24" IsHitTestVisible="False" />
+                            <Border x:Name="Halo" Margin="-11" CornerRadius="21" BorderThickness="5" BorderBrush="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False" />
+                            <Border x:Name="Bd" CornerRadius="10" Background="{DynamicResource T_B30E0A0B}" c:RoundClip.Radius="10">
+                                <ContentPresenter />
+                            </Border>
+                            <Border x:Name="Edge" CornerRadius="10" BorderBrush="{DynamicResource T_33F2A488}" BorderThickness="1" IsHitTestVisible="False" />
+                            <Border x:Name="Ring" Margin="-5" CornerRadius="15" BorderThickness="5" BorderBrush="White" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource T_8CF4ECE7}" /></Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Edge" Property="Opacity" Value="0" />
+                                <Setter TargetName="Ring" Property="Opacity" Value="1" />
+                                <Setter TargetName="Halo" Property="Opacity" Value="0.3" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="TvCover" TargetType="Button">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Cursor" Value="Hand" />
@@ -1697,6 +1862,35 @@
                     </Border.Background>
                 </Border>
             </Grid>
+            <!-- v1.29 Details backdrop: the game's own wide artwork on the right (subject framing kept), its colours as a gradient when
+                 there is none (then the cover stands large on the right), and a matte dark gradient that protects the text on the left.
+                 Independent of the TV background setting and of the UI accent. -->
+            <Grid x:Name="TvDetailsBackdrop" Visibility="Collapsed" Opacity="0" IsHitTestVisible="False" ClipToBounds="True">
+                <Border x:Name="TvDetailsBase" Background="{DynamicResource BgBrush}" />
+                <Border x:Name="TvDetailsArtTint" />
+                <Grid x:Name="TvDetailsArtFrame" HorizontalAlignment="Right" RenderTransformOrigin="0.65,0.45">
+                    <!-- soft edges: a picture that can't fill the frame (small art on a 4K screen) never ends in a hard seam -->
+                    <Grid.OpacityMask>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#00000000" Offset="0" />
+                            <GradientStop Color="#FF000000" Offset="0.14" />
+                            <GradientStop Color="#FF000000" Offset="0.9" />
+                            <GradientStop Color="#40000000" Offset="1" />
+                        </LinearGradientBrush>
+                    </Grid.OpacityMask>
+                    <Grid.RenderTransform><ScaleTransform x:Name="TvDetailsArtZoom" ScaleX="1" ScaleY="1" /></Grid.RenderTransform>
+                    <c:FramedImage x:Name="TvDetailsWide" ForceFit="Fill" MaxUpscale="3.2" MaxOverflow="2.2" Visibility="Collapsed" />
+                </Grid>
+                <Grid x:Name="TvDetailsCoverHost" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed">
+                    <Border CornerRadius="18" Background="#000000" Margin="-6,14,-6,-26" Opacity="0.35" />
+                    <Border x:Name="TvDetailsCoverFrame" CornerRadius="14" c:RoundClip.Radius="14" Background="{DynamicResource T_B30E0A0B}" BorderBrush="#33FFFFFF" BorderThickness="1">
+                        <Image x:Name="TvDetailsCover" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                    </Border>
+                </Grid>
+                <Border x:Name="TvDetailsLeftScrim" />
+                <Border x:Name="TvDetailsBottomScrim" VerticalAlignment="Bottom" />
+                <Border x:Name="TvDetailsTopScrim" VerticalAlignment="Top" />
+            </Grid>
             <Grid x:Name="TvScaled" RenderTransformOrigin="0.5,0.5">
                 <Grid.LayoutTransform><ScaleTransform x:Name="TvScale" ScaleX="1" ScaleY="1" /></Grid.LayoutTransform>
                 <Grid.RenderTransform><ScaleTransform x:Name="TvZoom" ScaleX="1" ScaleY="1" /></Grid.RenderTransform>
@@ -1758,6 +1952,8 @@
                                 </StackPanel>
                             </Button>
                         </StackPanel>
+                        <TextBlock x:Name="TvDetailsCrumb" FontSize="25" VerticalAlignment="Center" Margin="14,0,0,0" Foreground="{DynamicResource T_FFEADFD9}" Visibility="Collapsed"
+                                   AutomationProperties.Name="TV location" />
                     </StackPanel>
                     <StackPanel x:Name="TvHeaderRight" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock x:Name="TvClock" FontSize="26" Foreground="{DynamicResource T_FFEADFD9}" VerticalAlignment="Center" Margin="0,0,30,0" />
@@ -1845,109 +2041,68 @@
                         <TextBlock x:Name="TvFilterCount" FontSize="20" Margin="24,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
                     </StackPanel>
                     </StackPanel>
-                    <!-- Continue: the five most recent games -->
-                    <ScrollViewer x:Name="TvContinueScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                        <StackPanel x:Name="TvContinueStack" HorizontalAlignment="Left">
-                        <ItemsControl x:Name="TvRecentList" Focusable="False" AutomationProperties.Name="TV recently played" MaxWidth="1056" HorizontalAlignment="Left" Margin="16,18,0,0">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border x:Name="Card" CornerRadius="20" Padding="24" Margin="0,0,0,24" Background="{DynamicResource T_B3150F11}" MaxWidth="1040" HorizontalAlignment="Stretch"
-                                            BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1.5" AutomationProperties.Name="{Binding Title}">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <Border Width="132" Height="190" CornerRadius="10" c:RoundClip.Radius="10" Background="{DynamicResource T_B30E0A0B}" VerticalAlignment="Center">
-                                                <Image Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
-                                            </Border>
-                                            <StackPanel Grid.Column="1" Margin="34,0,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="42"
-                                                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource T_FFF8F1EC}" />
-                                                <TextBlock Text="{Binding EditionCue}" FontSize="21" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
-                                                           Visibility="{Binding HasEditionCue, Converter={StaticResource BoolVis}}" />
-                                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                                    <TextBlock Text="{Binding RecentMeta}" FontSize="23" Foreground="{DynamicResource T_FFEADFD9}" TextTrimming="CharacterEllipsis" />
-                                                    <Border CornerRadius="8" Padding="10,2,12,3" Margin="16,0,0,0" Background="{DynamicResource T_D9150F11}" VerticalAlignment="Center"
-                                                            Visibility="{Binding IsRunning, Converter={StaticResource BoolVis}}">
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <Ellipse Width="9" Height="9" Fill="{StaticResource OkBrush}" Margin="0,1,8,0" VerticalAlignment="Center" />
-                                                            <TextBlock Text="Running" FontSize="17" FontWeight="SemiBold" Foreground="#E6FFFFFF" />
-                                                        </StackPanel>
-                                                    </Border>
-                                                </StackPanel>
-                                                <WrapPanel Orientation="Horizontal" Margin="0,20,-22,-16"><!-- v1.24: wraps at a large TV UI size instead of clipping -->
-                                                    <Button Tag="play" Style="{StaticResource TvAccentButton}" Click="TvPlay_Click" Margin="0,0,22,16" Padding="34,0" FontSize="24"
-                                                            AutomationProperties.Name="{Binding Title, StringFormat=Play {0}}">
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <Path Data="M0,0 L14,8.5 L0,17 Z" Fill="{DynamicResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                                                            <TextBlock Text="Play" />
-                                                        </StackPanel>
-                                                    </Button>
-                                                    <!-- The note's text stays hidden here; it shows only in the editor, when opened -->
-                                                    <Button Tag="note" Style="{StaticResource TvButton}" Click="TvNote_Click" Margin="0,0,22,16" AutomationProperties.Name="{Binding NoteActionText}">
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE70B;" FontSize="20" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                                            <TextBlock Text="{Binding NoteActionText}" />
-                                                        </StackPanel>
-                                                    </Button>
-                                                    <Button Tag="status" Style="{StaticResource TvButton}" Click="TvStatus_Click" Margin="0,0,22,16"
-                                                            AutomationProperties.Name="{Binding StatusLabel, StringFormat=Reading status: {0}}">
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <c:StatusIcon Status="{Binding Status}" Width="26" Height="26" Margin="0,0,12,0" VerticalAlignment="Center" />
-                                                            <TextBlock Text="{Binding StatusLabel}" VerticalAlignment="Center" />
-                                                        </StackPanel>
-                                                    </Button>
-                                                    <Button Tag="details" Style="{StaticResource TvButton}" Click="TvDetails_Click" Margin="0,0,22,16"
-                                                            AutomationProperties.Name="{Binding Title, StringFormat=Details for {0}}">
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE946;" FontSize="20" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                                            <TextBlock Text="Details" />
-                                                        </StackPanel>
-                                                    </Button>
-                                                </WrapPanel>
-                                            </StackPanel>
-                                        </Grid>
+                    <!-- v1.29 Continue: one large poster rail of recently played games (Left / Right; the selected cover is large and the
+                         row glides so it keeps its place), one title and metadata area for it, and Play Next as a compact entry that
+                         opens the ordered queue posters below (their actions are in X). -->
+                    <ScrollViewer x:Name="TvContinueScroll" Grid.Row="1" Grid.ColumnSpan="2" Margin="-72,0,-72,0" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                        <ScrollViewer.RenderTransform><TranslateTransform x:Name="TvContinueShift" /></ScrollViewer.RenderTransform>
+                        <StackPanel x:Name="TvContinueStack" Margin="72,0,72,0">
+                        <StackPanel x:Name="TvRecentInfo" Margin="20,2,0,0" MinHeight="146" AutomationProperties.Name="TV selected game">
+                            <StackPanel.RenderTransform><TranslateTransform x:Name="TvRecentInfoShift" /></StackPanel.RenderTransform>
+                            <TextBlock x:Name="TvRecentTitle" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="56" LineHeight="62"
+                                       LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" MaxHeight="124" TextTrimming="WordEllipsis" MaxWidth="1500" HorizontalAlignment="Left"
+                                       Foreground="{DynamicResource T_FFF8F1EC}" />
+                            <TextBlock x:Name="TvRecentEdition" FontSize="21" Margin="2,0,0,0" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" MaxWidth="1500" HorizontalAlignment="Left" />
+                            <WrapPanel x:Name="TvRecentMeta" Orientation="Horizontal" Margin="2,10,0,0">
+                                <StackPanel x:Name="TvRecentStatusPart" Orientation="Horizontal" Margin="0,0,30,4">
+                                    <c:StatusIcon x:Name="TvRecentStatusIcon" Width="28" Height="28" Margin="0,0,11,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="TvRecentStatus" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                </StackPanel>
+                                <StackPanel x:Name="TvRecentPlayedPart" Orientation="Horizontal" Margin="0,0,30,4">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE823;" FontSize="21" Margin="0,2,10,0" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
+                                    <TextBlock x:Name="TvRecentPlayed" FontSize="23" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
+                                </StackPanel>
+                                <Border x:Name="TvRecentRunning" CornerRadius="8" Padding="10,2,12,3" Margin="0,0,0,4" Background="{DynamicResource T_D9150F11}" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Width="9" Height="9" Fill="{StaticResource OkBrush}" Margin="0,1,8,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Running" FontSize="17" FontWeight="SemiBold" Foreground="#E6FFFFFF" />
+                                    </StackPanel>
+                                </Border>
+                            </WrapPanel>
+                        </StackPanel>
+                        <!-- The rail: posters are placed by code on the canvas (selected large, the rest smaller); the clip reaches the screen
+                             edges so the previous cover peeks in on the left and the next ones on the right -->
+                        <Grid x:Name="TvRecentClip" ClipToBounds="True" Margin="-72,0,-72,0" Height="476" HorizontalAlignment="Stretch">
+                            <Canvas x:Name="TvRecentList" AutomationProperties.Name="TV recently played" />
+                        </Grid>
+                        <!-- Play Next, secondary: a compact entry (count and the first covers); A opens the ordered posters below -->
+                        <Button x:Name="TvQueueEntry" Tag="qentry" Style="{StaticResource TvButton}" Click="TvQueueEntry_Click" HorizontalAlignment="Left" Margin="18,6,0,14" Height="88" Padding="22,0,26,0"
+                                AutomationProperties.Name="Play Next">
+                            <StackPanel Orientation="Horizontal">
+                                <Grid x:Name="TvQueueEntryCovers" Width="78" Height="64" Margin="0,0,18,0" VerticalAlignment="Center">
+                                    <Border x:Name="TvQueueEntryCover2Host" Width="42" Height="60" CornerRadius="6" c:RoundClip.Radius="6" HorizontalAlignment="Right" VerticalAlignment="Center" Opacity="0.7"
+                                            Background="{DynamicResource T_B30E0A0B}">
+                                        <Image x:Name="TvQueueEntryCover2" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
                                     </Border>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding IsCurrent}" Value="True">
-                                            <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource T_8CF4ECE7}" />
-                                            <Setter TargetName="Card" Property="Background" Value="{DynamicResource T_E6150F11}" />
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <!-- v1.18 Play Next (TV): the same queue as Desktop Mode, large; A plays, the arrows reorder, Remove takes it out -->
-                        <WrapPanel x:Name="TvPlayNextHeader" Orientation="Horizontal" Margin="16,6,24,0"><!-- v1.24: wraps at a large TV UI size -->
-                            <TextBlock Text="Play Next" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="40" VerticalAlignment="Center" Margin="0,0,20,0" />
-                            <TextBlock x:Name="TvPlayNextCount" Text="{Binding PlayNextCountText}" FontSize="22" Margin="0,8,34,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
-                            <Button x:Name="TvShuffleButton" Tag="shuffle" Style="{StaticResource TvAccentButton}" Click="Shuffle_Click" Margin="0,6,18,6" Height="56" FontSize="21" Padding="22,0"
-                                    AutomationProperties.Name="TV Pick something">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="19" Margin="0,1,12,0" Foreground="{DynamicResource OnAccentBrush}" />
-                                    <TextBlock Text="Pick something" />
+                                    <Border x:Name="TvQueueEntryCover1Host" Width="44" Height="64" CornerRadius="6" c:RoundClip.Radius="6" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                            Background="{DynamicResource T_B30E0A0B}" BorderBrush="#66000000" BorderThickness="1">
+                                        <Image x:Name="TvQueueEntryCover1" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </Border>
+                                    <TextBlock x:Name="TvQueueEntryEmptyIcon" Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="30" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Visibility="Collapsed" />
+                                </Grid>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Play Next" FontSize="25" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="TvQueueEntryText" FontSize="19" Margin="0,2,0,0" Opacity="0.82" />
                                 </StackPanel>
-                            </Button>
-                            <Button x:Name="TvPickButton" Tag="pick" Style="{StaticResource TvButton}" Click="PickFromLibrary_Click" Margin="0,6,18,6" Height="56" FontSize="21" Padding="22,0"
-                                    AutomationProperties.Name="TV Pick from my library">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="19" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                    <TextBlock Text="Pick from my library" />
-                                </StackPanel>
-                            </Button>
-                            <!-- v1.27: Discover has its own tab, so its button here is gone (it only opened the same page) -->
-                            <Button x:Name="TvWishlistButton" Tag="wishlist" Style="{StaticResource TvButton}" Click="Wishlist_Click" Margin="0,6,18,6" Height="56" FontSize="21" Padding="22,0"
-                                    AutomationProperties.Name="TV Want to read">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8A4;" FontSize="19" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                    <TextBlock x:Name="TvWishlistButtonText" Text="Want to read" />
-                                </StackPanel>
-                            </Button>
-                        </WrapPanel>
-                        <TextBlock x:Name="TvPlayNextEmpty" FontSize="23" Margin="18,16,24,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" MaxWidth="1020" HorizontalAlignment="Left"
+                                <TextBlock x:Name="TvQueueEntryChevron" Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="18" Margin="22,3,0,0" VerticalAlignment="Center"
+                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            </StackPanel>
+                        </Button>
+                        <StackPanel x:Name="TvQueueSection" Visibility="Collapsed" AutomationProperties.Name="TV Play Next">
+                        <TextBlock x:Name="TvPlayNextEmpty" FontSize="23" Margin="18,16,24,10" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" MaxWidth="1020" HorizontalAlignment="Left"
                                    Visibility="{Binding PlayNextEmpty, Converter={StaticResource BoolVis}}"
-                                   Text="Nothing queued. Open a game's menu and choose Add to Play Next, or pick something from your library." />
+                                   Text="Nothing queued. Focus a game, press X and choose Add to Play Next, or pick something from your library." />
                         <!-- v1.27 Play Next as a poster row in queue order (numbered). Left / Right browse; the row glides to keep the focused
                              poster in view. The bar below (beside a single poster) acts on the focused poster: Play, Earlier, Later, Remove. -->
                         <Grid x:Name="TvQueueArea" HorizontalAlignment="Left" Margin="0,4,0,10">
@@ -2063,23 +2218,35 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
+                        <!-- v1.18 Play Next (TV): the same queue as Desktop Mode; v1.29 a poster's actions are in its X menu -->
+                        <WrapPanel x:Name="TvPlayNextHeader" Orientation="Horizontal" Margin="16,4,24,6"><!-- v1.24: wraps at a large TV UI size -->
+                            <TextBlock x:Name="TvPlayNextCount" Text="{Binding PlayNextCountText}" Visibility="Collapsed" FontSize="22" Margin="2,8,34,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
+                            <Button x:Name="TvShuffleButton" Tag="shuffle" Style="{StaticResource TvButton}" Click="Shuffle_Click" Margin="0,6,18,6" Height="56" FontSize="21" Padding="22,0"
+                                    AutomationProperties.Name="TV Pick something">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="19" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <TextBlock Text="Pick something" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="TvPickButton" Tag="pick" Style="{StaticResource TvButton}" Click="PickFromLibrary_Click" Margin="0,6,18,6" Height="56" FontSize="21" Padding="22,0"
+                                    AutomationProperties.Name="TV Pick from my library">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="19" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <TextBlock Text="Pick from my library" />
+                                </StackPanel>
+                            </Button>
+                            <!-- v1.27: Discover has its own tab, so its button here is gone (it only opened the same page) -->
+                            <Button x:Name="TvWishlistButton" Tag="wishlist" Style="{StaticResource TvButton}" Click="Wishlist_Click" Margin="0,6,18,6" Height="56" FontSize="21" Padding="22,0"
+                                    AutomationProperties.Name="TV Want to read">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8A4;" FontSize="19" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <TextBlock x:Name="TvWishlistButtonText" Text="Want to read" />
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+                        </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
-                    <!-- The focused game, large (Continue only). Its note stays hidden. -->
-                    <StackPanel x:Name="TvFeature" Grid.Row="1" Grid.Column="1" Width="400" Margin="40,14,0,0" VerticalAlignment="Top" DataContext="{Binding Selected}" IsHitTestVisible="False"
-                                AutomationProperties.Name="TV focused game">
-                        <Grid Width="400" Height="568">
-                            <Border CornerRadius="16" Background="#000000" Margin="4,14,4,-8" Opacity="0.55">
-                                <Border.Effect><BlurEffect Radius="26" /></Border.Effect>
-                            </Border>
-                            <Border CornerRadius="16" c:RoundClip.Radius="16" Background="{DynamicResource T_B30E0A0B}" BorderBrush="{DynamicResource T_33F2A488}" BorderThickness="1">
-                                <Border.Clip><RectangleGeometry Rect="0,0,400,568" RadiusX="16" RadiusY="16" /></Border.Clip>
-                                <Image Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
-                            </Border>
-                        </Grid>
-                        <TextBlock Text="{Binding PlayedText}" FontSize="22" Margin="2,26,0,0" Foreground="{DynamicResource T_FFEADFD9}" Visibility="{Binding HasPlayedText, Converter={StaticResource BoolVis}}" />
-                        <TextBlock Text="{Binding LastPlayedLong}" FontSize="20" Margin="2,4,0,0" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
-                    </StackPanel>
                     <StackPanel x:Name="TvContinueEmpty" Grid.Row="1" Grid.ColumnSpan="2" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="14,0,0,80" Visibility="Collapsed">
                         <TextBlock Text="Nothing played yet" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="56" />
                         <TextBlock Text="Start a novel from the Library and it will wait for you here." FontSize="26" Foreground="{DynamicResource T_FFEADFD9}" Margin="0,10,0,30" />
@@ -2311,17 +2478,38 @@
                         <StackPanel Margin="20,0,0,0">
                             <TextBlock Text="My Collections" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="46" />
                             <TextBlock x:Name="TvCollectionsSub" FontSize="22" Margin="0,6,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" />
+                            <!-- v1.29 the page's own actions: New collection and the sort of your collections (Y on a tile: its menu) -->
+                            <WrapPanel x:Name="TvCollectionsToolbar" Orientation="Horizontal" Margin="-2,18,0,0">
+                                <Button x:Name="TvColNewButton" Tag="colnew" Style="{StaticResource TvButton}" Click="TvColNew_Click" Height="56" FontSize="21" Padding="22,0" Margin="0,0,18,6"
+                                        AutomationProperties.Name="New collection">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE710;" FontSize="18" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                        <TextBlock Text="New collection" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="TvColSortButton" Tag="colsort" Style="{StaticResource TvButton}" Click="TvColSort_Click" Height="56" FontSize="21" Padding="22,0" Margin="0,0,18,6"
+                                        AutomationProperties.Name="Sort collections">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE8CB;" FontSize="18" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                        <TextBlock x:Name="TvColSortText" Text="Sort: Name" />
+                                    </StackPanel>
+                                </Button>
+                            </WrapPanel>
                         </StackPanel>
                         <ScrollViewer x:Name="TvCollectionsScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                            <WrapPanel x:Name="TvCollectionsGrid" Margin="24,30,0,30" />
+                            <WrapPanel x:Name="TvCollectionsGrid" Margin="24,26,0,30" />
                         </ScrollViewer>
                     </Grid>
                     <!-- v1.27 Discover as a TV tab: a large strip of suggested posters (Shuffle and Next bring a new set in from the right),
                          then the same search form and results as before, in one page that scrolls. Its state stays between visits. -->
                     <Grid x:Name="TvDiscoverPage" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Panel.ZIndex="5" AutomationProperties.Name="TV Discover on VNDB">
-                        <ScrollViewer x:Name="TvDiscoverScroll" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                            <StackPanel x:Name="TvDiscoverStack">
-                                <WrapPanel x:Name="TvDiscoverStripHead" Orientation="Horizontal" Margin="20,0,0,0">
+                        <!-- v1.29 one page: a fixed, compact Suggestions heading (never scrolled under the header), then the strip, the
+                             filters and the results in one scrolling column; scrolling stops at section starts, so nothing is half cut -->
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                                <WrapPanel x:Name="TvDiscoverStripHead" Orientation="Horizontal" Margin="20,0,0,4">
                                     <TextBlock Text="Suggestions" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="44" VerticalAlignment="Center" Margin="0,0,22,0" />
                                     <TextBlock x:Name="TvDiscoverStripCount" FontSize="22" Margin="0,8,30,0" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
                                     <Button x:Name="TvDiscoverShuffle" Tag="dshuffle" Style="{StaticResource TvAccentButton}" Click="TvDiscoverShuffle_Click" Margin="0,6,16,6" Height="56" FontSize="21" Padding="22,0"
@@ -2339,6 +2527,17 @@
                                         </StackPanel>
                                     </Button>
                                 </WrapPanel>
+                        <ScrollViewer x:Name="TvDiscoverScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                            <!-- a soft top edge: results that scroll under the fixed heading fade instead of being cut -->
+                            <ScrollViewer.OpacityMask>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,40" MappingMode="Absolute">
+                                    <GradientStop Color="#00000000" Offset="0" />
+                                    <GradientStop Color="#FF000000" Offset="1" />
+                                </LinearGradientBrush>
+                            </ScrollViewer.OpacityMask>
+                            <StackPanel x:Name="TvDiscoverStack">
+                                <!-- v1.29 the strip's section starts here (the heading above is fixed; 12 px of air under the soft edge) -->
+                                <Border Height="12" />
                                 <Grid x:Name="TvDiscoverStripClip" ClipToBounds="True" Margin="-26,0,-72,0">
                                     <!-- a Canvas measures the row at its full width (no layout clip), so posters that glide in are drawn; the Grid clips -->
                                     <Canvas x:Name="TvDiscoverCanvas" HorizontalAlignment="Left">
@@ -2348,8 +2547,9 @@
                                     <StackPanel x:Name="TvDiscoverStripEmpty" Margin="46,26,30,26" Visibility="Collapsed">
                                         <TextBlock x:Name="TvDiscoverStripEmptyTitle" Text="No suggestions yet" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="34" />
                                         <TextBlock x:Name="TvDiscoverStripEmptyText" FontSize="22" Margin="0,8,0,20" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" MaxWidth="1100" HorizontalAlignment="Left"
-                                                   Text="Choose what to base them on below, then Find suggestions. Suggested posters appear here; nothing is fetched until you ask." />
-                                        <Button x:Name="TvDiscoverFind" Tag="dfind" Style="{StaticResource TvButton}" Click="TvDiscoverFind_Click" HorizontalAlignment="Left" Height="56" FontSize="21" Padding="24,0"
+                                                   Text="Posters you might like appear here once you Find suggestions." />
+                                        <!-- v1.29: one Find suggestions (in the filters); this jump button is kept hidden for the old code paths -->
+                                        <Button x:Name="TvDiscoverFind" Tag="dfind" Style="{StaticResource TvButton}" Click="TvDiscoverFind_Click" HorizontalAlignment="Left" Height="56" FontSize="21" Padding="24,0" Visibility="Collapsed"
                                                 AutomationProperties.Name="Go to Find suggestions">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="18" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
@@ -2358,8 +2558,13 @@
                                         </Button>
                                     </StackPanel>
                                 </Grid>
-                                <Border x:Name="TvDiscoverCard" Margin="20,6,0,34" CornerRadius="24" c:RoundClip.Radius="24" Background="{DynamicResource PanelBrush}"
-                                        BorderBrush="{DynamicResource T_40F2A488}" BorderThickness="1.5" AutomationProperties.Name="TV Discover search">
+                                <StackPanel x:Name="TvDiscoverRefineHead" Margin="20,10,0,2">
+                                    <TextBlock Text="Refine suggestions" FontSize="30" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                    <TextBlock FontSize="19" Margin="0,4,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap"
+                                               Text="Only public VNDB ids and these filters are sent; your notes and play history stay on this PC." />
+                                </StackPanel>
+                                <Border x:Name="TvDiscoverCard" Margin="20,6,0,34" CornerRadius="20" c:RoundClip.Radius="20" Background="{DynamicResource T_B3150F11}"
+                                        BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1" AutomationProperties.Name="TV Discover search">
                                     <Border x:Name="TvDiscoverHost" />
                                 </Border>
                             </StackPanel>
@@ -2391,117 +2596,52 @@
                         </Button>
                     </StackPanel>
 
-                    <!-- v1.20 Details (Y): a fixed top (artwork, title, status and play information, the actions) that never scrolls,
-                         so Play / Note / Status / Close stay in one reachable place; below it About and Screenshots scroll. About
-                         fills the room the panel has (Read more only when text is really hidden); Screenshots has VNDB and My
-                         screenshots tabs with their own counts. The shadow is drawn without an effect so opening stays smooth. -->
-                    <Grid x:Name="TvDetails" Grid.Row="1" Grid.Column="1" Width="680" Margin="32,10,0,22" VerticalAlignment="Stretch" Visibility="Collapsed"
-                          AutomationProperties.Name="TV game details">
-                        <Grid.RenderTransform><TranslateTransform x:Name="TvDetailsShift" /></Grid.RenderTransform>
-                        <Border CornerRadius="30" Margin="-14,-4,-14,-26" Background="#000000" Opacity="0.10" IsHitTestVisible="False" />
-                        <Border CornerRadius="27" Margin="-8,0,-8,-18" Background="#000000" Opacity="0.14" IsHitTestVisible="False" />
-                        <Border CornerRadius="24" Margin="-3,3,-3,-9" Background="#000000" Opacity="0.20" IsHitTestVisible="False" />
-                        <Border x:Name="TvDetailsPanel" CornerRadius="22" Background="{DynamicResource T_F2150F11}" BorderBrush="{DynamicResource T_33F2A488}" BorderThickness="1.5">
-                            <Grid x:Name="TvDetailsBody">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                </Grid.RowDefinitions>
-                                <!-- Fixed top -->
-                                <StackPanel x:Name="TvDetailsTop">
-                                    <Border x:Name="TvDetailsArtHost" Height="172" ClipToBounds="True" Background="{DynamicResource T_B30E0A0B}">
-                                        <Grid>
-                                            <Border x:Name="TvDetailsArtTint" />
-                                            <Image x:Name="TvDetailsWide" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" Visibility="Collapsed" />
-                                            <Border x:Name="TvDetailsCoverHost" Margin="0,20,0,0" HorizontalAlignment="Center" VerticalAlignment="Bottom" CornerRadius="10,10,0,0" ClipToBounds="True"
-                                                    Visibility="Collapsed">
-                                                <Image x:Name="TvDetailsCover" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
-                                            </Border>
-                                            <Border VerticalAlignment="Bottom" Height="64">
-                                                <Border.Background>
-                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                        <GradientStop Color="#00150F11" Offset="0" />
-                                                        <GradientStop Color="{Binding Color, Source={StaticResource T_F2150F11}}" Offset="1" />
-                                                    </LinearGradientBrush>
-                                                </Border.Background>
-                                            </Border>
-                                        </Grid>
-                                    </Border>
-                                    <StackPanel Margin="34,4,34,0">
-                                        <TextBlock x:Name="TvDetailsTitle" Text="{Binding Title}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="38" LineHeight="43"
-                                                   LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" MaxHeight="86" TextTrimming="WordEllipsis" Foreground="{DynamicResource T_FFF8F1EC}" />
-                                        <TextBlock x:Name="TvDetailsEdition" FontSize="20" Foreground="{DynamicResource T_FFEADFD9}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
-                                        <WrapPanel x:Name="TvDetailsInfo" Orientation="Horizontal" Margin="0,10,0,0">
-                                            <StackPanel Orientation="Horizontal" Margin="0,0,28,6">
-                                                <c:StatusIcon Status="{Binding Status}" Width="30" Height="30" Margin="0,0,11,0" VerticalAlignment="Center" Visibility="{Binding HasStatus, Converter={StaticResource BoolVis}}" />
-                                                <TextBlock x:Name="TvDetailsStatus" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" />
-                                            </StackPanel>
-                                            <StackPanel x:Name="TvDetailsPlayRow" Orientation="Horizontal" Margin="0,0,0,6">
-                                                <TextBlock Style="{StaticResource Icon}" Text="&#xE823;" FontSize="22" Margin="0,2,10,0" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
-                                                <TextBlock x:Name="TvDetailsPlayInfo" FontSize="21" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" />
-                                            </StackPanel>
-                                        </WrapPanel>
-                                        <WrapPanel x:Name="TvDetailsActions" Orientation="Horizontal" Margin="-2,12,0,2">
-                                            <Button x:Name="TvDetailsPlay" Tag="dplay" Style="{StaticResource TvAccentButton}" Click="TvDetailsPlay_Click" Padding="30,0" FontSize="22" Margin="0,0,16,16"
-                                                    AutomationProperties.Name="{Binding Title, StringFormat=Play {0} (details)}">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <Path Data="M0,0 L13,8 L0,16 Z" Fill="{DynamicResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                                                    <TextBlock Text="Play" />
-                                                </StackPanel>
-                                            </Button>
-                                            <Button x:Name="TvDetailsNote" Tag="dnote" Style="{StaticResource TvButton}" Click="TvNote_Click" Padding="22,0" FontSize="21" Margin="0,0,16,16"
-                                                    AutomationProperties.Name="{Binding NoteActionText, StringFormat={}{0} (details)}">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE70B;" FontSize="19" Margin="0,1,11,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                                    <TextBlock Text="{Binding NoteActionText}" />
-                                                </StackPanel>
-                                            </Button>
-                                            <Button x:Name="TvDetailsStatusButton" Tag="dstatus" Style="{StaticResource TvButton}" Click="TvStatus_Click" Padding="22,0" FontSize="21" Margin="0,0,16,16"
-                                                    AutomationProperties.Name="{Binding StatusLabel, StringFormat=Reading status: {0} (details)}">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <c:StatusIcon Status="{Binding Status}" Width="24" Height="24" Margin="0,0,11,0" VerticalAlignment="Center" />
-                                                    <TextBlock Text="Status" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </Button>
-                                            <Button x:Name="TvDetailsClose" Tag="dclose" Style="{StaticResource TvButton}" Click="TvDetailsClose_Click" Padding="22,0" FontSize="21" Margin="0,0,0,16"
-                                                    AutomationProperties.Name="Close details" Content="Close" />
-                                        </WrapPanel>
-                                    </StackPanel>
-                                    <Border Height="1.5" Margin="34,0,34,0" Background="{DynamicResource T_33F2A488}" />
+                    <!-- v1.29 Details (Y) is a state of the TV screen, not a side panel: the game's wide artwork fills the background on the
+                         right (TvDetailsBackdrop, behind the scaled layout), the title, status, play time, a short synopsis and Play / Read
+                         more sit on the left over a matte gradient, and the screenshots run along the bottom as one filmstrip. Read more
+                         keeps the title and the art where they are, slides the filmstrip away and lets the synopsis take the freed room
+                         (one readable column; the right stick scrolls it). -->
+                    <Grid x:Name="TvDetails" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Panel.ZIndex="6" AutomationProperties.Name="TV game details">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel x:Name="TvDetailsTop" Grid.RowSpan="2" Width="820" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="20,0,0,0">
+                            <StackPanel.RenderTransform><TranslateTransform x:Name="TvDetailsShift" /></StackPanel.RenderTransform>
+                            <TextBlock x:Name="TvDetailsTitle" Text="{Binding Title}" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="64" LineHeight="70"
+                                       LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" MaxHeight="140" TextTrimming="WordEllipsis" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            <TextBlock x:Name="TvDetailsEdition" FontSize="21" Foreground="{DynamicResource T_FFEADFD9}" Margin="2,2,0,0" TextTrimming="CharacterEllipsis" />
+                            <WrapPanel x:Name="TvDetailsInfo" Orientation="Horizontal" Margin="2,12,0,0">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,28,6">
+                                    <c:StatusIcon Status="{Binding Status}" Width="28" Height="28" Margin="0,0,11,0" VerticalAlignment="Center" Visibility="{Binding HasStatus, Converter={StaticResource BoolVis}}" />
+                                    <TextBlock x:Name="TvDetailsStatus" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" />
                                 </StackPanel>
-
-                                <!-- Scrolling part: About, then Screenshots -->
-                                <ScrollViewer x:Name="TvDetailsScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" Focusable="False">
-                                    <StackPanel x:Name="TvDetailsScrollContent" Margin="34,18,34,30">
-                                        <StackPanel x:Name="TvDetailsAboutHeading" Orientation="Horizontal">
-                                            <Border Width="5" Height="26" CornerRadius="2.5" Background="{DynamicResource AccentBrush}" Margin="0,2,14,0" VerticalAlignment="Center" />
-                                            <TextBlock Text="About" FontSize="27" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                        <!-- v1.24: About's text is a controller stop of its own (A opens the full synopsis); with Read more shown,
-                                             Read more is About's stop instead -->
-                                        <Button x:Name="TvDetailsAbout" Tag="dabout" Style="{StaticResource TvReadTarget}" Click="TvDetailsAbout_Click" Margin="0,12,0,0"
-                                                AutomationProperties.Name="About (details)">
-                                            <TextBlock x:Name="TvDetailsDescription" FontSize="21" LineHeight="32" LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="WordEllipsis"
-                                                       MaxHeight="256" Foreground="{DynamicResource T_FFF0E6E0}" />
+                                <StackPanel x:Name="TvDetailsPlayRow" Orientation="Horizontal" Margin="0,0,0,6">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE823;" FontSize="21" Margin="0,2,10,0" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
+                                    <TextBlock x:Name="TvDetailsPlayInfo" FontSize="23" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                </StackPanel>
+                            </WrapPanel>
+                            <!-- Read more: the label of the expanded column -->
+                            <TextBlock x:Name="TvDetailsSynopsisLabel" Text="Synopsis" FontSize="24" FontWeight="SemiBold" Margin="2,18,0,0" Foreground="{DynamicResource AccentHoverBrush}" Visibility="Collapsed" />
+                            <!-- The synopsis: short at rest; Read more grows this host into the room the filmstrip leaves -->
+                            <Grid x:Name="TvDetailsReadHost" Margin="2,16,0,0" Height="160" HorizontalAlignment="Left" Width="760">
+                                <ScrollViewer x:Name="TvDetailsScroll" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False" CanContentScroll="False">
+                                    <StackPanel x:Name="TvDetailsScrollContent" Margin="0,0,34,24">
+                                        <!-- v1.29: Read more's focus stop (no ring: the scroll indicator and the footer say what the stick does) -->
+                                        <Button x:Name="TvDetailsAbout" Tag="dread" Style="{StaticResource TvPlainTarget}" Click="TvDetailsAbout_Click" AutomationProperties.Name="Synopsis (details)">
+                                            <TextBlock x:Name="TvDetailsDescription" FontSize="25" LineHeight="38" LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource T_FFF8F1EC}" />
                                         </Button>
-                                        <Button x:Name="TvDetailsMore" Tag="dmore" Style="{StaticResource TvButton}" Click="TvDetailsMore_Click" Height="54" Padding="22,0" FontSize="21"
-                                                HorizontalAlignment="Left" Margin="-2,16,0,0" Visibility="Collapsed" AutomationProperties.Name="Read more (details)">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="Read more" />
-                                                <TextBlock Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="14" Margin="10,3,0,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                            </StackPanel>
-                                        </Button>
-                                        <!-- v1.23 Phase 5A: the newest save (read-only; verified edition only). Thumbnail on request. -->
-                                        <StackPanel x:Name="TvSaveSection" Margin="0,34,0,0" Visibility="Collapsed" AutomationProperties.Name="TV saves">
+                                        <!-- v1.23 Phase 5A: the newest save (read-only; verified edition only), part of Read more. Thumbnail on request. -->
+                                        <StackPanel x:Name="TvSaveSection" Margin="0,30,0,0" Visibility="Collapsed" AutomationProperties.Name="TV saves">
                                             <StackPanel x:Name="TvSaveHeader" Orientation="Horizontal">
-                                                <Border Width="5" Height="26" CornerRadius="2.5" Background="{DynamicResource AccentBrush}" Margin="0,2,14,0" VerticalAlignment="Center" />
-                                                <TextBlock x:Name="TvSaveHeading" Text="Newest save" FontSize="27" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="TvSaveHeading" Text="Newest save" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource AccentHoverBrush}" VerticalAlignment="Center" />
                                             </StackPanel>
-                                            <TextBlock x:Name="TvSaveWhen" FontSize="23" FontWeight="SemiBold" Margin="0,12,0,0" Foreground="{DynamicResource T_FFF8F1EC}" TextWrapping="Wrap" />
-                                            <TextBlock x:Name="TvSaveLabel" FontSize="20" Margin="0,4,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" />
-                                            <TextBlock x:Name="TvSaveMeta" FontSize="18" Margin="0,6,0,0" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="TvSaveWhen" FontSize="23" FontWeight="SemiBold" Margin="0,10,0,0" Foreground="{DynamicResource T_FFF8F1EC}" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="TvSaveLabel" FontSize="21" Margin="0,4,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="TvSaveMeta" FontSize="19" Margin="0,6,0,0" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
                                             <Button x:Name="TvSaveThumbButton" Tag="dsavethumb" Style="{StaticResource TvButton}" Click="SaveThumb_Click" Height="54" Padding="22,0" FontSize="21"
-                                                    HorizontalAlignment="Left" Margin="-2,16,0,0" AutomationProperties.Name="TV show save thumbnail">
+                                                    HorizontalAlignment="Left" Margin="0,16,0,6" AutomationProperties.Name="TV show save thumbnail">
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="18" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                                                     <TextBlock x:Name="TvSaveThumbButtonText" Text="Show thumbnail" />
@@ -2512,79 +2652,119 @@
                                                 <Image x:Name="TvSaveThumbImage" Width="480" Height="360" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
                                             </Border>
                                         </StackPanel>
-                                        <StackPanel x:Name="TvDetailsShotsSection" Margin="0,34,0,0">
-                                            <StackPanel x:Name="TvDetailsShotsHeader" Orientation="Horizontal">
-                                                <Border Width="5" Height="26" CornerRadius="2.5" Background="{DynamicResource AccentBrush}" Margin="0,2,14,0" VerticalAlignment="Center" />
-                                                <TextBlock Text="Screenshots" FontSize="27" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" VerticalAlignment="Center" />
-                                            </StackPanel>
-                                            <StackPanel x:Name="TvDetailsShotTabs" Orientation="Horizontal" Margin="-2,16,0,0">
-                                                <RadioButton x:Name="TvShotTabVndb" Tag="dtabv" GroupName="TvShotSource" Style="{StaticResource TvSourceTab}" Checked="TvShotTab_Checked"
-                                                             AutomationProperties.Name="VNDB screenshots (details)">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="VNDB" />
-                                                        <TextBlock x:Name="TvShotCountVndb" Margin="10,0,0,0" Opacity="0.85" />
-                                                    </StackPanel>
-                                                </RadioButton>
-                                                <RadioButton x:Name="TvShotTabMine" Tag="dtabm" GroupName="TvShotSource" Style="{StaticResource TvSourceTab}" Checked="TvShotTab_Checked" Margin="14,0,0,0"
-                                                             AutomationProperties.Name="My screenshots (details)">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="My screenshots" />
-                                                        <TextBlock x:Name="TvShotCountMine" Margin="10,0,0,0" Opacity="0.85" />
-                                                    </StackPanel>
-                                                </RadioButton>
-                                            </StackPanel>
-                                            <TextBlock x:Name="TvDetailsShotsCount" FontSize="20" Margin="0,16,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" />
-                                            <TextBlock x:Name="TvDetailsNoShots" FontSize="21" Margin="0,14,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" LineHeight="31"
-                                                       LineStackingStrategy="BlockLineHeight" Visibility="Collapsed" />
-                                            <ItemsControl x:Name="TvDetailsShots" Focusable="False" Margin="0,14,-14,0" AutomationProperties.Name="TV details screenshots">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Button Tag="dshot" Style="{StaticResource TvCover}" Click="TvDetailsShot_Click" Height="168" Margin="0,0,14,16"
-                                                                AutomationProperties.Name="{Binding Name}">
-                                                            <Grid>
-                                                                <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="26" HorizontalAlignment="Center" Foreground="#4DFFFFFF" />
-                                                                <Image Source="{Binding Image}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
-                                                                <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" CornerRadius="7" Padding="9,2,10,4" Background="{DynamicResource T_E6150F11}"
-                                                                        Visibility="{Binding HasLabel, Converter={StaticResource BoolVis}}">
-                                                                    <TextBlock Text="{Binding Label}" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
-                                                                </Border>
-                                                            </Grid>
-                                                        </Button>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                            <Button x:Name="TvDetailsViewAll" Tag="dall" Style="{StaticResource TvButton}" Click="TvDetailsViewAll_Click" Height="54" Padding="22,0" FontSize="21"
-                                                    HorizontalAlignment="Left" Margin="-2,4,0,0" Visibility="Collapsed" AutomationProperties.Name="View all screenshots (details)">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8B9;" FontSize="18" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                                    <TextBlock x:Name="TvDetailsViewAllText" Text="View all" />
-                                                </StackPanel>
-                                            </Button>
-                                        </StackPanel>
                                     </StackPanel>
                                 </ScrollViewer>
-                                <!-- Soft edges where the scrolling text meets the fixed top and the panel's bottom -->
-                                <Border x:Name="TvDetailsTopFade" Grid.Row="1" VerticalAlignment="Top" Height="44" IsHitTestVisible="False" Opacity="0">
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                            <GradientStop Color="{Binding Color, Source={StaticResource T_F2150F11}}" Offset="0" />
-                                            <GradientStop Color="#00150F11" Offset="1" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                </Border>
-                                <Border x:Name="TvDetailsBottomFade" Grid.Row="1" VerticalAlignment="Bottom" Height="34" IsHitTestVisible="False" Opacity="0">
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                            <GradientStop Color="#00150F11" Offset="0" />
-                                            <GradientStop Color="{Binding Color, Source={StaticResource T_F2150F11}}" Offset="1" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                </Border>
+                                <!-- the short synopsis fades out where it is cut (Read more) -->
+                                <Border x:Name="TvDetailsBottomFade" VerticalAlignment="Bottom" Height="40" IsHitTestVisible="False" Opacity="0" />
+                                <Border x:Name="TvDetailsTopFade" VerticalAlignment="Top" Height="30" IsHitTestVisible="False" Opacity="0" />
+                                <!-- a subtle scroll indicator when the full synopsis overflows -->
+                                <Grid x:Name="TvDetailsScrollBar" HorizontalAlignment="Right" Width="4" Margin="0,4,6,10" Visibility="Collapsed" IsHitTestVisible="False">
+                                    <Border CornerRadius="2" Background="#2EFFFFFF" />
+                                    <Border x:Name="TvDetailsScrollThumb" CornerRadius="2" VerticalAlignment="Top" Height="40" Background="{DynamicResource AccentHoverBrush}">
+                                        <Border.RenderTransform><TranslateTransform x:Name="TvDetailsScrollThumbShift" /></Border.RenderTransform>
+                                    </Border>
+                                </Grid>
                             </Grid>
-                        </Border>
+                            <StackPanel x:Name="TvDetailsActionsHost" Margin="0,22,0,0">
+                                <StackPanel.RenderTransform><TranslateTransform x:Name="TvDetailsActionsShift" /></StackPanel.RenderTransform>
+                                <WrapPanel x:Name="TvDetailsActions" Orientation="Horizontal" Margin="0,0,0,0">
+                                    <Button x:Name="TvDetailsPlay" Tag="dplay" Style="{StaticResource TvMattePrimary}" Click="TvDetailsPlay_Click" Height="66" Padding="34,0" FontSize="26" Margin="0,0,22,14"
+                                            AutomationProperties.Name="{Binding Title, StringFormat=Play {0} (details)}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="M0,0 L15,9 L0,18 Z" Fill="{DynamicResource OnAccentBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                                            <TextBlock Text="Play" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="TvDetailsMore" Tag="dmore" Style="{StaticResource TvQuietButton}" Click="TvDetailsMore_Click" Height="66" Padding="22,0" FontSize="25" Margin="0,0,22,14"
+                                            Visibility="Collapsed" AutomationProperties.Name="Read more (details)">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Read more" />
+                                            <TextBlock Text="→" FontSize="26" Margin="14,-2,0,0" />
+                                        </StackPanel>
+                                    </Button>
+                                </WrapPanel>
+                                <!-- secondary actions, quieter; the full game menu is on X -->
+                                <WrapPanel x:Name="TvDetailsMinor" Orientation="Horizontal" Margin="0,0,0,0">
+                                    <Button x:Name="TvDetailsStatusButton" Tag="dstatus" Style="{StaticResource TvQuietButton}" Click="TvStatus_Click" Height="50" Padding="16,0" FontSize="20" Margin="0,0,14,10"
+                                            AutomationProperties.Name="{Binding StatusLabel, StringFormat=Reading status: {0} (details)}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <c:StatusIcon Status="{Binding Status}" Width="22" Height="22" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="Status" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="TvDetailsNote" Tag="dnote" Style="{StaticResource TvQuietButton}" Click="TvNote_Click" Height="50" Padding="16,0" FontSize="20" Margin="0,0,14,10"
+                                            AutomationProperties.Name="{Binding NoteActionText, StringFormat={}{0} (details)}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE70B;" FontSize="18" Margin="0,1,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                            <TextBlock Text="{Binding NoteActionText}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="TvDetailsClose" Tag="dclose" Style="{StaticResource TvQuietButton}" Click="TvDetailsClose_Click" Height="50" Padding="16,0" FontSize="20" Margin="0,0,14,10"
+                                            AutomationProperties.Name="Close details">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="15" Margin="0,1,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                            <TextBlock Text="Close" />
+                                        </StackPanel>
+                                    </Button>
+                                </WrapPanel>
+                            </StackPanel>
+                        </StackPanel>
+                        <!-- The filmstrip: My screenshots / VNDB above one horizontal row of frames (Left / Right browse, A opens) -->
+                        <StackPanel x:Name="TvDetailsShotsSection" Grid.Row="1" Margin="0,0,0,2" AutomationProperties.Name="TV details screenshots section">
+                            <StackPanel.RenderTransform><TranslateTransform x:Name="TvDetailsStripShift" /></StackPanel.RenderTransform>
+                            <Grid Margin="20,0,0,0">
+                                <StackPanel x:Name="TvDetailsShotsHeader" Orientation="Horizontal">
+                                    <TextBlock Text="Screenshots" FontSize="34" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" Margin="0,0,30,0" />
+                                    <StackPanel x:Name="TvDetailsShotTabs" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <RadioButton x:Name="TvShotTabMine" Tag="dtabm" GroupName="TvShotSource" Style="{StaticResource TvTextTab}" Checked="TvShotTab_Checked"
+                                                     AutomationProperties.Name="My screenshots (details)">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="My screenshots" />
+                                                <TextBlock x:Name="TvShotCountMine" Margin="9,0,0,0" Opacity="0.7" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton x:Name="TvShotTabVndb" Tag="dtabv" GroupName="TvShotSource" Style="{StaticResource TvTextTab}" Checked="TvShotTab_Checked" Margin="10,0,0,0"
+                                                     AutomationProperties.Name="VNDB screenshots (details)">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="VNDB" />
+                                                <TextBlock x:Name="TvShotCountVndb" Margin="9,0,0,0" Opacity="0.7" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                    </StackPanel>
+                                    <!-- v1.29: next to the tabs, over the dark side (never on bright art at the right edge) -->
+                                    <TextBlock x:Name="TvDetailsShotsCount" VerticalAlignment="Center" FontSize="20" Margin="26,0,0,0" Foreground="{DynamicResource T_FFEADFD9}" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid Height="250">
+                                <TextBlock x:Name="TvDetailsNoShots" FontSize="22" Margin="22,26,0,0" MaxWidth="1100" HorizontalAlignment="Left" VerticalAlignment="Top" Foreground="{DynamicResource T_FFEADFD9}"
+                                           TextWrapping="Wrap" LineHeight="32" LineStackingStrategy="BlockLineHeight" Visibility="Collapsed" />
+                                <!-- the clip reaches the screen edges; frames move by Canvas.Left; the ring of the focused frame has room above and below -->
+                                <Grid x:Name="TvDetailsStripClip" ClipToBounds="True" Margin="-72,0,-72,0">
+                                    <Canvas x:Name="TvDetailsStripCanvas" HorizontalAlignment="Left">
+                                        <ItemsControl x:Name="TvDetailsShots" Canvas.Left="0" Canvas.Top="22" Focusable="False" AutomationProperties.Name="TV details screenshots">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Tag="dshot" Style="{StaticResource TvFrame}" Click="TvDetailsShot_Click" Width="360" Height="203" Margin="0,0,20,0"
+                                                            AutomationProperties.Name="{Binding Name}">
+                                                        <Grid>
+                                                            <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="26" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#4DFFFFFF" />
+                                                            <Image Source="{Binding Image}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                            <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" CornerRadius="7" Padding="9,2,10,4" Background="{DynamicResource T_E6150F11}"
+                                                                    Visibility="{Binding HasLabel, Converter={StaticResource BoolVis}}">
+                                                                <TextBlock Text="{Binding Label}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                                            </Border>
+                                                        </Grid>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Canvas>
+                                </Grid>
+                            </Grid>
+                        </StackPanel>
                     </Grid>
                 </Grid>
 
@@ -2617,6 +2797,14 @@
                      as the other TV controls on every screen. B / Esc / a click outside cancels; nothing changes until a row is chosen. -->
                 <!-- v1.24 Controller settings from the TV game menu: the same form as the desktop window, as a page of TV Mode
                      (scaled with it), with Reset / Cancel / Save in a short footer that is always on screen -->
+                <!-- v1.29 general Settings as a page of TV Mode (the same form as the desktop window, couch-sized); B goes back one level -->
+                <Grid x:Name="TvSettingsPage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV settings">
+                    <Border Background="#B3080506" />
+                    <Border x:Name="TvSettingsCard" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MaxWidth="1560" Margin="60,20" CornerRadius="24" c:RoundClip.Radius="24"
+                            Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource T_40F2A488}" BorderThickness="1.5">
+                        <Border x:Name="TvSettingsHost" />
+                    </Border>
+                </Grid>
                 <Grid x:Name="TvControllerPage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV controller settings">
                     <Border Background="#B3080506" />
                     <Border x:Name="TvControllerCard" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MaxWidth="1500" MaxHeight="960" Margin="60,20" CornerRadius="24" c:RoundClip.Radius="24"

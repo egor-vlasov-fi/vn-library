@@ -55,7 +55,7 @@ public partial class MainWindow
                 () => OpenNoteEditor(vm, null)) { Glyph = "", Key = "note" },
             new(null, false, "Controller settings", false, "Controller settings", () => OpenTvController(vm, () => OpenTvGameSheet(vm, anchor, part, rowId, "controller"))) { Glyph = "", Key = "controller" },
             new(null, false, queued >= 0 ? $"Remove from Play Next (#{queued + 1})" : "Add to Play Next", false, queued >= 0 ? "Remove from Play Next" : "Add to Play Next",
-                () => TogglePlayNext(vm, "TV game menu")) { Glyph = queued >= 0 ? "" : "", Key = "playnext" },
+                () => { if (queued >= 0 && rowId is Guid q) RemoveFromPlayNext(q, "TV game menu", refocus: true, "qposter"); else TogglePlayNext(vm, "TV game menu"); }) { Glyph = queued >= 0 ? "" : "", Key = "playnext" },
             new(null, false, "Collections", false, inCollections > 0 ? $"Collections: in {inCollections}" : "Collections",
                 () => OpenTvGameCollections(vm, anchor, part, rowId)) { Glyph = "", Note = inCollections > 0 ? $"In {inCollections}" : "", Opens = true, Key = "collections" },
             new(null, false, "Bookmarks", false, vm.HasBookmarks ? $"Bookmarks: {vm.BookmarkSummary}" : "Bookmarks", // v1.26
@@ -65,6 +65,12 @@ public partial class MainWindow
             new(null, false, "Artwork & more", false, "Artwork and more",
                 () => OpenTvGameMore(vm, anchor, part, rowId)) { Glyph = "", Note = "Artwork, settings, VNDB", Opens = true, Key = "more" },
         };
+        // v1.29: opened from a Play Next poster, its queue actions (Earlier / Later / Remove) come right after Play and Details
+        if (rowId is Guid qid && TvQueueRows(qid, vm.Title).ToList() is { Count: > 0 } qrows)
+        {
+            rows.RemoveAll(r => r.Key == "playnext");
+            rows.InsertRange(2, qrows);
+        }
         string sub = vm.Edition is { Length: > 0 } ed ? ed : "";
         OpenTvSheet(vm.Title, sub, rows, anchor, "game menu", back: _tvGameMenuParent, focusKey: focusKey, onCancel: restore, width: TvMenuWidth);
     }

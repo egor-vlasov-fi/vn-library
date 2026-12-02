@@ -168,7 +168,14 @@ public partial class DiscoverWindow : Window, IPadDialog
     public FrameworkElement FindButton => SearchButton;
 
     /// <summary>v1.27 TV tab: no Close button (it is a tab, not a window).</summary>
-    public void SetTabMode(bool tab) => CloseButton.Visibility = tab ? Visibility.Collapsed : Visibility.Visible;
+    private bool _tabMode;
+    public void SetTabMode(bool tab)
+    {
+        _tabMode = tab;
+        CloseButton.Visibility = tab ? Visibility.Collapsed : Visibility.Visible;
+        // v1.29 TV tab: the page has its own headings (Suggestions, Refine suggestions); the form's title would repeat them
+        TitlePanel.Visibility = tab ? Visibility.Collapsed : Visibility.Visible;
+    }
 
     /// <summary>v1.27 verification without VNDB (debug builds and VNLIBRARY_DEBUG_DISCOVER_FAKE only): show these rows as results.</summary>
     public void DebugShow(List<DiscoverRow> rows, string status)
@@ -355,7 +362,8 @@ public partial class DiscoverWindow : Window, IPadDialog
                 ShowEmpty("No suggestions", "Nothing matched. Try another language or length, fewer tags, or include games you own.", retry: false);
             else EmptyPanel.Visibility = Visibility.Collapsed;
             Log.Info($"Discover: {rows.Count} result(s){(cached ? " (cached)" : "")}");
-            if (rows.Count > 0) Dispatcher.BeginInvoke(() => { ResultsScroll.ScrollToTop(); if (ResultButton(0) is { } first) PadNavigator.SetFocus(first); }, System.Windows.Threading.DispatcherPriority.Loaded);
+            // v1.29 TV tab: the page puts focus on the first suggested poster (one place to land); elsewhere the first result row.
+            if (rows.Count > 0) Dispatcher.BeginInvoke(() => { ResultsScroll.ScrollToTop(); if (!_tabMode && ResultButton(0) is { } first) PadNavigator.SetFocus(first); }, System.Windows.Threading.DispatcherPriority.Loaded);
             Log.Info($"Discover: {rows.Count(r => r.IsSaved)} of the results already in Want to read");
         }
         catch (OperationCanceledException) { ShowEmpty("Search cancelled", "Nothing was changed.", retry: true); }

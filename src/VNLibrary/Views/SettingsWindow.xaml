@@ -62,6 +62,8 @@
                              AutomationProperties.Name="Screenshot settings" />
                 <RadioButton x:Name="NavController" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE7FC;" Content="Controller &amp; games" Checked="Section_Checked" GotFocus="Section_Focused"
                              AutomationProperties.Name="Controller and games settings" />
+                <RadioButton x:Name="NavTv" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE7F4;" Content="TV Mode" Checked="Section_Checked" GotFocus="Section_Focused"
+                             AutomationProperties.Name="TV Mode settings" />
                 <RadioButton x:Name="NavSteam" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE896;" Content="Steam" Checked="Section_Checked" GotFocus="Section_Focused"
                              AutomationProperties.Name="Steam settings" />
                 <RadioButton x:Name="NavData" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE8B7;" Content="Data" Checked="Section_Checked" GotFocus="Section_Focused"
@@ -157,23 +159,34 @@
                               AutomationProperties.Name="Return to launcher when the game closes" />
                     <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Back on the same page and game. Stays behind if you're using another app." />
 
-                    <!-- v1.24 TV Mode -->
-                    <TextBlock Text="TV MODE" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
-                    <TextBlock Text="TV UI size" Margin="0,0,0,6" />
-                    <WrapPanel>
-                        <RadioButton x:Name="TvSizeCompact" GroupName="TvSize" Content="Compact" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV UI size: compact" />
-                        <RadioButton x:Name="TvSizeDefault" GroupName="TvSize" Content="Default" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV UI size: default" />
-                        <RadioButton x:Name="TvSizeLarge" GroupName="TvSize" Content="Large" Checked="TvSize_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV UI size: large" />
-                    </WrapPanel>
-                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Menus, panels, buttons and text in TV Mode. Default is the size TV Mode always had. Applies at once." />
-                    <!-- v1.25 motion -->
-                    <TextBlock Text="Motion" Margin="0,14,0,6" />
-                    <WrapPanel>
-                        <RadioButton x:Name="TvMotionOff" GroupName="TvMotion" Content="Off" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV motion: off" />
-                        <RadioButton x:Name="TvMotionSubtle" GroupName="TvMotion" Content="Subtle" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV motion: subtle" />
-                        <RadioButton x:Name="TvMotionFull" GroupName="TvMotion" Content="Full" Checked="TvSize_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV motion: full" />
-                    </WrapPanel>
-                    <TextBlock x:Name="TvMotionHint" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Short fades and small movements when pages, panels and menus open. Full adds a little more depth. Off keeps everything else the same." />
+                    <TextBlock Text="PER-GAME BINDINGS · INSIDE A GAME" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
+                    <TextBlock x:Name="GameProfileText" Style="{StaticResource Hint}" Margin="0,0,0,8" TextWrapping="Wrap"
+                               Text="Each game has its own stick and button bindings (or uses Steam Input). They apply only while that game runs." />
+                    <Button x:Name="GameProfileButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Click="GameProfile_Click" Visibility="Collapsed"
+                            AutomationProperties.Name="Edit this game's controller profile">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE7FC;" FontSize="14" Margin="0,1,9,0" />
+                            <TextBlock x:Name="GameProfileButtonText" Text="Controller profile…" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <!-- v1.29 TV Mode: its own section (Welcome screen and Interface sounds first, easy to find from the couch) -->
+                <StackPanel x:Name="SecTv" Visibility="Collapsed">
+                    <TextBlock Text="TV Mode" Style="{StaticResource SectionTitle}" />
+                    <TextBlock Text="WHEN TV MODE STARTS" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
+                    <CheckBox x:Name="TvWelcomeCheck" Content="Welcome screen when TV Mode starts" Margin="0,0,0,0" Checked="TvLook_Changed" Unchecked="TvLook_Changed"
+                              AutomationProperties.Name="Welcome screen when TV Mode starts" />
+                    <StackPanel x:Name="TvWelcomeOptions" Margin="26,6,0,0">
+                        <TextBlock Text="A or Start opens" Margin="0,0,0,6" />
+                        <WrapPanel x:Name="TvWelcomeStartPanel" />
+                        <WrapPanel Margin="0,6,0,0">
+                            <Button x:Name="TvWelcomeChoose" Style="{StaticResource GhostButton}" Content="Choose welcome picture…" Margin="0,0,8,0" Click="TvWelcomeChoose_Click" AutomationProperties.Name="Choose welcome picture" />
+                            <Button x:Name="TvWelcomeBuiltIn" Style="{StaticResource GhostButton}" Content="Use the built-in one" Click="TvWelcomeBuiltIn_Click" AutomationProperties.Name="Use the built-in welcome picture" />
+                        </WrapPanel>
+                        <TextBlock x:Name="TvWelcomeStatus" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <TextBlock Text="SOUND" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,24,0,0" />
                     <!-- v1.28 interface sounds -->
                     <CheckBox x:Name="TvSoundsCheck" Content="Interface sounds" Margin="0,14,0,0" Checked="TvSounds_Changed" Unchecked="TvSounds_Changed"
                               AutomationProperties.Name="Interface sounds" />
@@ -194,10 +207,14 @@
                                 AutomationProperties.Name="Preview interface sounds" ToolTip="Plays the navigation, confirm, back and launch sounds at this volume" />
                     </Grid>
                     <TextBlock x:Name="TvSoundHint" Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="Only VN Library's interface sounds. Games and Windows keep their own volume." />
+                    <TextBlock Text="LOOK" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,24,0,0" />
                     <!-- v1.26 TV look: accent, background, welcome screen -->
                     <TextBlock Text="Accent" Margin="0,14,0,6" />
                     <WrapPanel x:Name="TvAccentPanel" />
+                    <TextBlock x:Name="TvAccentHint" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap"
+                               Text="The accent colours TV Mode's controls only: the Play button, the chosen tab and source, focus outlines and small highlights. Follow the theme uses the theme's accent, so with Colours set to Follow novel artwork it changes with the selected game; a fixed colour stays the same for every game. Game artwork is never tinted." />
                     <TextBlock Text="Background" Margin="0,14,0,6" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,6" TextWrapping="Wrap" Text="Separate from the accent: what fills the screen behind TV Mode. Details always shows the game's own artwork." />
                     <WrapPanel>
                         <RadioButton x:Name="TvBgArtwork" GroupName="TvBg" Content="Selected game's artwork" Checked="TvLook_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV background: selected game's artwork" />
                         <RadioButton x:Name="TvBgImage" GroupName="TvBg" Content="A picture of mine" Checked="TvLook_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV background: a picture of mine" />
@@ -205,17 +222,6 @@
                     </WrapPanel>
                     <Button x:Name="TvBgChoose" Style="{StaticResource GhostButton}" Content="Choose picture…" HorizontalAlignment="Left" Margin="0,4,0,0" Click="TvBgChoose_Click" AutomationProperties.Name="Choose TV background picture" />
                     <TextBlock x:Name="TvBgStatus" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" />
-                    <CheckBox x:Name="TvWelcomeCheck" Content="Welcome screen when TV Mode starts" Margin="0,14,0,0" Checked="TvLook_Changed" Unchecked="TvLook_Changed"
-                              AutomationProperties.Name="Welcome screen when TV Mode starts" />
-                    <StackPanel x:Name="TvWelcomeOptions" Margin="26,6,0,0">
-                        <TextBlock Text="A or Start opens" Margin="0,0,0,6" />
-                        <WrapPanel x:Name="TvWelcomeStartPanel" />
-                        <WrapPanel Margin="0,6,0,0">
-                            <Button x:Name="TvWelcomeChoose" Style="{StaticResource GhostButton}" Content="Choose welcome picture…" Margin="0,0,8,0" Click="TvWelcomeChoose_Click" AutomationProperties.Name="Choose welcome picture" />
-                            <Button x:Name="TvWelcomeBuiltIn" Style="{StaticResource GhostButton}" Content="Use the built-in one" Click="TvWelcomeBuiltIn_Click" AutomationProperties.Name="Use the built-in welcome picture" />
-                        </WrapPanel>
-                        <TextBlock x:Name="TvWelcomeStatus" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" />
-                    </StackPanel>
                     <Button x:Name="TvLookReset" Style="{StaticResource SecondaryButton}" Content="Reset TV appearance" HorizontalAlignment="Left" Margin="0,12,0,0" Click="TvLookReset_Click"
                             AutomationProperties.Name="Reset TV appearance" ToolTip="Theme accent, the selected game's artwork, no welcome screen" />
                     <StackPanel x:Name="TvPicturePicks" Margin="0,8,0,0" />
@@ -223,16 +229,22 @@
                               AutomationProperties.Name="A on a Library cover opens a launch menu" />
                     <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="Play, Details (Y), Favorites, Newest save, Controller and Game settings; X there opens the full game menu. Off: A starts the game at once. Play buttons always start it directly." />
 
-                    <TextBlock Text="PER-GAME BINDINGS · INSIDE A GAME" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
-                    <TextBlock x:Name="GameProfileText" Style="{StaticResource Hint}" Margin="0,0,0,8" TextWrapping="Wrap"
-                               Text="Each game has its own stick and button bindings (or uses Steam Input). They apply only while that game runs." />
-                    <Button x:Name="GameProfileButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Click="GameProfile_Click" Visibility="Collapsed"
-                            AutomationProperties.Name="Edit this game's controller profile">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource Icon}" Text="&#xE7FC;" FontSize="14" Margin="0,1,9,0" />
-                            <TextBlock x:Name="GameProfileButtonText" Text="Controller profile…" />
-                        </StackPanel>
-                    </Button>
+                    <TextBlock Text="SIZE AND MOTION" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,24,0,8" />
+                    <TextBlock Text="TV UI size" Margin="0,0,0,6" />
+                    <WrapPanel>
+                        <RadioButton x:Name="TvSizeCompact" GroupName="TvSize" Content="Compact" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV UI size: compact" />
+                        <RadioButton x:Name="TvSizeDefault" GroupName="TvSize" Content="Default" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV UI size: default" />
+                        <RadioButton x:Name="TvSizeLarge" GroupName="TvSize" Content="Large" Checked="TvSize_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV UI size: large" />
+                    </WrapPanel>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Menus, panels, buttons and text in TV Mode. Default is the size TV Mode always had. Applies at once." />
+                    <!-- v1.25 motion -->
+                    <TextBlock Text="Motion" Margin="0,14,0,6" />
+                    <WrapPanel>
+                        <RadioButton x:Name="TvMotionOff" GroupName="TvMotion" Content="Off" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV motion: off" />
+                        <RadioButton x:Name="TvMotionSubtle" GroupName="TvMotion" Content="Subtle" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV motion: subtle" />
+                        <RadioButton x:Name="TvMotionFull" GroupName="TvMotion" Content="Full" Checked="TvSize_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV motion: full" />
+                    </WrapPanel>
+                    <TextBlock x:Name="TvMotionHint" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Short fades and small movements when pages, panels and menus open. Full adds a little more depth. Off keeps everything else the same." />
                 </StackPanel>
 
                 <!-- Steam -->
