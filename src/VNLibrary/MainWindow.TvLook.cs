@@ -242,6 +242,7 @@ public partial class MainWindow
     {
         if (!TvWelcomeOpen) return;
         _welcome!.Visibility = Visibility.Collapsed;
+        Cue(UiCue.Confirm, $"welcome: {how}"); // v1.28
         string start = TvAppearance.StartPage(S.Settings.TvWelcomeStart);
         Log.Info($"TV welcome: {how} → {start}");
         switch (start)

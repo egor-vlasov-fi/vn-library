@@ -65,6 +65,7 @@ public partial class MainWindow
         PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot)) && !TvControllerHost.IsAncestorOf(fe) && !TvDiscoverHost.IsAncestorOf(fe); // v1.24 (Pick something is outside TvRoot and uses the shared halo): the desktop form on the controller page uses the shared halo
         InitTvPolish();
         InitTvPointer();
+        InitSounds(); // v1.28 interface sounds
         _vm.RecentChanged += () => { if (_tv) RefreshTvLists("Continue changed"); };
         _vm.EntryDataChanged += () => { if (_tv) RefreshTvLists("library changed"); };
         _vm.Entries.CollectionChanged += (_, _) => { if (_tv) RefreshTvLists("library changed"); };
@@ -102,6 +103,7 @@ public partial class MainWindow
     public void EnterTvMode(string origin, Action? afterEnter = null)
     {
         if (_tv || _tvTransition) return;
+        SetSoundsHalted(false, "TV Mode on"); // v1.28
         CloseDeskCollectionsPage(refocus: false); // v1.25
         CloseOverlays();
         ClosePicker("entering TV Mode", refocus: false);
@@ -161,6 +163,7 @@ public partial class MainWindow
     {
         if (!_tv || _tvTransition) return;
         Log.Info($"TV Mode off ({origin})");
+        SetSoundsHalted(true, "TV Mode off"); // v1.28 interface sounds stop with TV Mode
         ShowTvPointer("leaving TV Mode");
         ClosePicker("leaving TV Mode", refocus: false);
         Fade(TvRoot, 1, 0, 160, zoom: true, done: () =>

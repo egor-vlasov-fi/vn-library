@@ -121,6 +121,13 @@ public sealed class PadNavigator
     private static ComboBoxItem? ComboCursor =>
         _comboCursor is { IsVisible: true } c && ItemsControl.ItemsControlFromItemContainer(c) is ComboBox { IsDropDownOpen: true } ? c : null;
 
+    /// <summary>v1.28 a context menu is open (a layer for the interface sounds).</summary>
+    public static bool MenuOpen => _openMenu is { IsOpen: true };
+    /// <summary>v1.28 the menu item a command is on (keyboard focus, or the verification cursor), else null.</summary>
+    public static object? MenuFocus => MenuCursor ?? (Keyboard.FocusedElement as MenuItem);
+    /// <summary>v1.28 how many times a control was pressed through <see cref="Activate"/> (an A press that did something).</summary>
+    public static int Activations { get; private set; }
+
     private static MenuItem? MenuCursor => _menuCursor is { IsVisible: true } c && _openMenu is { IsOpen: true } ? c : null;
 
     public PadNavigator(Window main, IPadHost host)
@@ -587,6 +594,7 @@ public sealed class PadNavigator
     /// <summary>Press a control the way a click would: buttons are invoked, check boxes toggled, radio buttons and tabs selected.</summary>
     public static bool Activate(FrameworkElement e)
     {
+        Activations++;
         switch (e)
         {
             case ComboBox cb:

@@ -215,6 +215,12 @@ public partial class MainWindow
     /// <summary>The order the pool repeats in (after Shuffle, the shuffled order).</summary>
     private List<int> _dOrder = new();
     private int _dStart, _dFocus, _dGlide;
+
+    /// <summary>v1.28 the strip's position (Canvas.Left, including a running glide).</summary>
+    private double DiscoverX { get { double v = Canvas.GetLeft(TvDiscoverStrip); return double.IsNaN(v) ? 0 : v; } }
+
+    /// <summary>v1.28 place the strip at once (stops a running glide).</summary>
+    private void SetDiscoverX(double x) { TvDiscoverStrip.BeginAnimation(Canvas.LeftProperty, null); Canvas.SetLeft(TvDiscoverStrip, x); }
     private object? _dSource;
 
     private bool TvDiscoverInStrip(DependencyObject? d) => d is Visual v && (TvDiscoverStrip.IsAncestorOf(v) || TvDiscoverStripHead.IsAncestorOf(v) || TvDiscoverStripEmpty.IsAncestorOf(v));
@@ -241,9 +247,8 @@ public partial class MainWindow
         _dSeq.Clear(); _dSeq.AddRange(_dOrder);
         _dStart = 0; _dFocus = 0;
         RebuildTvDiscoverStrip();
-        TvDiscoverShift.BeginAnimation(TranslateTransform.XProperty, null);
-        TvDiscoverShift.X = 0;
-        if (arrive && _dPool.Count > 0 && TvDiscoverPage.IsVisible && !TvSheetOpen) ArriveFromRight(TvDiscoverStrip, TvDiscoverShift, DPitch);
+        SetDiscoverX(0);
+        if (arrive && _dPool.Count > 0 && TvDiscoverPage.IsVisible && !TvSheetOpen) ArriveFromRight(TvDiscoverStrip, DPitch);
         if (hadPosterFocus) { if (_dSeq.Count > 0) FocusTvDiscoverPoster(_dFocus); else FocusTvDiscoverStrip(); }
         Log.Info($"TV Discover strip: {_dPool.Count} suggestion(s){(arrive ? " arrived" : "")}");
     }
@@ -413,9 +418,8 @@ public partial class MainWindow
         int prev = _dOrder[(at - 1 + _dOrder.Count) % _dOrder.Count];
         _dSeq.Insert(0, prev);
         TvDiscoverStrip.Children.Insert(0, BuildTvDiscoverPoster(_dPool[prev]));
-        double x = TvDiscoverShift.X; // the current (possibly animated) position
-        TvDiscoverShift.BeginAnimation(TranslateTransform.XProperty, null);
-        TvDiscoverShift.X = x - DPitch;
+        double x = DiscoverX; // the current (possibly animated) position
+        SetDiscoverX(x - DPitch);
         _dStart++; _dFocus++;
         RefreshTvDiscoverBadges();
     }
@@ -456,8 +460,8 @@ public partial class MainWindow
             _dSeq.Clear(); _dSeq.AddRange(_dOrder);
             _dStart = 0; _dFocus = 0;
             RebuildTvDiscoverStrip();
-            TvDiscoverShift.BeginAnimation(TranslateTransform.XProperty, null); TvDiscoverShift.X = 0;
-            ArriveFromRight(TvDiscoverStrip, TvDiscoverShift, DPitch);
+            SetDiscoverX(0);
+            ArriveFromRight(TvDiscoverStrip, DPitch);
         }
         else
         {
@@ -483,10 +487,10 @@ public partial class MainWindow
         double to = -_dStart * DPitch;
         int ms = Motion.StripGlide(TvMotion);
         int version = ++_dGlide;
-        if (ms == 0) { TvDiscoverShift.BeginAnimation(TranslateTransform.XProperty, null); TvDiscoverShift.X = to; TrimTvDiscover(); return; }
+        if (ms == 0) { SetDiscoverX(to); TrimTvDiscover(); return; }
         var a = new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = MotionEase };
-        a.Completed += (_, _) => { if (version == _dGlide) { TvDiscoverShift.X = to; TvDiscoverShift.BeginAnimation(TranslateTransform.XProperty, null); TrimTvDiscover(); } };
-        TvDiscoverShift.BeginAnimation(TranslateTransform.XProperty, a);
+        a.Completed += (_, _) => { if (version == _dGlide) { SetDiscoverX(to); TrimTvDiscover(); } };
+        TvDiscoverStrip.BeginAnimation(Canvas.LeftProperty, a);
     }
 
     /// <summary>After a glide: posters far behind are dropped (no visible change), so an endless strip stays small.</summary>
@@ -496,7 +500,7 @@ public partial class MainWindow
         if (drop <= 0) return;
         for (int k = 0; k < drop; k++) { _dSeq.RemoveAt(0); TvDiscoverStrip.Children.RemoveAt(0); }
         _dStart -= drop; _dFocus = Math.Max(0, _dFocus - drop);
-        TvDiscoverShift.X = -_dStart * DPitch;
+        SetDiscoverX(-_dStart * DPitch);
         UpdateTvDiscoverFocusable();
     }
 
@@ -509,17 +513,20 @@ public partial class MainWindow
         var a = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(ms + 60) };
         a.KeyFrames.Add(new EasingDoubleKeyFrame(x - Motion.Offset(TvMotion, 14), KeyTime.FromPercent(0.35), MotionEase));
         a.KeyFrames.Add(new EasingDoubleKeyFrame(x, KeyTime.FromPercent(1), MotionEase));
-        TvDiscoverShift.BeginAnimation(TranslateTransform.XProperty, a);
+        TvDiscoverStrip.BeginAnimation(Canvas.LeftProperty, a);
     }
 
     /// <summary>A whole set arrives from the right edge (Full: from a full poster away, fading in; Subtle: a short slide; Off: at once).</summary>
-    private void ArriveFromRight(FrameworkElement panel, TranslateTransform shift, double pitch)
+    private void ArriveFromRight(FrameworkElement panel, double pitch)
     {
         var level = TvMotion;
         int ms = Motion.StripGlide(level);
         if (ms == 0) return;
-        double from = shift.X + pitch * Motion.StripArrival(level) * 2;
-        shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(from, shift.X, TimeSpan.FromMilliseconds(ms)) { EasingFunction = MotionEase });
+        double x = Canvas.GetLeft(panel); if (double.IsNaN(x)) x = 0;
+        double from = x + pitch * Motion.StripArrival(level) * 2;
+        var slide = new DoubleAnimation(from, x, TimeSpan.FromMilliseconds(ms)) { EasingFunction = MotionEase };
+        slide.Completed += (_, _) => { if (Math.Abs(Canvas.GetLeft(panel) - x) < 0.5) { panel.BeginAnimation(Canvas.LeftProperty, null); Canvas.SetLeft(panel, x); } };
+        panel.BeginAnimation(Canvas.LeftProperty, slide);
         panel.BeginAnimation(OpacityProperty, new DoubleAnimation(level == MotionLevel.Full ? 0 : 0.4, 1, TimeSpan.FromMilliseconds(ms)) { EasingFunction = MotionEase });
     }
 
@@ -888,6 +895,6 @@ public partial class MainWindow
         TvRoot.SizeChanged += (_, _) => FitTvHeader();
         TvWantPanelScroll.ScrollChanged += (_, _) => UpdateTvWantFade();
         TvContinueScroll.SizeChanged += (_, e) => { if (e.WidthChanged && _tv) LayoutTvQueue(); };
-        TvDiscoverStripClip.SizeChanged += (_, e) => { if (e.WidthChanged && _tv) { _dStart = PosterStrip.Clamp(_dStart, TvDiscoverVisible, _dSeq.Count); TvDiscoverShift.BeginAnimation(TranslateTransform.XProperty, null); TvDiscoverShift.X = -_dStart * DPitch; UpdateTvDiscoverFocusable(); } };
+        TvDiscoverStripClip.SizeChanged += (_, e) => { if (e.WidthChanged && _tv) { _dStart = PosterStrip.Clamp(_dStart, TvDiscoverVisible, _dSeq.Count); SetDiscoverX(-_dStart * DPitch); UpdateTvDiscoverFocusable(); } };
     }
 }

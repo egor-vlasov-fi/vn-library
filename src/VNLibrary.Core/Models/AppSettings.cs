@@ -64,6 +64,11 @@ public sealed class AppSettings
     public bool TvLaunchSheet { get; set; } = true;
     /// <summary>v1.25 TV Mode motion: Off, Subtle (default) or Full. Windows' reduced-motion setting takes precedence.</summary>
     public string TvMotion { get; set; } = Motion.Default;
+    /// <summary>v1.28 TV Mode interface sounds (navigation, confirm, back, launch). Off by default, also for existing profiles.</summary>
+    public bool TvSounds { get; set; }
+    /// <summary>v1.28 volume of the TV interface sounds only (0–100); games and Windows are never changed.</summary>
+    public int TvSoundVolume { get; set; } = DefaultTvSoundVolume;
+    public const int DefaultTvSoundVolume = 50;
     /// <summary>v1.26 TV Mode accent (<see cref="TvAppearance.Accents"/>); "Theme" = the app's own accent.</summary>
     public string TvAccent { get; set; } = TvAppearance.ThemeAccent;
     /// <summary>v1.26 what fills TV Mode's background: Artwork (the selected game's, default), Image (<see cref="TvBackgroundImage"/>) or Theme.</summary>

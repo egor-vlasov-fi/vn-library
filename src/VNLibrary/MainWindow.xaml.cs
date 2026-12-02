@@ -34,6 +34,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        PlayedText.SizeChanged += (_, _) => UpdatePlayLineSeparator(_vm?.Selected, _playLineW); // v1.28
+        LastPlayedText.SizeChanged += (_, _) => UpdatePlayLineSeparator(_vm?.Selected, _playLineW);
         DarkWindow.Apply(this);
         // Gradient stops bind to tint brushes; point them at this window's animatable copies.
         foreach (var key in new[] { "HeroLeftShade", "HeroBottomShade", "HeroBottomFade", "StatusScrim" }) ThemeService.TrackGradient(Resources[key] as GradientBrush);
@@ -733,6 +735,7 @@ public partial class MainWindow : Window
         HeroActions.Measure(new Size(Math.Max(10, leftW), double.PositiveInfinity));
         double f = TextScale.Factor;
         // v1.26: the play-time line wraps in a narrow column, so its real height counts too.
+        UpdatePlayLineSeparator(vm, leftW); // v1.28: no dangling "·" when the line wraps
         PlayLine.Measure(new Size(Math.Max(10, leftW), double.PositiveInfinity));
         double playH = vm.HasPlayLine ? Math.Max(38 * f, PlayLine.DesiredSize.Height + 16) : 0;
         double fixedLeft = (vm.HasEditionSubtitle ? 40 * f : 0) + 24 + HeroActions.DesiredSize.Height + playH + (vm.IsRunning ? 30 * f : 0);
@@ -1861,8 +1864,29 @@ public partial class MainWindow : Window
 
     // ---------- Commands ----------
 
+    private double _playSepW, _playLineW = double.PositiveInfinity;
+
+    /// <summary>
+    /// v1.28 "6 min played · Last played 2 days ago": the "·" only shows when both parts fit on one row of the column. When the
+    /// line wraps (a large Text size, a narrow window) each part starts its own row and no separator is left hanging at a row's
+    /// end. Decided from the column width, never from the line's own size, so it can't flip back and forth.
+    /// </summary>
+    private void UpdatePlayLineSeparator(EntryViewModel? vm, double columnW)
+    {
+        _playLineW = columnW;
+        if (vm is null || !vm.HasPlayLineSeparator) { PlayLineSep.Visibility = Visibility.Collapsed; return; }
+        var inf = new Size(double.PositiveInfinity, double.PositiveInfinity);
+        PlayLineSep.Visibility = Visibility.Visible;
+        PlayLineSep.Measure(inf); PlayedText.Measure(inf); LastPlayedText.Measure(inf);
+        if (PlayLineSep.DesiredSize.Width > 0) _playSepW = PlayLineSep.DesiredSize.Width;
+        double need = PlayedText.DesiredSize.Width + _playSepW + LastPlayedText.DesiredSize.Width;
+        double room = columnW - PlayLine.Margin.Left - PlayLine.Margin.Right;
+        PlayLineSep.Visibility = need <= room + 0.5 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        BeginCueKey(e); // v1.28 TV interface sounds: this key is one input
         if (OskKeyDown(e)) return; // v1.25
         if (_tv && WelcomeKey(e)) return; // v1.26
         if (!_tv && DeskCollectionsKey(e)) return; // v1.25
@@ -2284,6 +2308,7 @@ public partial class MainWindow : Window
     {
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == target.Id);
         if (vm is null) return;
+        ClaimCue(); // v1.28: Play gives the launch cue (once the game is handed off) or nothing, never Confirm
         Log.Info($"Play {vm.Id} ('{vm}') from {origin}{(ReferenceEquals(vm, _vm.Selected) ? "" : " (not the selected edition)")}");
         var ctx = CaptureReturnContext(vm, origin);
         if (DryRunLaunch)
@@ -2303,6 +2328,7 @@ public partial class MainWindow : Window
             return;
         }
         bool ok = vm.IsSteam ? PlaySteam(vm, out bool tracked) : PlayLocal(vm, out tracked);
+        if (ok) Cue(UiCue.Launch, $"'{vm}' launched ({(vm.IsSteam ? "handed to Steam" : "started")})"); // v1.28
         if (ok) BeginAwaitReturn(ctx, tracked);
         else RestoreAfterFailedLaunch(ctx);
     }

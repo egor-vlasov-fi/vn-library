@@ -53,6 +53,7 @@ public partial class MainWindow
 
     private void OpenTvSheet(string title, string subtitle, IReadOnlyList<SheetRow> rows, FrameworkElement anchor, string name, Action? back = null, string? focusKey = null, Action? onCancel = null, double width = 660)
     {
+        Cue(UiCue.Confirm, $"sheet '{name}' opened"); // v1.28 (inside a B input this is dropped: B plays Back)
         TvSheetCard.Width = width;
         TvSheetScroll.MaxHeight = Math.Clamp(TvOverlayRoom() - 170, 300, 760); // v1.24: the card stays on screen at every TV UI size (v1.25: FitTvSheet ends it on a whole row)
         TvSheetScrimGhost.BeginAnimation(OpacityProperty, null); TvSheetScrimGhost.Visibility = Visibility.Collapsed; // v1.24: back to a menu: no double dimming
@@ -197,7 +198,7 @@ public partial class MainWindow
         _tvSheetAnchor = null;
         _tvSheetBack = null;
         _tvSheetOnCancel = null;
-        choose?.Invoke();
+        if (choose is not null) CueAction(UiCue.Confirm, $"sheet '{_tvSheetName}' choice", choose); // v1.28: one cue (Launch for Play)
         Dispatcher.BeginInvoke(() =>
         {
             // v1.22: a choice that opened another sheet, an overlay, Details or a screen keeps its own focus.
@@ -256,6 +257,7 @@ public partial class MainWindow
                 break;
             case NavCommand.Back when _tvSheetBack is { } back:
                 Log.Info($"TV sheet '{_tvSheetName}': B → previous page");
+                Cue(UiCue.Back, "sheet: back to the previous page"); // v1.28
                 back(); // v1.22: a sub-page goes back to its parent page
                 break;
             case NavCommand.Back or NavCommand.Menu or NavCommand.Details:

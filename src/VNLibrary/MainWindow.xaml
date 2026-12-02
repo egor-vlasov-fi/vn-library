@@ -780,7 +780,7 @@
                                     Visibility="{Binding HasPlayLine, Converter={StaticResource BoolVis}}">
                             <TextBlock x:Name="PlayedText" Text="{Binding PlayedText}" Effect="{StaticResource SoftTextShadow}"
                                        Visibility="{Binding HasPlayedText, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Play time" />
-                            <TextBlock Text="  ·  " Foreground="{DynamicResource T_B3EADFD9}" Visibility="{Binding HasPlayLineSeparator, Converter={StaticResource BoolVis}}" />
+                            <TextBlock x:Name="PlayLineSep" Text="  ·  " Foreground="{DynamicResource T_B3EADFD9}" /><!-- v1.28: shown only when the line fits on one row (UpdatePlayLineSeparator) -->
                             <TextBlock x:Name="LastPlayedText" Text="{Binding LastPlayedLong}" ToolTip="{Binding LastPlayedExact}" Effect="{StaticResource SoftTextShadow}" Background="Transparent"
                                        Visibility="{Binding HasLastPlayed, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Last played" />
                         </WrapPanel>
@@ -2342,9 +2342,8 @@
                                 <Grid x:Name="TvDiscoverStripClip" ClipToBounds="True" Margin="-26,0,-72,0">
                                     <!-- a Canvas measures the row at its full width (no layout clip), so posters that glide in are drawn; the Grid clips -->
                                     <Canvas x:Name="TvDiscoverCanvas" HorizontalAlignment="Left">
-                                        <StackPanel x:Name="TvDiscoverStrip" Orientation="Horizontal" Margin="46,28,30,22" AutomationProperties.Name="TV suggested posters">
-                                            <StackPanel.RenderTransform><TranslateTransform x:Name="TvDiscoverShift" /></StackPanel.RenderTransform>
-                                        </StackPanel>
+                                        <!-- v1.28: moves by Canvas.Left (layout), like the Play Next row: a RenderTransform glide wasn't drawn in captures -->
+                                        <StackPanel x:Name="TvDiscoverStrip" Canvas.Left="0" Orientation="Horizontal" Margin="46,28,30,22" AutomationProperties.Name="TV suggested posters" />
                                     </Canvas>
                                     <StackPanel x:Name="TvDiscoverStripEmpty" Margin="46,26,30,26" Visibility="Collapsed">
                                         <TextBlock x:Name="TvDiscoverStripEmptyTitle" Text="No suggestions yet" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="34" />

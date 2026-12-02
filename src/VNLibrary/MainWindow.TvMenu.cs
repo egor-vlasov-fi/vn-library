@@ -171,6 +171,7 @@ public partial class MainWindow
         ShowCollection(id, how);
         if (_tv)
         {
+            Cue(UiCue.Confirm, $"collection opened ({how})"); // v1.28
             if (_tvPage != LibraryPage.Library) TvSwitch(LibraryPage.Library, how);
             Dispatcher.BeginInvoke(() =>
             {

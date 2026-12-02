@@ -451,6 +451,7 @@ public partial class MainWindow
     private void OpenTvDetails(EntryViewModel vm, string part, string how)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        Cue(UiCue.Confirm, $"Details opened ({how})"); // v1.28
         bool first = !_tvDetailsOpenedOnce;
         _tvDetailsOpenedOnce = true;
         if (TvDetailsOpen) CloseTvDetails("replaced", refocus: false, animate: false);

@@ -56,6 +56,9 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         (Core.Models.Motion.Parse(App.Services.Settings.TvMotion) switch { Core.Models.MotionLevel.Off => TvMotionOff, Core.Models.MotionLevel.Full => TvMotionFull, _ => TvMotionSubtle }).IsChecked = true;
         if (!SystemParameters.ClientAreaAnimation) TvMotionHint.Text = "Windows animation effects are off (Settings → Accessibility → Visual effects), so TV Mode doesn't animate whatever is chosen here.";
         TvLaunchSheetCheck.IsChecked = App.Services.Settings.TvLaunchSheet;
+        TvSoundsCheck.IsChecked = App.Services.Settings.TvSounds; // v1.28
+        TvSoundVolumeSlider.Value = Math.Clamp(App.Services.Settings.TvSoundVolume, 0, 100);
+        UpdateTvSoundUi();
         (App.Services.Settings.Theme == Core.Models.AppThemeMode.FollowArtwork ? ThemeArtwork : ThemeWarm).IsChecked = true;
         BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
         ContinueBannerCheck.IsChecked = App.Services.Settings.ShowContinueBanner;
@@ -356,6 +359,47 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         App.Services.SaveSettings();
         (Application.Current.MainWindow as MainWindow)?.ApplyTvUiSize();
         Log.Info($"Settings: TV UI size {st.TvUiSize}, motion {st.TvMotion}, TV launch menu on A {(st.TvLaunchSheet ? "on" : "off")}");
+    }
+
+    // ---------- v1.28 interface sounds ----------
+
+    private System.Windows.Threading.DispatcherTimer? _volumeSample;
+
+    private void TvSounds_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        App.Services.Settings.TvSounds = TvSoundsCheck.IsChecked == true;
+        App.Services.SaveSettings();
+        Log.Info($"Settings: interface sounds {(App.Services.Settings.TvSounds ? "on" : "off")}, volume {App.Services.Settings.TvSoundVolume}");
+        if (App.Services.Settings.TvSounds) (Application.Current.MainWindow as MainWindow)?.PreviewTvSounds(App.Services.Settings.TvSoundVolume, all: false);
+    }
+
+    /// <summary>Saved at once; when the slider rests, one Confirm plays at the new level.</summary>
+    private void TvSoundVolume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (TvSoundVolumeValue is null) return;
+        UpdateTvSoundUi();
+        if (!_ready) return;
+        App.Services.Settings.TvSoundVolume = (int)Math.Round(TvSoundVolumeSlider.Value);
+        App.Services.SaveSettings();
+        _volumeSample ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(260), System.Windows.Threading.DispatcherPriority.Normal, (_, _) =>
+        {
+            _volumeSample!.Stop();
+            Log.Info($"Settings: interface sound volume {App.Services.Settings.TvSoundVolume}");
+            (Application.Current.MainWindow as MainWindow)?.PreviewTvSounds(App.Services.Settings.TvSoundVolume, all: false);
+        }, Dispatcher);
+        _volumeSample.Stop();
+        _volumeSample.Start();
+    }
+
+    private void TvSoundPreview_Click(object sender, RoutedEventArgs e) =>
+        (Application.Current.MainWindow as MainWindow)?.PreviewTvSounds((int)Math.Round(TvSoundVolumeSlider.Value), all: true);
+
+    private void UpdateTvSoundUi()
+    {
+        int v = (int)Math.Round(TvSoundVolumeSlider.Value);
+        TvSoundVolumeValue.Text = $"{v}%";
+        TvSoundPreview.IsEnabled = v > 0;
     }
 
     // ---------- v1.26 TV look ----------

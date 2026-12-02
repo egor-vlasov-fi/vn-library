@@ -309,6 +309,7 @@ public partial class MainWindow
     private void EnterTvCollection(Guid? id)
     {
         _tvCollectionsScroll = TvCollectionsScroll.VerticalOffset;
+        Cue(UiCue.Confirm, "collection opened"); // v1.28
         CloseTvCollectionsPage(refocus: false);
         _tvColSub = true; _tvColLast = id; // v1.27 the My Collections tab stays lit; B comes back to this tile
         _tvRevealPending = true; // v1.25: the header settles, then the rows fade in
