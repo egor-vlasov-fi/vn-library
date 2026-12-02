@@ -237,7 +237,9 @@ public partial class MainWindow
             : string.Join("\n", i.Releases.Where(x => !x.Patch).OrderBy(x => x.Released ?? "9999").Take(12).Select(x =>
                 $"{(x.Released is { Length: > 0 } rd ? rd : "TBA")}  ·  {x.Title}  ·  {string.Join(", ", x.Languages.Select(LanguageNames.Display).Take(4))}{(x.SteamAppIds.Count > 0 ? "  ·  Steam" : "")}{(x.Official ? "" : "  ·  unofficial")}"));
 
-        // TV panel
+        // TV panel (v1.25: a different work starts at the panel's top)
+        if (!keepScroll || TvWantTitle.Tag as string != i.VnId) TvWantPanelScroll.ScrollToVerticalOffset(0);
+        TvWantTitle.Tag = i.VnId;
         TvWantTitle.Text = i.Title;
         TvWantAlt.Text = alt;
         TvWantAlt.Visibility = alt.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -369,7 +371,7 @@ public partial class MainWindow
     private void TvWantCover_Click(object sender, RoutedEventArgs e)
     {
         // A on a TV poster: to the work's main action (a second A runs it), so a press never opens a browser by itself.
-        if ((sender as FrameworkElement)?.DataContext is WantCard c) { ShowWant(c, keepScroll: true); PadNavigator.SetFocus(TvWantPrimary); QueueTvHints(); }
+        if ((sender as FrameworkElement)?.DataContext is WantCard c) { ShowWant(c, keepScroll: true); PadNavigator.SetFocus(TvWantPrimary); TvReveal(TvWantPrimary); QueueTvHints(); }
     }
 
     // ---------- Actions ----------
@@ -420,13 +422,16 @@ public partial class MainWindow
         if (i.SteamAppIds.Count > 0) actions.Add(("View on Steam", "", () => WantOpenUrl(WantToRead.SteamStoreUrl(i.SteamAppIds[0]), "store.steampowered.com"), false));
         actions.Add(("Open on VNDB", "", () => WantOpenUrl(i.VndbUrl, "vndb.org"), false));
         actions.Add((WantRefresh.ButtonText(WantRefreshState(i.VnId)) is var rt && rt == "Update from VNDB" ? "Update from VNDB" : rt, "", () => _ = WantFetch(c, auto: false), false));
-        actions.Add(("Choose game executable…", "", WantAddLocal, false));
+        actions.Add(("Link a copy on this PC…", "", WantAddLocal, false));
         actions.Add(("Remove from Want to read", "", () => WantRemove_Click(this, new RoutedEventArgs()), false));
         Log.Info($"Want to read: actions for {i.VnId} opened ({how}{(_tv ? ", TV sheet" : "")})");
         if (_tv)
         {
-            var rows = actions.Select(a => new SheetRow(null, false, a.Label, false, a.Label, a.Run) { Glyph = a.Glyph, Primary = a.Primary }).ToList();
-            OpenTvSheet(i.Title, "Want to read", rows, anchor ?? TvWantMore, "want-actions");
+            // v1.25 "Manage saved title" (the panel's last button, or X anywhere on the page): what links, imports or removes this
+            // work. View on Steam, Open on VNDB and Update are buttons in the same panel, so the sheet doesn't repeat them.
+            var rows = actions.Where(a => !WantPanelActions.Contains(a.Label) && a.Label != WantRefresh.ButtonText(WantRefreshState(i.VnId)))
+                .Select(a => new SheetRow(null, false, a.Label, false, a.Label, a.Run) { Glyph = a.Glyph, Primary = a.Primary }).ToList();
+            OpenTvSheet(i.Title, "Manage saved title", rows, anchor ?? TvWantMore, "want-actions");
             return;
         }
         var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu") };
@@ -451,6 +456,8 @@ public partial class MainWindow
         menu.IsOpen = true;
         Dispatcher.BeginInvoke(() => menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsEnabled && m.Header is string)?.Focus(), DispatcherPriority.Loaded);
     }
+
+    private static readonly HashSet<string> WantPanelActions = ["View on Steam", "Open on VNDB"];
 
     private void WantImportSteam(int appId)
     {
@@ -545,6 +552,7 @@ public partial class MainWindow
     /// <summary>The shown work's update state on the Desktop and TV buttons: spinner + "Updating…", then the result; a failure keeps "Retry update".</summary>
     private void PaintWantRefresh()
     {
+        if (_tv) QueueTvHints(); // v1.25: the A hint names the button's current state (Retry update, Updating…)
         var o = _want is { } c ? WantRefreshState(c.VnId) : null;
         bool busy = o == WantRefreshOutcome.Busy;
         string text = WantRefresh.ButtonText(o);

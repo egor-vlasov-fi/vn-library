@@ -62,6 +62,8 @@ public sealed class AppSettings
     public string TvUiSize { get; set; } = "Default";
     /// <summary>v1.24 TV Mode: A on a Library cover opens a small launch menu (Play, Newest save, Controller settings); off = A plays at once.</summary>
     public bool TvLaunchSheet { get; set; } = true;
+    /// <summary>v1.25 TV Mode motion: Off, Subtle (default) or Full. Windows' reduced-motion setting takes precedence.</summary>
+    public string TvMotion { get; set; } = Motion.Default;
     /// <summary>v1.24 TV UI size as a scale factor of the 1920×1080 design.</summary>
     public double TvUiScale => TvUiSize switch { "Compact" => 0.88, "Large" => 1.14, _ => 1.0 };
 

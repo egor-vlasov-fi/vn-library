@@ -52,6 +52,8 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         _navWasOn = App.Services.Settings.ControllerNavigation;
         ReturnCheck.IsChecked = App.Services.Settings.ReturnToLauncherOnExit;
         (App.Services.Settings.TvUiSize switch { "Compact" => TvSizeCompact, "Large" => TvSizeLarge, _ => TvSizeDefault }).IsChecked = true;
+        (Core.Models.Motion.Parse(App.Services.Settings.TvMotion) switch { Core.Models.MotionLevel.Off => TvMotionOff, Core.Models.MotionLevel.Full => TvMotionFull, _ => TvMotionSubtle }).IsChecked = true;
+        if (!SystemParameters.ClientAreaAnimation) TvMotionHint.Text = "Windows animation effects are off (Settings → Accessibility → Visual effects), so TV Mode doesn't animate whatever is chosen here.";
         TvLaunchSheetCheck.IsChecked = App.Services.Settings.TvLaunchSheet;
         (App.Services.Settings.Theme == Core.Models.AppThemeMode.FollowArtwork ? ThemeArtwork : ThemeWarm).IsChecked = true;
         BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
@@ -272,9 +274,10 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         var st = App.Services.Settings;
         st.TvUiSize = TvSizeCompact.IsChecked == true ? "Compact" : TvSizeLarge.IsChecked == true ? "Large" : "Default";
         st.TvLaunchSheet = TvLaunchSheetCheck.IsChecked == true;
+        st.TvMotion = TvMotionOff.IsChecked == true ? "Off" : TvMotionFull.IsChecked == true ? "Full" : "Subtle"; // v1.25
         App.Services.SaveSettings();
         (Application.Current.MainWindow as MainWindow)?.ApplyTvUiSize();
-        Log.Info($"Settings: TV UI size {st.TvUiSize}, TV launch menu on A {(st.TvLaunchSheet ? "on" : "off")}");
+        Log.Info($"Settings: TV UI size {st.TvUiSize}, motion {st.TvMotion}, TV launch menu on A {(st.TvLaunchSheet ? "on" : "off")}");
     }
 
     private void PadNavKeep_Click(object sender, RoutedEventArgs e)

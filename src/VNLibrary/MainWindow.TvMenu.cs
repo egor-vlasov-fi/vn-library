@@ -30,6 +30,9 @@ public partial class MainWindow
         Log.Info($"TV game menu: focus back on '{vm}' ({part}) → {PadNavigator.DescribeFocus(this)}");
     };
 
+    /// <summary>v1.25: the game menu was opened from the launch menu (More actions): B goes back there instead of closing.</summary>
+    private Action? _tvGameMenuParent;
+
     /// <summary>X in TV Mode: the game menu sheet for the focused game.</summary>
     private void OpenTvGameSheet(EntryViewModel vm, FrameworkElement anchor, string part, Guid? rowId, string? focusKey = null)
     {
@@ -59,7 +62,7 @@ public partial class MainWindow
                 () => OpenTvGameMore(vm, anchor, part, rowId)) { Glyph = "", Note = "Artwork, settings, VNDB", Opens = true, Key = "more" },
         };
         string sub = vm.Edition is { Length: > 0 } ed ? ed : "";
-        OpenTvSheet(vm.Title, sub, rows, anchor, "game menu", back: null, focusKey: focusKey, onCancel: restore, width: TvMenuWidth);
+        OpenTvSheet(vm.Title, sub, rows, anchor, "game menu", back: _tvGameMenuParent, focusKey: focusKey, onCancel: restore, width: TvMenuWidth);
     }
 
     /// <summary>Artwork &amp; more: the less-used actions, grouped.</summary>
@@ -71,7 +74,7 @@ public partial class MainWindow
         {
             new(null, false, "Artwork", false, "", () => { }) { Heading = true },
             new(null, false, "Change artwork…", false, "Change artwork", () => { EditEntry(vm, EditSection.Artwork); ReturnToTvMenu(() => OpenTvGameMore(vm, anchor, part, rowId, "artwork"), "Artwork"); }) { Glyph = "", Key = "artwork" },
-            new(null, false, vm.IsPinned ? "Unpin" : "Pin to top", false, vm.IsPinned ? "Unpin" : "Pin to top", () => TogglePin(vm)) { Glyph = vm.IsPinned ? "" : "", Key = "pin" },
+            new(null, false, vm.IsPinned ? "Unpin from top" : "Pin to top", false, vm.IsPinned ? "Unpin from top" : "Pin to top", () => TogglePin(vm)) { Glyph = vm.IsPinned ? "" : "", Key = "pin" },
             new(null, false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", () => ToggleFavorite(vm))
                 { Glyph = vm.IsFavorite ? "" : "", Key = "fav" },
             new(null, false, "Game", false, "", () => { }) { Heading = true },
@@ -171,6 +174,7 @@ public partial class MainWindow
                 UpdateTvEmptyStates();
                 if (_tvLibrary.Count > 0) FocusTvGame(_tvLibrary[0], "cover");
                 else PadNavigator.SetFocus(TvNoResultsAll.IsVisible ? TvNoResultsAll : TvCollectionButton);
+                StartTvCollectionReveal(); // v1.25 (only when opened from a My Collections tile)
                 Log.Info($"Collection '{_vm.CollectionLabel}' opened in TV Library ({_tvLibrary.Count} shown); focus {PadNavigator.DescribeFocus(this)}");
             }, DispatcherPriority.Loaded);
         }

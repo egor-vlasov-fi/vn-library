@@ -354,6 +354,9 @@ public sealed class EntryViewModel : ObservableObject
 
     private ImageSource? _cover;
     public ImageSource? Cover { get => _cover; private set => Set(ref _cover, value); }
+    private ImageSource? _coverPlaceholder;
+    /// <summary>v1.25: the cover is the generated title placeholder (no artwork file yet).</summary>
+    public bool CoverIsPlaceholder => _cover is not null && ReferenceEquals(_cover, _coverPlaceholder);
     private ImageSource? _banner;
     public ImageSource? Banner { get => _banner; private set => Set(ref _banner, value); }
     /// <summary>True when the banner is derived from the cover (shown blurred).</summary>
@@ -447,6 +450,7 @@ public sealed class EntryViewModel : ObservableObject
         var bannerPath = paths.ResolveArt(Model.BannerFile);
         var title = Title; var edition = Edition;
         var coverPh = Art.CoverPlaceholder(title, edition);
+        _coverPlaceholder = coverPh;
         var bannerPh = Art.BannerPlaceholder(title, edition);
         int version = ++_artVersion;
 
@@ -518,7 +522,7 @@ public sealed class MainViewModel : ObservableObject
     private bool Matches(EntryViewModel e)
     {
         if (!_filter.Matches(e.Model)) return false;
-        if (_activeCollection is Guid c && !Collections.Contains(c, e.Id)) return false; // v1.19
+        if (_activeCollection is Guid c && !InCollection(c, e)) return false; // v1.19 (v1.25: or a smart collection's rule)
         return LibrarySearch.Matches(e.Model, SearchText);
     }
 
@@ -527,10 +531,18 @@ public sealed class MainViewModel : ObservableObject
     public CollectionSet Collections { get; private set; } = new();
     private Guid? _activeCollection;
 
+    /// <summary>v1.25: a manual collection's list, or a smart collection's rule (computed now, so it follows every change).</summary>
+    public bool InCollection(Guid id, EntryViewModel e) => SmartCollections.Get(id) is { } s ? s.Match(e.Model, DateTime.UtcNow) : Collections.Contains(id, e.Id);
+
+    /// <summary>v1.25: games shown by a collection (manual or smart), in library order.</summary>
+    public int CollectionCount(Guid id) => Entries.Count(e => InCollection(id, e));
+
+    private bool KnownCollection(Guid id) => Collections.Get(id) is not null || SmartCollections.IsSmart(id);
+
     public void LoadCollections(CollectionSet set, Guid? active)
     {
         Collections = set;
-        _activeCollection = active is Guid a && set.Get(a) is not null ? a : null;
+        _activeCollection = active is Guid a && (set.Get(a) is not null || SmartCollections.IsSmart(a)) ? a : null;
         RaiseCollection();
     }
 
@@ -540,7 +552,7 @@ public sealed class MainViewModel : ObservableObject
         get => _activeCollection;
         set
         {
-            var v = value is Guid g && Collections.Get(g) is not null ? value : null;
+            var v = value is Guid g && KnownCollection(g) ? value : null;
             if (_activeCollection == v) return;
             _activeCollection = v;
             RaiseCollection();
@@ -555,7 +567,7 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public bool HasActiveCollection => _activeCollection is not null;
-    public string CollectionLabel => _activeCollection is Guid g && Collections.Get(g) is { } c ? c.Name : "All games";
+    public string CollectionLabel => _activeCollection is Guid g ? (SmartCollections.Get(g)?.Name ?? Collections.Get(g)?.Name ?? "All games") : "All games";
     /// <summary>v1.22: the toolbar button says what it is ("Collections: All games") and which collection is shown.</summary>
     public string CollectionButtonLabel => HasActiveCollection ? $"My Collections · {CollectionLabel}" : "My Collections"; // v1.24
 

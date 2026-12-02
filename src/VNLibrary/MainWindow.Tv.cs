@@ -90,11 +90,19 @@ public partial class MainWindow
 
     // ---------- Enter / leave ----------
 
-    private static bool Animate => SystemParameters.ClientAreaAnimation; // Windows "Animation effects"
+    /// <summary>
+    /// Whether transitions play: in TV Mode the Motion setting (v1.25; Windows "Animation effects" off still wins), on the
+    /// desktop Windows "Animation effects".
+    /// </summary>
+    private bool Animate => _tv ? TvMotion != MotionLevel.Off : SystemParameters.ClientAreaAnimation;
+    private static MotionLevel TvMotion => Motion.Effective(Motion.Parse(App.Services.Settings.TvMotion), SystemParameters.ClientAreaAnimation);
+    /// <summary>v1.25 a TV transition's duration (designed for Subtle; Full is a little longer, Off is 0).</summary>
+    private static TimeSpan Ms(int subtleMs) => TimeSpan.FromMilliseconds(Motion.Duration(TvMotion, subtleMs));
 
     public void EnterTvMode(string origin, Action? afterEnter = null)
     {
         if (_tv || _tvTransition) return;
+        CloseDeskCollectionsPage(refocus: false); // v1.25
         CloseOverlays();
         ClosePicker("entering TV Mode", refocus: false);
         var hwnd = new WindowInteropHelper(this).Handle;
@@ -125,7 +133,7 @@ public partial class MainWindow
         _tvClockTimer.Start();
         UpdateTvArt();
         UpdateTvScale();
-        Log.Info($"TV Mode on ({origin}) on {info.szDevice} {info.rcMonitor.Right - info.rcMonitor.Left}x{info.rcMonitor.Bottom - info.rcMonitor.Top} at {info.rcMonitor.Left},{info.rcMonitor.Top}, scale {VisualTreeHelperDpi():0.##}; desktop window {_tvDesktop.Value.Bounds} {_tvDesktop.Value.State}");
+        Log.Info($"TV Mode on ({origin}) on {info.szDevice} {info.rcMonitor.Right - info.rcMonitor.Left}x{info.rcMonitor.Bottom - info.rcMonitor.Top} at {info.rcMonitor.Left},{info.rcMonitor.Top}, scale {VisualTreeHelperDpi():0.##}; desktop window {_tvDesktop.Value.Bounds} {_tvDesktop.Value.State}; motion {TvMotion} (setting {S.Settings.TvMotion}, Windows animations {(SystemParameters.ClientAreaAnimation ? "on" : "off")})");
         _tvMonitorName = info.szDevice;
         Dispatcher.BeginInvoke(() =>
         {
@@ -308,6 +316,7 @@ public partial class MainWindow
         TvNoResults.Visibility = lib && any && _tvLibrary.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         TvFilterBar.Visibility = lib && any ? Visibility.Visible : Visibility.Collapsed;
         if (TvCollectionsOpen) TvLibraryScroll.Visibility = TvLibraryEmpty.Visibility = TvNoResults.Visibility = TvFilterBar.Visibility = Visibility.Collapsed; // v1.24 My Collections covers them
+        UpdateTvCollectionHead(); // v1.25
         // v1.23: Want to read is a page here too (posters + the focused work's panel).
         TvWantPage.Visibility = want && _wantCards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvWantEmpty.Visibility = want && _wantCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -337,13 +346,7 @@ public partial class MainWindow
         {
             Log.Info($"TV Mode: {page} ({how})");
             // v1.19: a short fade-in of the new page (navigation itself is immediate; repeated presses never wait for it).
-            if (Animate)
-            {
-                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-                TvPages.BeginAnimation(OpacityProperty, new DoubleAnimation(0.3, 1, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
-                if (TvPages.RenderTransform is not TranslateTransform tt) TvPages.RenderTransform = tt = new TranslateTransform();
-                tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
-            }
+            if (Animate) PageEntrance(TvPages, dir: Math.Sign(TvPageOrder(page) - TvPageOrder(_tvPage))); // v1.25: along the tabs
         }
         ShowTvPage(page);
         Dispatcher.BeginInvoke(() =>
@@ -443,6 +446,7 @@ public partial class MainWindow
     /// <summary>Scroll just enough to show the whole Continue row (or the cover with its caption) plus room for the outline.</summary>
     private void TvReveal(FrameworkElement el)
     {
+        if (TvWantPanelScroll.IsAncestorOf(el)) { TvPanelReveal(TvWantPanelScroll, TvWantPanelContent, el, ReferenceEquals(el, TvWantPrimary)); return; }
         Dispatcher.BeginInvoke(() =>
         {
             FrameworkElement show = el;
@@ -505,6 +509,59 @@ public partial class MainWindow
         }, DispatcherPriority.Loaded);
     }
 
+    /// <summary>
+    /// v1.25 TV Want to read: posters and the details panel are two columns. Right from the last poster in a row goes to the
+    /// panel's main action (not to a header tab that happens to be nearer); Left from the panel goes back to the shown poster;
+    /// Up / Down inside the panel stay in the panel (the header is reached from the first action only).
+    /// </summary>
+    private bool WantPanelMove(FrameworkElement f, NavCommand cmd)
+    {
+        bool inPanel = TvWantPanel.IsAncestorOf(f);
+        if (f.Tag is "wcover" && cmd == NavCommand.Right)
+        {
+            var next = PadNavigator.Move(TvWantList, cmd, null);
+            if (next is not null) { OnTvFocus(next); TvReveal(next); return true; }
+            if (!TvWantPrimary.IsVisible) return false;
+            PadNavigator.SetFocus(TvWantPrimary); OnTvFocus(TvWantPrimary); TvReveal(TvWantPrimary);
+            return true;
+        }
+        if (inPanel && cmd == NavCommand.Left) { FocusWantCard(null); return true; }
+        if (inPanel && cmd is NavCommand.Down or NavCommand.Up)
+        {
+            var moved = PadNavigator.Move(TvWantActions, cmd, null, (_, _) => { });
+            if (moved is not null) { OnTvFocus(moved); TvReveal(moved); return true; }
+            if (cmd == NavCommand.Down) { TvReveal(f); return true; } // the last action: stay, shown whole
+            TvWantPanelScroll.ScrollToVerticalOffset(0); // above the first action: the title, then the header as before
+            return false;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// v1.25 a side panel that scrolls (TV Want to read): show the focused control whole, with <see cref="TvRevealPad"/> above and
+    /// below for the white ring and glow. <paramref name="preferTop"/> (the first action) shows the panel from its top when the
+    /// control still fits that way, so the title stays in view.
+    /// </summary>
+    private void TvPanelReveal(ScrollViewer sv, FrameworkElement content, FrameworkElement el, bool preferTop)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!el.IsVisible || !sv.IsAncestorOf(el)) return;
+            double top, bottom;
+            try
+            {
+                top = el.TransformToAncestor(content).Transform(new Point()).Y + content.Margin.Top;
+                bottom = top + el.ActualHeight;
+            }
+            catch (InvalidOperationException) { return; }
+            double target = ScrollLogic.RevealOffset(sv.VerticalOffset, sv.ViewportHeight, sv.ScrollableHeight, top, bottom, TvRevealPad, preferTop);
+            if (Math.Abs(target - sv.VerticalOffset) > 0.5) sv.ScrollToVerticalOffset(target);
+        }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Room kept above and below a focused TV control when scrolling it into view: the ring and glow reach ~23 px out.</summary>
+    internal const double TvRevealPad = 30;
+
     /// <summary>Nothing further up or down: scroll the page a little (long lists), never past its ends.</summary>
     private static void TvEdgeScroll(ScrollViewer sv, NavCommand dir) => sv.ScrollToVerticalOffset(sv.VerticalOffset + (dir == NavCommand.Up ? -160 : 160));
 
@@ -538,8 +595,8 @@ public partial class MainWindow
         if (_tvPage == LibraryPage.WantToRead && key is not { Part: "desktop" or "settings" or "window" })
         {
             // v1.23: back to the shown work's poster (or its panel button it was on).
-            if (key is { Part: "wprimary" or "wrefresh" or "wvndb" or "wmore" } k2 && FindName(k2.Part switch { "wprimary" => "TvWantPrimary", "wrefresh" => "TvWantRefresh", "wvndb" => "TvWantVndb", _ => "TvWantMore" }) is FrameworkElement { IsVisible: true } b)
-            { PadNavigator.SetFocus(b); OnTvFocus(b); return; }
+            if (key is { Part: "wprimary" or "wrefresh" or "wvndb" or "wmore" or "wshots" } k2 && FindName(k2.Part switch { "wprimary" => "TvWantPrimary", "wrefresh" => "TvWantRefresh", "wvndb" => "TvWantVndb", "wshots" => "TvWantShots", _ => "TvWantMore" }) is FrameworkElement { IsVisible: true } b)
+            { PadNavigator.SetFocus(b); OnTvFocus(b); TvReveal(b); return; } // v1.25: shown whole again (B from its menu)
             FocusWantCard(null);
             return;
         }
@@ -563,6 +620,8 @@ public partial class MainWindow
     private bool HandleTvPad(NavCommand cmd)
     {
         if (_tvTransition) return true;
+        _tvDetailsFinishClose?.Invoke(); // v1.25: transitions never swallow a press
+        SkipTvReveal();                  // v1.25: a press shows an opening collection at once
         if (TvControllerOpen) { HandleTvControllerPad(cmd); return true; } // v1.24 controller settings page
         if (TvSheetOpen) { HandleTvSheetPad(cmd); return true; } // v1.21 status sheet
         if (TvCollectionsOpen) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
@@ -574,6 +633,7 @@ public partial class MainWindow
             switch (cmd)
             {
                 case NavCommand.Back or NavCommand.Details: CloseTvDetails(cmd == NavCommand.Back ? "B" : "Y"); break;
+                case NavCommand.Menu when inPanel && f!.Tag is "dshot": OpenTvShotSheet(f); break; // v1.25 picture actions on its thumbnail
                 case NavCommand.Menu: OpenTvGameMenu(inPanel ? f : TvDetailsPlay); break;
                 case NavCommand.PrevTab or NavCommand.NextTab:
                     CloseTvDetails("page changed", refocus: false, animate: false);
@@ -605,7 +665,8 @@ public partial class MainWindow
             case NavCommand.NextTab: StepTab(1, "RB"); return true;
             case NavCommand.Menu: OpenTvGameMenu(f); return true;
             case NavCommand.Accept:
-                if (inTv) PadNavigator.Activate(f!);
+                if (inTv && f is TextBox tvBox) OpenOsk(tvBox, "A on the search box"); // v1.25
+                else if (inTv) PadNavigator.Activate(f!);
                 else EnsureTvFocus();
                 return true;
             case NavCommand.Back:
@@ -614,6 +675,14 @@ public partial class MainWindow
             default:
                 if (!inTv) { EnsureTvFocus(); return true; }
                 if (QueueVerticalMove(cmd)) return true; // v1.18 Play Next: row by row
+                if (_tvPage == LibraryPage.WantToRead && WantPanelMove(f!, cmd)) return true; // v1.25
+                if (f!.Tag is "cover" && cmd is NavCommand.Left or NavCommand.Right && TvLibraryList.IsAncestorOf(f))
+                {
+                    // v1.25: Left / Right on a Library cover stay in the grid: the end of a row stops (was: a header button).
+                    var side = PadNavigator.Move(TvLibraryList, cmd, null, (_, _) => { });
+                    if (side is not null) { OnTvFocus(side); TvReveal(side); }
+                    return true;
+                }
                 var moved = PadNavigator.Move(TvRoot, cmd, null, TvEdgeScroll);
                 if (moved is not null) { OnTvFocus(moved); TvReveal(moved); }
                 return true;
@@ -653,6 +722,7 @@ public partial class MainWindow
         var rowId = (f!.DataContext as PlayNextRowViewModel)?.Id;
         var part = f.Tag as string ?? "play";
         Log.Info($"TV Mode: game menu for '{vm}' (from {part})");
+        _tvGameMenuParent = null; // v1.25: X opens the menu on its own (B closes it)
         OpenTvGameSheet(vm, f, part, rowId);
     }
 
@@ -751,10 +821,10 @@ public partial class MainWindow
         }, TaskScheduler.FromCurrentSynchronizationContext());
 
         static Color Darken(Color c) => Color.FromRgb((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55));
-        static void CrossFade(UIElement e, double to)
+        void CrossFade(UIElement e, double to)
         {
             if (!Animate) { e.BeginAnimation(OpacityProperty, null); e.Opacity = to; return; }
-            e.BeginAnimation(OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(320)));
+            e.BeginAnimation(OpacityProperty, new DoubleAnimation(to, Ms(300)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut } });
         }
     }
 }

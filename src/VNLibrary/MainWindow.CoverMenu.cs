@@ -142,7 +142,7 @@ public partial class MainWindow
     }
 
     /// <summary>A brief fade and slide for a menu as it opens (instant when Windows animation effects are off).</summary>
-    private static void AnimateMenuIn(ContextMenu menu)
+    private void AnimateMenuIn(ContextMenu menu)
     {
         if (!Animate) return;
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -161,7 +161,7 @@ public partial class MainWindow
 
     /// <summary>
     /// Verification hook (VNLIBRARY_DEBUG_WINDOW only): WM_APP+0x56 opens, on the selected Library cover, wParam 1 = the quick
-    /// menu, 2 = the full game menu, 3 = the full menu with its Reading status submenu open, 4 = Settings, 5 = artwork editor, 6 = banner picker, 7 = collection picker, 8 = full menu with Collections open (posted clicks don't reach an inactive window).
+    /// menu, 2 = the full game menu, 3 = the full menu with its Reading status submenu open, 4 = Settings, 5 = artwork editor, 6 = banner picker, 7 = collection picker, 8 = full menu with Collections open, 10 = My Collections page (posted clicks don't reach an inactive window).
     /// </summary>
     private nint CoverMenuHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
@@ -170,6 +170,7 @@ public partial class MainWindow
         int what = (int)wParam;
         if (what == 4) { Dispatcher.BeginInvoke(() => Settings_Click(this, new RoutedEventArgs()), DispatcherPriority.Input); return 0; }
         if (what == 9) { Dispatcher.BeginInvoke(() => OpenDiscover(_vm.Selected?.Model.VndbId, "debug hook"), DispatcherPriority.Input); return 0; }
+        if (what == 10) { Dispatcher.BeginInvoke(() => OpenDeskCollectionsPage("debug hook"), DispatcherPriority.Input); return 0; } // v1.25
         if (what == 7) { Dispatcher.BeginInvoke(() => OpenCollectionsMenu(_tv ? TvCollectionButton : CollectionsButton, _tv), DispatcherPriority.Input); return 0; }
         if (what is 5 or 6 && _vm.Selected is { } sel)
         {

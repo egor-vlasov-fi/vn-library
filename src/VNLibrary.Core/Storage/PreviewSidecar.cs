@@ -33,7 +33,7 @@ public sealed class PreviewSidecar
     public static readonly string[] SettingsFields =
     [
         "glassEnabled", "theme", "showContinueBanner", "screenshotKey", "shutterSound", "librarySort", "textScale",
-        "controllerNavigation", "returnToLauncherOnExit", "tvUiSize", "tvLaunchSheet",
+        "controllerNavigation", "returnToLauncherOnExit", "tvUiSize", "tvLaunchSheet", "tvMotion",
     ];
 
     /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>

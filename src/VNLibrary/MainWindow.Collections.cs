@@ -77,6 +77,7 @@ public partial class MainWindow
         var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = anchor, Placement = PlacementMode.Bottom, MinWidth = 240 };
         if (tv) menu.LayoutTransform = new ScaleTransform(Math.Max(1, TvScale.ScaleX * 1.35), Math.Max(1, TvScale.ScaleX * 1.35));
         menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "Collections", Tag = "With the search and status filter" });
+        if (!tv && !DeskCollectionsOpen) { menu.Items.Add(Item("My Collections…", "", () => OpenDeskCollectionsPage("collections menu"), note: "all as tiles")); menu.Items.Add(new Separator()); } // v1.25
         var ids = _vm.Entries.Select(x => x.Id).ToHashSet();
         menu.Items.Add(Item("All games", "", () => ShowCollection(null, "menu"), check: !_vm.HasActiveCollection, note: $"{_vm.Entries.Count}"));
         foreach (var c in _vm.Collections.Items.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))

@@ -195,7 +195,12 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Ellipse x:Name="PressDot" Width="8" Height="8" Fill="{DynamicResource BorderBrushSubtle}" Margin="0,0,10,0" />
+                                            <!-- v1.25: the button being pressed lights this dot (and it fades out after release); the row itself
+                                                 never changes colour, so the white focus ring is the only highlight on the page -->
+                                            <Grid Width="10" Height="10" Margin="0,0,10,0" VerticalAlignment="Center">
+                                                <Ellipse x:Name="PressDot" Width="8" Height="8" Fill="{DynamicResource BorderBrushSubtle}" />
+                                                <Ellipse x:Name="PressLit" Width="10" Height="10" Fill="{StaticResource OkBrush}" Opacity="0" />
+                                            </Grid>
                                             <TextBlock Text="{Binding Label}" VerticalAlignment="Center" FontWeight="SemiBold" />
                                             <TextBlock Text="{Binding Position}" VerticalAlignment="Center" Margin="8,1,0,0" FontSize="11.5" Foreground="{DynamicResource MutedBrush}"
                                                        Visibility="{Binding ShowPosition, Converter={StaticResource BoolVis}}" />
@@ -209,8 +214,12 @@
                                 </Border>
                                 <DataTemplate.Triggers>
                                     <DataTrigger Binding="{Binding IsPressed}" Value="True">
-                                        <Setter TargetName="PressDot" Property="Fill" Value="{StaticResource OkBrush}" />
-                                        <Setter TargetName="RowBorder" Property="Background" Value="#1C2A24" />
+                                        <DataTrigger.EnterActions>
+                                            <BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="PressLit" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.06" /></Storyboard></BeginStoryboard>
+                                        </DataTrigger.EnterActions>
+                                        <DataTrigger.ExitActions>
+                                            <BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="PressLit" Storyboard.TargetProperty="Opacity" To="0" BeginTime="0:0:0.25" Duration="0:0:0.7" /></Storyboard></BeginStoryboard>
+                                        </DataTrigger.ExitActions>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding IsCapturing}" Value="True">
                                         <Setter TargetName="RowBorder" Property="Background" Value="#262B4A" />

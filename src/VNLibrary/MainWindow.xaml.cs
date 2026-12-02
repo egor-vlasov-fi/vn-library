@@ -83,6 +83,7 @@ public partial class MainWindow : Window
         S.SessionChanged += () => Dispatcher.BeginInvoke(UpdateSessionUi);
 
         PreviewKeyDown += OnPreviewKeyDown;
+        PreviewTextInput += OskTextInput; // v1.25 physical keys while the on-screen keyboard is open
         Closing += (_, _) => { CloseOpenClocks("VN Library closed"); SaveWindowState(); Interlocked.Exchange(ref _trackOnly, null)?.Dispose(); };
         Loaded += (_, _) =>
         {
@@ -163,6 +164,7 @@ public partial class MainWindow : Window
         InitTv();
         InitStick(); // v1.21 right-stick scrolling
         InitV121();  // v1.21 TV status sheet, TV Settings, Want to read
+        _vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.Page) && _vm.Page != LibraryPage.Library) CloseDeskCollectionsPage(refocus: false); }; // v1.25
         InitWantPage(); // v1.23 Want to read as a page of this window
         InitSaves();    // v1.23 Phase 5A read-only save detection
         InitPlayNext();
@@ -307,8 +309,8 @@ public partial class MainWindow : Window
             }
             else if (item.Tag is "pin")
             {
-                item.Header = vm.IsPinned ? "Unpin" : "Pin to top";
-                System.Windows.Automation.AutomationProperties.SetName(item, vm.IsPinned ? "Unpin" : "Pin to top");
+                item.Header = vm.IsPinned ? "Unpin from top" : "Pin to top";
+                System.Windows.Automation.AutomationProperties.SetName(item, vm.IsPinned ? "Unpin from top" : "Pin to top");
                 if (item.Icon is TextBlock pin) pin.Text = vm.IsPinned ? "" : "";
             }
             else if (item.Tag is "fav")
@@ -1603,6 +1605,8 @@ public partial class MainWindow : Window
         _viewerItems = items;
         _viewerIndex = Math.Clamp(index, 0, items.Count - 1);
         ViewerOverlay.Visibility = Visibility.Visible;
+        if (_tv && Animate) PanelEntrance(ViewerOverlay, 150, 0); // v1.25
+        ResetViewerChrome(); // v1.25 toolbar shown, sized for TV
         ViewerClose.Focus();
         ShowViewerImage();
         Log.Info($"Viewer: {(personal ? "my screenshots" : "VNDB")} {_viewerIndex + 1}/{items.Count} for '{sel}'");
@@ -1811,6 +1815,8 @@ public partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (OskKeyDown(e)) return; // v1.25
+        if (!_tv && DeskCollectionsKey(e)) return; // v1.25
         if (NoteOverlay.Visibility == Visibility.Visible)
         {
             if (e.Key == Key.Escape) { CloseNoteEditor(save: false); e.Handled = true; }
@@ -1819,6 +1825,7 @@ public partial class MainWindow : Window
         }
         if (ViewerOverlay.Visibility == Visibility.Visible)
         {
+            if (ViewerKey(e)) { e.Handled = true; return; } // v1.25 H / Ctrl+C / Ctrl+S
             if (e.Key == Key.Escape) { CloseOverlays(); e.Handled = true; }
             else if (e.Key == Key.Left) { StepViewer(-1); e.Handled = true; }
             else if (e.Key == Key.Right) { StepViewer(+1); e.Handled = true; }

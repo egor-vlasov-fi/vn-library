@@ -54,7 +54,7 @@ public partial class MainWindow
     private void OpenTvSheet(string title, string subtitle, IReadOnlyList<SheetRow> rows, FrameworkElement anchor, string name, Action? back = null, string? focusKey = null, Action? onCancel = null, double width = 660)
     {
         TvSheetCard.Width = width;
-        TvSheetScroll.MaxHeight = Math.Clamp(TvOverlayRoom() - 250, 300, 760); // v1.24: the card stays on screen at every TV UI size
+        TvSheetScroll.MaxHeight = Math.Clamp(TvOverlayRoom() - 170, 300, 760); // v1.24: the card stays on screen at every TV UI size (v1.25: FitTvSheet ends it on a whole row)
         TvSheetScrimGhost.BeginAnimation(OpacityProperty, null); TvSheetScrimGhost.Visibility = Visibility.Collapsed; // v1.24: back to a menu: no double dimming
         _tvSheetAnchor = anchor;
         _tvSheetName = name;
@@ -64,6 +64,7 @@ public partial class MainWindow
         TvSheetSubtitle.Text = subtitle;
         TvSheetSubtitle.Visibility = subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvSheetRows.Children.Clear();
+        _tvSheetShortcuts.Clear();
         TvSheetScroll.ScrollToTop();
         Button? focus = null, keyed = null;
         bool firstHeading = true;
@@ -132,13 +133,52 @@ public partial class MainWindow
             System.Windows.Automation.AutomationProperties.SetName(row, r.AutomationName + (r.Saved ? $" ({r.SavedText.ToLowerInvariant()})" : ""));
             row.GotKeyboardFocus += (_, _) => row.BringIntoView(new Rect(0, -26, row.ActualWidth, row.ActualHeight + 52)); // v1.24: with its glow
             TvSheetRows.Children.Add(row);
+            if (r.Shortcut is { } shortcut && r.Enabled) _tvSheetShortcuts[shortcut.Pad] = row; // v1.25: the badge's button really works
             if (r.Saved && r.Enabled) focus ??= row;
             if (focusKey is not null && r.Key == focusKey && r.Enabled) keyed = row;
         }
+        bool wasOpen = TvSheet.Visibility == Visibility.Visible;
         TvSheet.Visibility = Visibility.Visible;
+        if (Animate) PanelEntrance(TvSheetCard, wasOpen ? 120 : 150, wasOpen ? 6 : 14); // v1.25: same entrance as every TV panel (a sub-page: shorter)
         var first = keyed ?? focus ?? TvSheetRows.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled);
-        Dispatcher.BeginInvoke(() => { if (first is not null) PadNavigator.SetFocus(first); QueueTvHints(); }, DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(() => { FitTvSheet(); if (first is not null) PadNavigator.SetFocus(first); QueueTvHints(); }, DispatcherPriority.Loaded);
         Log.Info($"TV sheet '{name}' opened: {rows.Count(x => !x.Heading)} rows, saved {rows.FirstOrDefault(r => r.Saved)?.Label ?? "none"}; focus on {(keyed is not null ? $"'{focusKey}'" : focus is null ? "the first row" : "the saved row")}");
+    }
+
+    /// <summary>
+    /// v1.25 a sheet taller than the screen (8 rows at Large TV UI on 1080p) ends on a whole row instead of half a row, and its
+    /// bottom edge fades while more rows are below (the fade goes once the last row is in view).
+    /// </summary>
+    private void FitTvSheet()
+    {
+        double limit = Math.Clamp(TvOverlayRoom() - 170, 300, 760);
+        TvSheetScroll.MaxHeight = limit;
+        TvSheetScroll.UpdateLayout();
+        double top = TvSheetRows.Margin.Top, glow = TvSheetRows.Margin.Bottom + 10;
+        if (TvSheetRows.ActualHeight + top + TvSheetRows.Margin.Bottom <= limit) { UpdateTvSheetFade(); return; }
+        double fit = 0;
+        foreach (var row in TvSheetRows.Children.OfType<FrameworkElement>().Where(r => r.IsVisible))
+        {
+            double bottom;
+            try { bottom = row.TransformToAncestor(TvSheetRows).Transform(new Point(0, row.ActualHeight)).Y + top; } catch (InvalidOperationException) { continue; }
+            if (bottom + glow <= limit) fit = bottom + glow; else break;
+        }
+        if (fit > 200) TvSheetScroll.MaxHeight = fit;
+        UpdateTvSheetFade();
+    }
+
+    private bool _tvSheetFadeHooked;
+
+    private void UpdateTvSheetFade()
+    {
+        if (!_tvSheetFadeHooked) { _tvSheetFadeHooked = true; TvSheetScroll.ScrollChanged += (_, _) => UpdateTvSheetFade(); }
+        bool more = TvSheetScroll.ScrollableHeight - TvSheetScroll.VerticalOffset > 1;
+        if (!more) { TvSheetScroll.OpacityMask = null; return; }
+        if (TvSheetScroll.OpacityMask is not null) return;
+        TvSheetScroll.OpacityMask = new LinearGradientBrush(new GradientStopCollection
+        {
+            new(Colors.Black, 0), new(Colors.Black, 0.86), new(Color.FromArgb(0x30, 0, 0, 0), 1),
+        }, new Point(0, 0), new Point(0, 1));
     }
 
     private void CloseTvSheet(string how, Action? choose)
@@ -184,8 +224,19 @@ public partial class MainWindow
         TvSheetScrimGhost.BeginAnimation(OpacityProperty, a);
     }
 
+    /// <summary>v1.25 rows that show a controller badge (Y Details, X More actions): that button runs the row.</summary>
+    private readonly Dictionary<string, Button> _tvSheetShortcuts = new();
+
     private void HandleTvSheetPad(NavCommand cmd)
     {
+        if ((cmd == NavCommand.Details && _tvSheetShortcuts.TryGetValue("Y", out var sb)) || (cmd == NavCommand.Menu && _tvSheetShortcuts.TryGetValue("X", out sb)))
+        {
+            Log.Info($"TV sheet '{_tvSheetName}': {(cmd == NavCommand.Details ? "Y" : "X")} → '{System.Windows.Automation.AutomationProperties.GetName(sb)}'");
+            PadNavigator.SetFocus(sb);
+            PadNavigator.Activate(sb);
+            QueueTvHints();
+            return;
+        }
         var rows = TvSheetRows.Children.OfType<Button>().Where(b => b.IsEnabled && b.IsVisible).ToList();
         var f = PadNavigator.FocusOf(this) as Button;
         int i = f is null ? -1 : rows.IndexOf(f);

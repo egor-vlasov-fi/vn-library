@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -198,7 +198,15 @@ public partial class MainWindow
         void Add(string p, string k, string text, Action run) => hints.Add(new TvHint(p, k, text, run));
         Action Cmd(NavCommand c) => () => HandleTvPad(c);
 
-        if (NoteOverlay.Visibility == Visibility.Visible)
+        if (OskOpen) // v1.25 on-screen keyboard
+        {
+            Add("A", "", "Type", () => HandleOskPad(NavCommand.Accept));
+            Add("X", "Backspace", "Delete", () => HandleOskPad(NavCommand.Menu));
+            Add("Y", "Space", "Space", () => HandleOskPad(NavCommand.Details));
+            Add("≡", "Enter", "Done", () => HandleOskPad(NavCommand.Window));
+            Add("B", "Esc", "Cancel", () => HandleOskPad(NavCommand.Back));
+        }
+        else if (NoteOverlay.Visibility == Visibility.Visible)
         {
             Add("A", "", "Select", Cmd(NavCommand.Accept));
             if (!pad) Add("", "Ctrl+Enter", "Save note", () => CloseNoteEditor(save: true));
@@ -213,7 +221,7 @@ public partial class MainWindow
         else if (DiscoverOpen && f is not ComboBoxItem)
         {
             // v1.24 Discover page
-            Add("A", "Enter", "Select", Cmd(NavCommand.Accept));
+            Add("A", "Enter", f is TextBox ? "Type (on-screen keyboard)" : "Select", Cmd(NavCommand.Accept));
             Add("B", "Esc", "Back", Cmd(NavCommand.Back));
         }
         else if (TvCollectionsOpen && !TvSheetOpen)
@@ -258,14 +266,23 @@ public partial class MainWindow
         }
         else if (TvSheetOpen)
         {
-            Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
+            string choose = (f as Button) is { } fb && TvSheetRows.IsAncestorOf(fb) ? System.Windows.Automation.AutomationProperties.GetName(fb) : "";
+            Add("A", "Enter", choose.Length is > 0 and <= 28 ? choose : "Choose", Cmd(NavCommand.Accept)); // v1.25: the real action when it's short
+            if (_tvSheetShortcuts.ContainsKey("Y")) Add("Y", "I", "Details", Cmd(NavCommand.Details));
+            if (_tvSheetShortcuts.ContainsKey("X")) Add("X", "Menu", "More actions", Cmd(NavCommand.Menu));
             Add("B", "Esc", _tvSheetBack is null ? "Close" : "Back", () => HandleTvSheetPad(NavCommand.Back)); // v1.22: sub-pages go back
         }
         else if (DetailsOverlay.Visibility == Visibility.Visible || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
                  || OwnedWindows.OfType<Window>().Any(w => w.IsVisible))
         {
             if (DescriptionOverlay.Visibility == Visibility.Visible && TvCanStickScroll()) Add("RS", "PgUp/PgDn", "Scroll", () => { });
-            Add("B", "Esc", "Close", CloseOverlays);
+            if (ViewerOverlay.Visibility == Visibility.Visible) // v1.25 the viewer's own actions
+            {
+                if (!_viewerClean && ViewerToolbar.IsAncestorOf(f ?? this)) Add("A", "Enter", f is null ? "Choose" : System.Windows.Automation.AutomationProperties.GetName(f), Cmd(NavCommand.Accept));
+                else if (!_viewerClean) Add("", "↓", "Copy / save", () => HandleViewerPad(NavCommand.Down));
+                Add("Y", "H", _viewerClean ? "Show controls" : "Hide controls", () => HandleViewerPad(NavCommand.Details));
+            }
+            Add("B", "Esc", ViewerOverlay.Visibility == Visibility.Visible && _viewerClean ? "Show controls" : "Close", ViewerOverlay.Visibility == Visibility.Visible ? () => HandleViewerPad(NavCommand.Back) : CloseOverlays);
         }
         else if (TvDetailsOpen)
         {
@@ -281,7 +298,7 @@ public partial class MainWindow
             if (da is not null) Add("A", "Enter", da, Cmd(NavCommand.Accept));
             // v1.21: the right stick reads About and Screenshots without leaving the focused button.
             if (TvCanStickScroll()) Add("RS", "PgUp/PgDn", "Scroll", () => { });
-            Add("X", "Menu", "Game menu", Cmd(NavCommand.Menu));
+            Add("X", "Menu", f?.Tag is "dshot" ? "Picture actions" : "Game menu", Cmd(NavCommand.Menu)); // v1.25
             Add("B", "Esc", "Close details", () => CloseTvDetails("footer"));
         }
         else
@@ -313,9 +330,10 @@ public partial class MainWindow
                 "wprimary" => (f as Button) is not null ? TvWantPrimaryText.Text : null,
                 "wrefresh" => TvWantRefreshText.Text,
                 "wvndb" => "Open on VNDB",
-                "wmore" => "More actions",
+                "wmore" => "Manage saved title",
+                "wshots" => TvWantShotsText.Text, // v1.25
                 "wdiscover" => "Discover on VNDB",
-                "search" => pad ? "Search (keyboard)" : null,
+                "search" => pad ? "Type (on-screen keyboard)" : null,
                 _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
                 "window" => "Window menu",
                 _ when ReferenceEquals(f, TvTabLibrary) => _tvPage == LibraryPage.Library ? null : "Open Library",
@@ -326,7 +344,7 @@ public partial class MainWindow
             if (a is not null) Add("A", "Enter", a, Cmd(NavCommand.Accept));
             if (onGame && tag != "details") Add("Y", "I", "Details", Cmd(NavCommand.Details));
             if (onGame) Add("X", "Menu", "Game menu", Cmd(NavCommand.Menu));
-            if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover" or "wprimary" or "wrefresh" or "wvndb") Add("X", "Menu", "More actions", Cmd(NavCommand.Menu));
+            if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover" or "wprimary" or "wrefresh" or "wvndb" or "wshots") Add("X", "Menu", "Manage saved title", Cmd(NavCommand.Menu)); // v1.25: same sheet as the button
             if (!pad && _tvPage != LibraryPage.WantToRead) Add("", "Ctrl+Tab", _tvPage == LibraryPage.Library ? "Continue" : "Want to read", Cmd(NavCommand.NextTab));
             // (Controller: the tabs show LB / RB on the tab each one goes to, so the footer doesn't repeat them.)
             if (!pad && qrow is not null && tag != "qremove") Add("", "Del", "Remove", () => RemoveFromPlayNext(qrow.Id, "footer", refocus: true, tag));
@@ -379,6 +397,8 @@ public partial class MainWindow
     // ---------- Details panel (Y) ----------
 
     private bool TvDetailsOpen => TvDetails.Visibility == Visibility.Visible;
+    /// <summary>v1.25: set while Details plays its close animation; running it finishes the close at once.</summary>
+    private Action? _tvDetailsFinishClose;
     /// <summary>The control that opened the panel (game id, Tag, page): focus goes back to it on close.</summary>
     private (Guid Id, string Part, LibraryPage Page)? _tvDetailsFrom;
     private int _tvDetailsVersion, _tvShotsVersion;
@@ -489,7 +509,7 @@ public partial class MainWindow
     }
 
     /// <summary>A picture that arrives after the panel is open fades in instead of popping.</summary>
-    private static void FadeInPicture(UIElement e)
+    private void FadeInPicture(UIElement e)
     {
         if (!Animate) return;
         e.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
@@ -628,6 +648,7 @@ public partial class MainWindow
         _focusBeforeOverlay = sender as IInputElement ?? TvDetailsMore; // v1.24: Read more or About's text
         DescriptionScroll.ScrollToTop();
         DescriptionOverlay.Visibility = Visibility.Visible;
+        if (Animate) PanelEntrance(DescriptionOverlay, 160, 10); // v1.25
         PadNavigator.SetFocus(DescriptionCloseButton);
         QueueTvHints();
         Log.Info($"TV Mode: Read more for '{vm}'");
@@ -794,8 +815,12 @@ public partial class MainWindow
         var scroll = _tvPage == LibraryPage.Library ? TvLibraryScroll : TvContinueScroll;
         double offset = scroll.VerticalOffset;
         if (_tvGridShift != 0) SlideTvGrid(0);
+        bool finished = false;
         void Finish()
         {
+            if (finished) return;
+            finished = true;
+            _tvDetailsFinishClose = null;
             TvDetails.BeginAnimation(OpacityProperty, null);
             TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, null);
             TvDetails.CacheMode = null;
@@ -820,10 +845,11 @@ public partial class MainWindow
         }
         if (animate && Animate)
         {
-            var dur = TimeSpan.FromMilliseconds(140);
+            var dur = Ms(140);
             TvDetails.CacheMode = new BitmapCache(TvScale.ScaleX * VisualTreeHelperDpi()) { SnapsToDevicePixels = true };
             var a = new DoubleAnimation(1, 0, dur) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
             a.Completed += (_, _) => Finish();
+            _tvDetailsFinishClose = Finish; // v1.25: a press during the close ends it at once and then acts (Y right after B reopens)
             TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, 36, dur));
             TvDetails.BeginAnimation(OpacityProperty, a);
         }

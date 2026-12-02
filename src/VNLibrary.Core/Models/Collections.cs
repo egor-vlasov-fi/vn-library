@@ -120,3 +120,22 @@ public sealed class CollectionSet
     /// <summary>Live entry count of a collection (ids still in the library).</summary>
     public int Count(Guid collectionId, IReadOnlySet<Guid> libraryIds) => Get(collectionId)?.Entries.Count(libraryIds.Contains) ?? 0;
 }
+
+/// <summary>
+/// v1.25 the cover mosaic on a collection tile: one cover fills the tile; two sit side by side; three are one large cover and two
+/// small ones; four or more show the first four as a 2 × 2 grid. Cells are (column, row, column span, row span) on a 2 × 2 grid.
+/// </summary>
+public static class CollectionMosaic
+{
+    public static IReadOnlyList<(int Col, int Row, int ColSpan, int RowSpan)> Cells(int covers) => Math.Max(0, covers) switch
+    {
+        0 => [],
+        1 => [(0, 0, 2, 2)],
+        2 => [(0, 0, 1, 2), (1, 0, 1, 2)],
+        3 => [(0, 0, 1, 2), (1, 0, 1, 1), (1, 1, 1, 1)],
+        _ => [(0, 0, 1, 1), (1, 0, 1, 1), (0, 1, 1, 1), (1, 1, 1, 1)],
+    };
+
+    /// <summary>"Empty", "1 game", "12 games".</summary>
+    public static string CountText(int count) => count <= 0 ? "Empty" : count == 1 ? "1 game" : $"{count} games";
+}

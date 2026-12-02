@@ -92,10 +92,11 @@ public partial class MainWindow
         root.LayoutTransform = new ScaleTransform(1.3, 1.3); // desktop-sized form at couch size (TV scaling comes on top)
         _tvCtl = dlg; _tvCtlVm = vm; _tvCtlReturn = back;
         dlg.Finished += ok => CloseTvController(ok);
-        TvControllerCard.Height = Math.Clamp(TvOverlayRoom() - 60, 420, 960); // v1.24: fits every TV UI size
-        TvControllerCard.Width = Math.Min(1500, Math.Max(800, TvRoot.ActualWidth / Math.Max(0.1, TvScale.ScaleX) - 120));
+        // v1.25: the card is sized by layout (stretch with margins, at most 1500×960), so it always fits the screen at every TV UI
+        // size and window size; a width computed at open time could be wider than the screen (owner photo: text cut on the right).
         TvControllerHost.Child = root;
         TvControllerPage.Visibility = Visibility.Visible;
+        if (Animate) PanelEntrance(TvControllerCard, 180, 16); // v1.25
         Dispatcher.BeginInvoke(() =>
         {
             var first = PadNavigator.Collect(TvControllerHost, null).FirstOrDefault(c => c.IsVisible);
@@ -166,7 +167,16 @@ public partial class MainWindow
     }
 
     /// <summary>Height (layout units) the sheets and pages may use: the TV layout minus the footer and some air.</summary>
-    private double TvOverlayRoom() => TvSheet.Parent is FrameworkElement host && host.ActualHeight > 0 ? host.ActualHeight : 1080;
+    /// <summary>
+    /// Height (TV layout units) the TV pages and sheets may use: the header and content rows they cover. v1.25: without the
+    /// footer row (it stays visible below them); counting it made the Controller card run off the top at Large TV UI.
+    /// </summary>
+    private double TvOverlayRoom()
+    {
+        if (TvSheet.Parent is not Grid host || host.ActualHeight <= 0) return 1080 - 94;
+        double footer = host.RowDefinitions.Count > 2 ? host.RowDefinitions[2].ActualHeight : 0;
+        return Math.Max(300, host.ActualHeight - footer);
+    }
 
     // ---------- Section 3: TV launch menu (A on a Library cover) ----------
 
@@ -204,8 +214,23 @@ public partial class MainWindow
                 FocusTvSaveSection();
             }) { Glyph = "", Note = note, Key = "save" });
         }
+        // v1.25 the couch menu: Play first (focused), then what's used most: Details (Y), Favorites, Controller and Game settings;
+        // the full game menu is one row (or X) away.
+        rows.Add(new SheetRow(null, false, "Details", false, "Details", () =>
+        {
+            OpenTvDetails(vm, "cover", "launch menu");
+            _tvDetailsReturn = () => Back("details");
+        }) { Glyph = "", Shortcut = ("Y", "I"), Key = "details" });
+        rows.Add(new SheetRow(null, false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites",
+            () => { ToggleFavorite(vm); Back("fav"); }) { Glyph = vm.IsFavorite ? "" : "", Key = "fav", Stay = true });
         rows.Add(new SheetRow(null, false, "Controller settings", false, "Controller settings", () => OpenTvController(vm, () => Back("controller"))) { Glyph = "", Key = "controller" });
-        OpenTvSheet(vm.Title, saves ? "Newest save only shows what's in it; it never loads or changes a save." : vm.Edition ?? "", rows, cover, "launch menu", focusKey: focusKey, onCancel: restore, width: 700);
+        rows.Add(new SheetRow(null, false, "Game settings…", false, "Game settings", () => { EditEntry(vm, EditSection.Details); ReturnToTvMenu(() => Back("edit"), "Game settings"); }) { Glyph = "", Key = "edit" });
+        rows.Add(new SheetRow(null, false, "More actions", false, "More actions: the full game menu", () =>
+        {
+            _tvGameMenuParent = () => { _tvGameMenuParent = null; Back("more"); }; // B in the full menu: back to this row
+            OpenTvGameSheet(vm, cover, "cover", null);
+        }) { Glyph = "", Shortcut = ("X", "Menu"), Opens = true, Key = "more" });
+        OpenTvSheet(vm.Title, saves ? "Newest save only shows what's in it; it never loads or changes a save." : vm.Edition ?? "", rows, cover, "launch menu", focusKey: focusKey, onCancel: restore, width: TvMenuWidth);
     }
 
     /// <summary>Newest save chosen: focus Show thumbnail (or the section's place) once the saves are read, with the section in view.</summary>
@@ -231,45 +256,23 @@ public partial class MainWindow
     {
         if (TvDetailsOpen) CloseTvDetails("My Collections", refocus: false, animate: false);
         if (_tvPage != LibraryPage.Library) ShowTvPage(LibraryPage.Library);
-        var ids = _vm.Entries.Select(x => x.Id).ToHashSet();
+        bool back = how == "B in a collection";
+        // v1.25: remember the view it was opened from (the shown collection and the focused game), so B on the overview returns there.
+        if (!back && !TvCollectionsOpen)
+            _tvCollectionsPrev = (_vm.ActiveCollectionId, (TvGameOf(PadNavigator.FocusOf(this) as FrameworkElement) ?? _vm.Selected)?.Id);
         TvCollectionsGrid.Children.Clear();
         Button? focus = null;
-        void Card(Guid? id, string name, IEnumerable<EntryViewModel> games, int count, bool showing)
+        foreach (var t in CollectionTiles())
         {
-            var mosaic = new System.Windows.Controls.Primitives.UniformGrid { Rows = 2, Columns = 2 };
-            foreach (var g in games.Take(4)) mosaic.Children.Add(new Image { Source = g.Cover, Stretch = Stretch.UniformToFill, Margin = new Thickness(0, 0, 2, 2) });
-            var face = new Grid();
-            if (mosaic.Children.Count > 0) face.Children.Add(mosaic);
-            else face.Children.Add(new TextBlock { Text = "\uE8F1", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 54, Foreground = (Brush)FindResource("MutedBrush"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 60) });
-            face.Children.Add(new Border
-            {
-                VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(18, 30, 18, 14),
-                Background = new LinearGradientBrush(Color.FromArgb(0, 0x15, 0x0F, 0x11), Color.FromArgb(0xF0, 0x15, 0x0F, 0x11), 90),
-                Child = new StackPanel
-                {
-                    Children =
-                    {
-                        new TextBlock { Text = name, FontSize = 27, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("T_FFF8F1EC"), TextTrimming = TextTrimming.CharacterEllipsis },
-                        new TextBlock { Text = (count == 0 ? "Empty" : count == 1 ? "1 game" : $"{count} games") + (showing ? " · showing" : ""), FontSize = 20, Foreground = (Brush)FindResource("T_FFEADFD9") },
-                    },
-                },
-            });
-            var b = new Button { Style = (Style)FindResource("TvCover"), Width = 360, Height = 236, Margin = new Thickness(0, 0, 40, 40), Content = face, Tag = "colcard", DataContext = id };
-            System.Windows.Automation.AutomationProperties.SetName(b, $"{name}, {(count == 1 ? "1 game" : $"{count} games")}{(showing ? ", showing" : "")}");
-            b.Click += (_, _) => EnterTvCollection(id);
+            var b = BuildCollectionTile(t, tv: true);
+            b.Click += (_, _) => EnterTvCollection(t.Id);
             TvCollectionsGrid.Children.Add(b);
-            if (id == focusId) focus = b;
-        }
-        Card(null, "All games", _vm.Entries, _vm.Entries.Count, !_vm.HasActiveCollection);
-        foreach (var c in _vm.Collections.Items.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
-        {
-            var games = c.Entries.Select(e => _vm.Entries.FirstOrDefault(x => x.Id == e)).OfType<EntryViewModel>().ToList();
-            Card(c.Id, c.Name, games, _vm.Collections.Count(c.Id, ids), _vm.ActiveCollectionId == c.Id);
+            if (t.Id == focusId) focus = b;
         }
         var manage = new Button { Style = (Style)FindResource("TvButton"), Tag = "colmanage", Height = 60, Padding = new Thickness(26, 0, 26, 0), Margin = new Thickness(0, 88, 40, 40), VerticalAlignment = VerticalAlignment.Top,
             Content = new StackPanel { Orientation = Orientation.Horizontal, Children =
             {
-                new TextBlock { Text = "\uE70F", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 19, Margin = new Thickness(0, 1, 12, 0), VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 19, Margin = new Thickness(0, 1, 12, 0), VerticalAlignment = VerticalAlignment.Center },
                 new TextBlock { Text = "New, rename or delete…", VerticalAlignment = VerticalAlignment.Center },
             } } };
         System.Windows.Automation.AutomationProperties.SetName(manage, "Manage collections");
@@ -278,30 +281,50 @@ public partial class MainWindow
         int n = _vm.Collections.Items.Count;
         TvCollectionsSub.Text = n == 0
             ? "No collections yet. Choose New to make one, then add games from a game's menu (X → Collections)."
-            : $"{n} collection{(n == 1 ? "" : "s")}. A shows its games; B in a collection comes back here.";
+            : $"{n} collection{(n == 1 ? "" : "s")}. A opens one; B in a collection comes back to its tile.";
+        bool wasOpen = TvCollectionsOpen;
         TvCollectionsPage.Visibility = Visibility.Visible;
+        if (!wasOpen && Animate) PageEntrance(TvCollectionsPage, dir: 0, subtleMs: 200);
         UpdateTvEmptyStates();
-        TvCollectionsScroll.ScrollToTop();
+        double offset = back ? _tvCollectionsScroll : 0;
+        TvCollectionsScroll.UpdateLayout();
+        TvCollectionsScroll.ScrollToVerticalOffset(offset); // v1.25: back from a collection: where the overview was
         var first = focus ?? TvCollectionsGrid.Children.OfType<Button>().First();
+        PadNavigator.SetFocus(first);
         Dispatcher.BeginInvoke(() => { PadNavigator.SetFocus(first); first.BringIntoView(new Rect(-30, -30, first.ActualWidth + 60, first.ActualHeight + 60)); QueueTvHints(); }, DispatcherPriority.Loaded);
-        Log.Info($"TV My Collections opened ({how}): {n} collection(s), showing '{_vm.CollectionLabel}'");
+        Log.Info($"TV My Collections opened ({how}): {n} collection(s), showing '{_vm.CollectionLabel}'; focus '{(first.DataContext as CollectionTile)?.Name ?? "Manage"}'{(back ? $", scroll {offset:0}" : "")}");
     }
+
+    /// <summary>The view My Collections was opened from (B on the overview returns there), and the overview's scroll position.</summary>
+    private (Guid? Collection, Guid? Game)? _tvCollectionsPrev;
+    private double _tvCollectionsScroll;
 
     /// <summary>A on a card: the Library shows that collection (All games: everything) with focus on its first game.</summary>
     private void EnterTvCollection(Guid? id)
     {
+        _tvCollectionsScroll = TvCollectionsScroll.VerticalOffset;
         CloseTvCollectionsPage(refocus: false);
+        _tvRevealPending = true; // v1.25: the header settles, then the rows fade in
+        if (Animate) { TvLibraryList.Opacity = 0; TvCollectionHead.Opacity = 0; } // no frame of the previous list before the reveal
         if (id is Guid g) OpenCollectionInLibrary(g, "My Collections");
-        else { ShowCollection(null, "My Collections"); Dispatcher.BeginInvoke(() => FocusTvGame(null, "cover"), DispatcherPriority.Loaded); }
+        else { ShowCollection(null, "My Collections"); Dispatcher.BeginInvoke(() => { FocusTvGame(null, "cover"); StartTvCollectionReveal(); }, DispatcherPriority.Loaded); }
     }
 
     private void CloseTvCollectionsPage(bool refocus)
     {
         if (!TvCollectionsOpen) return;
+        StopMotion(TvCollectionsPage);
         TvCollectionsPage.Visibility = Visibility.Collapsed;
         TvCollectionsGrid.Children.Clear();
         UpdateTvEmptyStates();
-        if (refocus) Dispatcher.BeginInvoke(() => FocusTvGame(null, "cover"), DispatcherPriority.Loaded);
+        if (refocus)
+        {
+            // v1.25: B on the overview: back to the view it was opened from (that collection or All games, on that game).
+            var prev = _tvCollectionsPrev;
+            _tvCollectionsPrev = null;
+            if (prev is { } pv && pv.Collection != _vm.ActiveCollectionId) ShowCollection(pv.Collection, "back from My Collections");
+            Dispatcher.BeginInvoke(() => FocusTvGame(prev?.Game is Guid gid ? _vm.Entries.FirstOrDefault(x => x.Id == gid) : null, "cover"), DispatcherPriority.Loaded);
+        }
         QueueTvHints();
     }
 
@@ -314,6 +337,7 @@ public partial class MainWindow
                 if (PadNavigator.FocusOf(this) is FrameworkElement f && TvCollectionsPage.IsAncestorOf(f)) PadNavigator.Activate(f);
                 break;
             case NavCommand.PrevTab or NavCommand.NextTab:
+                _tvCollectionsPrev = null;
                 CloseTvCollectionsPage(refocus: false);
                 StepTab(cmd == NavCommand.NextTab ? 1 : -1, cmd == NavCommand.NextTab ? "RB" : "LB");
                 break;
@@ -362,10 +386,9 @@ public partial class MainWindow
         if (_tv)
         {
             _discoverRoot.LayoutTransform = new ScaleTransform(1.3, 1.3);
-            TvDiscoverCard.Height = Math.Clamp(TvOverlayRoom() - 50, 420, 980);
-            TvDiscoverCard.Width = Math.Min(1700, Math.Max(800, TvRoot.ActualWidth / Math.Max(0.1, TvScale.ScaleX) - 100));
             TvDiscoverHost.Child = _discoverRoot;
             TvDiscoverPage.Visibility = Visibility.Visible;
+            if (Animate) PanelEntrance(TvDiscoverCard, 180, 16); // v1.25
         }
         else
         {
@@ -423,6 +446,7 @@ public partial class MainWindow
     private void HandleDiscoverPad(NavCommand cmd)
     {
         if (_discover is not { } d) return;
+        if (_tv && cmd == NavCommand.Accept && PadNavigator.FocusOf(this) is TextBox dBox && _discoverRoot?.IsAncestorOf(dBox) == true) { OpenOsk(dBox, "A on Discover's tag search"); return; } // v1.25
         if (d.HandlePad(cmd)) return;
         switch (cmd)
         {
@@ -532,6 +556,8 @@ public partial class MainWindow
         _viewerItems = _wantShots.Select(g => new ViewerItem(g, null)).ToList();
         _viewerIndex = Math.Clamp(index, 0, _viewerItems.Count - 1);
         ViewerOverlay.Visibility = Visibility.Visible;
+        if (_tv && Animate) PanelEntrance(ViewerOverlay, 150, 0); // v1.25
+        ResetViewerChrome();
         ViewerSetBanner.Visibility = Visibility.Collapsed; // not a library edition
         PadNavigator.SetFocus(ViewerClose);
         ShowViewerImage();

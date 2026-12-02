@@ -520,6 +520,28 @@
         </Style>
 
         <!-- A cover on the TV Library shelf -->
+        <!-- v1.25 Desktop My Collections tile: rounded art, hairline edge; keyboard/controller focus = accent ring, hover = brighter edge -->
+        <Style x:Key="CollectionTileButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border CornerRadius="12" Background="#000000" Margin="0,4,0,-6" Opacity="0.2" IsHitTestVisible="False" />
+                            <Border CornerRadius="10" Background="{DynamicResource T_B30E0A0B}" c:RoundClip.Radius="10"><ContentPresenter /></Border>
+                            <Border x:Name="Edge" CornerRadius="10" BorderBrush="{DynamicResource T_33F2A488}" BorderThickness="1" IsHitTestVisible="False" />
+                            <Border x:Name="Ring" Margin="-4" CornerRadius="14" BorderThickness="3" BorderBrush="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource T_8CF4ECE7}" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Ring" Property="Opacity" Value="1" /></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.85" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="TvCover" TargetType="Button">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Cursor" Value="Hand" />
@@ -1233,7 +1255,7 @@
                                 <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" Columns="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Button Click="Shot_Click" Margin="0,0,12,0" Cursor="Hand" FocusVisualStyle="{x:Null}" VerticalAlignment="Top"
+                                        <Button Click="Shot_Click" PreviewMouseRightButtonDown="Shot_PreviewRightDown" Margin="0,0,12,0" Cursor="Hand" FocusVisualStyle="{x:Null}" VerticalAlignment="Top"
                                                 AutomationProperties.Name="{Binding Name}" ToolTip="Open in the viewer">
                                             <Button.Template>
                                                 <ControlTemplate TargetType="Button">
@@ -1736,7 +1758,15 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <!-- v1.17 Library: search (keyboard) and the reading-status picker (controller or mouse) work together -->
-                    <StackPanel x:Name="TvFilterBar" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="20,0,0,8" Visibility="Collapsed">
+                    <StackPanel Grid.ColumnSpan="2">
+                    <!-- v1.25 an opened collection: its name and game count above the filters (settles first, then the poster rows fade in) -->
+                    <StackPanel x:Name="TvCollectionHead" Orientation="Horizontal" Margin="20,0,0,14" Visibility="Collapsed" AutomationProperties.Name="TV collection header">
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE8F1;" FontSize="30" Margin="0,4,16,0" VerticalAlignment="Center" Foreground="{DynamicResource AccentHoverBrush}" />
+                        <TextBlock x:Name="TvCollectionHeadName" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="44" MaxWidth="1100"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" />
+                        <TextBlock x:Name="TvCollectionHeadCount" FontSize="23" Margin="22,10,0,0" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
+                    </StackPanel>
+                    <StackPanel x:Name="TvFilterBar" Orientation="Horizontal" Margin="20,0,0,8" Visibility="Collapsed">
                         <Grid Width="440" Height="58">
                             <TextBox x:Name="TvSearchBox" Style="{StaticResource TvSearch}" Tag="search" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
                                      AutomationProperties.Name="TV search library" />
@@ -1772,6 +1802,7 @@
                             </StackPanel>
                         </Button>
                         <TextBlock x:Name="TvFilterCount" FontSize="20" Margin="24,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
+                    </StackPanel>
                     </StackPanel>
                     <!-- Continue: the five most recent games -->
                     <ScrollViewer x:Name="TvContinueScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
@@ -2012,6 +2043,18 @@
                                                         <TextBlock Text="Running" FontSize="16" FontWeight="SemiBold" Foreground="#E6FFFFFF" />
                                                     </StackPanel>
                                                 </Border>
+                                                <!-- v1.25: pinned / favourite badges inside the cover's top-right corner (the focus ring is drawn outside the
+                                                     cover, so they never touch it); a dark disc with a light outline reads on bright and dark art alike -->
+                                                <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0" Orientation="Horizontal" IsHitTestVisible="False">
+                                                    <Border Width="38" Height="38" CornerRadius="19" Background="#E6100C0E" BorderBrush="#B3FFFFFF" BorderThickness="1.5" Margin="0,0,6,0"
+                                                            Visibility="{Binding IsFavorite, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Favorite">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE735;" FontSize="18" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <Border Width="38" Height="38" CornerRadius="19" Background="#E6100C0E" BorderBrush="#B3FFFFFF" BorderThickness="1.5"
+                                                            Visibility="{Binding IsPinned, Converter={StaticResource BoolVis}}" AutomationProperties.Name="Pinned to top">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE842;" FontSize="18" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                </StackPanel>
                                             </Grid>
                                         </Button>
                                         <!-- v1.20: the caption sits on its own restrained dark backing, so it stays readable over any artwork
@@ -2097,8 +2140,11 @@
                             </ItemsControl>
                         </ScrollViewer>
                         <Border x:Name="TvWantPanel" Grid.Column="1" Margin="24,10,0,22" CornerRadius="22" Background="{DynamicResource T_F2150F11}" BorderBrush="{DynamicResource T_33F2A488}"
-                                BorderThickness="1.5" Padding="34,28,34,28" VerticalAlignment="Top" AutomationProperties.Name="TV Want to read details">
-                            <StackPanel>
+                                BorderThickness="1.5" Padding="4" VerticalAlignment="Top" AutomationProperties.Name="TV Want to read details">
+                            <!-- v1.25: the panel scrolls when its content is taller than the screen (long titles, Large TV UI), so the last
+                                 action is never cut; the content margin is the room for the white ring and glow (ScrollViewer clips) -->
+                            <ScrollViewer x:Name="TvWantPanelScroll" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                            <StackPanel x:Name="TvWantPanelContent" Margin="30,24,30,30">
                                 <TextBlock x:Name="TvWantTitle" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="40" LineHeight="44"
                                            LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="132" Foreground="{DynamicResource T_FFF8F1EC}" />
                                 <TextBlock x:Name="TvWantAlt" FontSize="21" Margin="0,4,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextTrimming="CharacterEllipsis" />
@@ -2139,14 +2185,15 @@
                                     <Button x:Name="TvWantVndb" Tag="wvndb" Style="{StaticResource TvButton}" Click="WantVndb_Click" Height="58" FontSize="21" Padding="24,0" Margin="0,14,0,0"
                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="TV open on VNDB" Content="Open on VNDB" />
                                     <Button x:Name="TvWantMore" Tag="wmore" Style="{StaticResource TvButton}" Click="WantMore_Click" Height="58" FontSize="21" Padding="24,0" Margin="0,14,0,0"
-                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="TV more actions">
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="TV manage saved title">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="Link, import or remove" />
+                                            <TextBlock Text="Manage saved title" />
                                             <ContentControl x:Name="TvWantMoreGlyph" Focusable="False" IsTabStop="False" Margin="14,0,0,0" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>
                             </StackPanel>
+                            </ScrollViewer>
                         </Border>
                     </Grid>
                     <StackPanel x:Name="TvWantEmpty" Grid.Row="1" Grid.ColumnSpan="2" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="14,0,0,80" Visibility="Collapsed">
@@ -2425,14 +2472,14 @@
                 <!-- v1.24 Discover on VNDB as a page of TV Mode (no window, no title bar) -->
                 <Grid x:Name="TvDiscoverPage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV Discover on VNDB">
                     <Border Background="#C0080506" />
-                    <Border x:Name="TvDiscoverCard" HorizontalAlignment="Center" VerticalAlignment="Center" Width="1700" Height="960" CornerRadius="24" c:RoundClip.Radius="24"
+                    <Border x:Name="TvDiscoverCard" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MaxWidth="1700" MaxHeight="980" Margin="48,20" CornerRadius="24" c:RoundClip.Radius="24"
                             Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource T_40F2A488}" BorderThickness="1.5">
                         <Border x:Name="TvDiscoverHost" />
                     </Border>
                 </Grid>
                 <Grid x:Name="TvControllerPage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV controller settings">
                     <Border Background="#B3080506" />
-                    <Border x:Name="TvControllerCard" HorizontalAlignment="Center" VerticalAlignment="Center" Width="1500" Height="960" CornerRadius="24" c:RoundClip.Radius="24"
+                    <Border x:Name="TvControllerCard" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MaxWidth="1500" MaxHeight="960" Margin="60,20" CornerRadius="24" c:RoundClip.Radius="24"
                             Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource T_40F2A488}" BorderThickness="1.5">
                         <Border x:Name="TvControllerHost" />
                     </Border>
@@ -2557,6 +2604,30 @@
                 </StackPanel>
             </Border>
         </Grid>
+        <!-- v1.25 My Collections as a page of the main window (Desktop): the same collections and tiles as TV Mode -->
+        <Border x:Name="DeskCollectionsPage" Grid.Row="1" Visibility="Collapsed" Background="{DynamicResource BgBrush}" AutomationProperties.Name="My Collections">
+            <Grid MaxWidth="1240" Margin="36,20,36,0">
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <Button x:Name="DeskCollectionsBack" Style="{StaticResource SecondaryButton}" Click="DeskCollectionsBack_Click" Padding="12,6" VerticalAlignment="Center"
+                            AutomationProperties.Name="Back to Library" ToolTip="Back to Library (Esc)">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE72B;" FontSize="13" Margin="0,1,8,0" /><TextBlock Text="Library" /></StackPanel>
+                    </Button>
+                    <StackPanel Grid.Column="1" Margin="20,0,0,0">
+                        <TextBlock Text="My Collections" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="32" />
+                        <TextBlock x:Name="DeskCollectionsSub" Style="{StaticResource Hint}" FontSize="13" />
+                    </StackPanel>
+                    <Button x:Name="DeskCollectionsNew" Grid.Column="2" Style="{StaticResource SecondaryButton}" Click="DeskCollectionsManage_Click" Padding="12,6" VerticalAlignment="Center"
+                            AutomationProperties.Name="Manage collections">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE70F;" FontSize="13" Margin="0,1,8,0" /><TextBlock Text="New, rename or delete…" /></StackPanel>
+                    </Button>
+                </Grid>
+                <ScrollViewer x:Name="DeskCollectionsScroll" Grid.Row="1" Margin="0,18,0,0" VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <WrapPanel x:Name="DeskCollectionsGrid" Margin="6,6,0,24" AutomationProperties.Name="Collections" />
+                </ScrollViewer>
+            </Grid>
+        </Border>
         <!-- v1.24 Discover on VNDB as a page of the main window (Desktop) -->
         <Border x:Name="DiscoverPage" Grid.Row="1" Visibility="Collapsed" Background="{DynamicResource BgBrush}" AutomationProperties.Name="Discover on VNDB">
             <Border x:Name="DiscoverHost" MaxWidth="1240" />
@@ -2843,7 +2914,7 @@
         <!-- ===== Screenshot viewer ===== -->
         <Grid x:Name="ViewerOverlay" Grid.RowSpan="2" Visibility="Collapsed" Background="{DynamicResource T_F20A0607}" AutomationProperties.Name="Screenshot viewer">
             <Rectangle Fill="Transparent" MouseLeftButtonDown="Overlay_BackgroundClick" />
-            <Grid Margin="96,64,96,72" IsHitTestVisible="False">
+            <Grid x:Name="ViewerImageHost" Margin="96,64,96,72" IsHitTestVisible="False">
                 <TextBlock x:Name="ViewerLoading" Text="Loading…" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14" />
                 <Image x:Name="ViewerImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Screenshot">
                     <Image.Effect><DropShadowEffect BlurRadius="30" ShadowDepth="0" Opacity="0.7" Color="Black" /></Image.Effect>
@@ -2862,6 +2933,24 @@
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="14" />
             </Button>
             <TextBlock x:Name="ViewerCaption" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,26" FontSize="14" Foreground="{DynamicResource T_FFD8CCC6}" />
+            <!-- v1.25 actions on the shown picture (they follow previous / next); Hide controls (Y / H) leaves only the picture -->
+            <Border x:Name="ViewerToolbar" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,58" Padding="8" CornerRadius="16"
+                    Background="{DynamicResource T_E6150F11}" BorderBrush="{DynamicResource T_33F2A488}" BorderThickness="1" AutomationProperties.Name="Picture actions">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="ViewerCopy" Style="{StaticResource OutlineButton}" Height="40" Padding="14,0" Margin="0,0,8,0" Click="ViewerCopy_Click"
+                            AutomationProperties.Name="Copy image" ToolTip="Copy the picture (Ctrl+C)">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8C8;" FontSize="14" Margin="0,0,9,0" /><TextBlock Text="Copy image" /></StackPanel>
+                    </Button>
+                    <Button x:Name="ViewerSave" Style="{StaticResource OutlineButton}" Height="40" Padding="14,0" Margin="0,0,8,0" Click="ViewerSave_Click"
+                            AutomationProperties.Name="Save image as" ToolTip="Save a copy of the original file (Ctrl+S)">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE74E;" FontSize="14" Margin="0,0,9,0" /><TextBlock Text="Save image as…" /></StackPanel>
+                    </Button>
+                    <Button x:Name="ViewerHide" Style="{StaticResource OutlineButton}" Height="40" Padding="14,0" Click="ViewerHide_Click"
+                            AutomationProperties.Name="Hide controls" ToolTip="Only the picture (H, or Y on a controller); press again to show">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE7B3;" FontSize="14" Margin="0,0,9,0" /><TextBlock Text="Hide controls" /></StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
             <!-- v1.10: use this picture (the full image, not its thumbnail) as the edition's banner; the framing preview opens first -->
             <Button x:Name="ViewerSetBanner" Style="{StaticResource OutlineButton}" Height="40" Padding="14,0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="22,16,0,0"
                     Click="ViewerSetBanner_Click" AutomationProperties.Name="Set as banner" ToolTip="Use this screenshot as the banner (you can frame it before saving)">

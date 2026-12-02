@@ -14,7 +14,16 @@ public sealed class AppServices
     public LibraryStore Store { get; }
     public AppSettings Settings { get; }
     /// <summary>Shared VNDB client; created on first use so the library opens without touching the network.</summary>
-    public VndbClient Vndb => _vndb ??= new VndbClient();
+    public VndbClient Vndb => _vndb ??= new VndbClient(OfflineHandler.When());
+
+    /// <summary>v1.25 verification (debug window only): VNLIBRARY_DEBUG_OFFLINE=1 makes every VNDB request fail like a dead network.</summary>
+    private sealed class OfflineHandler : System.Net.Http.HttpMessageHandler
+    {
+        public static System.Net.Http.HttpMessageHandler? When() =>
+            Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_OFFLINE") == "1" && Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW") is { Length: > 0 } ? new OfflineHandler() : null;
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken ct)
+            => Task.FromException<System.Net.Http.HttpResponseMessage>(new System.Net.Http.HttpRequestException("No connection (VNLIBRARY_DEBUG_OFFLINE)"));
+    }
     private VndbClient? _vndb;
     /// <summary>Downloaded VNDB screenshots, kept between sessions.</summary>
     public ScreenshotCache Screenshots => _screenshots ??= new ScreenshotCache(Paths.Root);

@@ -166,9 +166,17 @@
                         <RadioButton x:Name="TvSizeLarge" GroupName="TvSize" Content="Large" Checked="TvSize_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV UI size: large" />
                     </WrapPanel>
                     <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Menus, panels, buttons and text in TV Mode. Default is the size TV Mode always had. Applies at once." />
+                    <!-- v1.25 motion -->
+                    <TextBlock Text="Motion" Margin="0,14,0,6" />
+                    <WrapPanel>
+                        <RadioButton x:Name="TvMotionOff" GroupName="TvMotion" Content="Off" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV motion: off" />
+                        <RadioButton x:Name="TvMotionSubtle" GroupName="TvMotion" Content="Subtle" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV motion: subtle" />
+                        <RadioButton x:Name="TvMotionFull" GroupName="TvMotion" Content="Full" Checked="TvSize_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV motion: full" />
+                    </WrapPanel>
+                    <TextBlock x:Name="TvMotionHint" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Short fades and small movements when pages, panels and menus open. Full adds a little more depth. Off keeps everything else the same." />
                     <CheckBox x:Name="TvLaunchSheetCheck" Content="A on a Library cover opens a launch menu" Margin="0,14,0,0" Checked="TvSize_Changed" Unchecked="TvSize_Changed"
                               AutomationProperties.Name="A on a Library cover opens a launch menu" />
-                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="Play, Newest save and Controller settings. Off: A starts the game at once. Play buttons always start it directly." />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="Play, Details (Y), Favorites, Newest save, Controller and Game settings; X there opens the full game menu. Off: A starts the game at once. Play buttons always start it directly." />
 
                     <TextBlock Text="PER-GAME BINDINGS · INSIDE A GAME" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
                     <TextBlock x:Name="GameProfileText" Style="{StaticResource Hint}" Margin="0,0,0,8" TextWrapping="Wrap"

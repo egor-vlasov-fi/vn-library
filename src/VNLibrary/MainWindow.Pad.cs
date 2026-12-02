@@ -94,6 +94,46 @@ public partial class MainWindow : IPadHost
             handled = true;
             return 1;
         }
+        if (msg == WM_COPYDATA && System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam) is { dwData: 3 } seq)
+        {
+            // v1.25 verification hook: "path|count|intervalMs|navCommand" = optionally press a command, then capture count frames
+            // (path-00.png …) every intervalMs, to see a transition while it plays (the normal capture waits for idle).
+            var parts = System.Runtime.InteropServices.Marshal.PtrToStringUni(seq.lpData, seq.cbData / 2).Split('|');
+            string basePath = parts[0];
+            int count = parts.Length > 1 && int.TryParse(parts[1], out var c) ? Math.Clamp(c, 1, 30) : 6;
+            int every = parts.Length > 2 && int.TryParse(parts[2], out var ms) ? Math.Clamp(ms, 16, 1000) : 50;
+            NavCommand? press = parts.Length > 3 && Enum.TryParse<NavCommand>(parts[3], out var nc) ? nc : null;
+            int i = 0;
+            var t = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(every) };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var frames = new List<(long Ms, System.Windows.Media.Imaging.RenderTargetBitmap Bmp)>();
+            var root = (FrameworkElement)Content;
+            t.Tick += (_, _) =>
+            {
+                // Half size, kept in memory; encoded after the last frame so the capture barely disturbs the animation.
+                int w = (int)(root.ActualWidth / 2), h = (int)(root.ActualHeight / 2);
+                var dv = new System.Windows.Media.DrawingVisual();
+                using (var dc = dv.RenderOpen()) dc.DrawRectangle(new System.Windows.Media.VisualBrush(root), null, new Rect(0, 0, w, h));
+                var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                bmp.Render(dv);
+                frames.Add((sw.ElapsedMilliseconds, bmp));
+                if (++i < count) return;
+                t.Stop();
+                for (int k = 0; k < frames.Count; k++)
+                {
+                    var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(frames[k].Bmp));
+                    using var fs = System.IO.File.Create(basePath.Replace(".png", $"-{k:00}.png"));
+                    enc.Save(fs);
+                    Log.Info($"Debug: frame {k} at {frames[k].Ms} ms");
+                }
+            };
+            if (press is { } cmd0) _pad.Handle(cmd0, "debug");
+            sw.Restart();
+            t.Start();
+            handled = true;
+            return 1;
+        }
         if (msg == WM_COPYDATA && System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam) is { dwData: 1 } search)
         {
             // v1.17 verification hook: the search text (Desktop and TV share it), as if typed.
@@ -129,6 +169,7 @@ public partial class MainWindow : IPadHost
 
     public bool HandlePad(NavCommand cmd)
     {
+        if (OskOpen) { HandleOskPad(cmd); return true; } // v1.25 on-screen keyboard
         if (cmd == NavCommand.Window)
         {
             // v1.20 Menu ≡: the Window menu (minimize / maximize / exit), from anywhere but the note editor (it is typing).
@@ -151,13 +192,7 @@ public partial class MainWindow : IPadHost
         if (ShuffleOpen) { HandleShufflePad(cmd); return true; } // v1.24 Pick something
         if (DiscoverOpen) { HandleDiscoverPad(cmd); return true; } // v1.24 Discover page
         if (PickerOverlay.Visibility == Visibility.Visible) { HandlePickerPad(cmd); return true; } // v1.18
-        if (ViewerOverlay.Visibility == Visibility.Visible)
-        {
-            if (cmd == NavCommand.Left) StepViewer(-1);
-            else if (cmd == NavCommand.Right) StepViewer(+1);
-            else if (cmd is NavCommand.Back or NavCommand.Menu) CloseOverlays();
-            return true;
-        }
+        if (ViewerOverlay.Visibility == Visibility.Visible) { HandleViewerPad(cmd); return true; } // v1.25 toolbar, Y clean view
         if (DescriptionOverlay.Visibility == Visibility.Visible)
         {
             // v1.20: a few lines per press, so the full synopsis reads comfortably from the couch.
@@ -174,6 +209,7 @@ public partial class MainWindow : IPadHost
         }
 
         if (_tv) return HandleTvPad(cmd);
+        if (HandleDeskCollectionsPad(cmd)) return true; // v1.25 Desktop My Collections page
         switch (cmd)
         {
             case NavCommand.PrevTab or NavCommand.NextTab:
