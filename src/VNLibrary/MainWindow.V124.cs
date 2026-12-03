@@ -599,6 +599,8 @@ public partial class MainWindow
         if (_wantShots.Count == 0) return;
         _focusBeforeOverlay = from ?? Keyboard.FocusedElement;
         _viewerEntryId = Guid.Empty; // not a library edition: Set as banner doesn't apply
+        _viewerWantId = _want?.VnId; // v1.31 Use as background / poster go to this saved title
+        UpdateViewerArtActions();
         _viewerItems = _wantShots.Select(g => new ViewerItem(g, null)).ToList();
         _viewerIndex = Math.Clamp(index, 0, _viewerItems.Count - 1);
         ViewerOverlay.Visibility = Visibility.Visible;

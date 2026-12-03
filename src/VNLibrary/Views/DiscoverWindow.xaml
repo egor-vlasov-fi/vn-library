@@ -57,6 +57,8 @@
                         <ComboBoxItem Content="Very long (&gt; 50 h)" Tag="5" />
                     </ComboBox>
                     <CheckBox x:Name="OwnedCheck" Content="Include games I own" VerticalAlignment="Center" Margin="12,0,0,6" AutomationProperties.Name="Include games I own" />
+                    <!-- v1.31 independent of the owned option: saved titles can be left out of the suggestions -->
+                    <CheckBox x:Name="HideWantedCheck" Content="Hide titles in Want to read" VerticalAlignment="Center" Margin="16,0,0,6" AutomationProperties.Name="Hide titles in Want to read" />
                 </WrapPanel>
                 <!-- v1.24 tag picker: browse common tags or find one by name; chosen tags are removable chips -->
                 <StackPanel x:Name="TagPicker" Margin="0,6,0,4">
@@ -66,6 +68,9 @@
                         <TextBlock x:Name="TagNoneText" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,10,6" Text="None chosen. Add some below, or find one by name." />
                         <Button x:Name="ClearTagsButton" Style="{StaticResource SecondaryButton}" Content="Clear tags" Click="ClearTags_Click" Padding="10,3" Margin="0,0,0,6" Visibility="Collapsed"
                                 AutomationProperties.Name="Clear all tags" />
+                        <!-- v1.31 explicit tag matching: any of the chosen tags (the default) or all of them -->
+                        <CheckBox x:Name="MatchAllCheck" Content="Match all tags" VerticalAlignment="Center" Margin="12,0,0,6" AutomationProperties.Name="Match all tags"
+                                  ToolTip="Off: a result needs at least one of the chosen tags. On: it needs every one of them." />
                     </WrapPanel>
                     <WrapPanel x:Name="TagSuggestions" />
                     <WrapPanel>
@@ -75,7 +80,7 @@
                         <WrapPanel x:Name="TagMatches" />
                     </WrapPanel>
                     <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
-                               Text="Up to 5 tags: results match any of them, and works with more of them rank higher (spoiler and barely-applying tags are never used)." />
+                               Text="Up to 5 tags. Every result has at least one of them, or all of them with Match all tags; works tagged more strongly rank higher (spoiler and barely-applying tags are never used)." />
                 </StackPanel>
                 <WrapPanel Margin="0,6,0,0">
                     <Button x:Name="SearchButton" Style="{StaticResource AccentButton}" Content="Find suggestions" MinWidth="150" Click="Search_Click" Margin="0,0,8,0"

@@ -197,6 +197,10 @@ public partial class MainWindow
             Add("A", "Enter", "Start", () => LeaveTvWelcome("footer"));
             Add("≡", "", "Start", () => LeaveTvWelcome("footer"));
         }
+        else if (FrameEditorOpen) // v1.31 artwork framing
+        {
+            foreach (var (hp, hk, ht, hr) in FrameHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
         else if (OskOpen) // v1.25 on-screen keyboard
         {
             Add("A", "", "Type", () => HandleOskPad(NavCommand.Accept));
@@ -308,7 +312,7 @@ public partial class MainWindow
             if (ViewerOverlay.Visibility == Visibility.Visible) // v1.25 the viewer's own actions
             {
                 if (!_viewerClean && ViewerToolbar.IsAncestorOf(f ?? this)) Add("A", "Enter", f is null ? "Choose" : System.Windows.Automation.AutomationProperties.GetName(f), Cmd(NavCommand.Accept));
-                else if (!_viewerClean) Add("", "↓", "Copy / save", () => HandleViewerPad(NavCommand.Down));
+                else if (!_viewerClean) Add("", "↓", ViewerUseBg.IsVisible ? "Picture actions" : "Copy / save", () => HandleViewerPad(NavCommand.Down));
                 Add("Y", "H", _viewerClean ? "Show controls" : "Hide controls", () => HandleViewerPad(NavCommand.Details));
             }
             Add("B", "Esc", ViewerOverlay.Visibility == Visibility.Visible && _viewerClean ? "Show controls" : "Close", ViewerOverlay.Visibility == Visibility.Visible ? () => HandleViewerPad(NavCommand.Back) : CloseOverlays);
@@ -360,6 +364,7 @@ public partial class MainWindow
             if (onGame && tag != "details") Add("Y", "I", "Details", Cmd(NavCommand.Details));
             if (onGame) Add("X", "Menu", tag == "qposter" ? "Move or remove" : "Game menu", Cmd(NavCommand.Menu));
             else if (tag == "qposter") Add("X", "Menu", "Move or remove", Cmd(NavCommand.Menu));
+            if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover") Add("Y", "I", "Details", Cmd(NavCommand.Details)); // v1.31
             if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover" or "wprimary" or "wrefresh" or "wvndb" or "wshots") Add("X", "Menu", "Manage saved title", Cmd(NavCommand.Menu)); // v1.25: same sheet as the button
             if (!pad && CurrentTvTab != TvTab.Discover) Add("", "Ctrl+Tab", TvTabName(TvTabOrder[TvTabIndex(CurrentTvTab) + 1]), Cmd(NavCommand.NextTab)); // v1.27 the next tab
             // (Controller: the tabs show LB / RB on the tab each one goes to, so the footer doesn't repeat them.)
@@ -478,7 +483,7 @@ public partial class MainWindow
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var vm = _vm.Selected ?? _vm.Entries.FirstOrDefault();
         TvDetails.DataContext = vm;
-        TvDetailsDescription.Text = vm?.Description ?? "";
+        _tvDescFull = TvDetailsDescription.Text = vm?.Description ?? "";
         TvDetails.Opacity = 0;
         TvDetails.Visibility = Visibility.Visible;
         TvDetails.UpdateLayout();

@@ -36,9 +36,10 @@ public static class Wishlist
         var item = Get(vnId);
         var list = WantToRead.Remove(Items(), vnId);
         App.Services.Store.SaveWantToRead(list);
-        // The cached cover belongs only to the list entry.
-        if (item?.CoverFile is { } rel)
-            try { var full = Path.Combine(App.Services.Paths.Root, rel); if (File.Exists(full)) File.Delete(full); } catch (Exception ex) { Log.Warn($"Want to read: cover not deleted: {ex.Message}"); }
+        // The cached cover and the user's artwork copies belong only to the list entry.
+        foreach (var rel in new[] { item?.CoverFile, item?.BackgroundArt?.File, item?.PosterArt?.File })
+            if (rel is not null)
+                try { var full = Path.Combine(App.Services.Paths.Root, rel); if (File.Exists(full)) File.Delete(full); } catch (Exception ex) { Log.Warn($"Want to read: file not deleted: {ex.Message}"); }
         Log.Info($"Want to read: removed {vnId} '{item?.Title}' ({how}); {list.Count} saved");
         Changed?.Invoke();
     }
@@ -49,6 +50,48 @@ public static class Wishlist
         if (Get(vnId) is not { } item || item.LinkedEntries.Contains(entryId)) return;
         Save(item with { LinkedEntries = item.LinkedEntries.Append(entryId).ToList() });
         Log.Info($"Want to read: {vnId} linked to library edition {entryId}");
+    }
+
+    /// <summary>
+    /// v1.31 the user's background or poster for a saved work: <paramref name="source"/> (a cached screenshot) is copied into the
+    /// data folder, so it outlives the screenshot cache and works offline, and kept with its framing. It survives restarts and
+    /// Update from VNDB; <see cref="ResetArt"/> goes back to automatic.
+    /// </summary>
+    public static bool SetArt(string vnId, WantArtSlot slot, string source, string? sourceUrl, ArtFraming framing)
+    {
+        if (Get(vnId) is not { } item || !File.Exists(source)) return false;
+        string ext = Path.GetExtension(source) is { Length: >= 2 and <= 5 } x ? x : ".jpg";
+        var rel = Path.Combine("art", "wishlist", $"{item.VnId}-{(slot == WantArtSlot.Background ? "background" : "poster")}{ext}");
+        var full = Path.Combine(App.Services.Paths.Root, rel);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            if (!string.Equals(Path.GetFullPath(source), Path.GetFullPath(full), StringComparison.OrdinalIgnoreCase)) File.Copy(source, full, overwrite: true);
+        }
+        catch (Exception ex) { Log.Warn($"Want to read: {slot} for {vnId} not saved: {ex.Message}"); return false; }
+        var old = slot == WantArtSlot.Background ? item.BackgroundArt : item.PosterArt;
+        if (old is not null && !string.Equals(old.File, rel, StringComparison.OrdinalIgnoreCase)) TryDelete(old.File);
+        App.Services.Store.SaveWantToRead(WantToRead.SetArt(Items(), vnId, slot, new WantArtOverride(rel, sourceUrl, framing.Normalize(), DateTime.UtcNow)));
+        Log.Info($"Want to read: {slot} for {vnId} set from {sourceUrl ?? source} (framing {framing.FocusX:0.###},{framing.FocusY:0.###} {framing.Fit} ×{framing.Zoom:0.##})");
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>v1.31 back to automatic artwork for one slot (the copy is deleted).</summary>
+    public static void ResetArt(string vnId, WantArtSlot slot)
+    {
+        if (Get(vnId) is not { } item) return;
+        var old = slot == WantArtSlot.Background ? item.BackgroundArt : item.PosterArt;
+        if (old is null) return;
+        App.Services.Store.SaveWantToRead(WantToRead.SetArt(Items(), vnId, slot, null));
+        TryDelete(old.File);
+        Log.Info($"Want to read: {slot} for {vnId} reset to automatic");
+        Changed?.Invoke();
+    }
+
+    private static void TryDelete(string rel)
+    {
+        try { var full = Path.Combine(App.Services.Paths.Root, rel); if (File.Exists(full)) File.Delete(full); } catch (Exception ex) { Log.Warn($"Want to read: {rel} not deleted: {ex.Message}"); }
     }
 
     private static readonly HashSet<string> Fetching = new();
@@ -80,6 +123,8 @@ public static class Wishlist
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                    // v1.31 Discover already cached this cover (RemoteImages): copied, not downloaded again
+                    if (!File.Exists(full) && App.Services.Screenshots.TryGet(url) is { } have) { File.Copy(have, full); Log.Info($"Want to read: cover for {vnId} reused from Discover's cache"); }
                     if (!File.Exists(full)) await client.DownloadAsync(url, full, ct);
                     item = item with { CoverFile = rel };
                 }
@@ -144,7 +189,14 @@ public static class Wishlist
             throw new VndbException(VndbErrorKind.Offline, "VNDB couldn't be reached (simulated for testing)");
     }
 
-    /// <summary>The cached cover (null when hidden by the content filter or not cached).</summary>
-    public static ImageSource? Cover(WantToReadItem item, int decodeWidth = 300) =>
-        item.CoverHidden || item.CoverFile is null ? null : Art.LoadCover(Path.Combine(App.Services.Paths.Root, item.CoverFile), decodeWidth);
+    /// <summary>The poster: the user's own (framed) when set, else the cached cover (null when hidden by the content filter or not cached).</summary>
+    public static ImageSource? Cover(WantToReadItem item, int decodeWidth = 300)
+    {
+        if (item.PosterArt is { } pa && Art.Load(Path.Combine(App.Services.Paths.Root, pa.File), Math.Max(decodeWidth * 3, 900)) is { } src)
+            return Art.Framed(src, PosterAspect, pa.Framing, decodeWidth);
+        return item.CoverHidden || item.CoverFile is null ? null : Art.LoadCover(Path.Combine(App.Services.Paths.Root, item.CoverFile), decodeWidth);
+    }
+
+    /// <summary>v1.31 the shelf poster's shape (width / height), shared by the framing editor's poster preview.</summary>
+    public const double PosterAspect = 2.0 / 3.0;
 }

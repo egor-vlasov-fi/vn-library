@@ -267,7 +267,7 @@ public partial class MainWindow
         TvDiscoverStripEmpty.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
         TvDiscoverShuffle.Visibility = _dPool.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         TvDiscoverNext.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        TvDiscoverStripCount.Text = !any ? "" : _dPool.Count == 1 ? "1 from VNDB" : $"{_dPool.Count} from VNDB";
+        UpdateTvDiscoverCount();
         UpdateTvDiscoverFocusable();
         RefreshTvDiscoverBadges();
     }
@@ -275,7 +275,7 @@ public partial class MainWindow
     private FrameworkElement BuildTvDiscoverPoster(Views.DiscoverRow r)
     {
         var face = new Grid { Background = (Brush)FindResource("T_B30E0A0B") };
-        var cover = TvDiscoverCover(r);
+        object? cover = r.HasCover ? r : null;
         if (cover is null)
             face.Children.Add(new TextBlock
             {
@@ -283,7 +283,13 @@ public partial class MainWindow
                 TextTrimming = TextTrimming.WordEllipsis, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16), MaxHeight = 200,
                 Foreground = (Brush)FindResource("T_FFEADFD9"),
             });
-        else face.Children.Add(new Image { Source = cover, Stretch = Stretch.UniformToFill });
+        else
+        {
+            // v1.31 bound: the cover appears when the shared download finishes (no per-poster web request)
+            var img = new Image { Stretch = Stretch.UniformToFill };
+            img.SetBinding(Image.SourceProperty, new System.Windows.Data.Binding(nameof(Views.DiscoverRow.Cover)) { Source = r });
+            face.Children.Add(img);
+        }
         if (cover is null && r.CoverNote.Length > 0)
             face.Children.Add(new TextBlock { Text = r.CoverNote, FontSize = 15, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(12, 0, 12, 14), Foreground = (Brush)FindResource("MutedBrush") });
@@ -311,23 +317,8 @@ public partial class MainWindow
         return item;
     }
 
-    /// <summary>A sharper cover than the form's small thumbnail (same allowed vndb.org image; flagged covers stay hidden).</summary>
-    private static ImageSource? TvDiscoverCover(Views.DiscoverRow r)
-    {
-        var v = r.Result.Vn;
-        if (r.Cover is null) return null; // none, or hidden by the content filter
-        if (v.ImageUrl is string url && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" && u.Host.EndsWith("vndb.org"))
-        {
-            try
-            {
-                var bi = new BitmapImage();
-                bi.BeginInit(); bi.UriSource = u; bi.DecodePixelWidth = 460; bi.CacheOption = BitmapCacheOption.OnLoad; bi.EndInit();
-                return bi;
-            }
-            catch { }
-        }
-        return r.Cover;
-    }
+    /// <summary>The suggestion's cover when it has loaded (v1.31: one shared, cached download per title; see RemoteImages).</summary>
+    private static ImageSource? TvDiscoverCover(Views.DiscoverRow r) => r.Cover;
 
     private void RefreshTvDiscoverBadges()
     {
@@ -355,6 +346,7 @@ public partial class MainWindow
         int v = TvDiscoverVisible;
         for (int i = 0; i < TvDiscoverStrip.Children.Count; i++)
             if (TvDiscoverPoster(i) is { } b) b.Focusable = i >= _dStart && i < _dStart + v;
+        EmphasizeTvDiscover(); // v1.31 the carousel's selected-cover emphasis
     }
 
     private bool FocusTvDiscoverPoster(int seqIndex)
@@ -368,6 +360,7 @@ public partial class MainWindow
         if (TvDiscoverPoster(seqIndex) is not { } b) return false;
         PadNavigator.SetFocus(b);
         RevealInTvDiscover(b, top: true);
+        UpdateTvDiscoverCount();
         QueueTvHints();
         return true;
     }
@@ -634,7 +627,7 @@ public partial class MainWindow
             switch (cmd)
             {
                 case NavCommand.Left or NavCommand.Right: TvDiscoverStep(cmd == NavCommand.Right ? 1 : -1); return;
-                case NavCommand.Up: PadNavigator.SetFocus(TvDiscoverShuffle.IsVisible ? TvDiscoverShuffle : TvDiscoverNext); TvDiscoverScroll.ScrollToVerticalOffset(0); QueueTvHints(); return;
+                case NavCommand.Up: PadNavigator.SetFocus(TvDiscoverRefine); TvDiscoverScroll.ScrollToVerticalOffset(0); UpdateTvDiscoverCount(); QueueTvHints(); return; // v1.31 Refine is first
                 case NavCommand.Down: if (TvDiscoverRetry.IsVisible) { PadNavigator.SetFocus(TvDiscoverRetry); QueueTvHints(); } return; // v1.30 the form is gone
                 case NavCommand.Accept or NavCommand.Menu: if (f.DataContext is Views.DiscoverRow r) OpenTvDiscoverSheet(r, f); return;
                 case NavCommand.Details: if (f.DataContext is Views.DiscoverRow dr) OpenTvDiscoverDetails(dr, "Y"); return; // v1.30
@@ -645,7 +638,7 @@ public partial class MainWindow
         switch (cmd)
         {
             case NavCommand.Left or NavCommand.Right:
-                var side = PadNavigator.Move(TvDiscoverStripHead, cmd, null, (_, _) => { });
+                var side = PadNavigator.Move(TvDiscoverStatus.IsAncestorOf(f) ? TvDiscoverStatus : TvDiscoverStripHead, cmd, null, (_, _) => { });
                 if (side is not null) QueueTvHints();
                 return;
             case NavCommand.Up:

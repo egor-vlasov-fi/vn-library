@@ -148,8 +148,8 @@ public partial class MainWindow : IPadHost
         {
             // v1.17 verification hook: the search text (Desktop and TV share it), as if typed.
             string q = search.cbData > 0 ? System.Runtime.InteropServices.Marshal.PtrToStringUni(search.lpData, search.cbData / 2) : "";
-            _vm.SearchText = q;
-            Log.Info($"Debug: search set to '{q}'");
+            if (TvRefineOpen) { TvRefSearch.Text = q; Log.Info($"Debug: Refine tag search set to '{q}'"); } // v1.31
+            else { _vm.SearchText = q; Log.Info($"Debug: search set to '{q}'"); }
             handled = true;
             return 1;
         }
@@ -205,6 +205,7 @@ public partial class MainWindow : IPadHost
     public bool HandlePad(NavCommand cmd)
     {
         if (OskOpen) { HandleOskPad(cmd); return true; } // v1.25 on-screen keyboard
+        if (FrameEditorOpen) { HandleFramePad(cmd); return true; } // v1.31 artwork framing (above the viewer it came from)
         if (_tv && HandleWelcomePad(cmd)) return true;    // v1.26 welcome screen: Start (≡) starts, it doesn't open the Window menu
         if (cmd == NavCommand.Window)
         {

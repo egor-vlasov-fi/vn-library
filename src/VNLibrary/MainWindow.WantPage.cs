@@ -108,7 +108,38 @@ public partial class MainWindow
     {
         if (_wantReloading) return;
         _wantInstalled = null;
-        Dispatcher.BeginInvoke(() => ReloadWant(_wantSelectedId, keepScroll: true));
+        Dispatcher.BeginInvoke(() => { ReloadWant(_wantSelectedId, keepScroll: true); RefreshWantDetails(); });
+    }
+
+    /// <summary>v1.31 Details open on a saved title: the shown row follows the saved data (new poster or background, removed).</summary>
+    private void RefreshWantDetails()
+    {
+        if (!TvDdOpen || !_ddWant || DdRow is not { } r) return;
+        var id = r.Result.Vn.Id;
+        if (Wishlist.Get(id) is not { } item) { CloseTvDiscoverDetails("title removed"); return; }
+        _ddList = _wantCards.Select(w => WantDdRow(w.Item)).ToList();
+        _ddIndex = Math.Max(0, _ddList.FindIndex(x => x.Result.Vn.Id == id));
+        var keep = PadNavigator.FocusOf(this) as FrameworkElement;
+        string? keepTag = keep?.Tag as string;
+        BuildDdRail();
+        ShowDd();
+        if (ViewerOverlay.Visibility == Visibility.Visible || FrameEditorOpen)
+        {
+            // Focus stays in the viewer; when it closes, it returns to the rebuilt Manage saved title button (not the old one).
+            bool toManage = _focusBeforeOverlay is FrameworkElement { Tag: "ddmanage" };
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (toManage && TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "ddmanage") is { } m) _focusBeforeOverlay = m;
+            }, DispatcherPriority.ContextIdle);
+            Log.Info($"TV Want to read details: refreshed {id} under the viewer (focus kept there)");
+            return;
+        }
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (keepTag is not null && TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == keepTag) is { } again) PadNavigator.SetFocus(again);
+            else if (keep is not { IsVisible: true }) FocusDdRail();
+        }, DispatcherPriority.Loaded);
+        Log.Info($"TV Want to read details: refreshed {id} after a change");
     }
 
     /// <summary>Rebuild the posters from the saved list; the same work stays selected when it is still there.</summary>
@@ -124,7 +155,7 @@ public partial class MainWindow
             foreach (var i in items)
             {
                 // Keep the decoded cover of an unchanged work (a reload after a details update doesn't flash the posters).
-                var card = old.TryGetValue(i.VnId, out var o) && o.Item.CoverFile == i.CoverFile && o.Item.CoverHidden == i.CoverHidden ? o : new WantCard { Item = i, Cover = Wishlist.Cover(i, 300) };
+                var card = old.TryGetValue(i.VnId, out var o) && o.Item.CoverFile == i.CoverFile && o.Item.CoverHidden == i.CoverHidden && Equals(o.Item.PosterArt, i.PosterArt) ? o : new WantCard { Item = i, Cover = Wishlist.Cover(i, 300) };
                 card.Item = i;
                 card.IsCurrent = false;
                 UpdateWantState(card);
@@ -424,13 +455,20 @@ public partial class MainWindow
         actions.Add(("Open on VNDB", "", () => WantOpenUrl(i.VndbUrl, "vndb.org"), false));
         actions.Add((WantRefresh.ButtonText(WantRefreshState(i.VnId)) is var rt && rt == "Update from VNDB" ? "Update from VNDB" : rt, "", () => _ = WantFetch(c, auto: false), false));
         actions.Add(("Link a copy on this PC…", "", WantAddLocal, false));
+        // v1.31 artwork: choose from the title's screenshots (framed next), or back to automatic
+        actions.Add((i.BackgroundArt is null ? "Choose background…" : "Change background…", "", () => ChooseWantArt(i, WantArtSlot.Background), false));
+        if (i.BackgroundArt is not null) actions.Add(("Reset background to automatic", "", () => { Wishlist.ResetArt(i.VnId, WantArtSlot.Background); _vm.SetStatus($"“{i.Title}” uses automatic background art again."); }, false));
+        actions.Add((i.PosterArt is null ? "Choose poster…" : "Change poster…", "", () => ChooseWantArt(i, WantArtSlot.Poster), false));
+        if (i.PosterArt is not null) actions.Add(("Reset poster to automatic", "", () => { Wishlist.ResetArt(i.VnId, WantArtSlot.Poster); _vm.SetStatus($"“{i.Title}” uses its VNDB cover again."); }, false));
         actions.Add(("Remove from Want to read", "", () => WantRemove_Click(this, new RoutedEventArgs()), false));
         Log.Info($"Want to read: actions for {i.VnId} opened ({how}{(_tv ? ", TV sheet" : "")})");
         if (_tv)
         {
             // v1.25 "Manage saved title" (the panel's last button, or X anywhere on the page): what links, imports or removes this
             // work. View on Steam, Open on VNDB and Update are buttons in the same panel, so the sheet doesn't repeat them.
-            var rows = actions.Where(a => !WantPanelActions.Contains(a.Label) && a.Label != WantRefresh.ButtonText(WantRefreshState(i.VnId)))
+            // v1.31 from Details (which has no Open on VNDB / View on Steam / Update buttons) the sheet lists them too
+            bool fromDetails = how == "Details";
+            var rows = actions.Where(a => fromDetails || (!WantPanelActions.Contains(a.Label) && a.Label != WantRefresh.ButtonText(WantRefreshState(i.VnId))))
                 .Select(a => new SheetRow(null, false, a.Label, false, a.Label, a.Run) { Glyph = a.Glyph, Primary = a.Primary }).ToList();
             OpenTvSheet(i.Title, "Manage saved title", rows, anchor ?? TvWantMore, "want-actions");
             return;
@@ -598,6 +636,9 @@ public partial class MainWindow
     /// </summary>
     private static HeroArtChoice ResolveWantArt(WantToReadItem item, IReadOnlyList<LibraryEntry> linked, Core.Storage.AppPaths paths, ScreenshotCache screenshots)
     {
+        // v1.31 the user's own background (a copy in the data folder, with its framing) comes first; Reset returns to the rest
+        if (item.BackgroundArt is { } ba && Path.Combine(paths.Root, ba.File) is var bp && File.Exists(bp) && Art.PixelSize(bp) is { } bs)
+            return new HeroArtChoice(HeroArtKind.Background, HeroDisplay.Wide, bp, ba.SourceUrl, new ImageSize(bs.Width, bs.Height), ba.Framing);
         foreach (var e in linked)
         {
             var c = ResolveHeroArt(e, paths, screenshots, allowDownload: false);

@@ -32,6 +32,10 @@ public partial class MainWindow
 
     private static readonly RailLayout Rail = new(Width: 300, Height: 428, Small: 0.74, Gap: 34, Left: 92, Top: 24);
 
+    /// <summary>v1.31 the shared carousel (also the Library Carousel view and the Discover rail); Continue's covers are its items.</summary>
+    private Controls.CoverCarousel? _railCarouselField;
+    private Controls.CoverCarousel RailCarousel => _railCarouselField ??= new(() => TvMotion, MotionEase, Dispatcher) { Geometry = Rail };
+
     // ---------- Rail ----------
 
     /// <summary>Rebuild the rail after the recent list changed (keeps the selected game selected when it is still there).</summary>
@@ -65,13 +69,10 @@ public partial class MainWindow
             Width = Rail.Width,
             Height = Rail.Height,
             Content = img,
-            RenderTransformOrigin = new Point(0, 1),
-            RenderTransform = new ScaleTransform(1, 1),
         };
         AutomationProperties.SetName(b, vm.Title);
         b.Click += TvRailCover_Click;
-        Canvas.SetTop(b, Rail.Top);
-        return b;
+        return RailCarousel.Prepare(b);
     }
 
     private void TvRailCover_Click(object sender, RoutedEventArgs e)
@@ -88,30 +89,10 @@ public partial class MainWindow
         int n = _railPosters.Count;
         if (n == 0) { UpdateTvRecentInfo(null, 0); return; }
         _railIndex = Math.Clamp(_railIndex, 0, n - 1);
-        int ms = animate ? Motion.StripGlide(TvMotion) : 0;
-        var dur = TimeSpan.FromMilliseconds(ms);
-        for (int i = 0; i < n; i++)
-        {
-            var p = _railPosters[i];
-            var (x, scale, opacity) = Rail.Place(i, _railIndex);
-            var st = (ScaleTransform)p.RenderTransform;
-            p.Focusable = i == _railIndex; // the D-pad enters the rail on the selected cover only
-            if (ms == 0)
-            {
-                p.BeginAnimation(Canvas.LeftProperty, null); Canvas.SetLeft(p, x);
-                st.BeginAnimation(ScaleTransform.ScaleXProperty, null); st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                st.ScaleX = st.ScaleY = scale;
-                p.BeginAnimation(OpacityProperty, null); p.Opacity = opacity;
-                continue;
-            }
-            // No From: each animation starts where the poster is now, so fast presses never replay a stale glide.
-            if (double.IsNaN(Canvas.GetLeft(p))) Canvas.SetLeft(p, x);
-            p.BeginAnimation(Canvas.LeftProperty, new DoubleAnimation(x, dur) { EasingFunction = MotionEase });
-            var sa = new DoubleAnimation(scale, dur) { EasingFunction = MotionEase };
-            st.BeginAnimation(ScaleTransform.ScaleXProperty, sa);
-            st.BeginAnimation(ScaleTransform.ScaleYProperty, sa);
-            p.BeginAnimation(OpacityProperty, new DoubleAnimation(opacity, dur) { EasingFunction = MotionEase });
-        }
+        var c = RailCarousel;
+        if (c.Items.Count != n || !c.Items.SequenceEqual(_railPosters)) { c.Items.Clear(); c.Items.AddRange(_railPosters); }
+        c.Index = _railIndex;
+        c.Place(animate);
         UpdateTvRecentInfo(_railPosters[_railIndex].DataContext as EntryViewModel, animate ? dir : 0);
     }
 
@@ -137,15 +118,12 @@ public partial class MainWindow
         if (moved)
         {
             // Once the glide's time is up, every cover is put exactly at rest (whatever interrupted an animation meanwhile).
-            int ver = ++_railProbe;
-            var t = new DispatcherTimer(TimeSpan.FromMilliseconds(Motion.StripGlide(TvMotion) + 120), DispatcherPriority.Background, (s, _) =>
+            RailCarousel.SettleLater(() =>
             {
-                ((DispatcherTimer)s!).Stop();
-                if (ver != _railProbe || _railPosters.Count == 0) return;
+                if (_railPosters.Count == 0) return;
                 LayoutTvRail(animate: false, dir: 0);
-                if (DebugHooks) Log.Info("Continue rail settled: " + string.Join(" | ", _railPosters.Select((p, i) => $"{i}:{Canvas.GetLeft(p):0} s{((ScaleTransform)p.RenderTransform).ScaleX:0.00} o{p.Opacity:0.00}")));
-            }, Dispatcher);
-            t.Start();
+                if (DebugHooks) Log.Info("Continue rail settled: " + RailCarousel.Describe());
+            });
         }
         QueueTvHints();
         return true;

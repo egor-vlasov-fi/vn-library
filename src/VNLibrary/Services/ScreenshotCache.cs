@@ -56,12 +56,14 @@ public sealed class ScreenshotCache
         {
             var path = PathFor(url);
             Directory.CreateDirectory(_dir);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             await App.Services.Vndb.DownloadAsync(url, path).ConfigureAwait(false);
+            Log.Info($"Image downloaded ({url}) in {sw.ElapsedMilliseconds} ms");
             return path;
         }
         catch (Exception ex)
         {
-            Log.Warn($"Screenshot download failed ({url}): {ex.Message}");
+            Log.Warn($"Image download failed ({url}): {ex.Message}{(ex.InnerException is { } ie ? $" ({ie.GetType().Name}: {ie.Message})" : "")}");
             return null;
         }
         finally { lock (_inflight) _inflight.Remove(url); }

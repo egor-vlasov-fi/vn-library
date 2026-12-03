@@ -15,18 +15,21 @@ public enum ArtFit
 /// never left partly empty, which keeps the framing stable when the window, and with it the frame's aspect ratio,
 /// changes. Immutable, so entries can share it safely after <see cref="LibraryEntry.Clone"/>.
 /// </summary>
-public sealed record ArtFraming(double FocusX = 0.5, double FocusY = 0.5, ArtFit Fit = ArtFit.Fill)
+public sealed record ArtFraming(double FocusX = 0.5, double FocusY = 0.5, ArtFit Fit = ArtFit.Fill, double Zoom = 1)
 {
     public static readonly ArtFraming Default = new();
+    /// <summary>v1.31 the most a Fill picture can be enlarged beyond covering its frame.</summary>
+    public const double MaxZoom = 3;
 
     [System.Text.Json.Serialization.JsonIgnore] public bool IsCentered => Math.Abs(FocusX - 0.5) < 1e-4 && Math.Abs(FocusY - 0.5) < 1e-4;
-    [System.Text.Json.Serialization.JsonIgnore] public bool IsDefault => IsCentered && Fit == ArtFit.Fill;
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsDefault => IsCentered && Fit == ArtFit.Fill && Math.Abs(Zoom - 1) < 1e-4;
 
     /// <summary>Same fit, focus back at the centre.</summary>
     public ArtFraming Centered() => this with { FocusX = 0.5, FocusY = 0.5 };
 
     /// <summary>Finite values in range (hand-edited or corrupt JSON can't break rendering).</summary>
-    public ArtFraming Normalize() => new(Clean(FocusX), Clean(FocusY), Enum.IsDefined(Fit) ? Fit : ArtFit.Fill);
+    public ArtFraming Normalize() => new(Clean(FocusX), Clean(FocusY), Enum.IsDefined(Fit) ? Fit : ArtFit.Fill,
+        double.IsFinite(Zoom) && Zoom > 0 ? Math.Clamp(Zoom, 1, MaxZoom) : 1); // files saved before v1.31 have no zoom (0 → 1)
 
     private static double Clean(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, 1) : 0.5;
 }
@@ -44,7 +47,7 @@ public static class ArtFramingMath
     {
         if (!Valid(imageW, imageH, frameW, frameH)) return new FrameRect(0, 0, 0, 0);
         var f = (framing ?? ArtFraming.Default).Normalize();
-        double s = f.Fit == ArtFit.Fit ? Math.Min(frameW / imageW, frameH / imageH) : Math.Max(frameW / imageW, frameH / imageH);
+        double s = f.Fit == ArtFit.Fit ? Math.Min(frameW / imageW, frameH / imageH) : Math.Max(frameW / imageW, frameH / imageH) * f.Zoom;
         double w = imageW * s, h = imageH * s;
         if (f.Fit == ArtFit.Fit) return new FrameRect((frameW - w) / 2, (frameH - h) / 2, w, h);
         return new FrameRect(Offset(frameW, w, f.FocusX), Offset(frameH, h, f.FocusY), w, h);

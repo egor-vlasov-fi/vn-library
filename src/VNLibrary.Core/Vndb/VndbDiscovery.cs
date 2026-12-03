@@ -31,11 +31,20 @@ public sealed record DiscoverVn(string Id, string Title)
 }
 
 /// <summary>One ranked suggestion with a single short reason backed by the metadata.</summary>
-public sealed record DiscoverResult(DiscoverVn Vn, double Score, string Reason, bool Owned);
+public sealed record DiscoverResult(DiscoverVn Vn, double Score, string Reason, bool Owned)
+{
+    /// <summary>v1.31 the chosen tags the work carries directly (a child tag, e.g. Murder Mystery for Mystery, also satisfies the filter).</summary>
+    public IReadOnlyList<string> MatchedTags { get; init; } = [];
+}
+
+/// <summary>v1.31 how the chosen tags combine: a result needs at least one of them (Any) or every one (All).</summary>
+public enum TagMatch { Any, All }
 
 /// <summary>What the user asked for.</summary>
 public sealed record DiscoverRequest
 {
+    /// <summary>v1.31 how <see cref="Tags"/> combine (Any is the default for existing profiles).</summary>
+    public TagMatch TagMode { get; init; } = TagMatch.Any;
     /// <summary>Reference works (a game from the library, or the user's favorites). Empty = filters only.</summary>
     public IReadOnlyList<string> ReferenceIds { get; init; } = [];
     /// <summary>Language the work must be available in ("en", "ru"), or null for any.</summary>
@@ -46,7 +55,10 @@ public sealed record DiscoverRequest
     public IReadOnlyList<DiscoverTag> Tags { get; init; } = [];
     public bool IncludeOwned { get; init; }
     public IReadOnlySet<string> OwnedIds { get; init; } = new HashSet<string>();
-    public string Key => string.Join("|", ReferenceIds.Order()) + $"|{Language}|{Length}|{string.Join(",", Tags.Select(t => t.Id).Order())}";
+    /// <summary>v1.31 works never listed (Hide titles in Want to read). Applied when ranking, so the list fills up with others.</summary>
+    public IReadOnlySet<string> HiddenIds { get; init; } = new HashSet<string>();
+    /// <summary>What VNDB is asked (the in-memory cache key). Owned and hidden works are applied after, when ranking.</summary>
+    public string Key => string.Join("|", ReferenceIds.Order()) + $"|{Language}|{Length}|{string.Join(",", Tags.Select(t => t.Id).Order())}|{(TagMode == TagMatch.All && Tags.Count > 1 ? "all" : "any")}";
 }
 
 /// <summary>
@@ -94,10 +106,38 @@ public static class VndbDiscovery
         return extra.Concat(fromRefs).DistinctBy(t => t.Id).Take(max + extra.Count()).ToList();
     }
 
+    /// <summary>
+    /// v1.31 the user's chosen tags as one VNDB predicate every result must satisfy: any of them or all of them (spoiler-free,
+    /// clearly applying; VNDB also counts a tag's child tags, e.g. Mystery includes Murder Mystery). Null when none are chosen.
+    /// </summary>
+    public static JsonNode? TagConstraint(IReadOnlyList<DiscoverTag> tags, TagMatch mode)
+    {
+        if (tags.Count == 0) return null;
+        if (tags.Count == 1) return TagPred(tags[0]);
+        var list = new JsonArray(mode == TagMatch.All ? "and" : "or");
+        foreach (var t in tags) list.Add(TagPred(t));
+        return list;
+    }
+
+    private static JsonArray TagPred(DiscoverTag t) => new("tag", "=", new JsonArray(t.Id, 0, 1.2));
+
+    /// <summary>The tags that describe the references (similarity), never the user's own picks (those are required instead).</summary>
+    public static List<DiscoverTag> SimilarityTags(IEnumerable<DiscoverVn> refs, IEnumerable<DiscoverTag> picked, int max = 6)
+    {
+        var mine = picked.Select(t => t.Id).ToHashSet();
+        return SearchTags(refs, [], max + mine.Count).Where(t => !mine.Contains(t.Id)).Take(max).ToList();
+    }
+
+    /// <summary>A query restricted to the user's tags (<paramref name="required"/>); the original filter when there are none.</summary>
+    public static JsonNode Require(JsonNode filter, JsonNode? required) =>
+        required is null ? filter : new JsonArray("and", filter.DeepClone(), required.DeepClone());
+
     /// <summary>The main candidate query: any of the tags (spoiler-free, clearly applying), language, length, not the references.</summary>
-    public static JsonNode CandidateFilter(IReadOnlyList<DiscoverTag> tags, string? language, int? length, IEnumerable<string> excludeIds)
+    /// <param name="required">v1.31 the user's tags (<see cref="TagConstraint"/>): every candidate must satisfy it.</param>
+    public static JsonNode CandidateFilter(IReadOnlyList<DiscoverTag> tags, string? language, int? length, IEnumerable<string> excludeIds, JsonNode? required = null)
     {
         var and = new JsonArray("and");
+        if (required is not null) and.Add(required.DeepClone());
         if (tags.Count == 1) and.Add(TagPred(tags[0]));
         else if (tags.Count > 1) { var or = new JsonArray("or"); foreach (var t in tags) or.Add(TagPred(t)); and.Add(or); }
         if (!string.IsNullOrWhiteSpace(language)) and.Add(new JsonArray("lang", "=", language));
@@ -105,8 +145,6 @@ public static class VndbDiscovery
         foreach (var id in excludeIds) and.Add(new JsonArray("id", "!=", id));
         and.Add(new JsonArray("votecount", ">=", 10)); // enough votes for the rating and tags to mean something
         return and.Count == 2 ? and[1]!.DeepClone() : and;
-
-        static JsonArray TagPred(DiscoverTag t) => new("tag", "=", new JsonArray(t.Id, 0, 1.2));
     }
 
     public static bool PassesFilters(DiscoverVn vn, string? language, int? length) =>
@@ -124,7 +162,7 @@ public static class VndbDiscovery
         var results = new List<DiscoverResult>();
         foreach (var c in candidates.DistinctBy(c => c.Id, StringComparer.OrdinalIgnoreCase))
         {
-            if (refIds.Contains(c.Id)) continue;
+            if (refIds.Contains(c.Id) || req.HiddenIds.Contains(c.Id)) continue;
             bool owned = req.OwnedIds.Contains(c.Id);
             if (owned && !req.IncludeOwned) continue;
             var cTags = c.Tags.Where(t => t.Spoiler == 0 && !t.Lie && t.Rating >= 1.0).ToDictionary(t => t.Id, t => t);
@@ -137,13 +175,18 @@ public static class VndbDiscovery
             var rel = relations.FirstOrDefault(x => string.Equals(x.Rel.Id, c.Id, StringComparison.OrdinalIgnoreCase));
             var dev = refDevs.FirstOrDefault(x => c.Developers.Any(d => d.Id == x.Dev.Id));
 
-            double score = shared.Sum(s => s.Weight) + picked.Count * 1.5;
+            // v1.31: every candidate already satisfies the chosen tags (VNDB filtered them); how strongly it is tagged with them
+            // counts (a 2.8 Mystery ranks above a 1.3 one). Similarity to the references orders the rest.
+            double score = shared.Sum(s => s.Weight) + picked.Sum(t => 0.5 + Math.Clamp(t.Rating, 0, 3)) * 2.0;
             if (rel.Ref is not null) score += rel.Rel.Official ? 6 : 2.5;
             if (dev.Ref is not null) score += 1.5;
-            if (c.Rating is double r) score += Math.Clamp((r - 60) / 40, 0, 1) * 0.8;
-            if (score <= 0 && refs.Count > 0) continue;
+            if (c.Rating is double r) score += Math.Clamp((r - 60) / 40, 0, 1) * (refs.Count > 0 ? 0.8 : 3.0);
+            if (score <= 0 && refs.Count > 0 && req.Tags.Count == 0) continue;
 
-            results.Add(new DiscoverResult(c, Math.Round(score, 3), Reason(c, shared.Select(s => (s.Tag.Name, s.Ref.Title)).ToList(), picked, rel, dev, refs.Count), owned));
+            var reason = Reason(c, shared.Select(s => (s.Tag.Name, s.Ref.Title)).ToList(), picked, rel, dev, refs.Count);
+            if (req.Tags.Count > 0 && !reason.StartsWith("Tagged", StringComparison.Ordinal))
+                reason = picked.Count > 0 ? $"{string.Join(", ", picked.Take(2).Select(t => t.Name))} · {reason}" : $"Matches your tags · {reason}";
+            results.Add(new DiscoverResult(c, Math.Round(score, 3), reason, owned) { MatchedTags = picked.Select(t => t.Name).ToList() });
         }
         return results.OrderByDescending(r => r.Score).ThenByDescending(r => r.Vn.Rating ?? 0).ThenBy(r => r.Vn.Id, StringComparer.Ordinal).Take(max).ToList();
     }

@@ -32,7 +32,7 @@ public sealed class VndbClient : IDisposable
 
     public VndbClient(HttpMessageHandler? handler = null, string endpoint = DefaultEndpoint, TimeSpan? timeout = null, TimeSpan? spacing = null)
     {
-        _http = new HttpClient(handler ?? new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All }, disposeHandler: true)
+        _http = new HttpClient(handler ?? new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, ConnectCallback = RaceConnectAsync, MaxConnectionsPerServer = 6, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }, disposeHandler: true)
         {
             BaseAddress = new Uri(endpoint),
             Timeout = System.Threading.Timeout.InfiniteTimeSpan, // per-request timeouts below, so cancellation and timeout are distinguishable
@@ -43,6 +43,49 @@ public sealed class VndbClient : IDisposable
     }
 
     public TimeSpan Timeout { get; }
+
+    /// <summary>
+    /// v1.31 connects like "Happy Eyeballs": every resolved address (IPv4 first, then IPv6) is tried, the next one 250 ms after the
+    /// previous started, and the first to connect wins. Cause: on a network where IPv6 is broken, a connection to t.vndb.org's
+    /// IPv6 address could hang for Windows' ~21 s connect timeout before failing, so screenshots appeared late or never (seen on
+    /// the owner's TV and reproduced here: "connection attempt failed … (t.vndb.org:443)" after 21 s while IPv4 connects in 40 ms).
+    /// </summary>
+    internal static async ValueTask<Stream> RaceConnectAsync(SocketsHttpConnectionContext ctx, CancellationToken ct)
+    {
+        var addrs = await System.Net.Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, ct).ConfigureAwait(false);
+        var ordered = addrs.Where(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            .Concat(addrs.Where(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)).ToList();
+        if (ordered.Count == 0) throw new HttpRequestException($"No address for {ctx.DnsEndPoint.Host}");
+        using var all = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        all.CancelAfter(TimeSpan.FromSeconds(12));
+        var attempts = new List<Task<System.Net.Sockets.Socket>>();
+        Exception? last = null;
+        async Task<System.Net.Sockets.Socket> One(System.Net.IPAddress ip, int delayMs)
+        {
+            if (delayMs > 0) await Task.Delay(delayMs, all.Token).ConfigureAwait(false);
+            var sock = new System.Net.Sockets.Socket(ip.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try { await sock.ConnectAsync(ip, ctx.DnsEndPoint.Port, all.Token).ConfigureAwait(false); return sock; }
+            catch (Exception ex) when (ex is not OperationCanceledException || !all.IsCancellationRequested || sw.ElapsedMilliseconds > 5000) { sock.Dispose(); Log.Info($"VNDB connect {ctx.DnsEndPoint.Host} {ip} failed after {sw.ElapsedMilliseconds} ms: {ex.GetType().Name} {ex.Message}"); throw; }
+            catch { sock.Dispose(); throw; }
+        }
+        for (int i = 0; i < ordered.Count; i++) attempts.Add(One(ordered[i], i * 250));
+        var pending = attempts.ToList();
+        while (pending.Count > 0)
+        {
+            var done = await Task.WhenAny(pending).ConfigureAwait(false);
+            pending.Remove(done);
+            if (done.IsCompletedSuccessfully)
+            {
+                all.Cancel(); // the others stop; any that still connect are closed
+                foreach (var other in pending) _ = other.ContinueWith(t => { if (t.IsCompletedSuccessfully) t.Result.Dispose(); }, TaskScheduler.Default);
+                return new System.Net.Sockets.NetworkStream(done.Result, ownsSocket: true);
+            }
+            last = done.Exception?.InnerException ?? last;
+        }
+        ct.ThrowIfCancellationRequested();
+        throw new HttpRequestException($"Couldn't connect to {ctx.DnsEndPoint.Host}:{ctx.DnsEndPoint.Port}", last);
+    }
 
     // ---------- Queries ----------
 

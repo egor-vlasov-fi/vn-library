@@ -269,7 +269,7 @@ public partial class MainWindow
     private EntryViewModel? TvGameOf(FrameworkElement? f)
     {
         if (f is null) return null;
-        if (TvRecentList.IsAncestorOf(f) || TvLibraryList.IsAncestorOf(f)) return f.DataContext as EntryViewModel;
+        if (TvRecentList.IsAncestorOf(f) || TvLibraryList.IsAncestorOf(f) || TvLibCarouselCanvas.IsAncestorOf(f)) return f.DataContext as EntryViewModel; // v1.31 carousel
         if (TvPlayNextList.IsAncestorOf(f) || TvQueueBar.IsAncestorOf(f)) return (f.DataContext as PlayNextRowViewModel)?.Entry;
         return null;
     }

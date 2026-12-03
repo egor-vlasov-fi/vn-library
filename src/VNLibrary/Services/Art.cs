@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using VNLibrary.Core;
+using VNLibrary.Core.Models;
 
 namespace VNLibrary.Services;
 
@@ -11,6 +12,28 @@ namespace VNLibrary.Services;
 public static class Art
 {
     /// <summary>Loads an image without locking the file. Returns null if it can't be decoded.</summary>
+    /// <summary>
+    /// v1.31 <paramref name="src"/> drawn into a frame of the given shape with <see cref="ArtFramingMath.Layout"/> (focus, Fit /
+    /// Fill, zoom), as a frozen bitmap <paramref name="width"/> pixels wide (Fit leaves dark bars).
+    /// </summary>
+    public static BitmapSource Framed(BitmapSource src, double aspect, ArtFraming framing, int width)
+    {
+        int w = Math.Max(16, width), h = Math.Max(16, (int)Math.Round(w / aspect));
+        var r = ArtFramingMath.Layout(src.PixelWidth, src.PixelHeight, w, h, framing);
+        var dv = new System.Windows.Media.DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x0B, 0x08, 0x09)), null, new System.Windows.Rect(0, 0, w, h));
+            dc.PushClip(new System.Windows.Media.RectangleGeometry(new System.Windows.Rect(0, 0, w, h)));
+            dc.DrawImage(src, new System.Windows.Rect(r.X, r.Y, r.Width, r.Height));
+            dc.Pop();
+        }
+        var bmp = new RenderTargetBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bmp.Render(dv);
+        bmp.Freeze();
+        return bmp;
+    }
+
     public static BitmapSource? Load(string? path, int decodeWidth)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;

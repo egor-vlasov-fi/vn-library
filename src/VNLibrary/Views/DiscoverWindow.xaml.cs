@@ -28,7 +28,13 @@ public sealed class DiscoverRow : ViewModels.ObservableObject
     public string Title => Result.Vn.Title;
     public string Reason => Result.Reason;
     public bool Owned => Result.Owned;
-    public ImageSource? Cover { get; init; }
+    private ImageSource? _cover;
+    /// <summary>The cover once loaded (v1.31: arrives asynchronously from the app's cache; bind to it).</summary>
+    public ImageSource? Cover { get => _cover; set => Set(ref _cover, value); }
+    /// <summary>v1.31 the permitted cover's address (null when there is none or the content filter hides it).</summary>
+    public string? CoverUrl { get; init; }
+    /// <summary>A cover is shown (loaded or still loading).</summary>
+    public bool HasCover => CoverUrl is not null || Cover is not null;
     public string CoverNote { get; init; } = "";
     public string Facts
     {
@@ -332,6 +338,8 @@ public partial class DiscoverWindow : Window, IPadDialog
         _cts?.Cancel();
         var cts = _cts = new CancellationTokenSource();
         var ct = cts.Token;
+        int seq = ++_searchSeq; // v1.31: only the newest search may change the results or the status
+        bool Current() => seq == _searchSeq && !ct.IsCancellationRequested;
         string? lang = (LangBox.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } l ? l : null;
         int? length = (LengthBox.SelectedItem as ComboBoxItem)?.Tag is string lt && int.TryParse(lt, out var ln) && ln > 0 ? ln : null;
         var refs = ModeGame.IsChecked == true && GameBox.SelectedItem is DiscoverGame g ? new List<string> { g.VnId }
@@ -344,6 +352,10 @@ public partial class DiscoverWindow : Window, IPadDialog
         // v1.30: the last successful results stay listed while searching and when the request fails (Retry is offered).
         bool hadRows = CurrentRows.Count > 0;
         LastError = null;
+        LastWasEmpty = false;
+        var state = GetState();
+        string summary = FilterSummary;
+        Requested = (state, summary);
         SetBusy(true);
         if (!hadRows) ShowEmpty("Searching VNDB…", "This takes a few seconds.", retry: false);
         else StatusText.Text = "Searching VNDB…";
@@ -351,34 +363,48 @@ public partial class DiscoverWindow : Window, IPadDialog
         try
         {
             var tags = _tags.ToList(); // v1.24: chosen from the picker, ids already known
-            var req = new DiscoverRequest { ReferenceIds = refs, Language = lang, Length = length, Tags = tags, IncludeOwned = OwnedCheck.IsChecked == true, OwnedIds = _owned };
-            Log.Info($"Discover: {(refs.Count == 0 ? "filters only" : $"{refs.Count} reference(s) {string.Join(",", refs)}")}, language {lang ?? "any"}, length {length?.ToString() ?? "any"}, tags {string.Join(",", tags.Select(t => t.Id))}, owned {req.IncludeOwned}");
-            var (refVns, results, cached) = await Service.RunAsync(req, ct, p => Dispatcher.Invoke(() => StatusText.Text = p));
-            if (ct.IsCancellationRequested) return;
             var saved = Wishlist.Items().Select(i => i.VnId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var req = new DiscoverRequest
+            {
+                ReferenceIds = refs, Language = lang, Length = length, Tags = tags, TagMode = TagMode,
+                IncludeOwned = OwnedCheck.IsChecked == true, OwnedIds = _owned,
+                HiddenIds = HideWanted ? saved : new HashSet<string>(),
+            };
+            Log.Info($"Discover #{seq}: {(refs.Count == 0 ? "filters only" : $"{refs.Count} reference(s) {string.Join(",", refs)}")}, language {lang ?? "any"}, length {length?.ToString() ?? "any"}, tags {string.Join(",", tags.Select(t => t.Id))} ({TagMode}), owned {req.IncludeOwned}, hide saved {HideWanted} ({req.HiddenIds.Count}); key {req.Key}");
+            var plan = DebugPlanStep();
+            if (plan.StartsWith("delay", StringComparison.Ordinal) && int.TryParse(plan[5..], out int ms)) { Log.Info($"Discover #{seq}: debug delay {ms} ms (not cancellable: a late answer must be dropped, not shown)"); await Task.Delay(ms); }
+            if (plan == "fail") throw new VndbException(VndbErrorKind.Offline, "VNDB couldn't be reached (simulated for testing).");
+            var (refVns, results, cached) = plan == "empty" ? (new List<DiscoverVn>(), new List<DiscoverResult>(), false)
+                : await Service.RunAsync(req, ct, p => Dispatcher.Invoke(() => { if (Current()) StatusText.Text = p; }));
+            if (!Current()) { Log.Info($"Discover #{seq}: finished after a newer search started; its {results.Count} result(s) were dropped"); return; }
             var rows = results.Select(r => MakeRow(r)).ToList();
             foreach (var row in rows) row.IsSaved = saved.Contains(row.Result.Vn.Id);
             Results.ItemsSource = rows;
             LastError = null;
+            LastWasEmpty = rows.Count == 0;
+            Applied = (state, summary, rows.Count, req.Key);
             ResultsChanged?.Invoke();
             string basis = refs.Count == 0 ? "your filters" : refs.Count == 1 ? (refVns.FirstOrDefault()?.Title ?? "the game") : $"{refVns.Count} favorites";
             StatusText.Text = $"{rows.Count} suggestion{(rows.Count == 1 ? "" : "s")} based on {basis}{(cached ? " (from the last few minutes)" : "")}{(notes.Count > 0 ? $"; {string.Join(", ", notes)}" : "")}.";
             if (rows.Count == 0)
-                ShowEmpty("No suggestions", "Nothing matched. Try another language or length, fewer tags, or include games you own.", retry: false);
+                ShowEmpty("No matches", "Nothing on VNDB matches all of these filters. Try Match any, fewer tags, another language or length, or include games you own.", retry: false);
             else EmptyPanel.Visibility = Visibility.Collapsed;
-            Log.Info($"Discover: {rows.Count} result(s){(cached ? " (cached)" : "")}");
+            Log.Info($"Discover #{seq}: {rows.Count} result(s){(cached ? " (cached)" : "")}: {string.Join(",", rows.Select(r => r.Result.Vn.Id))}; applied: {summary}");
             // v1.29 TV tab: the page puts focus on the first suggested poster (one place to land); elsewhere the first result row.
             if (rows.Count > 0) Dispatcher.BeginInvoke(() => { ResultsScroll.ScrollToTop(); if (!_tabMode && ResultButton(0) is { } first) PadNavigator.SetFocus(first); }, System.Windows.Threading.DispatcherPriority.Loaded);
             Log.Info($"Discover: {rows.Count(r => r.IsSaved)} of the results already in Want to read");
         }
         catch (OperationCanceledException)
         {
+            if (seq != _searchSeq) { Log.Info($"Discover #{seq}: superseded by #{_searchSeq}; nothing shown"); return; } // the newer search owns the status
+            Requested = null;
             if (CurrentRows.Count == 0) ShowEmpty("Search cancelled", "Nothing was changed.", retry: true);
             else StatusText.Text = "Search cancelled; the previous suggestions are still here.";
         }
         catch (VndbException ex)
         {
-            Log.Warn($"Discover failed ({ex.Kind}): {ex.Message}");
+            Log.Warn($"Discover #{seq} failed ({ex.Kind}): {ex.Message}");
+            if (seq != _searchSeq) return;
             string title = ex.Kind switch
             {
                 VndbErrorKind.Offline => "VNDB can't be reached",
@@ -387,31 +413,52 @@ public partial class DiscoverWindow : Window, IPadDialog
                 _ => "VNDB couldn't answer",
             };
             LastError = $"{title}. {ex.Message}";
+            LastErrorTitle = title;
             if (CurrentRows.Count == 0) { ShowEmpty(title, ex.Message + " Pick from my library still works offline.", retry: true); StatusText.Text = ""; }
             else StatusText.Text = $"{title}; the previous suggestions are still here. Try again in a moment.";
         }
-        finally { if (ReferenceEquals(_cts, cts)) SetBusy(false); SearchStateChanged?.Invoke(); }
+        finally { if (seq == _searchSeq) SetBusy(false); SearchStateChanged?.Invoke(); }
     }
+
+    private int _searchSeq;
+
+    /// <summary>v1.31 the short reason of the last failure ("VNDB can't be reached").</summary>
+    public string? LastErrorTitle { get; private set; }
+
+    /// <summary>v1.31 the filters behind the results on screen (null before the first search), their summary and count.</summary>
+    public (RefineState State, string Summary, int Count, string Key)? Applied { get; private set; }
+
+    /// <summary>v1.31 the filters of the running (or last failed) search, until it succeeds.</summary>
+    public (RefineState State, string Summary)? Requested { get; private set; }
+
+    /// <summary>v1.31 the last search finished with no matches (nothing was relaxed).</summary>
+    public bool LastWasEmpty { get; private set; }
+
+    /// <summary>
+    /// v1.31 verification only (debug-window launches): VNLIBRARY_DEBUG_DISCOVER_PLAN="ok,fail,delay3000,empty" decides each search
+    /// in turn (fail: as if VNDB were unreachable; delayN: waits N ms first; empty: no matches); past the list, searches run normally.
+    /// </summary>
+    private string DebugPlanStep()
+    {
+        if (Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW") is not { Length: > 0 } || Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_DISCOVER_PLAN") is not { Length: > 0 } plan) return "";
+        var steps = plan.Split(',', StringSplitOptions.TrimEntries);
+        return _planAt < steps.Length ? steps[_planAt++] : "";
+    }
+    private int _planAt;
 
     private static DiscoverRow MakeRow(DiscoverResult r)
     {
         var v = r.Vn;
         // The app's image rule (VndbImage.IsSensitive): flagged covers are not shown.
         bool hidden = v.ImageSexual >= 1 || v.ImageViolence >= 1.5;
-        ImageSource? cover = null;
-        string note = (v.ThumbnailUrl ?? v.ImageUrl) is null ? "No cover" : "";
-        if (hidden) note = "Cover hidden (content filter)";
-        else if ((v.ThumbnailUrl ?? v.ImageUrl) is string url && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" && u.Host.EndsWith("vndb.org"))
-        {
-            try
-            {
-                var bi = new BitmapImage();
-                bi.BeginInit(); bi.UriSource = u; bi.DecodePixelWidth = 144; bi.CacheOption = BitmapCacheOption.OnLoad; bi.EndInit();
-                cover = bi;
-            }
-            catch { note = "No cover"; }
-        }
-        return new DiscoverRow { Result = r, Cover = cover, CoverNote = note };
+        string? url = (v.ImageUrl ?? v.ThumbnailUrl) is string u0 && Uri.TryCreate(u0, UriKind.Absolute, out var u) && u.Scheme == "https" && u.Host.EndsWith("vndb.org") ? u0 : null;
+        string note = hidden ? "Cover hidden (content filter)" : url is null ? "No cover" : "";
+        var row = new DiscoverRow { Result = r, CoverNote = note, CoverUrl = hidden ? null : url };
+        // v1.31 one cover per title, through the app's cache (see RemoteImages); the form and the TV posters share it.
+        if (row.CoverUrl is { } cu)
+            _ = RemoteImages.LoadAsync(cu, 460).ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } img) row.Cover = img; },
+                System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
+        return row;
     }
 
     private void ShowEmpty(string title, string text, bool retry)

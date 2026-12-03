@@ -11,19 +11,46 @@ namespace VNLibrary.Views;
 public partial class DiscoverWindow
 {
     /// <summary>The filters as one value: taken when Refine opens, put back when it is left without Find suggestions.</summary>
-    public sealed record RefineState(int Mode, int GameIndex, int LangIndex, int LengthIndex, bool Owned, IReadOnlyList<DiscoverTag> Tags);
+    public sealed record RefineState(int Mode, int GameIndex, int LangIndex, int LengthIndex, bool Owned, IReadOnlyList<DiscoverTag> Tags,
+        TagMatch TagMode = TagMatch.Any, bool HideWanted = false)
+    {
+        /// <summary>v1.31 the same search (tags compared by id, in any order).</summary>
+        public bool SameAs(RefineState? o) => o is not null && Mode == o.Mode && (Mode != 0 || GameIndex == o.GameIndex) && LangIndex == o.LangIndex
+            && LengthIndex == o.LengthIndex && Owned == o.Owned && HideWanted == o.HideWanted && (Tags.Count < 2 || TagMode == o.TagMode)
+            && Tags.Select(t => t.Id).Order().SequenceEqual(o.Tags.Select(t => t.Id).Order());
+    }
 
     public RefineState GetState() => new(ModeGame.IsChecked == true ? 0 : ModeFavorites.IsChecked == true ? 1 : 2, GameBox.SelectedIndex,
-        LangBox.SelectedIndex, LengthBox.SelectedIndex, OwnedCheck.IsChecked == true, _tags.ToList());
+        LangBox.SelectedIndex, LengthBox.SelectedIndex, OwnedCheck.IsChecked == true, _tags.ToList(), TagMode, HideWanted);
 
     public void SetState(RefineState s)
     {
         SetMode(s.Mode);
         if (s.GameIndex >= 0 && s.GameIndex < GameBox.Items.Count) GameBox.SelectedIndex = s.GameIndex;
         LangBox.SelectedIndex = s.LangIndex; LengthBox.SelectedIndex = s.LengthIndex; OwnedCheck.IsChecked = s.Owned;
+        MatchAllCheck.IsChecked = s.TagMode == TagMatch.All; HideWantedCheck.IsChecked = s.HideWanted;
         _tags.Clear(); _tags.AddRange(s.Tags);
         BuildTagPicker();
     }
+
+    /// <summary>v1.31 the normal search: from the first library game (or filters only), any language and length, no tags (Match any),
+    /// owned games and saved titles shown as usual. Applied by the next Find suggestions.</summary>
+    public RefineState DefaultState => new(_games.Count > 0 ? 0 : 2, _games.Count > 0 ? 0 : -1, 0, 0, false, [], TagMatch.Any, false);
+
+    public void ResetFilters()
+    {
+        SetState(DefaultState);
+        Log.Info("Discover: filters reset to the defaults");
+    }
+
+    /// <summary>v1.31 the filters were changed since the results on screen were found (Find suggestions applies them).</summary>
+    public bool Pending => Applied is { } a && !GetState().SameAs(a.State);
+
+    /// <summary>v1.31 a result needs any of the chosen tags, or all of them.</summary>
+    public TagMatch TagMode { get => MatchAllCheck.IsChecked == true ? TagMatch.All : TagMatch.Any; set => MatchAllCheck.IsChecked = value == TagMatch.All; }
+
+    /// <summary>v1.31 titles saved to Want to read are left out of the suggestions (independent of games you own).</summary>
+    public bool HideWanted { get => HideWantedCheck.IsChecked == true; set => HideWantedCheck.IsChecked = value; }
 
     // ---------- Source ----------
     public IReadOnlyList<string> ModeNames => ["A game in my library", "My favorites", "Filters only"];
@@ -83,13 +110,22 @@ public partial class DiscoverWindow
                 1 => "Like my favorites",
                 _ => "Filters only",
             });
-            if (_tags.Count > 0) parts.Add(string.Join(", ", _tags.Select(t => t.Name)));
+            if (_tags.Count > 0) parts.Add(TagsText);
             if (LangBox.SelectedIndex > 0) parts.Add(LanguageNames[LangBox.SelectedIndex]);
             if (LengthBox.SelectedIndex > 0) parts.Add(LengthNames[LengthBox.SelectedIndex]);
             if (IncludeOwned) parts.Add("including games I own");
+            if (HideWanted) parts.Add("hiding Want to read");
             return string.Join("  ·  ", parts);
         }
     }
+
+    /// <summary>v1.31 "Mystery or Romance" (Match any) / "Mystery and Romance" (Match all).</summary>
+    public string TagsText => _tags.Count switch
+    {
+        0 => "",
+        1 => _tags[0].Name,
+        _ => string.Join(", ", _tags.Take(_tags.Count - 1).Select(t => t.Name)) + (TagMode == TagMatch.All ? " and " : " or ") + _tags[^1].Name,
+    };
 
     // ---------- Search state (for the compact TV status line) ----------
     public bool Busy => CancelSearchButton.Visibility == System.Windows.Visibility.Visible;

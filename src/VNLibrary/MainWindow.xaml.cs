@@ -1652,6 +1652,7 @@ public partial class MainWindow : Window
         if (items.Count == 0) return;
         _focusBeforeOverlay = Keyboard.FocusedElement;
         _viewerEntryId = sel.Id;
+        _viewerWantId = null; UpdateViewerArtActions(); // v1.31 a library edition: Set as banner, not the saved-title actions
         ViewerSetBanner.Visibility = Visibility.Visible; // v1.24: hidden for Want to read screenshots
         _viewerItems = items;
         _viewerIndex = Math.Clamp(index, 0, items.Count - 1);
@@ -1897,6 +1898,7 @@ public partial class MainWindow : Window
             else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { CloseNoteEditor(save: true); e.Handled = true; }
             return; // typing goes to the note
         }
+        if (FrameEditorOpen) { if (FrameKey(e)) e.Handled = true; return; } // v1.31 artwork framing
         if (ViewerOverlay.Visibility == Visibility.Visible)
         {
             if (ViewerKey(e)) { e.Handled = true; return; } // v1.25 H / Ctrl+C / Ctrl+S

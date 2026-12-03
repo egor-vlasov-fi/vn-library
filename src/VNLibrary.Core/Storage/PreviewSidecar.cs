@@ -35,6 +35,7 @@ public sealed class PreviewSidecar
         "glassEnabled", "theme", "showContinueBanner", "screenshotKey", "shutterSound", "librarySort", "textScale",
         "controllerNavigation", "returnToLauncherOnExit", "tvUiSize", "tvLaunchSheet", "tvMotion",
         "tvAccent", "tvBackground", "tvBackgroundImage", "tvWelcome", "tvWelcomeImage", "tvWelcomeStart", "tvLastPage", // v1.26
+        "tvLibraryView", // v1.31
         "tvSounds", "tvSoundVolume", // v1.28
         "collectionSort", "pinnedCollections", // v1.29
     ];

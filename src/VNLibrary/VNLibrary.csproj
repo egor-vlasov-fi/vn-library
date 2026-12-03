@@ -18,5 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\VNLibrary.Core\VNLibrary.Core.csproj" />
     <Resource Include="Assets\app.ico" />
+    <!-- v1.31 original Discover Refine tag illustrations (tools\VNLibrary.TagArt) -->
+    <Resource Include="Assets\TagArt\*.jpg" />
   </ItemGroup>
 </Project>

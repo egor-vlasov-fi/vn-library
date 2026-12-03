@@ -51,7 +51,7 @@ public partial class MainWindow
         WatchTvDetails(vm);
         FillTvDetailsText(vm);
         RefreshSaves(vm, "TV Details opened"); // v1.23 Phase 5A
-        TvDetailsDescription.Text = vm.HasDescription ? vm.Description : "No description yet.";
+        _tvDescFull = TvDetailsDescription.Text = vm.HasDescription ? vm.Description : "No description yet.";
         TvDetailsDescription.FontStyle = vm.HasDescription ? FontStyles.Normal : FontStyles.Italic;
         ResetReadMoreVisuals();
         TvDetailsWide.Visibility = TvDetailsCoverHost.Visibility = Visibility.Collapsed;
@@ -119,7 +119,7 @@ public partial class MainWindow
     /// <summary>The page under Details that moves down and out (and back): the Continue rail and queue, or the Library grid and its filters.</summary>
     private FrameworkElement[] TvDetailsUnderlay(LibraryPage page) => page switch
     {
-        LibraryPage.Library => [TvLibraryScroll, TvFilterBar, TvCollectionHead, TvNoResults, TvLibraryEmpty],
+        LibraryPage.Library => [TvLibraryScroll, TvLibCarousel, TvFilterBar, TvCollectionHead, TvNoResults, TvLibraryEmpty], // v1.31 + carousel
         LibraryPage.WantToRead => [TvWantPage],
         _ => [TvContinueScroll, TvContinueEmpty],
     };
@@ -323,12 +323,16 @@ public partial class MainWindow
     /// At rest the synopsis shows as many whole lines as fit between the title and Play (2 to 5); Read more appears when text is
     /// hidden or there is a newest save to read. Expanded, the synopsis host reaches down to the footer.
     /// </summary>
+    /// <summary>v1.31 the whole synopsis (Read more shows it; at rest a measured preview that ends at a word with "…").</summary>
+    private string _tvDescFull = "";
+
     private void FitTvAbout()
     {
         if (!TvDetailsOpen) return;
         double lh = TvDetailsDescription.LineHeight;
         double width = Math.Max(200, TvDetailsReadHost.Width - TvDetailsScrollContent.Margin.Right);
-        var probe = new TextBlock { Text = TvDetailsDescription.Text, FontSize = TvDetailsDescription.FontSize, FontFamily = TvDetailsDescription.FontFamily, LineHeight = lh,
+        if (TvDetailsDescription.Text != _tvDescFull) TvDetailsDescription.Text = _tvDescFull;
+        var probe = new TextBlock { Text = _tvDescFull, FontSize = TvDetailsDescription.FontSize, FontFamily = TvDetailsDescription.FontFamily, LineHeight = lh,
             LineStackingStrategy = TvDetailsDescription.LineStackingStrategy, TextWrapping = TextWrapping.Wrap };
         probe.Measure(new Size(width, double.PositiveInfinity));
         int total = Math.Max(1, (int)Math.Round(probe.DesiredSize.Height / lh));
@@ -356,6 +360,14 @@ public partial class MainWindow
         int lines = Math.Clamp((int)Math.Floor(room / lh), 1, 6); // v1.30: up to six lines at rest
         bool hidden = total > lines;
         int shown = Math.Min(lines, total);
+        if (hidden)
+        {
+            // v1.31 the preview ends cleanly at a word with "…" (measured at this width and UI size); Read more shows it all.
+            double tw = TvDetailsDescription.ActualWidth > 50 ? TvDetailsDescription.ActualWidth : width;
+            var (preview, cut) = Controls.SynopsisFit.Fit(_tvDescFull, TvDetailsDescription, tw, shown);
+            TvDetailsDescription.Text = preview;
+            hidden = cut;
+        }
         TvDetailsReadHost.BeginAnimation(HeightProperty, null);
         TvDetailsReadHost.Height = shown * lh + 2;
         bool saves = TvSaveSection.Visibility == Visibility.Visible;
@@ -404,6 +416,7 @@ public partial class MainWindow
         double from = TvDetailsReadHost.ActualHeight;
         if (open)
         {
+            TvDetailsDescription.Text = _tvDescFull; // v1.31 the whole synopsis (the preview was cut at a word)
             Cue(UiCue.Confirm, "Read more");
             TvDetailsInfo.Visibility = Visibility.Collapsed;
             TvDetailsSynopsisLabel.Visibility = Visibility.Visible;

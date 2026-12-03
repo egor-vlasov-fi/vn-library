@@ -51,6 +51,10 @@ public sealed record WantToReadItem
     /// <summary>v1.23: VNDB's screenshots of the work (URLs and content ratings only). The page shows one as wide artwork only
     /// when it passes the library's screenshot filter and is already in the screenshot cache (works offline).</summary>
     public List<VndbImage> Screenshots { get; init; } = new();
+    /// <summary>v1.31 the user's background (TV backdrop / Desktop banner); null = automatic. Kept by Update from VNDB.</summary>
+    public WantArtOverride? BackgroundArt { get; init; }
+    /// <summary>v1.31 the user's poster (the shelf cover); null = the VNDB cover. Kept by Update from VNDB.</summary>
+    public WantArtOverride? PosterArt { get; init; }
 
     /// <summary>The same rule as library covers (<see cref="VndbImage.IsSensitive"/>): flagged covers are not shown or cached.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -63,6 +67,14 @@ public sealed record WantToReadItem
     [System.Text.Json.Serialization.JsonIgnore]
     public string VndbUrl => $"https://vndb.org/{VnId}";
 }
+
+/// <summary>
+/// v1.31 the user's own artwork for one slot of a saved work (background or poster): a copy in the data folder (it outlives the
+/// screenshot cache and works offline), where it came from, and its framing. Null slot: automatic artwork.
+/// </summary>
+public sealed record WantArtOverride(string File, string? SourceUrl, ArtFraming Framing, DateTime SetUtc);
+
+public enum WantArtSlot { Background, Poster }
 
 /// <summary>How a saved work relates to the playable library.</summary>
 public enum WantLinkKind { None, VndbLink, SteamAppId, Linked }
@@ -104,11 +116,18 @@ public static class WantToRead
                 DetailsUtc = item.DetailsUtc ?? old.DetailsUtc,
                 Releases = item.Releases.Count > 0 ? item.Releases : old.Releases,
                 Screenshots = item.Screenshots.Count > 0 ? item.Screenshots : old.Screenshots,
+                // v1.31 the user's artwork is only changed by SetArt (choose / reset), never by a details update
+                BackgroundArt = old.BackgroundArt,
+                PosterArt = old.PosterArt,
             };
         }
         // Duplicates that came in some other way (an older file, a merge) collapse to the first occurrence.
         return result.DistinctBy(i => i.VnId).ToList();
     }
+
+    /// <summary>v1.31 set or reset (null) one artwork slot of a saved work; everything else stays.</summary>
+    public static List<WantToReadItem> SetArt(IEnumerable<WantToReadItem> list, string vnId, WantArtSlot slot, WantArtOverride? art) =>
+        list.Select(i => NormalizeId(i.VnId) != NormalizeId(vnId) ? i : slot == WantArtSlot.Background ? i with { BackgroundArt = art } : i with { PosterArt = art }).ToList();
 
     public static List<WantToReadItem> Remove(IEnumerable<WantToReadItem> list, string vnId) =>
         list.Where(i => NormalizeId(i.VnId) != NormalizeId(vnId)).ToList();

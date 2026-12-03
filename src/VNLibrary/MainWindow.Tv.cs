@@ -322,11 +322,14 @@ public partial class MainWindow
         TvRecentInfo.Visibility = TvRecentClip.Visibility = anyRecent && !_tvQueueOpen ? Visibility.Visible : Visibility.Collapsed; // open Play Next takes the rail's place
         if (cont && !anyRecent && _vm.PlayNext.Count > 0 && !_tvQueueOpen) SetTvQueueOpen(true, "nothing played yet", focus: false);
         bool any = _vm.Entries.Count > 0;
-        TvLibraryScroll.Visibility = lib && _tvLibrary.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvLibraryScroll.Visibility = lib && _tvLibrary.Count > 0 && !LibCarousel ? Visibility.Visible : Visibility.Collapsed;
+        TvLibCarousel.Visibility = lib && _tvLibrary.Count > 0 && LibCarousel ? Visibility.Visible : Visibility.Collapsed; // v1.31
+        UpdateLibViewButton();
+        if (lib && LibCarousel && _tvLibrary.Count > 0 && (_libCarDirty || LibCar.Items.Count != _tvLibrary.Count)) RebuildLibCarousel();
         TvLibraryEmpty.Visibility = lib && !any ? Visibility.Visible : Visibility.Collapsed;
         TvNoResults.Visibility = lib && any && _tvLibrary.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         TvFilterBar.Visibility = lib && any ? Visibility.Visible : Visibility.Collapsed;
-        if (TvCollectionsOpen) TvLibraryScroll.Visibility = TvLibraryEmpty.Visibility = TvNoResults.Visibility = TvFilterBar.Visibility = Visibility.Collapsed; // v1.24 My Collections covers them
+        if (TvCollectionsOpen) TvLibraryScroll.Visibility = TvLibCarousel.Visibility = TvLibraryEmpty.Visibility = TvNoResults.Visibility = TvFilterBar.Visibility = Visibility.Collapsed; // v1.24 My Collections covers them
         UpdateTvCollectionHead(); // v1.25
         // v1.23: Want to read is a page here too (posters + the focused work's panel).
         TvWantPage.Visibility = want && _wantCards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -470,7 +473,7 @@ public partial class MainWindow
             else
             {
                 vm = vm is not null && _tvLibrary.Contains(vm) ? vm : _vm.Selected is { } s && _tvLibrary.Contains(s) ? s : _tvLibrary[0];
-                target = TvPart(TvLibraryList, vm, "cover");
+                target = LibCarousel ? LibCarouselFocusTarget(vm) : TvPart(TvLibraryList, vm, "cover"); // v1.31 Carousel view
             }
         }
         if (target is null) { Log.Warn($"TV Mode: no control to focus on {_tvPage}"); return false; }
@@ -488,6 +491,7 @@ public partial class MainWindow
         {
             FrameworkElement show = el;
             if (TvRecentList.IsAncestorOf(el)) { TvContinueScroll.ScrollToVerticalOffset(0); return; } // v1.29 the rail with its title area
+            if (TvLibCarouselCanvas.IsAncestorOf(el)) return; // v1.31 the carousel is always in view (a BringIntoView scrolled the page under the filters)
             else if (TvPlayNextList.IsAncestorOf(el) || TvQueueBar.IsAncestorOf(el)) show = TvQueueArea; // v1.27 posters and their bar together
             else if ((TvLibraryList.IsAncestorOf(el) || TvWantList.IsAncestorOf(el)) && VisualTreeHelper.GetParent(el) is FrameworkElement caption) show = caption;
             if (!show.IsVisible) return;
@@ -658,7 +662,7 @@ public partial class MainWindow
             // v1.23: Y goes to the shown work's main action; X opens its actions sheet (link, import, update, remove).
             if (_want is null) return true;
             if (cmd == NavCommand.Menu) OpenWantMenu(inTv ? f : TvWantMore, "X");
-            else { PadNavigator.SetFocus(TvWantPrimary); OnTvFocus(TvWantPrimary); }
+            else OpenWantDetails(_want, "Y"); // v1.31 the richer Details (its main action is the first button there)
             return true;
         }
         switch (cmd)
@@ -678,6 +682,7 @@ public partial class MainWindow
             default:
                 if (!inTv) { EnsureTvFocus(); return true; }
                 if (TvRailMove(f!, cmd)) return true;  // v1.29 the Continue rail
+                if (LibCarouselMove(f!, cmd)) return true; // v1.31 the Library carousel
                 if (TvQueueNav(f!, cmd)) return true;  // v1.29 Play Next entry, posters and buttons
                 if (_tvPage == LibraryPage.WantToRead && WantPanelMove(f!, cmd)) return true; // v1.25
                 if (f!.Tag is "cover" && cmd is NavCommand.Left or NavCommand.Right && TvLibraryList.IsAncestorOf(f))
