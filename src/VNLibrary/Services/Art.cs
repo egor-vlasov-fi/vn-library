@@ -1,0 +1,276 @@
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using VNLibrary.Core;
+using VNLibrary.Core.Models;
+
+namespace VNLibrary.Services;
+
+/// <summary>Image loading and generated placeholder artwork.</summary>
+public static class Art
+{
+    /// <summary>Loads an image without locking the file. Returns null if it can't be decoded.</summary>
+    /// <summary>
+    /// v1.31 <paramref name="src"/> drawn into a frame of the given shape with <see cref="ArtFramingMath.Layout"/> (focus, Fit /
+    /// Fill, zoom), as a frozen bitmap <paramref name="width"/> pixels wide (Fit leaves dark bars).
+    /// </summary>
+    public static BitmapSource Framed(BitmapSource src, double aspect, ArtFraming framing, int width)
+    {
+        int w = Math.Max(16, width), h = Math.Max(16, (int)Math.Round(w / aspect));
+        var r = ArtFramingMath.Layout(src.PixelWidth, src.PixelHeight, w, h, framing);
+        var dv = new System.Windows.Media.DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x0B, 0x08, 0x09)), null, new System.Windows.Rect(0, 0, w, h));
+            dc.PushClip(new System.Windows.Media.RectangleGeometry(new System.Windows.Rect(0, 0, w, h)));
+            dc.DrawImage(src, new System.Windows.Rect(r.X, r.Y, r.Width, r.Height));
+            dc.Pop();
+        }
+        var bmp = new RenderTargetBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bmp.Render(dv);
+        bmp.Freeze();
+        return bmp;
+    }
+
+    public static BitmapSource? Load(string? path, int decodeWidth)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var bi = new BitmapImage();
+            bi.BeginInit();
+            // Stream sources are never cached by WPF (and IgnoreImageCache throws without a UriSource).
+            bi.CacheOption = BitmapCacheOption.OnLoad;
+            bi.DecodePixelWidth = decodeWidth;
+            bi.StreamSource = fs;
+            bi.EndInit();
+            bi.Freeze();
+            return bi;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not load image {path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// v1.35 a large picture at no more than <paramref name="maxWidth"/> pixels and never wider than the file itself. <see cref="Load"/>
+    /// with a decode width above the original makes the decoder enlarge it (v1.34 decoded Virtue's Last Reward's 960×544 screenshot
+    /// at 3840×2304): one smoothing pass there and another when it is drawn. Here the display does the only enlargement.
+    /// </summary>
+    public static BitmapSource? LoadUpTo(string? path, int maxWidth)
+    {
+        if (PixelSize(path) is not { } size) return Load(path, maxWidth);
+        return Load(path, Math.Max(1, Math.Min(size.Width, maxWidth)));
+    }
+
+    /// <summary>
+    /// v1.24 covers: like <see cref="Load"/>, but a thin light scan border on any edge (<see cref="Core.Models.EdgeTrim"/>) is left
+    /// out, so a dark rounded poster has no light seam along its edges. Only the outer 1–2 decoded lines; the file is untouched.
+    /// </summary>
+    public static BitmapSource? LoadCover(string? path, int decodeWidth)
+    {
+        var src = Load(path, decodeWidth);
+        if (src is null || src.PixelWidth < 32 || src.PixelHeight < 32) return src;
+        try
+        {
+            var bgra = src.Format == PixelFormats.Bgra32 || src.Format == PixelFormats.Bgr32 ? src : new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+            int w = bgra.PixelWidth, h = bgra.PixelHeight;
+            double Lum(int x, int y, int cw, int ch)
+            {
+                var px = new byte[cw * ch * 4];
+                bgra.CopyPixels(new Int32Rect(x, y, cw, ch), px, cw * 4, 0);
+                double sum = 0;
+                for (int i = 0; i < px.Length; i += 4) sum += 0.114 * px[i] + 0.587 * px[i + 1] + 0.299 * px[i + 2];
+                return sum / (cw * ch);
+            }
+            int Edge(Func<int, double> line) => Core.Models.EdgeTrim.Lines(Enumerable.Range(0, 5).Select(line).ToArray());
+            int top = Edge(k => Lum(0, k, w, 1)), bottom = Edge(k => Lum(0, h - 1 - k, w, 1));
+            int left = Edge(k => Lum(k, 0, 1, h)), right = Edge(k => Lum(w - 1 - k, 0, 1, h));
+            if (top + bottom + left + right == 0) return src;
+            var crop = new CroppedBitmap(src, new Int32Rect(left, top, w - left - right, h - top - bottom));
+            crop.Freeze();
+            Log.Info($"Cover {Path.GetFileName(path)}: light edge lines left out (top {top}, right {right}, bottom {bottom}, left {left} px of {w}x{h})");
+            return crop;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not check cover edges of {path}: {ex.Message}");
+            return src;
+        }
+    }
+
+    /// <summary>
+    /// A small, heavily blurred copy for the ambient backdrop when no full-size background exists. Blurred once on the CPU,
+    /// so the window doesn't run a full-screen blur effect every frame; upscaling an already-blurred image stays smooth.
+    /// </summary>
+    public static BitmapSource? LoadSoft(string? path, int width = 192, int radius = 7)
+    {
+        var src = Load(path, width);
+        if (src is null) return null;
+        try
+        {
+            var bgra = new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+            int w = bgra.PixelWidth, h = bgra.PixelHeight, stride = w * 4;
+            var px = new byte[stride * h];
+            bgra.CopyPixels(px, stride, 0);
+            Core.Models.BoxBlur.Apply(px, w, h, radius);
+            var result = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, px, stride);
+            result.Freeze();
+            return result;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not blur image {path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    public static bool CanDecode(string path) => Load(path, 64) is not null;
+
+    private static readonly Dictionary<string, Core.Models.GameUiReport> UiCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>v1.21: does this picture show game UI along its bottom (text box, SAVE / LOAD bar)? Cached per file; null if unreadable.</summary>
+    public static Core.Models.GameUiReport? GameUi(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        lock (UiCache) if (UiCache.TryGetValue(path, out var hit)) return hit;
+        var src = Load(path, 320);
+        if (src is null) return null;
+        try
+        {
+            var bgra = new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+            int w = bgra.PixelWidth, h = bgra.PixelHeight, stride = w * 4;
+            var px = new byte[stride * h];
+            bgra.CopyPixels(px, stride, 0);
+            var r = Core.Models.GameUiDetector.Analyze(px, w, h);
+            lock (UiCache) UiCache[path] = r;
+            Log.Info($"Game UI check for {Path.GetFileName(path)}: {(r.HasUi ? $"UI from {r.UiTop:P0} of the height" : "clean")} (bottom detail ×{r.Score})");
+            return r;
+        }
+        catch (Exception ex) { Log.Warn($"Game UI check failed for {path}: {ex.Message}"); return null; }
+    }
+
+    /// <summary>Pixel size from the image header (no full decode). Null if unreadable.</summary>
+    public static (int Width, int Height)? PixelSize(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var dec = BitmapDecoder.Create(fs, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+            var f = dec.Frames[0];
+            return (f.PixelWidth, f.PixelHeight);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not read image size of {path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    public const int MinBackgroundWidth = 1280, MinBackgroundHeight = 720;
+    public static bool IsBackgroundSize((int Width, int Height)? s) => s is { } v && v.Width >= MinBackgroundWidth && v.Height >= MinBackgroundHeight;
+
+    /// <summary>Verification hook: VNLIBRARY_DEBUG_ART_DELAY_MS simulates slow disks/network for background loads.</summary>
+    public static readonly int DebugDelayMs = int.TryParse(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_ART_DELAY_MS"), out var d) ? Math.Clamp(d, 0, 20000) : 0;
+
+    private static readonly Dictionary<string, ImageSource> PlaceholderCache = new();
+
+    public static ImageSource CoverPlaceholder(string title, string edition) =>
+        Placeholder(title, edition, 400, 600, banner: false);
+
+    public static ImageSource BannerPlaceholder(string title, string edition) =>
+        Placeholder(title, edition, 1280, 480, banner: true);
+
+    private static ImageSource Placeholder(string title, string edition, int w, int h, bool banner)
+    {
+        var key = $"{banner}|{title}|{edition}";
+        lock (PlaceholderCache)
+            if (PlaceholderCache.TryGetValue(key, out var cached)) return cached;
+
+        uint hash = 2166136261;
+        foreach (var ch in (title + "\u0001" + edition).ToLowerInvariant()) hash = (hash ^ ch) * 16777619;
+        // Finalize (murmur3 fmix) so similar strings spread out, then pick from distinct, pleasant hues.
+        hash ^= hash >> 16; hash *= 0x85EBCA6B; hash ^= hash >> 13; hash *= 0xC2B2AE35; hash ^= hash >> 16;
+        double[] hues = [214, 258, 286, 322, 348, 14, 32, 168, 192, 236, 300, 120];
+        double hue = hues[hash % (uint)hues.Length];
+        // Quiet: low saturation and dark, so a missing cover sits calmly between real artwork.
+        var top = FromHsl(hue, 0.20, 0.19);
+        var bottom = FromHsl((hue + 30) % 360, 0.22, 0.08);
+
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            var rect = new Rect(0, 0, w, h);
+            dc.DrawRectangle(new LinearGradientBrush(top, bottom, new Point(0, 0), new Point(0.6, 1)), null, rect);
+            // Soft highlight
+            var glow = new RadialGradientBrush(Color.FromArgb(34, 255, 255, 255), Colors.Transparent)
+            { Center = new Point(0.25, 0.15), GradientOrigin = new Point(0.25, 0.15), RadiusX = 0.9, RadiusY = 0.7 };
+            dc.DrawRectangle(glow, null, rect);
+            // Fine diagonal lines
+            var linePen = new Pen(new SolidColorBrush(Color.FromArgb(7, 255, 255, 255)), 1.5);
+            for (int x = -h; x < w; x += 22) dc.DrawLine(linePen, new Point(x, h), new Point(x + h, 0));
+
+            var face = new Typeface(new FontFamily("Segoe UI Variable Display, Segoe UI"), FontStyles.Normal, FontWeights.Light, FontStretches.Normal);
+            var faceBold = new Typeface(new FontFamily("Segoe UI Variable Display, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+            var white = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255));
+            var dim = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255));
+
+            var initials = Initials(title);
+            var big = new FormattedText(initials, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, banner ? 190 : 150, dim, 1.0);
+            var titleText = new FormattedText(string.IsNullOrWhiteSpace(title) ? "Untitled" : title, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, faceBold, banner ? 54 : 34, white, 1.0)
+            {
+                MaxTextWidth = banner ? w * 0.6 : w - 56,
+                MaxLineCount = 3,
+                Trimming = TextTrimming.WordEllipsis,
+                TextAlignment = banner ? TextAlignment.Left : TextAlignment.Center,
+            };
+            if (banner)
+            {
+                dc.DrawText(big, new Point(w - big.Width - 70, (h - big.Height) / 2));
+                dc.DrawText(titleText, new Point(70, h - titleText.Height - 80));
+            }
+            else
+            {
+                dc.DrawText(big, new Point((w - big.Width) / 2, h * 0.36 - big.Height / 2));
+                dc.DrawText(titleText, new Point(28, h - titleText.Height - (string.IsNullOrWhiteSpace(edition) ? 44 : 78)));
+                if (!string.IsNullOrWhiteSpace(edition))
+                {
+                    var ed = new FormattedText(edition.ToUpperInvariant(), CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, faceBold, 17, dim, 1.0)
+                    { MaxTextWidth = w - 56, MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center };
+                    dc.DrawText(ed, new Point(28, h - 58));
+                }
+            }
+            dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)), 2), new Rect(1, 1, w - 2, h - 2));
+        }
+        var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(dv);
+        rtb.Freeze();
+        lock (PlaceholderCache) PlaceholderCache[key] = rtb;
+        return rtb;
+    }
+
+    private static string Initials(string title)
+    {
+        var words = (title ?? "").Split([' ', '-', '_', ':', '~', '!', '.'], StringSplitOptions.RemoveEmptyEntries);
+        var letters = words.Where(wd => char.IsLetterOrDigit(wd[0])).Take(2).Select(wd => char.ToUpperInvariant(wd[0])).ToArray();
+        if (letters.Length == 0 && title?.Length > 0) return title[..1].ToUpperInvariant();
+        return letters.Length == 0 ? "VN" : new string(letters);
+    }
+
+    private static Color FromHsl(double h, double s, double l)
+    {
+        double c = (1 - Math.Abs(2 * l - 1)) * s, x = c * (1 - Math.Abs(h / 60 % 2 - 1)), m = l - c / 2;
+        (double r, double g, double b) = h switch
+        {
+            < 60 => (c, x, 0d), < 120 => (x, c, 0d), < 180 => (0d, c, x),
+            < 240 => (0d, x, c), < 300 => (x, 0d, c), _ => (c, 0d, x),
+        };
+        return Color.FromRgb((byte)((r + m) * 255), (byte)((g + m) * 255), (byte)((b + m) * 255));
+    }
+}

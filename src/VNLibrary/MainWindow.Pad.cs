@@ -1,0 +1,752 @@
+﻿using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using VNLibrary.Core;
+using VNLibrary.Core.Input;
+using VNLibrary.Core.Launch;
+using VNLibrary.Core.Models;
+using VNLibrary.Core.Steam;
+using VNLibrary.Services;
+using VNLibrary.ViewModels;
+
+namespace VNLibrary;
+
+/// <summary>
+/// v1.14 controller navigation in the main window and the return from a game: where focus goes for each controller command,
+/// keeping focus on the same game when the shelf re-sorts, and restoring the page, scroll position, selection and focus after
+/// a launch fails or a game closes.
+/// </summary>
+public partial class MainWindow : IPadHost
+{
+    private PadNavigator _pad = null!;
+    /// <summary>The cover that last had keyboard focus, and whether focus should stay on covers (not moved to another control).</summary>
+    private Guid? _focusedCoverId;
+    private bool _coverFocusWanted;
+
+    /// <summary>Verification hook (VNLIBRARY_DEBUG_WINDOW only): WM_APP+0x54 with wParam = <see cref="NavCommand"/> acts like a controller press.</summary>
+    private const int WM_APP_DEBUG_NAV = 0x8000 + 0x54;
+
+    private void InitPad()
+    {
+        _pad = new PadNavigator(this, this);
+        _pad.PadModeChanged += () => Application.Current.Resources["MenuFocusRing"] = _pad.PadMode ? Brushes.White : Brushes.Transparent;
+        Loaded += (_, _) => _pad.Enabled = S.Settings.ControllerNavigation;
+        Library.GotKeyboardFocus += (_, e) =>
+        {
+            if (e.NewFocus is ListBoxItem { DataContext: EntryViewModel vm }) { _focusedCoverId = vm.Id; _coverFocusWanted = true; }
+        };
+        Library.LostKeyboardFocus += (_, e) =>
+        {
+            // Focus moved to another control in this window: stop following covers. Focus lost because a cover was
+            // re-created (sort, filter), or moved into a menu or dialog, keeps it.
+            if (e.NewFocus is Visual v && !ReferenceEquals(v, this) && IsAncestorOf(v) && !Library.IsAncestorOf(v) && !ReferenceEquals(v, Library))
+                _coverFocusWanted = false;
+        };
+        ((System.Collections.Specialized.INotifyCollectionChanged)Library.Items).CollectionChanged += (_, _) => QueueRefocusCover();
+        // v1.15 Continue rows: remember which game's button has focus, and keep it there when a launch reorders the list.
+        RecentList.GotKeyboardFocus += (_, e) =>
+        {
+            if (e.NewFocus is FrameworkElement { DataContext: EntryViewModel vm, Tag: string part }) _recentFocus = (vm.Id, part);
+        };
+        RecentList.LostKeyboardFocus += (_, e) =>
+        {
+            if (e.NewFocus is Visual v && !ReferenceEquals(v, this) && IsAncestorOf(v) && !RecentList.IsAncestorOf(v)) _recentFocus = null;
+        };
+        _vm.RecentChanging += () => _recentRefocus = RecentList.IsKeyboardFocusWithin || (_recentFocus is not null && PadNavigator.FocusOf(this) is null or Window) ? _recentFocus : null;
+        _vm.RecentChanged += () =>
+        {
+            if (_recentRefocus is not { } want) return;
+            _recentRefocus = null;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (NoteOverlay.Visibility == Visibility.Visible || OwnedWindows.OfType<Window>().Any(w => w.IsVisible)) return;
+                var vm = _vm.Recent.FirstOrDefault(x => x.Id == want.Id);
+                if (FocusRecent(vm ?? _vm.Recent.FirstOrDefault(), vm is null ? "play" : want.Part))
+                    Log.Info($"Continue: focus kept on {(vm is null ? "the first row" : $"'{vm}'")} after the list changed");
+            }, DispatcherPriority.Loaded);
+        };
+        if (DebugHooks)
+            SourceInitialized += (_, _) => (PresentationSource.FromVisual(this) as HwndSource)?.AddHook(DebugNavHook);
+    }
+
+    /// <summary>Verification hook (VNLIBRARY_DEBUG_WINDOW only): WM_APP+0x55 with wParam = signed wheel delta scrolls the page like the wheel.</summary>
+    private const int WM_APP_DEBUG_WHEEL = 0x8000 + 0x55, WM_COPYDATA = 0x004A;
+    private struct CopyData { public nint dwData; public int cbData; public nint lpData; }
+
+    private IntPtr DebugNavHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_APP_DEBUG_WHEEL)
+        {
+            handled = true;
+            int delta = (int)(long)wParam;
+            Dispatcher.BeginInvoke(() => _smooth.Wheel(delta), DispatcherPriority.Input);
+            return IntPtr.Zero;
+        }
+        if (msg == WM_COPYDATA && System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam) is { dwData: 2 } shot)
+        {
+            // v1.19 verification hook: render the window (and open popups) offscreen to the given PNG path.
+            string path = System.Runtime.InteropServices.Marshal.PtrToStringUni(shot.lpData, shot.cbData / 2);
+            Dispatcher.BeginInvoke(() => DebugCapture.Capture(this, path), DispatcherPriority.ApplicationIdle);
+            handled = true;
+            return 1;
+        }
+        if (msg == WM_COPYDATA && System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam) is { dwData: 3 } seq)
+        {
+            // v1.25 verification hook: "path|count|intervalMs|navCommand" = optionally press a command, then capture count frames
+            // (path-00.png …) every intervalMs, to see a transition while it plays (the normal capture waits for idle).
+            var parts = System.Runtime.InteropServices.Marshal.PtrToStringUni(seq.lpData, seq.cbData / 2).Split('|');
+            string basePath = parts[0];
+            int count = parts.Length > 1 && int.TryParse(parts[1], out var c) ? Math.Clamp(c, 1, 30) : 6;
+            int every = parts.Length > 2 && int.TryParse(parts[2], out var ms) ? Math.Clamp(ms, 16, 1000) : 50;
+            NavCommand? press = parts.Length > 3 && Enum.TryParse<NavCommand>(parts[3], out var nc) ? nc : null;
+            int i = 0;
+            var t = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(every) };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var frames = new List<(long Ms, System.Windows.Media.Imaging.RenderTargetBitmap Bmp)>();
+            var root = (FrameworkElement)Content;
+            t.Tick += (_, _) =>
+            {
+                // Half size, kept in memory; encoded after the last frame so the capture barely disturbs the animation.
+                root.UpdateLayout(); // v1.26: what the next real frame shows (children added this tick are laid out)
+                int w = (int)(root.ActualWidth / 2), h = (int)(root.ActualHeight / 2);
+                var dv = new System.Windows.Media.DrawingVisual();
+                using (var dc = dv.RenderOpen()) dc.DrawRectangle(new System.Windows.Media.VisualBrush(root), null, new Rect(0, 0, w, h));
+                var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                bmp.Render(dv);
+                frames.Add((sw.ElapsedMilliseconds, bmp));
+                if (++i < count) return;
+                t.Stop();
+                for (int k = 0; k < frames.Count; k++)
+                {
+                    var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(frames[k].Bmp));
+                    using var fs = System.IO.File.Create(basePath.Replace(".png", $"-{k:00}.png"));
+                    enc.Save(fs);
+                    Log.Info($"Debug: frame {k} at {frames[k].Ms} ms");
+                }
+            };
+            if (press is { } cmd0) _pad.Handle(cmd0, "debug");
+            sw.Restart();
+            t.Start();
+            handled = true;
+            return 1;
+        }
+        if (msg == WM_COPYDATA && System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam) is { dwData: 4 } byName)
+        {
+            // v1.26 verification hook: "focus:Name" focuses, "click:Name" clicks the first visible control whose automation name
+            // (or x:Name) is Name, in the main window (stable targets instead of long D-pad walks).
+            var text = System.Runtime.InteropServices.Marshal.PtrToStringUni(byName.lpData, byName.cbData / 2);
+            Dispatcher.BeginInvoke(() => DebugByName(text), DispatcherPriority.Input);
+            handled = true;
+            return 1;
+        }
+        if (msg == WM_COPYDATA && System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam) is { dwData: 1 } search)
+        {
+            // v1.17 verification hook: the search text (Desktop and TV share it), as if typed.
+            string q = search.cbData > 0 ? System.Runtime.InteropServices.Marshal.PtrToStringUni(search.lpData, search.cbData / 2) : "";
+            if (TvRefineOpen) { TvRefSearch.Text = q; Log.Info($"Debug: Refine tag search set to '{q}'"); } // v1.31
+            else { _vm.SearchText = q; Log.Info($"Debug: search set to '{q}'"); }
+            handled = true;
+            return 1;
+        }
+        if (msg == WM_COPYDATA && NoteOverlay.Visibility == Visibility.Visible)
+        {
+            // v1.16 verification hook: text for the open note editor (typing would need the window in front).
+            var cds = System.Runtime.InteropServices.Marshal.PtrToStructure<CopyData>(lParam);
+            string text = cds.cbData > 0 ? System.Runtime.InteropServices.Marshal.PtrToStringUni(cds.lpData, cds.cbData / 2) : "";
+            NoteBox.Text = text;
+            Log.Info($"Debug: note editor text set ({text.Length} characters)");
+            handled = true;
+            return 1;
+        }
+        if (msg != WM_APP_DEBUG_NAV) return IntPtr.Zero;
+        handled = true;
+        var cmd = (NavCommand)(int)wParam;
+        Dispatcher.BeginInvoke(() => _pad.Handle(cmd, "debug"), DispatcherPriority.Input);
+        return IntPtr.Zero;
+    }
+
+    private void DebugByName(string text)
+    {
+        int colon = text.IndexOf(':');
+        if (colon < 0) return;
+        string verb = text[..colon], name = text[(colon + 1)..];
+        if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
+        FrameworkElement? found = null;
+        bool Match(string an) => name.EndsWith('*') ? an.StartsWith(name[..^1], StringComparison.Ordinal) : an == name;
+        void Walk(DependencyObject d)
+        {
+            if (found is not null) return;
+            if (d is FrameworkElement fe && fe.IsVisible && (Match(System.Windows.Automation.AutomationProperties.GetName(fe)) || fe.Name == name)) { found = fe; return; }
+            int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(d);
+            for (int i = 0; i < n; i++) Walk(System.Windows.Media.VisualTreeHelper.GetChild(d, i));
+        }
+        foreach (var w in OwnedWindows.OfType<Window>().Where(w => w.IsVisible).Reverse()) Walk(w); // dialogs first (Settings, import preview)
+        Walk(this);
+        if (found is null) { Log.Warn($"Debug by name: '{name}' not found"); return; }
+        if (verb == "click" && found is System.Windows.Controls.RadioButton rb) { rb.IsChecked = true; PadNavigator.SetFocus(rb); }
+        else if (verb == "click" && found is System.Windows.Controls.CheckBox cb) { cb.IsChecked = cb.IsChecked != true; PadNavigator.SetFocus(cb); }
+        else if (verb == "click" && found is System.Windows.Controls.Primitives.ButtonBase bb) { PadNavigator.SetFocus(bb); bb.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, bb)); }
+        else PadNavigator.SetFocus(found);
+        Log.Info($"Debug {verb}: '{name}' → focus {PadNavigator.DescribeFocus(this)}");
+    }
+
+    public void ApplyControllerSettings() => _pad.Enabled = S.Settings.ControllerNavigation;
+
+    // ---------- Commands ----------
+
+    /// <summary>v1.15: the Continue row button that has focus (game id and the button's Tag: show / play / note / status).</summary>
+    private (Guid Id, string Part)? _recentFocus, _recentRefocus;
+
+    public bool HandlePad(NavCommand cmd)
+    {
+        if (cmd is NavCommand.FramePrev or NavCommand.FrameNext) { HandleStickFrame(cmd); return true; } // v1.35 left stick: screenshots (see StickBrowsesFrames)
+        if (OskOpen) { HandleOskPad(cmd); return true; } // v1.25 on-screen keyboard
+        if (FrameEditorOpen) { HandleFramePad(cmd); return true; } // v1.31 artwork framing (above the viewer it came from)
+        if (_tv && HandleWelcomePad(cmd)) return true;    // v1.26 welcome screen: Start (≡) starts, it doesn't open the Window menu
+        if (cmd == NavCommand.Window)
+        {
+            // v1.20 Menu ≡: the Window menu (minimize / maximize / exit), from anywhere but the note editor (it is typing).
+            if (NoteOverlay.Visibility != Visibility.Visible) OpenWindowMenu(null, "Menu button");
+            return true;
+        }
+        if (NoteOverlay.Visibility == Visibility.Visible)
+        {
+            // The note editor: B cancels; the D-pad moves between the text, Cancel and Save; A types (focuses the text) or presses.
+            if (cmd == NavCommand.Back) CloseNoteEditor(save: false);
+            else if (cmd is NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right or NavCommand.Accept)
+            {
+                var f = PadNavigator.FocusOf(this) as FrameworkElement;
+                if (f is null || !NoteOverlay.IsAncestorOf(f)) PadNavigator.SetFocus(NoteBox);
+                else if (cmd == NavCommand.Accept && f is TextBox) { /* already typing */ }
+                else PadNavigator.Generic(NoteOverlay, cmd, null);
+            }
+            return true;
+        }
+        if (ShuffleOpen) { HandleShufflePad(cmd); return true; } // v1.24 Pick something
+        if (DiscoverOpen && !_tv) { HandleDiscoverPad(cmd); return true; } // v1.24 Discover page (v1.27 TV: a tab, handled with the TV pages)
+        if (PickerOverlay.Visibility == Visibility.Visible) { HandlePickerPad(cmd); return true; } // v1.18
+        if (ViewerOverlay.Visibility == Visibility.Visible) { HandleViewerPad(cmd); return true; } // v1.25 toolbar, Y clean view
+        if (DescriptionOverlay.Visibility == Visibility.Visible)
+        {
+            // v1.20: a few lines per press, so the full synopsis reads comfortably from the couch.
+            if (cmd is NavCommand.Up or NavCommand.Down)
+                DescriptionScroll.ScrollToVerticalOffset(DescriptionScroll.VerticalOffset + (cmd == NavCommand.Down ? 1 : -1) * Math.Max(84, DescriptionScroll.ViewportHeight * 0.4));
+            else if (cmd is NavCommand.Back or NavCommand.Accept or NavCommand.Menu) CloseOverlays();
+            return true;
+        }
+        if (DetailsOverlay.Visibility == Visibility.Visible)
+        {
+            if (cmd is NavCommand.Back or NavCommand.Menu) CloseOverlays();
+            else PadNavigator.Generic(DetailsOverlay, cmd, null);
+            return true;
+        }
+
+        if (_tv) return HandleTvPadRouted(cmd); // v1.30 header row first
+        if (HandleDeskCollectionsPad(cmd)) return true; // v1.25 Desktop My Collections page
+        switch (cmd)
+        {
+            case NavCommand.PrevTab or NavCommand.NextTab:
+                StepTab(cmd == NavCommand.NextTab ? 1 : -1, cmd == NavCommand.NextTab ? "RB" : "LB"); // v1.22: Library ↔ Continue ↔ Want to read
+                return true;
+            case NavCommand.Menu:
+                OpenCoverMenuByPad();
+                return true;
+            case NavCommand.Details: // v1.17 Y: TV Mode only
+                return true;
+            case NavCommand.Back:
+                PadBack();
+                return true;
+            case NavCommand.Accept:
+                PadAccept();
+                return true;
+            default:
+                PadMove(cmd);
+                return true;
+        }
+    }
+
+    private bool IsCaptionButton(FrameworkElement e) => ReferenceEquals(e, MinButton) || ReferenceEquals(e, MaxButton) || ReferenceEquals(e, CloseButton);
+
+    private bool FocusIsOnCoverOrNowhere(out ListBoxItem? cover)
+    {
+        var f = PadNavigator.FocusOf(this);
+        cover = f as ListBoxItem;
+        return cover is not null || f is null or Window or ListBox or ScrollViewer;
+    }
+
+    private void PadMove(NavCommand dir)
+    {
+        if (FocusIsOnCoverOrNowhere(out var cover) && cover is null) { FocusCover(null); return; }
+        if (QueueVerticalMove(dir)) return; // v1.18 Play Next: row by row
+        var moved = PadNavigator.Move(this, dir, IsCaptionButton, PadEdgeScroll);
+        if (moved is null) return;
+        if (moved is ListBoxItem { DataContext: WantCard wc })
+        {
+            // v1.23 Want to read: the poster the controller is on is the shown work.
+            if (!ReferenceEquals(_want, wc)) ShowWant(wc, keepScroll: true);
+            _coverFocusWanted = false;
+        }
+        else if (moved is ListBoxItem { DataContext: EntryViewModel vm })
+        {
+            if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm; // selection follows the controller, like arrow keys
+            _focusedCoverId = vm.Id;
+            _coverFocusWanted = true;
+        }
+        else
+        {
+            _coverFocusWanted = false;
+            // v1.15: moving onto a Continue row selects its game, like moving onto a cover.
+            if (RecentList.IsAncestorOf(moved) && moved.DataContext is EntryViewModel rvm && !ReferenceEquals(_vm.Selected, rvm)) _vm.Selected = rvm;
+            // v1.18: so does moving onto a Play Next row (a deleted entry has no game to show).
+            if (PlayNextList.IsAncestorOf(moved) && moved.DataContext is PlayNextRowViewModel { Entry: { } qvm } && !ReferenceEquals(_vm.Selected, qvm)) _vm.Selected = qvm;
+        }
+        EnsureVisibleInPage(moved);
+    }
+
+    /// <summary>Nothing further up or down: the page glides a little instead (smooth, like the wheel).</summary>
+    private void PadEdgeScroll(ScrollViewer sv, NavCommand dir)
+    {
+        if (!ReferenceEquals(sv, PageScroll)) { if (dir == NavCommand.Up) sv.LineUp(); else sv.LineDown(); return; }
+        _smooth.ScrollTo(_smooth.Target + (dir == NavCommand.Up ? -160 : 160));
+    }
+
+    private void PadAccept()
+    {
+        if (FocusIsOnCoverOrNowhere(out var cover))
+        {
+            // v1.23: A on a Want to read poster goes to its main action (a second A runs it); nothing opens by itself.
+            if (cover is { DataContext: WantCard wc }) { ShowWant(wc, keepScroll: true); PadNavigator.SetFocus(WantPrimaryButton); EnsureVisibleInPage(WantPrimaryButton); }
+            else if (cover is { DataContext: EntryViewModel vm }) Launch(vm, "controller (A)");
+            else FocusCover(null);
+            return;
+        }
+        if (PadNavigator.FocusOf(this) is FrameworkElement f) PadNavigator.Activate(f);
+    }
+
+    /// <summary>B: close the hidden-selection notice, else return focus to the selected cover.</summary>
+    private void PadBack()
+    {
+        if (_vm.Page == LibraryPage.WantToRead && ResumeParkedDiscover("B on Want to read")) return; // v1.24
+        if (HiddenNotice.Visibility == Visibility.Visible) { HiddenKeep_Click(this, new RoutedEventArgs()); return; }
+        if (PadNavigator.FocusOf(this) is ListBoxItem) return;
+        if (PadNavigator.FocusOf(this) is FrameworkElement r && RecentList.IsAncestorOf(r))
+        {
+            if (r.Tag is not "play") FocusRecent(r.DataContext as EntryViewModel, "play"); // back to the row's Play
+            return;
+        }
+        if (PadNavigator.FocusOf(this) is FrameworkElement { DataContext: PlayNextRowViewModel qrow, Tag: string qpart } && qpart != "qplay")
+        {
+            FocusQueue(qrow.Id, qrow.CanPlay ? "qplay" : "qshow"); // v1.18: back to the queue row's Play
+            return;
+        }
+        FocusCover(null);
+    }
+
+    private void SwitchPageByPad(LibraryPage page)
+    {
+        if (_vm.Page != page)
+        {
+            _vm.Page = page;
+            Log.Info($"Navigate to {page} (controller)");
+        }
+        Dispatcher.BeginInvoke(() =>
+        {
+            bool ok = FocusCover(null);
+            Log.Info($"Page {page}: controller focus {(ok ? "" : "not ")}placed → {PadNavigator.DescribeFocus(this)}");
+        }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>X: the focused cover's menu (or the selected game's), beside the cover like the Menu key.</summary>
+    private void OpenCoverMenuByPad()
+    {
+        if (_vm.Page == LibraryPage.WantToRead) { OpenWantMenu(PadNavigator.FocusOf(this) as ListBoxItem ?? (FrameworkElement)WantMoreButton, "X"); return; } // v1.23
+        if (_vm.Page == LibraryPage.Continue) { OpenRowMenuByPad(); return; }
+        var item = PadNavigator.FocusOf(this) as ListBoxItem;
+        if (item is null && _vm.Selected is { } sel && _vm.View.Contains(sel))
+            item = Library.ItemContainerGenerator.ContainerFromItem(sel) as ListBoxItem;
+        if (item is not { DataContext: EntryViewModel vm } || item.ContextMenu is not { } menu) return;
+        PadNavigator.SetFocus(item);
+        EnsureVisibleInPage(item);
+        menu.PlacementTarget = item;
+        menu.Placement = PlacementMode.Right;
+        menu.HorizontalOffset = 8;
+        menu.DataContext = vm;
+        item.Tag = "menu";
+        void Closed(object? s, RoutedEventArgs e) { menu.Closed -= Closed; item.Tag = null; }
+        menu.Closed += Closed;
+        menu.IsOpen = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            var first = menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsVisible && m.IsEnabled);
+            first?.Focus();
+        }, DispatcherPriority.Loaded);
+        Log.Info($"Poster menu for '{vm}' opened with the controller");
+    }
+
+    /// <summary>X on the Continue tab: the focused row's game menu (the same menu as its cover), beside the row.</summary>
+    private void OpenRowMenuByPad()
+    {
+        var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        if (f is { DataContext: PlayNextRowViewModel qrow } && PlayNextList.IsAncestorOf(f)) { OpenQueueMenuByPad(qrow, f.Tag as string ?? "qshow"); return; }
+        var vm = f is not null && RecentList.IsAncestorOf(f) ? f.DataContext as EntryViewModel : null;
+        vm ??= _vm.Selected is { } s && _vm.Recent.Contains(s) ? s : _vm.Recent.FirstOrDefault();
+        if (vm is null || RecentPart(vm, "show") is not { } anchor) return;
+        var part = f is { Tag: string t } && RecentList.IsAncestorOf(f) ? t : "play";
+        var menu = (ContextMenu)FindResource("PosterMenu");
+        menu.DataContext = vm;
+        menu.PlacementTarget = anchor;
+        menu.Placement = PlacementMode.Bottom;
+        menu.HorizontalOffset = 80;
+        void Closed(object? s, RoutedEventArgs e)
+        {
+            menu.Closed -= Closed;
+            // Back to the same row unless the menu opened something (an editor, a dialog) that took focus.
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (NoteOverlay.Visibility != Visibility.Visible && !OwnedWindows.OfType<Window>().Any(w => w.IsVisible) && PadNavigator.FocusOf(this) is not TextBox)
+                    FocusRecent(_vm.Recent.FirstOrDefault(x => x.Id == vm.Id), part);
+            }, DispatcherPriority.Loaded);
+        }
+        menu.Closed += Closed;
+        menu.IsOpen = true;
+        Dispatcher.BeginInvoke(() => menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsVisible && m.IsEnabled)?.Focus(), DispatcherPriority.Loaded);
+        Log.Info($"Game menu for '{vm}' opened from the Continue list with the controller");
+    }
+
+    /// <summary>v1.18 X on a Play Next row (Desktop): the game's menu beside the row; focus returns to the same row button.</summary>
+    private void OpenQueueMenuByPad(PlayNextRowViewModel row, string part)
+    {
+        if (row.Entry is not { } vm) { _vm.SetStatus($"\"{row.Title}\" is no longer in your library; only Remove applies."); return; }
+        if (QueuePart(row.Id, "qshow") is not { } anchor) return;
+        var menu = (ContextMenu)FindResource("PosterMenu");
+        menu.DataContext = vm;
+        menu.PlacementTarget = anchor;
+        menu.Placement = PlacementMode.Bottom;
+        menu.HorizontalOffset = 60;
+        void Closed(object? s, RoutedEventArgs e)
+        {
+            menu.Closed -= Closed;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (NoteOverlay.Visibility != Visibility.Visible && PickerOverlay.Visibility != Visibility.Visible && !OwnedWindows.OfType<Window>().Any(w => w.IsVisible)
+                    && PadNavigator.FocusOf(this) is not TextBox)
+                    FocusQueue(_queue.Contains(row.Id) ? row.Id : _queue.Items.FirstOrDefault()?.Id, part);
+            }, DispatcherPriority.Loaded);
+        }
+        menu.Closed += Closed;
+        menu.IsOpen = true;
+        Dispatcher.BeginInvoke(() => menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsVisible && m.IsEnabled)?.Focus(), DispatcherPriority.Loaded);
+        Log.Info($"Game menu for '{vm}' opened from Play Next with the controller");
+    }
+
+    /// <summary>A button of a Continue row (Tag show / play / note / status).</summary>
+    private FrameworkElement? RecentPart(EntryViewModel vm, string part)
+    {
+        if (RecentList.ItemContainerGenerator.ContainerFromItem(vm) is not DependencyObject row)
+        {
+            RecentList.UpdateLayout();
+            if (RecentList.ItemContainerGenerator.ContainerFromItem(vm) is not DependencyObject again) return null;
+            row = again;
+        }
+        return PadNavigator.Collect(row, null).FirstOrDefault(b => b.Tag as string == part);
+    }
+
+    /// <summary>Focus a Continue row's button (default: the selected game's row if listed, else the first row).</summary>
+    private bool FocusRecent(EntryViewModel? vm, string? part = "play")
+    {
+        if (_vm.Recent.Count == 0) return false;
+        vm = vm is not null && _vm.Recent.Contains(vm) ? vm : _vm.Selected is { } s && _vm.Recent.Contains(s) ? s : _vm.Recent[0];
+        var target = RecentPart(vm, part ?? "play") ?? RecentPart(vm, "play");
+        if (target is null) { Log.Warn($"Continue: no row button found for '{vm}' (list visible {RecentList.IsVisible})"); return false; }
+        if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm;
+        PadNavigator.SetFocus(target);
+        _recentFocus = (vm.Id, target.Tag as string ?? "play");
+        _coverFocusWanted = false;
+        if (_pad.PadMode) EnsureVisibleInPage(target);
+        return true;
+    }
+
+    /// <summary>Focus a cover (default: the selected game if it's on the shelf, else the first) and scroll it into view.</summary>
+    private bool FocusCover(EntryViewModel? vm)
+    {
+        if (_vm.Page == LibraryPage.WantToRead) return FocusWantCard(null); // v1.23: the selected saved work's poster
+        if (_vm.Page == LibraryPage.Continue)
+        {
+            if (FocusRecent(vm)) return true;
+            if (_vm.PlayNext.Count > 0 && FocusQueue(null, "qplay")) return true; // v1.18: nothing played yet, but games are queued
+            PadNavigator.Move(this, NavCommand.Down, IsCaptionButton); // empty Continue tab: the first control
+            return false;
+        }
+        var shown = _vm.View.Cast<EntryViewModel>().ToList();
+        if (shown.Count == 0)
+        {
+            // Empty shelf (search, filter, nothing played): land on the first control instead.
+            PadNavigator.Move(this, NavCommand.Down, IsCaptionButton);
+            return false;
+        }
+        vm = vm is not null && shown.Contains(vm) ? vm : _vm.Selected is { } s && shown.Contains(s) ? s : shown[0];
+        if (Library.ItemContainerGenerator.ContainerFromItem(vm) is not ListBoxItem item)
+        {
+            Library.UpdateLayout();
+            if (Library.ItemContainerGenerator.ContainerFromItem(vm) is not ListBoxItem again) return false;
+            item = again;
+        }
+        if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm;
+        PadNavigator.SetFocus(item);
+        _focusedCoverId = vm.Id;
+        _coverFocusWanted = true;
+        if (_pad.PadMode) EnsureVisibleInPage(item);
+        return true;
+    }
+
+    /// <summary>Scroll the page so a control is in view with some room around it (the banner's controls bring the banner back).</summary>
+    /// <remarks>
+    /// v1.15: the page glides there (<see cref="SmoothScroller"/>) and moves only as far as needed. Positions are worked out from
+    /// where the page is heading, so quick presses during a motion add up instead of fighting it.
+    /// </remarks>
+    private void EnsureVisibleInPage(FrameworkElement el)
+    {
+        if (!PageScroll.IsAncestorOf(el) || PageScroll.ViewportHeight <= 0) return;
+        if (HeroHost.IsAncestorOf(el)) { _smooth.ScrollTo(0); return; }
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!PageScroll.IsAncestorOf(el)) return;
+            double top;
+            try { top = el.TransformToAncestor(PageScroll).Transform(new Point()).Y; }
+            catch (InvalidOperationException) { return; }
+            double heading = _smooth.Target;
+            double topThere = top - (heading - PageScroll.VerticalOffset); // where it will be once the page arrives
+            double target = ShelfRevealMath.TargetOffset(heading, topThere, el.ActualHeight, PageScroll.ViewportHeight, margin: 36);
+            if (Math.Abs(target - heading) > 0.5) _smooth.ScrollTo(target);
+        }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// The shelf re-sorted or re-filtered (a launch moved a game under Last played, a filter changed): its covers are re-created,
+    /// so put focus back on the same game (or the selected one) if focus was on a cover.
+    /// </summary>
+    private void QueueRefocusCover()
+    {
+        if (!_coverFocusWanted) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_coverFocusWanted || _focusedCoverId is not Guid id) return;
+            var now = PadNavigator.FocusOf(this);
+            if (now is ListBoxItem { DataContext: EntryViewModel f } && f.Id == id) return;
+            if (now is FrameworkElement other && IsAncestorOf(other) && other is not ListBox && other is not ListBoxItem) return;
+            if (OwnedWindows.OfType<Window>().Any(w => w.IsVisible)) return; // never take focus from an open dialog
+            if (NoteOverlay.Visibility == Visibility.Visible) return;
+            if (_vm.Page != LibraryPage.Library) return;
+            var vm = _vm.Entries.FirstOrDefault(x => x.Id == id);
+            if (vm is null || !_vm.View.Contains(vm))
+            {
+                // v1.15: the focused game was filtered away. With the controller, focus moves to a cover that is still shown
+                // (the selected one, else the first) instead of staying on a cover that no longer exists.
+                if (_pad.PadMode && FocusCover(null)) Log.Info($"Focused cover was filtered out; focus moved to '{_vm.Selected}'");
+                return;
+            }
+            if (FocusCover(vm)) Log.Info($"Focus kept on '{vm}' after the shelf changed");
+        }, DispatcherPriority.Loaded);
+    }
+
+    // ---------- Returning from a game ----------
+
+    /// <summary>Where the user was when they launched a game: restored after a failed launch or a confirmed exit.</summary>
+    private sealed record ReturnContext(Guid EntryId, string Title, LibraryPage Page, Guid? SelectedId, double ScrollOffset,
+        Guid? FocusedCoverId, string? FocusedName, string Origin, int? SteamAppId)
+    {
+        /// <summary>v1.15: the focused Continue row button (Tag), when focus was on the Continue list.</summary>
+        public string? RecentPart { get; init; }
+        /// <summary>v1.18: the focused Play Next row button (Tag), when focus was on the queue (row id in FocusedCoverId).</summary>
+        public string? QueuePart { get; init; }
+        /// <summary>v1.16: launched from TV Mode: its page and the focused control (game id + Tag) come back.</summary>
+        public bool Tv { get; init; }
+        public LibraryPage TvPage { get; init; }
+        public (Guid? Id, string Part)? TvFocus { get; init; }
+        public ReturnWatch Watch { get; } = new();
+        public bool Tracked { get; set; }
+        /// <summary>Tick count when the game's processes were first seen gone (null while it runs).</summary>
+        public uint? GoneTick { get; set; }
+    }
+
+    private ReturnContext? _awaiting;
+    private DispatcherTimer? _returnTimer;
+
+    private ReturnContext CaptureReturnContext(EntryViewModel vm, string origin)
+    {
+        if (_tv)
+            return new ReturnContext(vm.Id, vm.Title, _vm.Page, _vm.Selected?.Id, PageScroll.VerticalOffset, null, null, origin, vm.IsSteam ? vm.Model.SteamAppId : null)
+            {
+                Tv = true, TvPage = _tvPage,
+                TvFocus = TvFocusKey() is { Id: not null } k ? k : (vm.Id, _tvPage == LibraryPage.Continue ? "play" : "cover"),
+            };
+        var focus = PadNavigator.FocusOf(this);
+        if (focus is FrameworkElement { DataContext: EntryViewModel rf, Tag: string rp } re && RecentList.IsAncestorOf(re))
+            return new ReturnContext(vm.Id, vm.Title, _vm.Page, _vm.Selected?.Id, PageScroll.VerticalOffset, rf.Id, null, origin,
+                vm.IsSteam ? vm.Model.SteamAppId : null) { RecentPart = rp };
+        if (focus is FrameworkElement { DataContext: PlayNextRowViewModel qr, Tag: string qp } qe && PlayNextList.IsAncestorOf(qe))
+            return new ReturnContext(vm.Id, vm.Title, _vm.Page, _vm.Selected?.Id, PageScroll.VerticalOffset, qr.Id, null, origin,
+                vm.IsSteam ? vm.Model.SteamAppId : null) { QueuePart = qp };
+        Guid? cover = focus is ListBoxItem { DataContext: EntryViewModel f } ? f.Id
+            : _coverFocusWanted ? _focusedCoverId : null;
+        string? name = cover is null && focus is FrameworkElement { Name.Length: > 0 } fe && IsAncestorOf(fe) ? fe.Name : null;
+        if (cover is null && name is null && origin.Contains("menu")) cover = vm.Id; // launched from a cover's menu
+        return new ReturnContext(vm.Id, vm.Title, _vm.Page, _vm.Selected?.Id, PageScroll.VerticalOffset, cover, name, origin,
+            vm.IsSteam ? vm.Model.SteamAppId : null);
+    }
+
+    /// <summary>The launch was handed off: watch the foreground until the game ends, and make held buttons inert.</summary>
+    private void BeginAwaitReturn(ReturnContext ctx, bool tracked)
+    {
+        ctx.Tracked = tracked;
+        _awaiting = ctx;
+        _pad.Disarm();
+        _returnTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => WatchForeground(), Dispatcher);
+        _returnTimer.Start();
+        Log.Info($"Return: waiting for '{ctx.Title}' to close ({(tracked ? "process tracking" : "Steam RunningAppID only")}; return to launcher {(S.Settings.ReturnToLauncherOnExit ? "on" : "off")}; from {ctx.Origin}, page {ctx.Page}, scroll {ctx.ScrollOffset:0})");
+    }
+
+    private void WatchForeground()
+    {
+        if (_awaiting is not { } ctx) { _returnTimer?.Stop(); return; }
+        var session = S.ActiveSession is { } s && s.Entry.Id == ctx.EntryId ? s : _trackOnly is { } t && t.Entry.Id == ctx.EntryId ? t : null;
+        bool alive = session is not null ? !session.HasEnded && session.Tracker.TrackedPids.Count > 0
+            : ctx.SteamAppId is int app && SteamLauncher.GetRunningAppId() == app;
+        ctx.Watch.Tick(WindowActivation.Classify(session?.Tracker.TrackedPids), alive, 0.25);
+        if (alive) ctx.GoneTick = null;
+        else if (ctx.GoneTick is null && (session is null || session.Tracker.IsConfirmed)) ctx.GoneTick = (uint)Environment.TickCount;
+    }
+
+    /// <summary>A launch failed before handing off: stay on the same page and game with focus where it was.</summary>
+    private void RestoreAfterFailedLaunch(ReturnContext ctx)
+    {
+        Log.Info($"Return: launch of '{ctx.Title}' failed; restoring the selection and focus");
+        RestoreContext(ctx);
+        _pad.Disarm();
+    }
+
+    /// <summary>A tracked session ended (UI thread). Only a confirmed exit brings VN Library back.</summary>
+    private void OnGameEnded(Guid entryId, GameExitKind kind, string how)
+    {
+        // v1.23 Phase 5A: a confirmed exit may have written a save; the save section re-reads (off the UI thread).
+        if (kind == GameExitKind.Confirmed) OnConfirmedExitForSaves(entryId, how);
+        if (_awaiting is not { } ctx || ctx.EntryId != entryId) return;
+        _awaiting = null;
+        _returnTimer?.Stop();
+        var vm = _vm.Entries.FirstOrDefault(x => x.Id == entryId);
+        string title = vm?.Title ?? ctx.Title;
+        var owner = WindowActivation.Classify(null);
+        WindowActivation.LogForeground($"Return: '{title}' ended ({kind}, {how})");
+        switch (kind)
+        {
+            case GameExitKind.NeverStarted:
+                Log.Info("Return: the game never started; nothing to return from");
+                return;
+            case GameExitKind.Unconfirmed:
+                _vm.SetStatus($"\"{title}\" exited after a few seconds without showing a window. If it starts the game through another program, set Tracked executable in Edit so VN Library can follow it.", error: true);
+                RestoreContext(ctx);
+                return;
+        }
+
+        uint gone = ctx.GoneTick ?? (uint)Environment.TickCount;
+        bool typedElsewhere = ReturnPolicy.TickAfter(WindowActivation.LastInputTick(), gone + 300);
+        var action = ReturnPolicy.Decide(S.Settings.ReturnToLauncherOnExit, kind, ctx.Watch.UserBusyElsewhere, owner, typedElsewhere);
+        Log.Info($"Return: decision {action} (setting {(S.Settings.ReturnToLauncherOnExit ? "on" : "off")}, front {owner}, busy elsewhere during the game {ctx.Watch.UserBusyElsewhere}, keyboard/mouse input since the game closed {typedElsewhere})");
+        bool userMoved = _vm.Page != ctx.Page || _vm.Selected?.Id != ctx.SelectedId;
+        if (ctx.Watch.LauncherUsedDuringGame && userMoved)
+            Log.Info("Return: VN Library was used while the game ran and the page or selection changed; keeping the current view");
+        else
+            RestoreContext(ctx);
+        _pad.Disarm();
+        switch (action)
+        {
+            case ReturnAction.Activate:
+                bool ok = WindowActivation.Activate(this);
+                Log.Info($"Return: brought VN Library to the front: {(ok ? "yes" : "no (taskbar button flashes instead)")}");
+                _vm.SetStatus($"\"{title}\" closed. Welcome back.");
+                break;
+            case ReturnAction.StayBehind:
+                WindowActivation.Flash(this);
+                Log.Info("Return: another app is in use; VN Library stays behind it (taskbar button flashes)");
+                _vm.SetStatus($"\"{title}\" closed. VN Library stayed in the background because you were using another app.");
+                break;
+            default:
+                _vm.SetStatus($"\"{title}\" closed.");
+                Log.Info(S.Settings.ReturnToLauncherOnExit ? "Return: VN Library is already in front" : "Return: Return to launcher is off; VN Library stays where it is");
+                break;
+        }
+    }
+
+    private void RestoreContext(ReturnContext ctx)
+    {
+        if (ctx.Tv) { RestoreTvContext(ctx); return; }
+        if (_tv) { Dispatcher.BeginInvoke(EnsureTvFocus, DispatcherPriority.Loaded); return; } // TV Mode was turned on meanwhile
+        if (_vm.Page != ctx.Page) _vm.Page = ctx.Page;
+        if (ctx.SelectedId is Guid sid && _vm.Entries.FirstOrDefault(x => x.Id == sid) is { } sel && !ReferenceEquals(_vm.Selected, sel)) _vm.Selected = sel;
+        Dispatcher.BeginInvoke(() =>
+        {
+            _smooth.JumpTo(ctx.ScrollOffset);
+            Dispatcher.BeginInvoke(() =>
+            {
+                // The note editor is open (the user opened it while the game ran): leave its focus alone.
+                if (NoteOverlay.Visibility == Visibility.Visible) { Log.Info("Return: the note editor is open; focus left in it"); return; }
+                bool focused = false;
+                if (ctx.RecentPart is { } part && _vm.Page == LibraryPage.Continue)
+                    focused = FocusRecent(_vm.Entries.FirstOrDefault(x => x.Id == ctx.FocusedCoverId), part);
+                else if (ctx.QueuePart is { } qpart && _vm.Page == LibraryPage.Continue)
+                    focused = FocusQueue(ctx.FocusedCoverId, qpart); // v1.18: the same Play Next row (the queue is unchanged by the launch)
+                else if (ctx.FocusedCoverId is Guid id && _vm.Entries.FirstOrDefault(x => x.Id == id) is { } cover && _vm.View.Contains(cover))
+                {
+                    focused = FocusCover(cover);
+                    if (focused && Library.ItemContainerGenerator.ContainerFromItem(cover) is ListBoxItem li) EnsureVisibleInPage(li); // it may have moved
+                }
+                else if (ctx.FocusedName is { } name && FindName(name) is FrameworkElement { IsVisible: true } el)
+                {
+                    PadNavigator.SetFocus(el);
+                    focused = true;
+                }
+                if (!focused) FocusCover(null);
+                Log.Info($"Return: restored page {_vm.Page}, scroll {PageScroll.VerticalOffset:0}, selection '{_vm.Selected}', focus {PadNavigator.DescribeFocus(this)}");
+            }, DispatcherPriority.Loaded);
+        }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// v1.16: back from a game launched in TV Mode: TV Mode on the same display (re-fitted, in case the game changed the display
+    /// mode), the same page and the same game's control focused. If the user left TV Mode while the game ran, that choice stands.
+    /// </summary>
+    private void RestoreTvContext(ReturnContext ctx)
+    {
+        if (ctx.SelectedId is Guid sid && _vm.Entries.FirstOrDefault(x => x.Id == sid) is { } sel && !ReferenceEquals(_vm.Selected, sel)) _vm.Selected = sel;
+        if (!_tv)
+        {
+            if (ctx.Watch.LauncherUsedDuringGame)
+            {
+                Log.Info("Return: TV Mode was left while the game ran; staying in Desktop Mode");
+                Dispatcher.BeginInvoke(() => FocusCover(null), DispatcherPriority.Loaded);
+                return;
+            }
+            EnterTvMode("return from game", () => ApplyTvContext(ctx));
+            return;
+        }
+        FitTvToMonitor("restoring after the launch");
+        RefreshTvLists(null);
+        Dispatcher.BeginInvoke(() => ApplyTvContext(ctx), DispatcherPriority.Loaded);
+    }
+
+    private void ApplyTvContext(ReturnContext ctx)
+    {
+        if (!_tv) return;
+        if (NoteOverlay.Visibility == Visibility.Visible) { Log.Info("Return: the note editor is open; focus left in it"); return; }
+        ShowTvPage(ctx.TvPage);
+        var k = ctx.TvFocus;
+        if (k is { Id: Guid id, Part: var p } && !p.StartsWith('q')) FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == id), p);
+        else RestoreTvFocus(k);
+        Log.Info($"Return: TV Mode restored on {_tvPage}, selection '{_vm.Selected}', focus {PadNavigator.DescribeFocus(this)}");
+    }
+}

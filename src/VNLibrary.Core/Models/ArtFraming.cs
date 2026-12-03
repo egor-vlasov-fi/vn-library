@@ -1,0 +1,226 @@
+namespace VNLibrary.Core.Models;
+
+/// <summary>How an image fills its frame.</summary>
+public enum ArtFit
+{
+    /// <summary>Cover the whole frame, cropping the overflow (aspect ratio kept).</summary>
+    Fill = 0,
+    /// <summary>Show the entire image inside the frame (aspect ratio kept); the rest is letterboxed.</summary>
+    Fit = 1,
+}
+
+/// <summary>
+/// Per-edition framing of a banner or background. <see cref="FocusX"/>/<see cref="FocusY"/> are the point of the image
+/// (0..1 of its width/height) kept at the centre of the frame when it is cropped. The point is clamped so the frame is
+/// never left partly empty, which keeps the framing stable when the window, and with it the frame's aspect ratio,
+/// changes. Immutable, so entries can share it safely after <see cref="LibraryEntry.Clone"/>.
+/// </summary>
+public sealed record ArtFraming(double FocusX = 0.5, double FocusY = 0.5, ArtFit Fit = ArtFit.Fill, double Zoom = 1)
+{
+    public static readonly ArtFraming Default = new();
+    /// <summary>v1.31 the most a Fill picture can be enlarged beyond covering its frame.</summary>
+    public const double MaxZoom = 3;
+
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsCentered => Math.Abs(FocusX - 0.5) < 1e-4 && Math.Abs(FocusY - 0.5) < 1e-4;
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsDefault => IsCentered && Fit == ArtFit.Fill && Math.Abs(Zoom - 1) < 1e-4;
+
+    /// <summary>Same fit, focus back at the centre.</summary>
+    public ArtFraming Centered() => this with { FocusX = 0.5, FocusY = 0.5 };
+
+    /// <summary>Finite values in range (hand-edited or corrupt JSON can't break rendering).</summary>
+    public ArtFraming Normalize() => new(Clean(FocusX), Clean(FocusY), Enum.IsDefined(Fit) ? Fit : ArtFit.Fill,
+        double.IsFinite(Zoom) && Zoom > 0 ? Math.Clamp(Zoom, 1, MaxZoom) : 1); // files saved before v1.31 have no zoom (0 → 1)
+
+    private static double Clean(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, 1) : 0.5;
+}
+
+public readonly record struct FrameRect(double X, double Y, double Width, double Height);
+
+/// <summary>Pure geometry for <see cref="ArtFraming"/>, shared by the library, the detail banner and the crop preview.</summary>
+public static class ArtFramingMath
+{
+    /// <summary>Aspect ratio (width / height) of the detail-panel banner. The crop preview uses the same ratio.</summary>
+    public const double BannerAspect = 440.0 / 214.0;
+
+    /// <summary>Where the image is drawn inside a frame of the given size (may extend past the frame when filling).</summary>
+    public static FrameRect Layout(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing)
+    {
+        if (!Valid(imageW, imageH, frameW, frameH)) return new FrameRect(0, 0, 0, 0);
+        var f = (framing ?? ArtFraming.Default).Normalize();
+        double s = f.Fit == ArtFit.Fit ? Math.Min(frameW / imageW, frameH / imageH) : Math.Max(frameW / imageW, frameH / imageH) * f.Zoom;
+        double w = imageW * s, h = imageH * s;
+        if (f.Fit == ArtFit.Fit) return new FrameRect((frameW - w) / 2, (frameH - h) / 2, w, h);
+        return new FrameRect(Offset(frameW, w, f.FocusX), Offset(frameH, h, f.FocusY), w, h);
+    }
+
+    /// <summary>
+    /// v1.7 banner placement in the artwork column (shared by the library and the Edit preview, so the preview is exact).
+    /// The subject point (the saved focus, or <paramref name="autoSubjectX"/> while the focus is still centred) is placed at
+    /// <paramref name="targetFraction"/> of the frame width, clamped so the image always covers the frame.
+    /// Fill covers the frame. Fit keeps the artwork's full height (no vertical crop); only when even that leaves the frame
+    /// partly empty is the whole image shown, leaning toward the target (<c>Pillar</c> = true; the caller feathers the sides).
+    /// Nothing is ever stretched.
+    /// </summary>
+    public static (FrameRect Rect, bool Pillar) BannerLayout(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing,
+        double? autoSubjectX = null, double targetFraction = 0.5)
+    {
+        if (!Valid(imageW, imageH, frameW, frameH)) return (new FrameRect(0, 0, 0, 0), false);
+        var f = (framing ?? ArtFraming.Default).Normalize();
+        double fx = SubjectX(f, autoSubjectX);
+        double tx = (double.IsFinite(targetFraction) ? Math.Clamp(targetFraction, 0, 1) : 0.5) * frameW;
+        double s = f.Fit == ArtFit.Fit ? frameH / imageH : Math.Max(frameW / imageW, frameH / imageH);
+        double w = imageW * s, h = imageH * s;
+        if (w < frameW - 0.5)
+        {
+            // Fit and too narrow at full height: show it whole, as large as fits, near the target.
+            s = Math.Min(frameW / imageW, frameH / imageH);
+            w = imageW * s; h = imageH * s;
+            return (new FrameRect(Math.Clamp(tx - w / 2, 0, Math.Max(0, frameW - w)), (frameH - h) / 2, w, h), w < frameW - 0.5);
+        }
+        if (w < frameW)
+        {
+            // Within half a pixel of the frame width (the banner height is rounded to whole pixels, and frameH / imageH *
+            // imageW is rarely exact): scale up the hair needed to cover instead of leaving a sub-pixel sliver.
+            s = frameW / imageW;
+            w = imageW * s; h = imageH * s;
+        }
+        double x = CoverOffset(tx - fx * w, frameW, w);
+        double y = h <= frameH ? (frameH - h) / 2 : CoverOffset(frameH / 2 - f.FocusY * h, frameH, h);
+        return (new FrameRect(x, y, w, h), false);
+    }
+
+    /// <summary>The horizontal subject point used for placement: the saved focus, or the automatic estimate while centred.</summary>
+    public static double SubjectX(ArtFraming f, double? autoSubjectX) =>
+        f.IsCentered && autoSubjectX is double a && double.IsFinite(a) ? Math.Clamp(a, 0, 1) : f.FocusX;
+
+    /// <summary>Drag in <see cref="BannerLayout"/> terms: returns framing whose focus is the subject point now shown.</summary>
+    public static ArtFraming BannerPan(ArtFraming framing, double imageW, double imageH, double frameW, double frameH, double dx, double dy,
+        double? autoSubjectX, double targetFraction)
+    {
+        var f = framing.Normalize();
+        var (r, pillar) = BannerLayout(imageW, imageH, frameW, frameH, f, autoSubjectX, targetFraction);
+        if (pillar || r.Width <= 0) return f;
+        double tx = Math.Clamp(targetFraction, 0, 1) * frameW;
+        double cx = (tx - r.X) / r.Width;
+        double x0 = tx / r.Width, x1 = (tx - frameW + r.Width) / r.Width;
+        double nx = r.Width > frameW + 0.5 ? Math.Clamp(cx - dx / r.Width, Math.Min(x0, x1), Math.Max(x0, x1)) : cx;
+        double cy = (frameH / 2 - r.Y) / r.Height;
+        var (y0, y1) = FocusRange(frameH, r.Height);
+        double ny = r.Height > frameH + 0.5 ? Math.Clamp(cy - dy / r.Height, y0, y1) : f.FocusY;
+        // Never store exactly the centre after a drag (that would mean "automatic" again).
+        if (Math.Abs(nx - 0.5) < 1e-4 && Math.Abs(ny - 0.5) < 1e-4) nx += 0.0002;
+        return f with { FocusX = Math.Round(nx, 4), FocusY = Math.Round(ny, 4) };
+    }
+
+    /// <summary>True when the banner can be reframed by dragging in this frame.</summary>
+    public static bool BannerCanPan(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing, double? autoSubjectX, double targetFraction)
+    {
+        var (r, pillar) = BannerLayout(imageW, imageH, frameW, frameH, framing, autoSubjectX, targetFraction);
+        return !pillar && (r.Width > frameW + 0.5 || r.Height > frameH + 0.5);
+    }
+
+    /// <summary>
+    /// v1.19 TV backdrop: the normal placement (<see cref="Layout"/>, focus point respected), unless covering the frame would
+    /// enlarge the picture by more than <paramref name="maxUpscale"/> in device pixels. Then it is drawn at that enlargement
+    /// (sharp, aspect ratio kept) with its focus point where the full-size placement would put it, kept inside the frame
+    /// where it fits; <c>Limited</c> tells the caller to feather its edges into a colour-matched gradient.
+    /// </summary>
+    public static (FrameRect Rect, bool Limited) BackdropLayout(double imageW, double imageH, double imagePixelW, double frameW, double frameH,
+        double devicePixelsPerUnit, ArtFraming? framing, double maxUpscale, double maxOverflow = double.PositiveInfinity)
+    {
+        var full = Layout(imageW, imageH, frameW, frameH, framing);
+        if (full.Width <= 0 || imagePixelW <= 0 || !double.IsFinite(imagePixelW) || !(maxUpscale > 0) || !(devicePixelsPerUnit > 0)) return (full, false);
+        double up = full.Width * devicePixelsPerUnit / imagePixelW;
+        // maxOverflow: a very wide banner isn't cropped to a sliver either (at most this multiple of the frame is drawn).
+        double k = Math.Min(1, Math.Min(maxUpscale / up, maxOverflow > 0 ? Math.Min(maxOverflow * frameW / full.Width, maxOverflow * frameH / full.Height) : 1));
+        if (k >= 1 - 1e-6) return (full, false);
+        var f = (framing ?? ArtFraming.Default).Normalize();
+        double w = full.Width * k, h = full.Height * k;
+        double fx = full.X + f.FocusX * full.Width, fy = full.Y + f.FocusY * full.Height;
+        double x = Keep(fx - f.FocusX * w, w, frameW), y = Keep(fy - f.FocusY * h, h, frameH);
+        return (new FrameRect(x, y, w, h), true);
+
+        static double Keep(double v, double size, double frame) => size <= frame ? Math.Clamp(v, 0, frame - size) : Math.Clamp(v, frame - size, 0);
+    }
+
+    /// <summary>Largest extra zoom <see cref="LayoutAt"/> uses to move the focus point toward its target.</summary>
+    public const double MaxFocusZoom = 1.12;
+
+    /// <summary>
+    /// Fill placement with the focus point moved toward <paramref name="targetX"/> (v1.6: the open middle between the hero's
+    /// text columns) instead of the frame centre. Zooms in only as much as needed, at most <see cref="MaxFocusZoom"/>, so the
+    /// image still covers the whole frame; the vertical focus works as in <see cref="Layout"/>.
+    /// </summary>
+    public static FrameRect LayoutAt(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing, double targetX)
+    {
+        if (!Valid(imageW, imageH, frameW, frameH) || !double.IsFinite(targetX)) return new FrameRect(0, 0, 0, 0);
+        var f = (framing ?? ArtFraming.Default).Normalize();
+        double s0 = Math.Max(frameW / imageW, frameH / imageH);
+        double fx = f.FocusX;
+        double need = Math.Max(fx > 0.001 ? targetX / fx : frameW, fx < 0.999 ? (frameW - targetX) / (1 - fx) : frameW);
+        double s = Math.Clamp(need / imageW, s0, s0 * MaxFocusZoom);
+        double w = imageW * s, h = imageH * s;
+        double x = CoverOffset(targetX - fx * w, frameW, w);
+        return new FrameRect(x, Offset(frameH, h, f.FocusY), w, h);
+    }
+
+    /// <summary>Put the focus point at the frame centre, clamped so the image always covers the frame.</summary>
+    private static double Offset(double frame, double drawn, double focus)
+    {
+        if (drawn <= frame) return (frame - drawn) / 2;
+        return CoverOffset(frame / 2 - focus * drawn, frame, drawn);
+    }
+
+    /// <summary>Relative tolerance for "the drawn size equals the frame" (floating-point roundoff, not real pixels).</summary>
+    public const double CoverEpsilon = 1e-9;
+
+    /// <summary>
+    /// Clamps <paramref name="desired"/> to [frame - drawn, 0], the offsets at which an image of size <paramref name="drawn"/>
+    /// covers the frame. Scaling by frame / image and back is rarely exact, so a drawn size that should equal the frame can
+    /// come out an ulp short, which made Math.Clamp throw ("2.27E-13 cannot be greater than 0", v1.9 resize). A near-zero
+    /// gap is normalised to an exact fit; a real gap (image smaller than the frame) centres the image instead of throwing.
+    /// </summary>
+    public static double CoverOffset(double desired, double frame, double drawn)
+    {
+        double min = frame - drawn;
+        if (min > 0)
+        {
+            if (min > CoverEpsilon * Math.Max(1, Math.Abs(frame))) return min / 2;
+            min = 0;
+        }
+        return double.IsFinite(desired) ? Math.Clamp(desired, min, 0) : min / 2;
+    }
+
+    private static bool Valid(double imageW, double imageH, double frameW, double frameH) =>
+        imageW > 0 && imageH > 0 && frameW > 0 && frameH > 0 &&
+        double.IsFinite(imageW) && double.IsFinite(imageH) && double.IsFinite(frameW) && double.IsFinite(frameH);
+
+    /// <summary>The focus range that actually changes the picture in this frame (outside it the clamp takes over).</summary>
+    public static (double Min, double Max) FocusRange(double frame, double drawn) =>
+        drawn <= frame ? (0.5, 0.5) : (frame / (2 * drawn), 1 - frame / (2 * drawn));
+
+    /// <summary>
+    /// Drag the image by (dx, dy) frame units. Returns framing whose focus stays within the range visible in this frame,
+    /// so dragging past an edge doesn't build up invisible offset.
+    /// </summary>
+    public static ArtFraming Pan(ArtFraming framing, double imageW, double imageH, double frameW, double frameH, double dx, double dy)
+    {
+        var f = framing.Normalize();
+        if (f.Fit == ArtFit.Fit) return f;
+        var r = Layout(imageW, imageH, frameW, frameH, f);
+        if (r.Width <= 0 || r.Height <= 0) return f;
+        // Start from the focus actually shown (the stored one may be clamped in this frame).
+        double cx = (frameW / 2 - r.X) / r.Width, cy = (frameH / 2 - r.Y) / r.Height;
+        var (x0, x1) = FocusRange(frameW, r.Width);
+        var (y0, y1) = FocusRange(frameH, r.Height);
+        return f with { FocusX = Math.Clamp(cx - dx / r.Width, x0, x1), FocusY = Math.Clamp(cy - dy / r.Height, y0, y1) };
+    }
+
+    /// <summary>True when filling this frame crops the image (so dragging can reframe it).</summary>
+    public static bool CanPan(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing)
+    {
+        if ((framing?.Fit ?? ArtFit.Fill) == ArtFit.Fit) return false;
+        var r = Layout(imageW, imageH, frameW, frameH, framing);
+        return r.Width > frameW + 0.5 || r.Height > frameH + 0.5;
+    }
+}

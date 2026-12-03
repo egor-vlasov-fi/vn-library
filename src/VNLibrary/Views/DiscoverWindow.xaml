@@ -1,0 +1,208 @@
+<Window x:Class="VNLibrary.Views.DiscoverWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="clr-namespace:VNLibrary.Controls"
+        Title="Discover on VNDB" Width="1080" Height="760" MinWidth="820" MinHeight="520"
+        Style="{StaticResource WindowBase}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <!-- v1.19 Phase 4B: works outside the library, on request only. Play Next stays the manual queue; Pick from my library stays offline. -->
+    <Window.Resources>
+        <c:BoolToVisibility x:Key="BoolVis" />
+        <!-- v1.24 a short fact (languages, release, platforms, estimated length) as a chip with an icon -->
+        <DataTemplate x:Key="FactChipTemplate">
+            <Border CornerRadius="9" Padding="8,2,10,3" Margin="0,0,6,6" Background="{DynamicResource SurfaceBrush}" AutomationProperties.Name="{Binding Name}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Icon}" Text="{Binding Glyph}" FontSize="11.5" Margin="0,1,6,0" VerticalAlignment="Center" Foreground="{DynamicResource AccentHoverBrush}" />
+                    <TextBlock Text="{Binding Text}" FontSize="12.5" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel x:Name="TitlePanel" Margin="28,20,28,8">
+            <TextBlock Text="Discover on VNDB" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" />
+            <TextBlock Style="{StaticResource Hint}" FontSize="13" TextWrapping="Wrap"
+                       Text="Suggestions for works outside your library, from VNDB's tags, related works and developers. Only public VNDB ids and these filters are sent; your notes and play history stay on this PC." />
+        </StackPanel>
+
+        <!-- What to base it on, and filters -->
+        <Border Grid.Row="1" Margin="28,6,28,10" Padding="16,12" CornerRadius="10" Background="{DynamicResource SurfaceBrush}">
+            <StackPanel>
+                <WrapPanel>
+                    <RadioButton x:Name="ModeGame" GroupName="Mode" Content="Like a game in my library" Margin="0,0,10,6" Checked="Mode_Changed" AutomationProperties.Name="Like a game in my library" />
+                    <ComboBox x:Name="GameBox" MinWidth="280" Margin="0,0,22,6" DisplayMemberPath="Title" AutomationProperties.Name="Reference game" SelectionChanged="Game_Changed" />
+                    <RadioButton x:Name="ModeFavorites" GroupName="Mode" Content="My favorites" Margin="0,0,22,6" Checked="Mode_Changed" AutomationProperties.Name="Based on my favorites" />
+                    <RadioButton x:Name="ModeFilters" GroupName="Mode" Content="No starting game" Margin="0,0,0,6" Checked="Mode_Changed" AutomationProperties.Name="No starting game: general recommendations, or your tags only" />
+                </WrapPanel>
+                <WrapPanel Margin="0,6,0,0">
+                    <TextBlock Text="Language" VerticalAlignment="Center" Margin="0,0,8,6" />
+                    <ComboBox x:Name="LangBox" MinWidth="130" Margin="0,0,20,6" AutomationProperties.Name="Language">
+                        <ComboBoxItem Content="Any" Tag="" />
+                        <ComboBoxItem Content="English" Tag="en" />
+                        <ComboBoxItem Content="Russian" Tag="ru" />
+                        <ComboBoxItem Content="Japanese" Tag="ja" />
+                    </ComboBox>
+                    <TextBlock Text="Length" VerticalAlignment="Center" Margin="0,0,8,6" />
+                    <ComboBox x:Name="LengthBox" MinWidth="150" Margin="0,0,20,6" AutomationProperties.Name="Length">
+                        <ComboBoxItem Content="Any" Tag="0" />
+                        <ComboBoxItem Content="Very short (&lt; 2 h)" Tag="1" />
+                        <ComboBoxItem Content="Short (2–10 h)" Tag="2" />
+                        <ComboBoxItem Content="Medium (10–30 h)" Tag="3" />
+                        <ComboBoxItem Content="Long (30–50 h)" Tag="4" />
+                        <ComboBoxItem Content="Very long (&gt; 50 h)" Tag="5" />
+                    </ComboBox>
+                    <CheckBox x:Name="OwnedCheck" Content="Include games I own" VerticalAlignment="Center" Margin="12,0,0,6" AutomationProperties.Name="Include games I own" />
+                    <!-- v1.31 independent of the owned option: saved titles can be left out of the suggestions -->
+                    <CheckBox x:Name="HideWantedCheck" Content="Hide titles in Want to read" VerticalAlignment="Center" Margin="16,0,0,6" AutomationProperties.Name="Hide titles in Want to read" />
+                </WrapPanel>
+                <!-- v1.24 tag picker: browse common tags or find one by name; chosen tags are removable chips -->
+                <StackPanel x:Name="TagPicker" Margin="0,6,0,4">
+                    <WrapPanel>
+                        <TextBlock Text="Tags" VerticalAlignment="Center" Margin="0,0,10,6" FontWeight="SemiBold" />
+                        <WrapPanel x:Name="TagChips" />
+                        <TextBlock x:Name="TagNoneText" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,10,6" Text="None chosen. Add some below, or find one by name." />
+                        <Button x:Name="ClearTagsButton" Style="{StaticResource SecondaryButton}" Content="Clear tags" Click="ClearTags_Click" Padding="10,3" Margin="0,0,0,6" Visibility="Collapsed"
+                                AutomationProperties.Name="Clear all tags" />
+                        <!-- v1.31 explicit tag matching: any of the chosen tags (the default) or all of them -->
+                        <CheckBox x:Name="MatchAllCheck" Content="Match all tags" VerticalAlignment="Center" Margin="12,0,0,6" AutomationProperties.Name="Match all tags"
+                                  ToolTip="Off: a result needs at least one of the chosen tags. On: it needs every one of them." />
+                    </WrapPanel>
+                    <WrapPanel x:Name="TagSuggestions" />
+                    <WrapPanel>
+                        <TextBlock Text="Find a tag by name" VerticalAlignment="Center" Margin="0,0,8,6" Foreground="{DynamicResource MutedBrush}" />
+                        <TextBox x:Name="TagSearchBox" MinWidth="220" Padding="6,4" Margin="0,0,8,6" TextChanged="TagSearch_Changed" AutomationProperties.Name="Find a tag by name"
+                                 ToolTip="Type part of a VNDB tag name; matching tags appear beside the box" />
+                        <WrapPanel x:Name="TagMatches" />
+                    </WrapPanel>
+                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
+                               Text="Up to 5 tags. Every result has at least one of them, or all of them with Match all tags; works tagged more strongly rank higher (spoiler and barely-applying tags are never used)." />
+                </StackPanel>
+                <WrapPanel Margin="0,6,0,0">
+                    <Button x:Name="SearchButton" Style="{StaticResource AccentButton}" Content="Find suggestions" MinWidth="150" Click="Search_Click" Margin="0,0,8,0"
+                            AutomationProperties.Name="Find suggestions" />
+                    <Button x:Name="CancelSearchButton" Style="{StaticResource SecondaryButton}" Content="Cancel" Click="CancelSearch_Click" Visibility="Collapsed" Margin="0,0,12,0"
+                            AutomationProperties.Name="Cancel search" />
+                    <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" MaxWidth="560" />
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Results -->
+        <Grid Grid.Row="2" Margin="28,0,28,12">
+            <!-- v1.20: a plain list whose rows hold the actions, so the controller lands on each result's Open on VNDB button
+                 (a ListBox item took focus itself and its button could never be reached) -->
+            <ScrollViewer x:Name="ResultsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" Padding="0,0,6,0">
+            <ItemsControl x:Name="Results" Focusable="False" AutomationProperties.Name="Suggestions" Margin="8,8,8,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border x:Name="Row" CornerRadius="10" Padding="12" Margin="0,0,0,10" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1"
+                                AutomationProperties.Name="{Binding AccessibleName}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Width="72" Height="102" CornerRadius="6" c:RoundClip.Radius="6" Background="{DynamicResource SurfaceBrush}" VerticalAlignment="Top">
+                                    <Grid>
+                                        <TextBlock Text="{Binding CoverNote}" FontSize="10.5" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center" Margin="4"
+                                                   Foreground="{DynamicResource MutedBrush}" />
+                                        <Image Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </Grid>
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="14,0,12,0">
+                                    <WrapPanel>
+                                        <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifTextFont}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,10,0" />
+                                        <Border CornerRadius="5" Padding="7,1" Background="{DynamicResource SurfaceBrush}" VerticalAlignment="Center" Visibility="{Binding Owned, Converter={StaticResource BoolVis}}">
+                                            <TextBlock Text="In your library" FontSize="11.5" Foreground="{DynamicResource AccentHoverBrush}" />
+                                        </Border>
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding Reason}" FontSize="13.5" Foreground="{DynamicResource AccentHoverBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                    <ItemsControl ItemsSource="{Binding Chips}" ItemTemplate="{StaticResource FactChipTemplate}" Focusable="False" Margin="0,8,0,0">
+                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                    </ItemsControl>
+                                    <TextBlock Text="{Binding RatingText}" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,0" Visibility="{Binding HasRating, Converter={StaticResource BoolVis}}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                    <!-- v1.21: save the work to Want to read (offline list; never imports or launches anything) -->
+                                    <Button Tag="save" Click="Save_Click" Padding="12,6" Margin="0,0,0,8" HorizontalAlignment="Stretch"
+                                            AutomationProperties.Name="{Binding SaveName}" ToolTip="{Binding SaveTip}">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSaved}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource AccentHoverBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Icon}" Text="{Binding SaveGlyph}" FontSize="13" Margin="0,1,8,0" />
+                                            <TextBlock Text="{Binding SaveText}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Tag="result" Style="{StaticResource SecondaryButton}" Click="Open_Click" Padding="12,6" HorizontalAlignment="Stretch"
+                                            AutomationProperties.Name="{Binding Title, StringFormat=Open {0} on VNDB}" ToolTip="Opens the VNDB page in your browser">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Open on VNDB" />
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="12" Margin="8,1,0,0" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            </ScrollViewer>
+            <StackPanel x:Name="EmptyPanel" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="520">
+                <TextBlock x:Name="EmptyTitle" Text="Choose what to base suggestions on" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock x:Name="EmptyText" Style="{StaticResource Muted}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0"
+                           Text="Pick a game from your library, your favorites, or just filters, then Find suggestions. Nothing is fetched until you ask." />
+                <Button x:Name="RetryButton" Style="{StaticResource SecondaryButton}" Content="Try again" HorizontalAlignment="Center" Margin="0,14,0,0" Click="Search_Click" Visibility="Collapsed"
+                        AutomationProperties.Name="Try again" />
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="3" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,12">
+            <Grid>
+                <TextBlock x:Name="FooterText" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,300,0" TextWrapping="Wrap" Text="Covers flagged as suggestive or violent on VNDB are hidden. Data from vndb.org." />
+                <!-- v1.22: brief confirmation after Save to Want to read. Focus stays on the result (your place in Discover); Open list
+                     (or Y on the controller while this shows) opens Want to read. -->
+                <Border x:Name="SavedToast" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,300,0" Padding="12,6,8,6" CornerRadius="10"
+                        Background="{DynamicResource T_26F2A488}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" Visibility="Collapsed"
+                        AutomationProperties.Name="Saved to Want to read" AutomationProperties.LiveSetting="Polite">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE73E;" FontSize="14" Margin="0,1,10,0" VerticalAlignment="Center" Foreground="{DynamicResource OkBrush}" />
+                        <TextBlock x:Name="SavedToastText" Text="Saved to Want to read" VerticalAlignment="Center" FontWeight="SemiBold" MaxWidth="300" TextTrimming="CharacterEllipsis" />
+                        <Button x:Name="OpenListButton" Tag="openlist" Style="{StaticResource SecondaryButton}" Margin="14,0,0,0" Padding="10,4" Click="OpenList_Click"
+                                AutomationProperties.Name="Open list (Want to read)">
+                            <StackPanel Orientation="Horizontal">
+                                <Border x:Name="OpenListGlyph" Width="20" Height="20" CornerRadius="10" Background="#E8B416" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <TextBlock Text="Y" FontSize="11.5" FontWeight="Bold" Foreground="#2A2000" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Text="Open list" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="WishlistButton" Style="{StaticResource SecondaryButton}" Margin="0,0,10,0" Click="Wishlist_Click" AutomationProperties.Name="Open Want to read">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8A4;" FontSize="13" Margin="0,1,8,0" />
+                            <TextBlock x:Name="WishlistButtonText" Text="Want to read" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="CloseButton" Style="{StaticResource SecondaryButton}" Content="Close" IsCancel="True" MinWidth="100" Click="Close_Click"
+                            AutomationProperties.Name="Close Discover" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

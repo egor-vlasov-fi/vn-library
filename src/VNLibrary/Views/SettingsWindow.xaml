@@ -1,0 +1,294 @@
+﻿<Window x:Class="VNLibrary.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Settings" Width="880" Height="600" MinWidth="680" MinHeight="420" ResizeMode="CanResize"
+        Style="{StaticResource WindowBase}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <!-- v1.19: categories in a sidebar, one section at a time (it scrolls on its own at large text sizes); Done stays visible -->
+    <Window.Resources>
+        <Style x:Key="NavItem" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" CornerRadius="8" Padding="12,9" Background="Transparent" BorderThickness="1.5" BorderBrush="Transparent">
+                            <StackPanel Orientation="Horizontal">
+                                <Border x:Name="Marker" Width="3" Height="16" CornerRadius="1.5" Background="{DynamicResource AccentBrush}" Margin="-6,0,9,0" Opacity="0" />
+                                <TextBlock Style="{StaticResource Icon}" Text="{TemplateBinding Tag}" FontSize="15" Margin="0,0,11,0" VerticalAlignment="Center" />
+                                <ContentPresenter VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource GlassHoverBrush}" /></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource GlassHoverBrush}" />
+                                <Setter TargetName="Marker" Property="Opacity" Value="1" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <!-- v1.20: keyboard focus brightens the label; the controller ring (one outline) is drawn around it --><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Foreground" Value="{DynamicResource TextBrush}" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SectionTitle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+            <Setter Property="FontSize" Value="21" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,0,0,14" />
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" MinWidth="210" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Sidebar -->
+        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,0,1,0">
+            <StackPanel x:Name="SectionNav" Margin="14,20,14,14" KeyboardNavigation.DirectionalNavigation="Cycle">
+                <TextBlock Text="Settings" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" Margin="8,0,0,18" />
+                <RadioButton x:Name="NavAppearance" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE790;" Content="Appearance" Checked="Section_Checked" GotFocus="Section_Focused"
+                             AutomationProperties.Name="Appearance settings" />
+                <RadioButton x:Name="NavScreenshots" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE722;" Content="Screenshots" Checked="Section_Checked" GotFocus="Section_Focused"
+                             AutomationProperties.Name="Screenshot settings" />
+                <RadioButton x:Name="NavController" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE7FC;" Content="Controller &amp; games" Checked="Section_Checked" GotFocus="Section_Focused"
+                             AutomationProperties.Name="Controller and games settings" />
+                <RadioButton x:Name="NavTv" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE7F4;" Content="TV Mode" Checked="Section_Checked" GotFocus="Section_Focused"
+                             AutomationProperties.Name="TV Mode settings" />
+                <RadioButton x:Name="NavSteam" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE896;" Content="Steam" Checked="Section_Checked" GotFocus="Section_Focused"
+                             AutomationProperties.Name="Steam settings" />
+                <RadioButton x:Name="NavData" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE8B7;" Content="Data" Checked="Section_Checked" GotFocus="Section_Focused"
+                             AutomationProperties.Name="Data settings" />
+            </StackPanel>
+        </Border>
+
+        <ScrollViewer x:Name="SettingsScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <Grid Margin="30,22,30,24">
+                <!-- Appearance -->
+                <StackPanel x:Name="SecAppearance">
+                    <TextBlock Text="Appearance" Style="{StaticResource SectionTitle}" />
+                    <Grid Margin="0,0,0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Text size" VerticalAlignment="Center" Margin="0,0,16,0" />
+                        <Slider x:Name="TextSizeSlider" Grid.Column="1" Minimum="90" Maximum="150" SmallChange="5" LargeChange="10" TickFrequency="5" IsSnapToTickEnabled="True"
+                                VerticalAlignment="Center" ValueChanged="TextSize_Changed" AutomationProperties.Name="Text size" />
+                        <TextBlock x:Name="TextSizeValue" Grid.Column="2" Text="100%" MinWidth="52" TextAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"
+                                   AutomationProperties.Name="Text size value" />
+                        <Button x:Name="TextSizeReset" Grid.Column="3" Style="{StaticResource GhostButton}" Content="Reset" Padding="10,4" Margin="10,0,0,0" Click="TextSizeReset_Click"
+                                AutomationProperties.Name="Reset text size" ToolTip="Back to the default size (100%)" />
+                    </Grid>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,16" Text="Applies at once to every VN Library window. TV Mode keeps its own couch size." />
+
+                    <TextBlock Text="Colours" Margin="0,0,0,6" />
+                    <WrapPanel Margin="0,0,0,2">
+                        <RadioButton x:Name="ThemeWarm" GroupName="Theme" Content="Warm sunset (fixed)" Checked="Theme_Changed" Margin="0,0,24,4" AutomationProperties.Name="Theme: warm sunset" />
+                        <RadioButton x:Name="ThemeArtwork" GroupName="Theme" Content="Follow novel artwork" Checked="Theme_Changed" Margin="0,0,0,4" AutomationProperties.Name="Theme: follow novel artwork" />
+                    </WrapPanel>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,14" Text="A restrained palette from the selected novel's artwork for windows, menus and buttons. Text contrast and warning colours stay the same." />
+
+                    <CheckBox x:Name="GlassCheck" Content="Frosted glass" Checked="Glass_Changed" Unchecked="Glass_Changed" AutomationProperties.Name="Frosted glass" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,12" Text="The selected novel's artwork, softly blurred, behind the library. Covers, screenshots and text stay sharp." />
+                    <CheckBox x:Name="TiltCheck" Content="Tilt covers toward the cursor" Checked="Tilt_Changed" Unchecked="Tilt_Changed" AutomationProperties.Name="Tilt covers toward the cursor" />
+                    <CheckBox x:Name="BackgroundCheck" Content="Artwork colours behind the Library" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed"
+                              AutomationProperties.Name="Artwork colours behind the Library" />
+                    <CheckBox x:Name="ContinueBannerCheck" Content="Show Continue in Library" Margin="0,10,0,0" Checked="ContinueBanner_Changed" Unchecked="ContinueBanner_Changed"
+                              AutomationProperties.Name="Show Continue in Library (settings)" />
+
+                    <TextBlock Text="Window" Style="{StaticResource SectionLabel}" Margin="0,22,0,8" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="52" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Transparency" VerticalAlignment="Center" Margin="0,0,16,0" />
+                        <Slider x:Name="TransparencySlider" Grid.Column="1" Minimum="0" Maximum="80" SmallChange="5" LargeChange="10" TickFrequency="5"
+                                IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="Transparency_Changed" AutomationProperties.Name="Window transparency" />
+                        <TextBlock x:Name="TransparencyValue" Grid.Column="2" Text="0%" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"
+                                   AutomationProperties.Name="Window transparency value" />
+                    </Grid>
+                    <TextBlock x:Name="TransparencyHint" Style="{StaticResource Hint}" Text="Lets the desktop show through VN Library's background. Text, buttons and covers stay opaque." />
+                    <CheckBox x:Name="AcrylicCheck" Content="Blur what shows through (acrylic)" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed"
+                              AutomationProperties.Name="Blur what shows through" />
+                    <TextBlock x:Name="AcrylicHint" Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Applies when transparency is above 0%." />
+                </StackPanel>
+
+                <!-- Screenshots -->
+                <StackPanel x:Name="SecScreenshots" Visibility="Collapsed">
+                    <TextBlock Text="Screenshots" Style="{StaticResource SectionTitle}" />
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Screenshot shortcut" VerticalAlignment="Center" Margin="0,0,14,0" />
+                        <ComboBox x:Name="ShotKeyBox" MinWidth="150" SelectionChanged="ShotKey_Changed" AutomationProperties.Name="Screenshot shortcut" />
+                    </StackPanel>
+                    <TextBlock x:Name="ShotKeyHint" Style="{StaticResource Hint}" Margin="0,4,0,0"
+                               Text="Captures only the game's picture while it is in front. Elsewhere the key works as usual. A controller button can be set under Controller." />
+                    <CheckBox x:Name="ShutterCheck" Content="Shutter sound when a screenshot is saved" Margin="0,14,0,0" Checked="Shutter_Changed" Unchecked="Shutter_Changed"
+                              AutomationProperties.Name="Shutter sound" />
+                </StackPanel>
+
+                <!-- Controller and games -->
+                <StackPanel x:Name="SecController" Visibility="Collapsed">
+                    <TextBlock Text="Controller &amp; games" Style="{StaticResource SectionTitle}" />
+                    <!-- v1.21: launcher navigation (VN Library's own menus) and per-game bindings (inside a game) are separate things -->
+                    <TextBlock Text="LAUNCHER NAVIGATION · VN LIBRARY'S OWN SCREENS" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
+                    <CheckBox x:Name="PadNavCheck" Content="Navigate VN Library with a controller" Checked="Controller_Changed" Unchecked="Controller_Changed"
+                              AutomationProperties.Name="Navigate VN Library with a controller" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="A plays, B goes back, X opens the game menu, Y shows details, LB / RB switch tabs, the right stick scrolls long text. Read only while VN Library is in front." />
+                    <Border x:Name="PadNavWarning" Margin="26,8,0,0" Padding="12,8" CornerRadius="8" Background="{DynamicResource T_26F2A488}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock TextWrapping="Wrap" FontSize="13" Text="When Settings closes, the controller will stop moving around VN Library (keyboard and mouse still work). Games keep their own controller bindings." />
+                            <Button x:Name="PadNavKeepButton" Style="{StaticResource SecondaryButton}" Content="Keep controller navigation on" HorizontalAlignment="Left" Margin="0,8,0,0" Click="PadNavKeep_Click"
+                                    AutomationProperties.Name="Keep controller navigation on" />
+                        </StackPanel>
+                    </Border>
+                    <CheckBox x:Name="ReturnCheck" Content="Return to launcher when the game closes" Margin="0,14,0,0" Checked="Controller_Changed" Unchecked="Controller_Changed"
+                              AutomationProperties.Name="Return to launcher when the game closes" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Back on the same page and game. Stays behind if you're using another app." />
+
+                    <TextBlock Text="PER-GAME BINDINGS · INSIDE A GAME" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
+                    <TextBlock x:Name="GameProfileText" Style="{StaticResource Hint}" Margin="0,0,0,8" TextWrapping="Wrap"
+                               Text="Each game has its own stick and button bindings (or uses Steam Input). They apply only while that game runs." />
+                    <Button x:Name="GameProfileButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Click="GameProfile_Click" Visibility="Collapsed"
+                            AutomationProperties.Name="Edit this game's controller profile">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE7FC;" FontSize="14" Margin="0,1,9,0" />
+                            <TextBlock x:Name="GameProfileButtonText" Text="Controller profile…" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <!-- v1.29 TV Mode: its own section (Welcome screen and Interface sounds first, easy to find from the couch) -->
+                <StackPanel x:Name="SecTv" Visibility="Collapsed">
+                    <TextBlock Text="TV Mode" Style="{StaticResource SectionTitle}" />
+                    <TextBlock Text="WHEN TV MODE STARTS" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
+                    <CheckBox x:Name="TvWelcomeCheck" Content="Welcome screen when TV Mode starts" Margin="0,0,0,0" Checked="TvLook_Changed" Unchecked="TvLook_Changed"
+                              AutomationProperties.Name="Welcome screen when TV Mode starts" />
+                    <StackPanel x:Name="TvWelcomeOptions" Margin="26,6,0,0">
+                        <TextBlock Text="A or Start opens" Margin="0,0,0,6" />
+                        <WrapPanel x:Name="TvWelcomeStartPanel" />
+                        <WrapPanel Margin="0,6,0,0">
+                            <Button x:Name="TvWelcomeChoose" Style="{StaticResource GhostButton}" Content="Choose welcome picture…" Margin="0,0,8,0" Click="TvWelcomeChoose_Click" AutomationProperties.Name="Choose welcome picture" />
+                            <Button x:Name="TvWelcomeBuiltIn" Style="{StaticResource GhostButton}" Content="Use the built-in one" Click="TvWelcomeBuiltIn_Click" AutomationProperties.Name="Use the built-in welcome picture" />
+                        </WrapPanel>
+                        <TextBlock x:Name="TvWelcomeStatus" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <TextBlock Text="SOUND" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,24,0,0" />
+                    <!-- v1.28 interface sounds -->
+                    <CheckBox x:Name="TvSoundsCheck" Content="Interface sounds" Margin="0,14,0,0" Checked="TvSounds_Changed" Unchecked="TvSounds_Changed"
+                              AutomationProperties.Name="Interface sounds" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="Soft cues in TV Mode only: a quiet tick when the selection moves, Confirm, Back, and a launch sound when a game starts." />
+                    <Grid Margin="26,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="52" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Volume" VerticalAlignment="Center" Margin="0,0,16,0" />
+                        <Slider x:Name="TvSoundVolumeSlider" Grid.Column="1" Minimum="0" Maximum="100" SmallChange="5" LargeChange="10" TickFrequency="5" IsSnapToTickEnabled="True"
+                                VerticalAlignment="Center" ValueChanged="TvSoundVolume_Changed" AutomationProperties.Name="Interface sound volume" />
+                        <TextBlock x:Name="TvSoundVolumeValue" Grid.Column="2" Text="50%" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"
+                                   AutomationProperties.Name="Interface sound volume value" />
+                        <Button x:Name="TvSoundPreview" Grid.Column="3" Style="{StaticResource GhostButton}" Content="Preview" Padding="10,4" Margin="10,0,0,0" Click="TvSoundPreview_Click"
+                                AutomationProperties.Name="Preview interface sounds" ToolTip="Plays the navigation, confirm, back and launch sounds at this volume" />
+                    </Grid>
+                    <TextBlock x:Name="TvSoundHint" Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="Only VN Library's interface sounds. Games and Windows keep their own volume." />
+                    <TextBlock Text="LOOK" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,24,0,0" />
+                    <!-- v1.26 TV look: accent, background, welcome screen -->
+                    <TextBlock Text="Accent" Margin="0,14,0,6" />
+                    <WrapPanel x:Name="TvAccentPanel" />
+                    <TextBlock x:Name="TvAccentHint" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap"
+                               Text="The accent colours TV Mode's controls only: the Play button, the chosen tab and source, focus outlines and small highlights. Follow the theme uses the theme's accent, so with Colours set to Follow novel artwork it changes with the selected game; a fixed colour stays the same for every game. Game artwork is never tinted." />
+                    <TextBlock Text="Background" Margin="0,14,0,6" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,6" TextWrapping="Wrap" Text="Separate from the accent: what fills the screen behind TV Mode. Details always shows the game's own artwork." />
+                    <WrapPanel>
+                        <RadioButton x:Name="TvBgArtwork" GroupName="TvBg" Content="Selected game's artwork" Checked="TvLook_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV background: selected game's artwork" />
+                        <RadioButton x:Name="TvBgImage" GroupName="TvBg" Content="A picture of mine" Checked="TvLook_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV background: a picture of mine" />
+                        <RadioButton x:Name="TvBgTheme" GroupName="TvBg" Content="Quiet theme colours" Checked="TvLook_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV background: quiet theme colours" />
+                    </WrapPanel>
+                    <Button x:Name="TvBgChoose" Style="{StaticResource GhostButton}" Content="Choose picture…" HorizontalAlignment="Left" Margin="0,4,0,0" Click="TvBgChoose_Click" AutomationProperties.Name="Choose TV background picture" />
+                    <TextBlock x:Name="TvBgStatus" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                    <Button x:Name="TvLookReset" Style="{StaticResource SecondaryButton}" Content="Reset TV appearance" HorizontalAlignment="Left" Margin="0,12,0,0" Click="TvLookReset_Click"
+                            AutomationProperties.Name="Reset TV appearance" ToolTip="Theme accent, the selected game's artwork, no welcome screen" />
+                    <StackPanel x:Name="TvPicturePicks" Margin="0,8,0,0" />
+                    <CheckBox x:Name="TvLaunchSheetCheck" Content="A on a Library cover opens a launch menu" Margin="0,14,0,0" Checked="TvSize_Changed" Unchecked="TvSize_Changed"
+                              AutomationProperties.Name="A on a Library cover opens a launch menu" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="Play, Details (Y), Favorites, Newest save, Controller and Game settings; X there opens the full game menu. Off: A starts the game at once. Play buttons always start it directly." />
+
+                    <TextBlock Text="SIZE AND MOTION" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,24,0,8" />
+                    <TextBlock Text="TV UI size" Margin="0,0,0,6" />
+                    <WrapPanel>
+                        <RadioButton x:Name="TvSizeCompact" GroupName="TvSize" Content="Compact" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV UI size: compact" />
+                        <RadioButton x:Name="TvSizeDefault" GroupName="TvSize" Content="Default" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV UI size: default" />
+                        <RadioButton x:Name="TvSizeLarge" GroupName="TvSize" Content="Large" Checked="TvSize_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV UI size: large" />
+                    </WrapPanel>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Menus, panels, buttons and text in TV Mode. Default is the size TV Mode always had. Applies at once." />
+                    <!-- v1.25 motion -->
+                    <TextBlock Text="Motion" Margin="0,14,0,6" />
+                    <WrapPanel>
+                        <RadioButton x:Name="TvMotionOff" GroupName="TvMotion" Content="Off" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV motion: off" />
+                        <RadioButton x:Name="TvMotionSubtle" GroupName="TvMotion" Content="Subtle" Checked="TvSize_Changed" Margin="0,0,24,4" AutomationProperties.Name="TV motion: subtle" />
+                        <RadioButton x:Name="TvMotionFull" GroupName="TvMotion" Content="Full" Checked="TvSize_Changed" Margin="0,0,0,4" AutomationProperties.Name="TV motion: full" />
+                    </WrapPanel>
+                    <TextBlock x:Name="TvMotionHint" Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Short fades and small movements when pages, panels and menus open. Full adds a little more depth. Off keeps everything else the same." />
+                </StackPanel>
+
+                <!-- Steam -->
+                <StackPanel x:Name="SecSteam" Visibility="Collapsed">
+                    <TextBlock Text="Steam" Style="{StaticResource SectionTitle}" />
+                    <TextBlock x:Name="SteamText" TextWrapping="Wrap" FontSize="13" />
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button x:Name="SteamChooseButton" Style="{StaticResource SecondaryButton}" Content="Choose Steam folder…" Click="ChooseSteam_Click" Margin="0,0,8,8" />
+                        <Button x:Name="ResetSteamButton" Style="{StaticResource GhostButton}" Content="Use automatic detection" Click="ResetSteam_Click" Margin="0,0,0,8" />
+                    </WrapPanel>
+                    <TextBlock x:Name="SteamPlayText" Style="{StaticResource Hint}" Margin="0,10,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <!-- Data -->
+                <StackPanel x:Name="SecData" Visibility="Collapsed">
+                    <TextBlock Text="Data" Style="{StaticResource SectionTitle}" />
+                    <TextBlock x:Name="DataText" TextWrapping="Wrap" FontSize="13" />
+                    <TextBlock Style="{StaticResource Hint}" Text="Library, artwork, controller profiles, settings and logs." />
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button x:Name="OpenDataButton" Style="{StaticResource SecondaryButton}" Content="Open data folder" Click="OpenData_Click" Margin="0,0,8,8" />
+                        <Button x:Name="OpenLogButton" Style="{StaticResource GhostButton}" Content="Open log" Click="OpenLog_Click" Margin="0,0,0,8" />
+                    </WrapPanel>
+
+                    <!-- v1.26 portable backup -->
+                    <TextBlock Text="Back up or move to another PC" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
+                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="One file with your games' launcher data: editions, notes, favorites, pins, statuses, tags, saved filters, collections and smart rules, Want to read, Play Next, bookmarks, settings and controller profiles. Game installations and save files are not included." />
+                    <CheckBox x:Name="ExportArtCheck" Content="Include artwork (covers, banners, backgrounds)" IsChecked="True" Margin="0,10,0,0" AutomationProperties.Name="Include artwork in the backup" />
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button x:Name="ExportButton" Style="{StaticResource SecondaryButton}" Content="Export library…" Click="Export_Click" Margin="0,0,8,8" AutomationProperties.Name="Export library" />
+                        <Button x:Name="ImportButton" Style="{StaticResource SecondaryButton}" Content="Import library…" Click="Import_Click" Margin="0,0,8,8" AutomationProperties.Name="Import library" />
+                    </WrapPanel>
+                    <TextBlock x:Name="BackupStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite" />
+                    <StackPanel x:Name="BackupPicks" Margin="0,8,0,0" />
+                    <TextBlock x:Name="AboutText" Style="{StaticResource Hint}" Margin="0,24,0,0" />
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+        <Border Grid.Row="1" Grid.ColumnSpan="2" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="28,14">
+            <Grid>
+                <!-- v1.20: what left / right do while a slider has controller focus -->
+                <TextBlock x:Name="PadHint" VerticalAlignment="Center" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,0,130,0"
+                           TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="DoneButton" Style="{StaticResource AccentButton}" Content="Done" IsDefault="True" IsCancel="True" HorizontalAlignment="Right" MinWidth="110" Click="Done_Click" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

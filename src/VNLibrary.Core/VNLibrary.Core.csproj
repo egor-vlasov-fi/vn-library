@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>VNLibrary.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="VNLibrary.Tests" />
+    <InternalsVisibleTo Include="VNLibrary" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Official SDL3 runtime (libsdl-org release 3.4.20, zlib license). Copied next to every consumer. -->
+    <None Include="..\..\third_party\SDL3\SDL3.dll" Link="SDL3.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\third_party\SDL3\LICENSE.txt" Link="licenses\SDL3-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

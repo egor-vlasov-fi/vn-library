@@ -1,0 +1,740 @@
+﻿using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using VNLibrary.Controls;
+using VNLibrary.Core;
+using VNLibrary.Core.Input;
+using VNLibrary.Core.Models;
+using VNLibrary.Core.Vndb;
+using VNLibrary.Services;
+using VNLibrary.ViewModels;
+
+namespace VNLibrary;
+
+/// <summary>
+/// v1.17 TV Mode polish: prompts that follow the last deliberate input (Xbox glyphs or keys), a footer that names what each
+/// button really does, the on-demand Details panel (Y), and the search + reading-status filter on the TV Library.
+/// </summary>
+public partial class MainWindow
+{
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
+
+    // ---------- Last deliberate input → prompts ----------
+
+    /// <summary>Show controller prompts (true) or keyboard and mouse prompts (false).</summary>
+    private bool _tvPadPrompts = true;
+    /// <summary>Cursor position when controller prompts were last chosen; the pointer must really move away to switch back.</summary>
+    private POINT? _tvCursorAnchor;
+    private const int PointerSwitchDistance = 40; // px: a nudged mouse or a layout change under the cursor doesn't count
+
+    private void InitTvPolish()
+    {
+        // v1.29: the synopsis fades where text continues, and the thin indicator follows the scroll (Read more).
+        TvDetailsScroll.ScrollChanged += (_, _) => { if (TvDetailsOpen) UpdateTvReadMask(); };
+        // A new window or TV UI size: the backdrop, the synopsis fit and the filmstrip window follow.
+        TvDetails.SizeChanged += (_, e) =>
+        {
+            if (!TvDetailsOpen || Math.Abs(e.NewSize.Height - e.PreviousSize.Height) + Math.Abs(e.NewSize.Width - e.PreviousSize.Width) < 1) return;
+            Dispatcher.BeginInvoke(() => { if (!TvDetailsOpen) return; LayoutTvDetailsBackdrop(); FitTvAbout(); FollowTvStrip(_tvStripFocus, animate: false); }, DispatcherPriority.Loaded);
+        };
+        _pad.CommandReceived += (cmd, source) => { if (_tv) SetTvPrompts(true, $"controller {cmd} ({source})"); };
+        AddHandler(PreviewKeyDownEvent, new KeyEventHandler((_, e) => { if (_tv && !IsModifierOnly(e)) SetTvPrompts(false, $"key {e.Key}"); }), true);
+        AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler((_, _) => { if (_tv) SetTvPrompts(false, "mouse button"); }), true);
+        AddHandler(PreviewMouseWheelEvent, new MouseWheelEventHandler((_, _) => { if (_tv) SetTvPrompts(false, "mouse wheel"); }), true);
+        PreviewMouseMove += (_, _) =>
+        {
+            if (!_tv || !_tvPadPrompts || !GetCursorPos(out var p)) return;
+            if (_tvCursorAnchor is not { } a) { _tvCursorAnchor = p; return; }
+            if (Math.Abs(p.X - a.X) + Math.Abs(p.Y - a.Y) > PointerSwitchDistance) SetTvPrompts(false, "mouse moved");
+        };
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (!_tv) return;
+            if (e.PropertyName is nameof(MainViewModel.SearchText) or nameof(MainViewModel.Filter)) UpdateTvFilterBar();
+        };
+        ((System.Collections.Specialized.INotifyCollectionChanged)_vm.View).CollectionChanged += (_, _) => { if (_tv) QueueTvListRefresh(); };
+    }
+
+    private static bool IsModifierOnly(KeyEventArgs e) =>
+        (e.Key == Key.System ? e.SystemKey : e.Key) is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin;
+
+    /// <summary>Starting TV Mode: prompts for whatever was used last (the controller unless a key or the mouse started it).</summary>
+    private void InitTvPrompts()
+    {
+        var dev = InputManager.Current.MostRecentInputDevice;
+        _tvPadPrompts = _pad.PadMode || dev is not (KeyboardDevice or MouseDevice);
+        _tvCursorAnchor = GetCursorPos(out var p) ? p : null;
+        UpdateTvGlyphs();
+        Log.Info($"TV prompts: {(_tvPadPrompts ? "controller" : "keyboard and mouse")} (on entry)");
+    }
+
+    private void SetTvPrompts(bool pad, string why)
+    {
+        if (pad) _tvCursorAnchor = GetCursorPos(out var p) ? p : null;
+        if (_tvPadPrompts == pad) return;
+        _tvPadPrompts = pad;
+        Log.Info($"TV prompts: {(pad ? "controller" : "keyboard and mouse")} ({why})");
+        UpdateTvGlyphs();
+        QueueTvHints();
+    }
+
+    /// <summary>Header and footer switch together: bumpers on the tabs (controller) or the Esc key on Desktop Mode (keyboard).</summary>
+    private void UpdateTvGlyphs()
+    {
+        // v1.22: the bumper glyphs sit on the tab each bumper goes to (Library ↔ Continue ↔ Want to read).
+        bool onLibrary = _tvPage == LibraryPage.Library, onContinue = _tvPage == LibraryPage.Continue, onWant = _tvPage == LibraryPage.WantToRead;
+        UpdateTvTabGlyphs(); // v1.27 five tabs: LB / RB on the neighbouring tabs
+        UpdateTvShotTabGlyphs(); // v1.33 Gallery View: LB / RB on the screenshot sources
+        TvEscGlyph.Content = _tvPadPrompts ? null : KeyGlyph("Esc", 0.85);
+        TvWindowGlyph.Content = _tvPadPrompts ? PadGlyph("≡", 0.8) : null;
+        TvWantMoreGlyph.Content = _tvPadPrompts ? PadGlyph("X", 0.8) : null;
+        _ = (onLibrary, onContinue, onWant);
+    }
+
+    // ---------- Glyphs ----------
+
+    private static readonly Color XboxA = Color.FromRgb(0x3F, 0xA3, 0x3A), XboxB = Color.FromRgb(0xD8, 0x3A, 0x34),
+        XboxX = Color.FromRgb(0x2B, 0x7B, 0xD6), XboxY = Color.FromRgb(0xE8, 0xB4, 0x16);
+
+    /// <summary>Xbox-style prompt: a round, coloured A/B/X/Y badge, or a compact bumper for LB/RB.</summary>
+    private static FrameworkElement PadGlyph(string button, double scale = 1)
+    {
+        if (button is "LB" or "RB")
+        {
+            // A bumper: wide, flat, rounded more on the outer top corner (like the shoulder button itself).
+            var r = button == "LB" ? new CornerRadius(13, 6, 5, 5) : new CornerRadius(6, 13, 5, 5);
+            return new Border
+            {
+                Width = 46 * scale, Height = 28 * scale, CornerRadius = r, Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x34, 0x36)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1.5),
+                Child = new TextBlock { Text = button, FontSize = 14 * scale, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            };
+        }
+        if (button is "RS" or "LS")
+        {
+            // v1.21 a thumbstick: a dark round cap with a concave ring and the stick's name, with up / down notches.
+            var cap = new Grid { Width = 40 * scale, Height = 40 * scale };
+            cap.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(20 * scale), Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x34, 0x36)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1.5),
+            });
+            cap.Children.Add(new Border { Margin = new Thickness(6 * scale), CornerRadius = new CornerRadius(14 * scale), BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1) });
+            cap.Children.Add(new TextBlock { Text = button, FontSize = 13 * scale, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            var arrows = new System.Windows.Shapes.Path
+            {
+                // v1.35 LS (screenshots): left / right notches; RS (scrolling): up / down
+                Data = Geometry.Parse(button == "LS" ? "M 4,0 L 0,4 L 4,8 Z M 30,0 L 34,4 L 30,8 Z" : "M 0,4 L 4,0 L 8,4 Z M 0,30 L 8,30 L 4,34 Z"), Fill = new SolidColorBrush(Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF)),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -2 * scale, 0, 0),
+                RenderTransform = new ScaleTransform(scale * 1.05, scale * 1.05), RenderTransformOrigin = new Point(0.5, 0.5),
+            };
+            cap.Children.Add(arrows);
+            return cap;
+        }
+        if (button == "≡")
+        {
+            // v1.20 the Menu (Start) button: a small dark round button with three lines, like on the controller.
+            return new Border
+            {
+                Width = 36 * scale, Height = 36 * scale, CornerRadius = new CornerRadius(18 * scale), Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x34, 0x36)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1.5),
+                Child = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 15 * scale, Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            };
+        }
+        var c = button switch { "A" => XboxA, "B" => XboxB, "X" => XboxX, _ => XboxY };
+        return new Border
+        {
+            Width = 36 * scale, Height = 36 * scale, CornerRadius = new CornerRadius(18 * scale), Background = new SolidColorBrush(c),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1.5),
+            Child = new TextBlock
+            {
+                Text = button, FontSize = 19 * scale, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Foreground = button == "Y" ? new SolidColorBrush(Color.FromRgb(0x2A, 0x20, 0x00)) : Brushes.White, Margin = new Thickness(0, 0, 0, 1),
+            },
+        };
+    }
+
+    /// <summary>A keycap: one glyph per key ("Menu", "Ctrl+Tab" and "Esc" are each a single cap).</summary>
+    private static FrameworkElement KeyGlyph(string key, double scale = 1) => new Border
+    {
+        MinWidth = 36 * scale, Height = 34 * scale, CornerRadius = new CornerRadius(7 * scale), Padding = new Thickness(10 * scale, 0, 10 * scale, 2 * scale),
+        Background = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+        BorderThickness = new Thickness(1, 1, 1, 2.5),
+        Child = key == "Menu"
+            ? new StackPanel
+            {
+                Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13 * scale, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 7 * scale, 0) },
+                    new TextBlock { Text = "Menu", FontSize = 15 * scale, FontWeight = FontWeights.Bold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center },
+                },
+            }
+            : new TextBlock { Text = key, FontSize = 15 * scale, FontWeight = FontWeights.Bold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center },
+    };
+
+    // ---------- Footer ----------
+
+    private sealed record TvHint(string Pad, string Key, string Text, Action Run);
+    private string? _hintsLogged;
+
+    /// <summary>The buttons that act on what has focus, each labelled with what it really does. Clicking a hint does the same.</summary>
+    private void UpdateTvHints()
+    {
+        if (!_tv) return;
+        bool pad = _tvPadPrompts;
+        var f = Keyboard.FocusedElement as FrameworkElement ?? PadNavigator.FocusOf(this) as FrameworkElement;
+        var hints = new List<TvHint>();
+        void Add(string p, string k, string text, Action run) => hints.Add(new TvHint(p, k, text, run));
+        Action Cmd(NavCommand c) => () => HandleTvPad(c);
+
+        if (TvWelcomeOpen) // v1.26 welcome screen
+        {
+            Add("A", "Enter", "Start", () => LeaveTvWelcome("footer"));
+            Add("≡", "", "Start", () => LeaveTvWelcome("footer"));
+        }
+        else if (FrameEditorOpen) // v1.31 artwork framing
+        {
+            foreach (var (hp, hk, ht, hr) in FrameHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
+        else if (OskOpen) // v1.25 on-screen keyboard
+        {
+            Add("A", "", "Type", () => HandleOskPad(NavCommand.Accept));
+            Add("X", "Backspace", "Delete", () => HandleOskPad(NavCommand.Menu));
+            Add("Y", "Space", "Space", () => HandleOskPad(NavCommand.Details));
+            Add("≡", "Enter", "Done", () => HandleOskPad(NavCommand.Window));
+            Add("B", "Esc", "Cancel", () => HandleOskPad(NavCommand.Back));
+        }
+        else if (NoteOverlay.Visibility == Visibility.Visible)
+        {
+            Add("A", "", "Select", Cmd(NavCommand.Accept));
+            if (!pad) Add("", "Ctrl+Enter", "Save note", () => CloseNoteEditor(save: true));
+            Add("B", "Esc", "Cancel", () => CloseNoteEditor(save: false));
+        }
+        else if (ShuffleOpen)
+        {
+            // v1.24 Pick something
+            Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
+            Add("B", "Esc", "Close", () => CloseShuffle("footer"));
+        }
+        else if (TvDdOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem))
+        {
+            // v1.30 Discover details
+            foreach (var (hp, hk, ht, hr) in TvDdHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
+        else if (TvRefineOpen)
+        {
+            // v1.30 Discover Refine
+            foreach (var (hp, hk, ht, hr) in TvRefineHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
+        else if (DiscoverOpen && f is not ComboBoxItem && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
+        {
+            // v1.24 Discover page (v1.27 a tab with a poster strip)
+            foreach (var (hp, hk, ht, hr) in TvDiscoverBrowseHints(f)) Add(hp, hk, ht, hr); // v1.34 the browse screen
+            bool top = f is not null && TvDiscoverInStrip(f);
+            if (pad) Add("B", "", top ? "Tabs" : "Back", Cmd(NavCommand.Back));
+            else Add("", "Esc", top ? "Desktop Mode" : "Back", Cmd(NavCommand.Back));
+        }
+        else if (TvCollectionsOpen && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
+        {
+            // v1.24 My Collections
+            Add("A", "Enter", f?.Tag switch
+            {
+                "colmanage" => "Manage collections", "colnew" => "New collection", "colsort" => $"Sort by {(CollectionOrder.Parse(S.Settings.CollectionSort) == CollectionOrder.ByName ? "newest first" : "name")}",
+                "colsmart" => _tvSmartOpen ? "Hide smart collections" : "Show smart collections", _ => "Show its games",
+            }, Cmd(NavCommand.Accept));
+            if (f?.DataContext is CollectionTile) Add("Y", "I", "Collection menu", Cmd(NavCommand.Details)); // v1.29
+            if (pad) Add("B", "", "Exit TV Mode…", Cmd(NavCommand.Back)); // v1.27 a tab like the others
+            else Add("", "Esc", "Desktop Mode", () => ExitTvMode("footer"));
+        }
+        else if (TvSettingsOpen && f is not (ComboBoxItem or MenuItem) && !TvControllerOpen)
+        {
+            // v1.30 native Settings page: only what works on the focused part (sections, a value row, an action, a picker)
+            foreach (var (hp, hk, ht, hr) in TvSettingsHints()) Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr);
+        }
+        else if (TvControllerOpen && f is not ComboBoxItem)
+        {
+            // v1.24 controller settings page
+            Add("A", "Enter", f is CheckBox or RadioButton ? "Select" : "Choose", Cmd(NavCommand.Accept));
+            Add("B", "Esc", "Cancel", () => _tvCtl?.Cancel());
+        }
+        else if (f is MenuItem or ComboBoxItem)
+        {
+            Add("A", "Enter", "Choose", () => { if (f is MenuItem mi) PadNavigator.Activate(mi); });
+            Add("B", "Esc", "Close menu", CloseOpenMenus);
+        }
+        else if (PickerOverlay.Visibility == Visibility.Visible)
+        {
+            // v1.18 picker: what A does on the focused control, Y for a result's details, B closes.
+            string tag = f?.Tag as string ?? "";
+            var row = f?.DataContext as PickRowViewModel;
+            string? a = tag switch
+            {
+                "pshow" => "Details",
+                "pplay" or "splay" => "Play",
+                "pqueue" or "squeue" => row?.IsQueued == true ? "Remove from Play Next" : "Add to Play Next",
+                "psurprise" => "Surprise me",
+                "sagain" => "Pick again",
+                "preset" => "Reset filters",
+                "prelax" => "Loosen this filter",
+                "pupdate" => "Update from VNDB",
+                "pclose" => "Close",
+                _ when tag.StartsWith("pf-") => "Choose",
+                _ => null,
+            };
+            if (a is not null) Add("A", "Enter", a, Cmd(NavCommand.Accept));
+            if (row is not null && PickList.IsAncestorOf(f!) && tag != "pshow") Add("Y", "", "Details", () => HandlePickerPad(NavCommand.Details));
+            Add("B", "Esc", "Close picker", () => ClosePicker("footer"));
+        }
+        else if (TvSheetOpen)
+        {
+            string choose = (f as Button) is { } fb && TvSheetRows.IsAncestorOf(fb) ? System.Windows.Automation.AutomationProperties.GetName(fb) : "";
+            Add("A", "Enter", choose.Length is > 0 and <= 28 ? choose : "Choose", Cmd(NavCommand.Accept)); // v1.25: the real action when it's short
+            if (_tvSheetShortcuts.ContainsKey("Y")) Add("Y", "I", "Details", Cmd(NavCommand.Details));
+            if (_tvSheetShortcuts.ContainsKey("X")) Add("X", "Menu", "More actions", Cmd(NavCommand.Menu));
+            Add("B", "Esc", _tvSheetBack is null ? "Close" : "Back", () => HandleTvSheetPad(NavCommand.Back)); // v1.22: sub-pages go back
+        }
+        else if (DetailsOverlay.Visibility == Visibility.Visible || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
+                 || OwnedWindows.OfType<Window>().Any(w => w.IsVisible))
+        {
+            if (DescriptionOverlay.Visibility == Visibility.Visible && TvCanStickScroll()) Add("RS", "PgUp/PgDn", "Scroll", () => { });
+            if (ViewerOverlay.Visibility == Visibility.Visible) // v1.25 the viewer's own actions
+            {
+                if (!_viewerClean && ViewerToolbar.IsAncestorOf(f ?? this)) Add("A", "Enter", f is null ? "Choose" : System.Windows.Automation.AutomationProperties.GetName(f), Cmd(NavCommand.Accept));
+                else if (!_viewerClean) Add("", "↓", ViewerUseBg.IsVisible ? "Picture actions" : "Copy / save", () => HandleViewerPad(NavCommand.Down));
+                Add("Y", "H", _viewerClean ? "Show controls" : "Hide controls", () => HandleViewerPad(NavCommand.Details));
+            }
+            Add("B", "Esc", ViewerOverlay.Visibility == Visibility.Visible && _viewerClean ? "Show controls" : "Close", ViewerOverlay.Visibility == Visibility.Visible ? () => HandleViewerPad(NavCommand.Back) : CloseOverlays);
+        }
+        else if (TvDetailsOpen)
+            AddTvDetailsHints(f, pad, Add); // v1.29 Details / Read more
+        else
+        {
+            string tag = f?.Tag as string ?? "";
+            bool onGame = TvGameOf(f) is not null;
+            var qrow = f?.DataContext as PlayNextRowViewModel;
+            string? a = tag switch
+            {
+                "play" or "cover" or "qplay" or "rcover" => "Play",
+                "qposter" => (f!.DataContext as PlayNextRowViewModel)?.CanPlay == true ? "Play" : "Actions", // v1.27
+                "qentry" => _tvQueueOpen ? "Hide Play Next" : _vm.PlayNext.Count > 0 ? "Show Play Next" : "Open Play Next", // v1.29
+                "qup" => "Move earlier",
+                "qdown" => "Move later",
+                "qremove" => "Remove from Play Next",
+                "pick" => "Pick from my library",
+                "discover" => "Discover on VNDB",
+                "wishlist" => "Open Want to read",
+                "settings" => "Open Settings",
+                "note" => (f!.DataContext as EntryViewModel)?.NoteActionText ?? "Note",
+                "status" => "Set status",
+                "details" => "Details",
+                "browse" => "Browse Library",
+                "add" => "Add a novel",
+                "statusfilter" => "Choose status",
+                "collections" => "Choose collection",
+                "clearfilter" => "Clear search and status",
+                "libsort" or "wsort" => "Choose sort", // v1.36
+                "allgames" => "Show all games",
+                // v1.23 Want to read page
+                "wcover" => "Choose",
+                "wprimary" => (f as Button) is not null ? TvWantPrimaryText.Text : null,
+                "wrefresh" => TvWantRefreshText.Text,
+                "wvndb" => "Open on VNDB",
+                "wmore" => "Manage saved title",
+                "wshots" => TvWantShotsText.Text, // v1.25
+                "wdiscover" => "Discover on VNDB",
+                "search" => pad ? "Type (on-screen keyboard)" : null,
+                _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
+                "window" => "Window menu",
+                _ when IsTvTabButton(f) => TvTabOrder.First(t => ReferenceEquals(TvTabButton(t), f)) is var ft && ft == CurrentTvTab ? null : $"Open {TvTabName(ft)}", // v1.27
+                _ => null,
+            };
+            if (a is not null) Add("A", "Enter", a, Cmd(NavCommand.Accept));
+            if (tag is "rcover" && _railPosters.Count > 1) Add("", "←/→", "Browse", () => { }); // v1.29 the rail
+            if (onGame && tag != "details") Add("Y", "I", "Details", Cmd(NavCommand.Details));
+            if (onGame) Add("X", "Menu", tag == "qposter" ? "Move or remove" : "Game menu", Cmd(NavCommand.Menu));
+            else if (tag == "qposter") Add("X", "Menu", "Move or remove", Cmd(NavCommand.Menu));
+            if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover") Add("Y", "I", "Details", Cmd(NavCommand.Details)); // v1.31
+            if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover" or "wprimary" or "wrefresh" or "wvndb" or "wshots") Add("X", "Menu", "Manage saved title", Cmd(NavCommand.Menu)); // v1.25: same sheet as the button
+            if (!pad && CurrentTvTab != TvTab.Discover) Add("", "Ctrl+Tab", TvTabName(TvTabOrder[TvTabIndex(CurrentTvTab) + 1]), Cmd(NavCommand.NextTab)); // v1.27 the next tab
+            // (Controller: the tabs show LB / RB on the tab each one goes to, so the footer doesn't repeat them.)
+            if (!pad && qrow is not null && tag != "qremove") Add("", "Del", "Remove", () => RemoveFromPlayNext(qrow.Id, "footer", refocus: true, tag));
+            string back = tag switch
+            {
+                // v1.26: B in an opened collection goes back to its My Collections tile (TvBack), so say so.
+                "cover" or "allgames" or "noresultsclear" when _tvPage == LibraryPage.Library && (_vm.HasActiveCollection || _tvColSub) => "My Collections",
+                "note" or "status" or "details" => "Back to Play",
+                _ when f is not null && TvQueueSection.IsAncestorOf(f) && _tvPage == LibraryPage.Continue => "Close Play Next", // v1.29
+                "qentry" when _tvRecent.Count > 0 => "Back to games",
+                "pick" or "discover" or "wishlist" => "Back to games",
+                "wprimary" or "wrefresh" or "wvndb" or "wmore" => "Back to posters",
+                "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort" => "Back to games",
+                "wsort" => "Back to posters", // v1.36
+                _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || IsTvTabButton(f) => DiscoverOpen ? "Back to Discover" : TvCollectionsOpen ? "Back to collections" : "Back to games",
+                _ => "Exit TV Mode…",
+            };
+            if (pad) Add("B", "", back, Cmd(NavCommand.Back));
+            else if (tag == "search") Add("", "Esc", "Back to games", () => TvBack(f, true));
+            else Add("", "Esc", "Desktop Mode", () => ExitTvMode("footer"));
+            if (!pad && onGame && tag == "cover") Add("", "Ctrl+F", "Search", FocusTvSearch);
+            // v1.20: minimize or exit with the controller alone (Menu ≡ opens the Window menu from anywhere).
+            if (pad && tag != "window") Add("≡", "", "Minimize / Exit", () => OpenWindowMenu(null, "footer"));
+        }
+
+        // v1.32 Settings shows its hints inside its own surface (the page covers the footer row)
+        var host = TvSettingsOpen && !TvControllerOpen && !TvSheetOpen ? TvSetHints : TvHints;
+        TvHints.Children.Clear(); TvSetHints.Children.Clear();
+        foreach (var h in hints)
+        {
+            string glyph = pad ? h.Pad : h.Key;
+            if (glyph.Length == 0) glyph = pad ? h.Key : h.Pad; // e.g. Ctrl+Enter has no controller button
+            if (glyph.Length == 0) continue;
+            host.Children.Add(HintView(glyph, h.Text, pad && h.Pad.Length > 0, h.Run));
+        }
+        string said = string.Join("; ", hints.Select(h => $"{(pad ? h.Pad : h.Key)}: {h.Text}"));
+        System.Windows.Automation.AutomationProperties.SetHelpText(host, said);
+        if (DebugHooks && said != _hintsLogged) { _hintsLogged = said; Log.Info($"Hints{(ReferenceEquals(host, TvSetHints) ? " (Settings surface)" : "")}: {said}"); } // v1.32 verification
+    }
+
+    private FrameworkElement HintView(string glyph, string text, bool padGlyph, Action run)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(padGlyph ? PadGlyph(glyph) : KeyGlyph(glyph));
+        row.Children.Add(new TextBlock { Text = text, FontSize = 20, Margin = new Thickness(12, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("TextBrush") });
+        var b = new Border { Child = row, Margin = new Thickness(0, 0, 34, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = text };
+        // Mouse: the hint does what the button does (on press: the prompts may switch to keyboard glyphs right after).
+        b.MouseLeftButtonDown += (_, e) => { e.Handled = true; Dispatcher.BeginInvoke(run, DispatcherPriority.Input); };
+        System.Windows.Automation.AutomationProperties.SetName(b, $"{glyph}: {text}");
+        return b;
+    }
+
+    private void CloseOpenMenus()
+    {
+        if (Keyboard.FocusedElement is DependencyObject d && PadNavigator.FindAncestor<ContextMenu>(d) is { } cm) cm.IsOpen = false;
+    }
+
+    // ---------- Details panel (Y) ----------
+
+    private bool TvDetailsOpen => TvDetails.Visibility == Visibility.Visible;
+    /// <summary>v1.25: set while Details plays its close animation; running it finishes the close at once.</summary>
+    private Action? _tvDetailsFinishClose;
+    /// <summary>The control that opened the panel (game id, Tag, page): focus goes back to it on close.</summary>
+    private (Guid Id, string Part, LibraryPage Page)? _tvDetailsFrom;
+    private int _tvDetailsVersion, _tvShotsVersion;
+
+    private void TvDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowEntry(sender) is { } vm) OpenTvDetails(vm, (sender as FrameworkElement)?.Tag as string ?? "details", "Details button");
+    }
+    private void TvDetailsPlay_Click(object sender, RoutedEventArgs e) { if (TvDetails.DataContext is EntryViewModel vm) Launch(vm, "TV Mode details"); }
+    private void TvDetailsClose_Click(object sender, RoutedEventArgs e) => CloseTvDetails("Close button");
+
+    /// <summary>Y / I on a game: open its details (or close them when open).</summary>
+    private void ToggleTvDetails(FrameworkElement? f, string how)
+    {
+        if (TvDetailsOpen) { CloseTvDetails(how); return; }
+        var vm = TvGameOf(f); // v1.18: Play Next rows too (not a deleted game's row)
+        if (vm is null) { Log.Info($"TV Mode: Details ({how}) ignored: no game has focus"); return; }
+        OpenTvDetails(vm, f!.Tag as string ?? "play", how);
+    }
+
+    private EntryViewModel? _tvDetailsWatched;
+    /// <summary>v1.20: the screenshot source shown in TV Details, and the one the user picked (kept while the app runs).</summary>
+    private ShotSource _tvShotSource = ShotSource.Vndb;
+    private ShotSource? _tvShotChoice;
+    private bool _tvSyncingShotTabs;
+
+    private bool _tvDetailsOpenedOnce, _tvDetailsWarm;
+    /// <summary>When the opening slide ends (Environment.TickCount64): decoded pictures wait until then, so the slide never stalls.</summary>
+    private long _tvDetailsSettleAt;
+
+    /// <summary>Run <paramref name="apply"/> once the panel has finished sliding in (at once if it already has).</summary>
+    private void AfterTvDetailsSettled(Action apply)
+    {
+        long wait = LegacyDetails ? 0 : _tvDetailsSettleAt - Environment.TickCount64;
+        if (wait <= 0) { apply(); return; }
+        var t = new DispatcherTimer(TimeSpan.FromMilliseconds(wait + 16), DispatcherPriority.Normal, (s, _) => { ((DispatcherTimer)s!).Stop(); apply(); }, Dispatcher);
+        t.Start();
+    }
+
+    /// <summary>A picture that arrives after the panel is open fades in instead of popping.</summary>
+    private void FadeInPicture(UIElement e)
+    {
+        if (!Animate) return;
+        e.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
+    }
+    /// <summary>Verification switch (VNLIBRARY_DEBUG_LEGACY_DETAILS=1): no pre-warm and no cached slide, for before/after timing.</summary>
+    private static readonly bool LegacyDetails = Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_LEGACY_DETAILS") == "1";
+
+    /// <summary>
+    /// v1.20: build the Details panel's visuals once, invisibly, shortly after TV Mode opens (templates, text layout, the glow
+    /// shaders of its buttons), so the first real open costs the same as later ones. Done inside one dispatcher operation, so
+    /// nothing is ever drawn and the page doesn't move.
+    /// </summary>
+    private void WarmTvDetails()
+    {
+        if (_tvDetailsWarm || !_tv || TvDetailsOpen || TvRoot.ActualWidth <= 0 || LegacyDetails) return;
+        _tvDetailsWarm = true;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var vm = _vm.Selected ?? _vm.Entries.FirstOrDefault();
+        TvDetails.DataContext = vm;
+        _tvDescFull = TvDetailsDescription.Text = vm?.Description ?? "";
+        TvDetails.Opacity = 0;
+        TvDetails.Visibility = Visibility.Visible;
+        TvDetails.UpdateLayout();
+        TvDetails.Visibility = Visibility.Collapsed;
+        TvDetails.DataContext = null;
+        TvDetails.Opacity = 1;
+        Log.Info($"TV Mode: details panel prepared in {sw.Elapsed.TotalMilliseconds:0} ms (first open stays smooth)");
+    }
+
+    /// <summary>
+    /// Frame timing of a transition (logged): frames drawn during it, the longest gap between two frames, the first frame's
+    /// delay, any UI-thread operation over 40 ms (named) and garbage collections meanwhile.
+    /// </summary>
+    private void MeasureTvTransition(string what, double uiMs, int durationMs)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        double last = 0, worst = 0, firstFrame = -1;
+        int frames = 0;
+        var gaps = new List<int>();
+        int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+        TimeSpan lastStamp = TimeSpan.Zero;
+        // Any UI-thread operation over 40 ms meanwhile is named in the log (what blocked the slide).
+        var slow = new List<string>();
+        var started = new Dictionary<DispatcherOperation, double>();
+        var method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        DispatcherHookEventHandler onStart = (_, e) => started[e.Operation] = sw.Elapsed.TotalMilliseconds;
+        DispatcherHookEventHandler onDone = (_, e) =>
+        {
+            if (!started.Remove(e.Operation, out var t0)) return;
+            double ms = sw.Elapsed.TotalMilliseconds - t0;
+            if (ms > 40) slow.Add($"{(method?.GetValue(e.Operation) as Delegate)?.Method.Name ?? "?"}@{e.Operation.Priority} {ms:0} ms at {t0:0}");
+        };
+        Dispatcher.Hooks.OperationStarted += onStart;
+        Dispatcher.Hooks.OperationCompleted += onDone;
+        void OnRendering(object? s, EventArgs e)
+        {
+            if (e is RenderingEventArgs r) { if (r.RenderingTime == lastStamp) return; lastStamp = r.RenderingTime; }
+            double now = sw.Elapsed.TotalMilliseconds;
+            if (now > durationMs + 40)
+            {
+                CompositionTarget.Rendering -= OnRendering;
+                Dispatcher.Hooks.OperationStarted -= onStart;
+                Dispatcher.Hooks.OperationCompleted -= onDone;
+                Log.Info($"Timing: {what}{(LegacyDetails ? " [smoothing off]" : "")}: UI work {uiMs:0} ms, first frame after {firstFrame:0} ms, {frames} frames during the {durationMs} ms slide, longest frame gap {worst:0} ms, GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}; gaps {string.Join(" ", gaps)}{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}");
+                return;
+            }
+            if (firstFrame < 0) firstFrame = now;
+            else { worst = Math.Max(worst, now - last); gaps.Add((int)Math.Round(now - last)); }
+            last = now;
+            frames++;
+        }
+        CompositionTarget.Rendering += OnRendering;
+    }
+
+    /// <summary>Status, edition and play information (refreshed when they change while the panel is open).</summary>
+    private void FillTvDetailsText(EntryViewModel vm)
+    {
+        TvDetailsStatus.Text = vm.HasStatus ? vm.StatusText : "No status";
+        TvDetailsEdition.Text = vm.DetailsEditionText;
+        TvDetailsPlayInfo.Text = vm.PlayInfoText ?? "Not played yet";
+        if (_tvGallery) FillTvGalleryInfo(vm); // v1.32 Gallery View: total beside the status, last played on its own line
+        System.Windows.Automation.AutomationProperties.SetName(TvDetailsPlayRow, $"Play information: {TvDetailsPlayInfo.Text}");
+    }
+
+    private void WatchTvDetails(EntryViewModel? vm)
+    {
+        if (_tvDetailsWatched is not null) _tvDetailsWatched.PropertyChanged -= OnTvDetailsVmChanged;
+        _tvDetailsWatched = vm;
+        if (vm is not null) vm.PropertyChanged += OnTvDetailsVmChanged;
+    }
+
+    private void OnTvDetailsVmChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (sender is not EntryViewModel vm || !TvDetailsOpen || !ReferenceEquals(TvDetails.DataContext, vm)) return;
+        FillTvDetailsText(vm);
+        // A screenshot taken (or VNDB data arriving) while the panel is open: counts and tiles follow.
+        if (e.PropertyName is nameof(EntryViewModel.PersonalThumbs) or nameof(EntryViewModel.ShotThumbs) or nameof(EntryViewModel.HasScreenshots))
+        {
+            PrepareTvShots(vm, keepSource: true);
+            LoadTvShots(vm, _tvShotSource);
+        }
+    }
+
+    // ---------- Screenshots: VNDB and My screenshots ----------
+
+    /// <summary>Counts on both tabs (no file access) and the source that opens first.</summary>
+    private void PrepareTvShots(EntryViewModel vm, bool keepSource = false)
+    {
+        int vndb = vm.Gallery.Count, mine = vm.Personal.Count;
+        if (!keepSource) { _tvShotSource = ShotSourcePick.Default(vndb, mine, _tvShotChoice); _galPos.Clear(); } // v1.33 a new title starts at its first pictures
+        TvShotCountVndb.Text = vndb.ToString();
+        TvShotCountMine.Text = mine.ToString();
+        System.Windows.Automation.AutomationProperties.SetName(TvShotTabVndb, $"VNDB screenshots, {vndb} (details)");
+        System.Windows.Automation.AutomationProperties.SetName(TvShotTabMine, $"My screenshots, {mine} (details)");
+        _tvSyncingShotTabs = true;
+        TvShotTabVndb.IsChecked = _tvShotSource == ShotSource.Vndb;
+        TvShotTabMine.IsChecked = _tvShotSource == ShotSource.Mine;
+        _tvSyncingShotTabs = false;
+        UpdateTvShotTabGlyphs(); // v1.33
+    }
+
+    private void TvShotTab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_tvSyncingShotTabs || TvDetails.DataContext is not EntryViewModel vm) return;
+        var src = ReferenceEquals(sender, TvShotTabMine) ? ShotSource.Mine : ShotSource.Vndb;
+        _tvShotChoice = src;
+        if (src == _tvShotSource) return;
+        _tvShotSource = src;
+        Log.Info($"TV Mode: details screenshots → {(src == ShotSource.Mine ? "My screenshots" : "VNDB")} for '{vm}'");
+        LoadTvShots(vm, src);
+        QueueTvHints();
+    }
+
+    /// <summary>The shared viewer on the chosen picture and source; closing it puts focus back on the tile or button.</summary>
+    private void OpenTvViewer(EntryViewModel vm, int index, bool personal, IInputElement? from)
+    {
+        if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm;
+        OpenViewer(index, personal);
+        if (ViewerOverlay.Visibility != Visibility.Visible) return;
+        _focusBeforeOverlay = from;
+        PadNavigator.SetFocus(ViewerClose);
+        QueueTvHints();
+    }
+
+    // ---------- Search and status filter ----------
+
+    private void StatusFilter_Click(object sender, RoutedEventArgs e) => OpenStatusFilterMenu(StatusFilterButton, tv: false);
+
+    /// <summary>The Library status picker (v1.17): reads and sets the shelf filter.</summary>
+    private void OpenStatusFilterMenu(FrameworkElement anchor, bool tv) =>
+        OpenStatusChoiceMenu(anchor, tv, "Works together with the search", _vm.Filter.StatusPick, c =>
+        {
+            _vm.Filter = _vm.Filter.WithStatus(c);
+            Log.Info($"Status filter: {c.Label}{(tv ? " (TV Mode)" : "")}; search '{_vm.SearchText}'");
+        });
+    private void StatusFilterClear_Click(object sender, RoutedEventArgs e)
+    {
+        _vm.Filter = _vm.Filter.WithStatus(StatusChoice.All);
+        Log.Info("Status filter cleared");
+    }
+    private void TvStatusFilter_Click(object sender, RoutedEventArgs e) => OpenTvFilterSheet(TvStatusButton); // v1.26: status + more filters + saved filters
+
+    private void TvClearFilter_Click(object sender, RoutedEventArgs e)
+    {
+        _vm.SearchText = "";
+        _vm.Filter = LibraryFilter.None; // v1.26: every criterion (status, favorites, tags, source, played)
+        Log.Info("TV Mode: search and filters cleared");
+        Dispatcher.BeginInvoke(() => { RefreshTvLists(null); FocusTvGame(null, "cover"); }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// All, Reading, On hold, Finished, Plan to read, No status. Filtering never changes a status. v1.18: shared by the Library
+    /// status picker and "Pick from my library" (each passes its own current choice and setter, so they stay independent).
+    /// </summary>
+    private void OpenStatusChoiceMenu(FrameworkElement anchor, bool tv, string subtitle, StatusChoice? current, Action<StatusChoice> apply)
+    {
+        if (tv && _tv && PickerOverlay.Visibility != Visibility.Visible && TvRoot.IsAncestorOf(anchor)) { OpenTvStatusFilterSheet(anchor, subtitle, current, apply); return; } // v1.21
+        var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = anchor, Placement = PlacementMode.Bottom };
+        if (tv && TvScale.ScaleX * 1.35 > 1) menu.LayoutTransform = new ScaleTransform(TvScale.ScaleX * 1.35, TvScale.ScaleX * 1.35);
+        menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "Show", Tag = subtitle });
+        MenuItem? currentItem = null;
+        foreach (var choice in StatusChoice.Picker)
+        {
+            var c = choice;
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            if (!c.IsAll && c.Status is not null) sp.Children.Add(new StatusIcon { Status = c.Status, Width = 17, Height = 17, Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center });
+            sp.Children.Add(new TextBlock { Text = c.Label, VerticalAlignment = VerticalAlignment.Center });
+            bool on = current == c;
+            var mi = new MenuItem
+            {
+                Header = sp, Style = (Style)FindResource("VnMenuItem"), FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
+                Icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = on ? "" : "", FontSize = 13, Foreground = (Brush)FindResource("AccentBrush") },
+            };
+            mi.Click += (_, _) => apply(c);
+            System.Windows.Automation.AutomationProperties.SetName(mi, $"Show: {c.Label}");
+            menu.Items.Add(mi);
+            if (on) currentItem = mi;
+        }
+        ShowChoiceMenu(menu, anchor, tv, currentItem);
+    }
+
+    /// <summary>Open a choice menu; with the controller (or in TV Mode) the current choice gets focus, and focus returns to the anchor.</summary>
+    private void ShowChoiceMenu(ContextMenu menu, FrameworkElement anchor, bool tv, MenuItem? currentItem)
+    {
+        menu.Closed += (_, _) =>
+        {
+            if (!(tv && _tv) && !_pad.PadMode) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                bool inPicker = PickerOverlay.IsAncestorOf(anchor);
+                bool otherOverlay = inPicker ? NoteOverlay.Visibility == Visibility.Visible || OwnedWindows.OfType<Window>().Any(w => w.IsVisible) : OverlayOpen;
+                if (anchor.IsVisible && !otherOverlay && PadNavigator.FocusOf(this) is not TextBox) PadNavigator.SetFocus(anchor);
+                QueueTvHints();
+            }, DispatcherPriority.Loaded);
+        };
+        menu.IsOpen = true;
+        if (tv || _pad.PadMode)
+            Dispatcher.BeginInvoke(() => PadNavigator.FocusMenuItem(currentItem ?? menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsEnabled && m.Tag is null)), DispatcherPriority.Loaded);
+    }
+
+    private void FocusTvSearch()
+    {
+        if (_tvPage != LibraryPage.Library) ShowTvPage(LibraryPage.Library);
+        if (TvFilterBar.Visibility != Visibility.Visible) return;
+        PadNavigator.SetFocus(TvSearchBox);
+        TvSearchBox.CaretIndex = TvSearchBox.Text.Length;
+        OnTvFocus(TvSearchBox);
+    }
+
+    private void UpdateTvFilterBar()
+    {
+        bool searching = !string.IsNullOrWhiteSpace(_vm.SearchText);
+        TvSearchHint.Visibility = string.IsNullOrEmpty(TvSearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        TvClearFilterButton.Visibility = searching || _vm.HasActiveFilter ? Visibility.Visible : Visibility.Collapsed;
+        int shown = _vm.View.Cast<object>().Count(), all = _vm.Entries.Count;
+        // v1.26: the criteria besides the status (which its own button shows): favorites, tags, source, played, saved filter name.
+        var rest = _vm.Filter with { Statuses = null };
+        string criteria = rest.IsActive ? " · " + rest.Describe(_vm.TagName) : "";
+        if (_vm.SavedFilters.Get(_vm.ActiveSavedFilterId) is { } savedF) criteria = $" · {savedF.Name}" + criteria;
+        // v1.32 inside a collection the count is the collection's (v1.31 said "1 of 5": one of the whole library's five), and when
+        // nothing narrows it the collection header already says it, so it isn't repeated here.
+        bool inCollection = _vm.ActiveCollectionId is Guid acg;
+        if (inCollection) all = _vm.CollectionCount((Guid)_vm.ActiveCollectionId!);
+        TvFilterCount.Text = shown == all && criteria.Length == 0 ? (inCollection ? "" : $"{all} {(all == 1 ? "edition" : "editions")}") : $"{shown} of {all}{criteria}";
+        TvNoResultsText.Text = searching && _vm.HasStatusFilter ? $"Nothing titled \"{_vm.SearchText.Trim()}\" with status {_vm.StatusFilterLabel}."
+            : searching ? $"Nothing matches \"{_vm.SearchText.Trim()}\"."
+            : _vm.HasStatusFilter ? $"No editions with status {_vm.StatusFilterLabel}." : "No editions match the current filter.";
+        // v1.22: a collection with nothing in it says so, and how to add games (with the controller: X → Collections).
+        bool emptyCollection = _vm.HasActiveCollection && !searching && !_vm.HasActiveFilter;
+        if (_vm.HasActiveCollection && (searching || _vm.HasActiveFilter)) TvNoResultsText.Text += $" (in the collection “{_vm.CollectionLabel}”)";
+        TvNoResultsTitle.Text = emptyCollection ? $"“{_vm.CollectionLabel}” is empty" : "No games match";
+        // v1.26: a smart collection fills itself; say which rule nothing matches instead of how to add games.
+        string? smartRule = SmartCollections.Get(_vm.ActiveCollectionId)?.Rule ?? _vm.SmartRules.Get(_vm.ActiveCollectionId)?.Filter.RuleText(_vm.TagName);
+        if (emptyCollection && smartRule is not null)
+            TvNoResultsText.Text = $"No games match its rule yet: {smartRule}. It fills itself as your games change.";
+        else if (emptyCollection)
+            TvNoResultsText.Text = _tvPadPrompts
+                ? "To add a game: choose Show all games, focus a game, press X, choose Collections, then pick this collection."
+                : "To add a game: choose Show all games, open a game's menu (Menu key), choose Collections, then pick this collection.";
+        TvNoResultsClear.Visibility = emptyCollection ? Visibility.Collapsed : Visibility.Visible;
+        TvNoResultsAll.Visibility = _vm.HasActiveCollection ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private bool _tvListRefreshQueued;
+
+    private void QueueTvListRefresh()
+    {
+        if (_tvListRefreshQueued) return;
+        _tvListRefreshQueued = true;
+        Dispatcher.BeginInvoke(() => { _tvListRefreshQueued = false; if (_tv) { RefreshTvLists(null); UpdateTvFilterBar(); } }, DispatcherPriority.Loaded);
+    }
+}

@@ -1,0 +1,479 @@
+﻿using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using VNLibrary.Core;
+using VNLibrary.Core.Input;
+using VNLibrary.Core.Models;
+using VNLibrary.Core.Steam;
+using VNLibrary.Services;
+using VNLibrary.ViewModels;
+
+namespace VNLibrary.Views;
+
+public sealed record ActionOption(BindingAction Action, string Label);
+
+public sealed class BindingRow : ObservableObject
+{
+    public static readonly IReadOnlyList<ActionOption> Options =
+    [
+        new(BindingAction.None, "Not bound"),
+        new(BindingAction.KeyTap, "Key (tap)"),
+        new(BindingAction.KeyHold, "Key (hold)"),
+        new(BindingAction.MouseLeft, "Left click"),
+        new(BindingAction.MouseRight, "Right click"),
+        new(BindingAction.MouseMiddle, "Middle click"),
+        new(BindingAction.WheelUp, "Wheel up"),
+        new(BindingAction.WheelDown, "Wheel down"),
+        new(BindingAction.TakeScreenshot, "Take screenshot (VN Library)"),
+    ];
+
+    public PadButton Button { get; }
+    public IReadOnlyList<ActionOption> ActionOptions => Options;
+
+    public BindingRow(PadButton button, BindingAction action, ushort vk, PadLayout layout = PadLayout.Generic)
+    {
+        Button = button; _action = action; _vk = vk; _layout = layout;
+    }
+
+    private PadLayout _layout;
+    /// <summary>Printed label for the connected controller ("A", "Menu" on Xbox); the stored id stays <see cref="Button"/>.</summary>
+    public string Label => PadNames.Label(Button, _layout);
+    public string Position => PadNames.Position(Button, _layout);
+    public bool ShowPosition => _layout != PadLayout.Generic && Position.Length > 0;
+
+    public void SetLayout(PadLayout layout)
+    {
+        if (_layout == layout) return;
+        _layout = layout;
+        Raise(nameof(Label)); Raise(nameof(Position)); Raise(nameof(ShowPosition));
+    }
+
+    private BindingAction _action;
+    public BindingAction Action
+    {
+        get => _action;
+        set
+        {
+            if (!Set(ref _action, value)) return;
+            Raise(nameof(IsKeyAction));
+            if (IsKeyAction && _vk == 0) VirtualKey = 0x0D; // Enter is a sensible VN default
+        }
+    }
+
+    private ushort _vk;
+    public ushort VirtualKey { get => _vk; set { if (Set(ref _vk, value)) Raise(nameof(KeyText)); } }
+
+    public bool IsKeyAction => _action is BindingAction.KeyTap or BindingAction.KeyHold;
+
+    /// <summary>What this row's draft binding does, for the diagnostics line ("Esc (tap)", "Take screenshot", "not bound").</summary>
+    public string ActionSummary => _action switch
+    {
+        BindingAction.None => "not bound",
+        BindingAction.KeyTap => _vk == 0 ? "key not set" : $"{KeyNames.Name(_vk)} (tap)",
+        BindingAction.KeyHold => _vk == 0 ? "key not set" : $"{KeyNames.Name(_vk)} (hold)",
+        _ => Options.FirstOrDefault(o => o.Action == _action)?.Label ?? _action.ToString(),
+    };
+    public string KeyText => IsCapturing ? "Press a key…" : _vk == 0 ? "Set key…" : KeyNames.Name(_vk);
+
+    private bool _pressed;
+    public bool IsPressed { get => _pressed; set => Set(ref _pressed, value); }
+
+    private bool _capturing;
+    public bool IsCapturing { get => _capturing; set { if (Set(ref _capturing, value)) Raise(nameof(KeyText)); } }
+}
+
+public static class KeyNames
+{
+    public static string Name(ushort vk) => vk switch
+    {
+        0x0D => "Enter", 0x20 => "Space", 0x1B => "Esc", 0x08 => "Backspace", 0x09 => "Tab",
+        0x10 => "Shift", 0x11 => "Ctrl", 0x12 => "Alt", 0xA0 => "Left Shift", 0xA1 => "Right Shift",
+        0xA2 => "Left Ctrl", 0xA3 => "Right Ctrl", 0xA4 => "Left Alt", 0xA5 => "Right Alt",
+        0x25 => "Left arrow", 0x26 => "Up arrow", 0x27 => "Right arrow", 0x28 => "Down arrow",
+        0x21 => "Page Up", 0x22 => "Page Down", 0x23 => "End", 0x24 => "Home", 0x2D => "Insert", 0x2E => "Delete",
+        >= 0x30 and <= 0x39 => ((char)vk).ToString(),
+        >= 0x41 and <= 0x5A => ((char)vk).ToString(),
+        >= 0x70 and <= 0x87 => $"F{vk - 0x6F}",
+        _ => KeyInterop.KeyFromVirtualKey(vk) is var k && k != Key.None ? k.ToString() : $"VK 0x{vk:X2}",
+    };
+}
+
+public partial class ControllerWindow : Window
+{
+    private readonly LibraryEntry _entry;
+    private readonly bool _isSteam;
+    private readonly List<BindingRow> _rows = new();
+    private IDisposable? _lease;
+    private DispatcherTimer? _timer;
+    private BindingRow? _capturing;
+    private ControllerProfile _profile = ControllerProfile.CreateStarter();
+    /// <summary>Trigger threshold of the draft (not editable here; a reset restores the default).</summary>
+    private double _draftTriggerThreshold;
+    private PadLayout _layout = PadLayout.Generic;
+    private bool _ready;
+
+    public bool EntryChanged { get; private set; }
+
+    public ControllerWindow(LibraryEntry entry)
+    {
+        InitializeComponent();
+        DarkWindow.Apply(this);
+        _entry = entry;
+        _isSteam = entry.Source == EntrySource.Steam;
+        var name = string.IsNullOrWhiteSpace(entry.Edition) ? entry.Title : $"{entry.Title} · {entry.Edition}";
+        Title = $"Controller · {name}";
+        Heading.Text = "Controller";
+        SubHeading.Text = _isSteam ? $"{name} · Steam edition (AppID {entry.SteamAppId})" : name;
+
+        _profile = App.Services.Store.LoadProfile(entry.Id);
+        _draftTriggerThreshold = _profile.TriggerThreshold;
+        LoadProfileIntoUi(_profile);
+        RemapperCheck.IsChecked = entry.RemapperEnabled;
+        SteamDesktopWarning.Visibility = !_isSteam && SteamLauncher.IsClientRunning() ? Visibility.Visible : Visibility.Collapsed;
+
+        if (_isSteam)
+        {
+            ModePanel.Visibility = Visibility.Visible;
+            LocalRemapperOption.Visibility = Visibility.Collapsed;
+            SteamSetupSteps.Text =
+                $"1. In Steam, open your Library.\n" +
+                $"2. Right-click {entry.Title} and choose Properties…\n" +
+                $"3. Open Controller and set the override for this game to \"Disable Steam Input\".";
+            SteamInputConfirmCheck.IsChecked = entry.SteamInputDisabledConfirmed;
+            var s = App.Services.ActiveSession;
+            RunningHint.Visibility = s is not null && s.Entry.Id == entry.Id && !s.HasEnded ? Visibility.Visible : Visibility.Collapsed;
+            (entry.SteamControllerMode == SteamControllerMode.VnLibrary ? VnLibraryMode : SteamInputMode).IsChecked = true;
+        }
+        CaptureCheck.IsChecked = entry.EffectiveCapture;
+        _ready = true;
+        ApplyMode();
+        UpdateCaptureHint();
+
+        Closed += (_, _) => StopDiagnostics();
+        PreviewKeyDown += OnPreviewKeyDown;
+    }
+
+    // ---------- v1.24: shown inside the main window (TV Mode game menu) instead of as its own window ----------
+
+    /// <summary>True when the form lives in the main window (<see cref="Detach"/>); Save / Cancel then raise <see cref="Finished"/>.</summary>
+    public bool Embedded { get; private set; }
+    /// <summary>Embedded only: Save (true) or Cancel (false) was pressed.</summary>
+    public event Action<bool>? Finished;
+    private Window DialogOwner => Embedded ? Application.Current.MainWindow : this;
+
+    /// <summary>
+    /// Takes the form out of this (never shown) window so the main window can host it: same controls, data and saving. The
+    /// screenshot option moves from the fixed footer to the top of the form, so the footer is only Reset, Cancel and Save.
+    /// </summary>
+    public FrameworkElement Detach()
+    {
+        Embedded = true;
+        var root = (Grid)Content;
+        Content = null;
+        root.Resources.MergedDictionaries.Add(Resources); // the form's own templates and styles come along
+        if (CaptureRow.Parent is Panel footer && ModePanel.Parent is Grid grid)
+        {
+            footer.Children.Remove(CaptureRow);
+            grid.Children.Remove(ModePanel);
+            var top = new StackPanel();
+            Grid.SetRow(top, 1);
+            CaptureRow.Margin = new Thickness(28, 4, 28, 12);
+            top.Children.Add(CaptureRow);
+            top.Children.Add(ModePanel);
+            grid.Children.Add(top);
+        }
+        CancelButton.Click += (_, _) => Finish(false);
+        return root;
+    }
+
+    /// <summary>Embedded: the main window forwards keys (Set key… waits for one).</summary>
+    public void ForwardKey(KeyEventArgs e) => OnPreviewKeyDown(this, e);
+    public bool IsCapturingKey => _capturing is not null;
+
+    public void Cancel() => Finish(false);
+
+    private void Finish(bool ok)
+    {
+        if (!Embedded) { DialogResult = ok; return; }
+        StopDiagnostics();
+        Finished?.Invoke(ok);
+    }
+
+    private bool ProfileVisible => !_isSteam || VnLibraryMode.IsChecked == true;
+
+    private void Capture_Changed(object sender, RoutedEventArgs e) { if (_ready) UpdateCaptureHint(); }
+
+    /// <summary>What VN Library capture means for this edition, including the Steam shortcut conflict.</summary>
+    private void UpdateCaptureHint()
+    {
+        int vk = App.Services.Settings.ScreenshotKey;
+        string key = vk == 0 ? "no keyboard shortcut (set one in Settings)" : $"{Services.CaptureHotkey.KeyName(vk)} (change it in Settings)";
+        bool on = CaptureCheck.IsChecked == true;
+        string? padButton = _rows.FirstOrDefault(r => r.Action == BindingAction.TakeScreenshot) is { } shotRow ? PadNames.Label(shotRow.Button, _layout) : null;
+        string offNote = !on && padButton is not null && ProfileVisible
+            ? $" {padButton} is set to Take screenshot below, but it does nothing while VN Library screenshots are off for this edition."
+            : "";
+        CaptureHint.Text = offNote.Length == 0 ? BaseCaptureHint(on, key) : BaseCaptureHint(on, key) + offNote;
+    }
+
+    private string BaseCaptureHint(bool on, string key)
+    {
+        return !_isSteam
+            ? on ? $"Saves the game's picture (client area only, PNG) under My screenshots with {key}, or a controller button set to \"Take screenshot\" below. Only while the game is in front."
+                 : "Off: no shortcut or controller capture for this edition."
+            : on ? $"VN Library also captures this game with {key}" + (VnLibraryMode.IsChecked == true ? " or a button set to \"Take screenshot\"." : ".") +
+                   " Steam's screenshot key (F12 by default) keeps working; if both use the same key you may get two screenshots, so change one of them (Steam → Settings → In Game → Screenshot shortcut keys). Your controller mode is unchanged."
+                 : "Off (default for Steam editions): use Steam's screenshot key and controller layout. Steam's screenshots for this game still show under My screenshots, labelled Steam.";
+    }
+
+    private void Mode_Changed(object sender, RoutedEventArgs e) { if (_ready) { ApplyMode(); UpdateCaptureHint(); } }
+
+    /// <summary>
+    /// Steam Input mode never opens the controller (v1 behavior); the profile editor and live diagnostics
+    /// appear only for standalone editions and Steam editions in VN Library mode.
+    /// </summary>
+    private void ApplyMode()
+    {
+        bool profile = ProfileVisible;
+        LocalPanel.Visibility = profile ? Visibility.Visible : Visibility.Collapsed;
+        SteamPanel.Visibility = profile ? Visibility.Collapsed : Visibility.Visible;
+        SteamSetupBox.Visibility = _isSteam && profile ? Visibility.Visible : Visibility.Collapsed;
+        ResetButton.Visibility = profile ? Visibility.Visible : Visibility.Collapsed;
+        if (!profile) ResetNotice.Visibility = Visibility.Collapsed;
+        if (profile) StartDiagnostics(); else StopDiagnostics();
+    }
+
+    private void StartDiagnostics()
+    {
+        if (_lease is not null) return;
+        _lease = GamepadService.Shared.Acquire();
+        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Render, (_, _) => Poll(), Dispatcher);
+        _timer.Start();
+    }
+
+    private void StopDiagnostics()
+    {
+        _timer?.Stop();
+        _timer = null;
+        Interlocked.Exchange(ref _lease, null)?.Dispose();
+    }
+
+    private void LoadProfileIntoUi(ControllerProfile p)
+    {
+        _rows.Clear();
+        foreach (var b in PadNames.Bindable)
+        {
+            var bind = p.Bindings.LastOrDefault(x => x.Button == b);
+            var row = new BindingRow(b, bind?.Action ?? BindingAction.None, bind?.VirtualKey ?? 0, _layout);
+            row.PropertyChanged += (_, e) => { if (_ready && e.PropertyName == nameof(BindingRow.Action)) UpdateCaptureHint(); };
+            _rows.Add(row);
+        }
+        Rows.ItemsSource = null;
+        Rows.ItemsSource = _rows;
+        LeftStickMouseCheck.IsChecked = p.LeftStickMouse;
+        StickMouseCheck.IsChecked = p.RightStickMouse;
+        DeadZoneSlider.Value = p.StickDeadZone;
+        SpeedSlider.Value = p.StickSpeed;
+        UpdateSliderLabels();
+    }
+
+    private ControllerProfile BuildProfile() => new ControllerProfile
+    {
+        Bindings = _rows.Where(r => r.Action != BindingAction.None && (!r.IsKeyAction || r.VirtualKey != 0))
+                        .Select(r => new ButtonBinding(r.Button, r.Action, r.IsKeyAction ? r.VirtualKey : (ushort)0)).ToList(),
+        LeftStickMouse = LeftStickMouseCheck.IsChecked == true,
+        RightStickMouse = StickMouseCheck.IsChecked == true,
+        StickDeadZone = Math.Round(DeadZoneSlider.Value, 2),
+        StickSpeed = Math.Round(SpeedSlider.Value / 10) * 10,
+        TriggerThreshold = _draftTriggerThreshold,
+    }.Normalize();
+
+    private static readonly PadButton? DebugHeld =
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_WINDOW")) &&
+        Enum.TryParse<PadButton>(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_PAD_HELD"), out var h) ? h : null;
+
+    private void Poll()
+    {
+        var st = GamepadService.Shared.Status;
+        // v1.26 verification only (VNLIBRARY_DEBUG_WINDOW runs): VNLIBRARY_DEBUG_PAD_HELD=DpadDown pretends that physical button is
+        // held, so the held-button indicator can be checked against the focus ring without hardware. Never set in normal use.
+        if (DebugHeld is PadButton held)
+            st = st with { LastButton = held, LastButtonTime = DateTime.Now, Snapshot = st.Snapshot with { Buttons = st.Snapshot.Buttons | GamepadSnapshot.Bit(held) } };
+        if (st.Error is not null)
+        {
+            StatusDot.Fill = (System.Windows.Media.Brush)FindResource("DangerBrush");
+            StatusText.Text = "Gamepad backend unavailable";
+            BackendText.Text = st.Error;
+        }
+        else if (st.Connected)
+        {
+            StatusDot.Fill = (System.Windows.Media.Brush)FindResource("OkBrush");
+            StatusText.Text = $"Connected: {st.DeviceName}";
+            BackendText.Text = $"Backend: {st.Backend} · button labels: {(st.Layout == PadLayout.Generic ? "generic (controller type unknown)" : st.Layout.ToString())}";
+        }
+        else
+        {
+            StatusDot.Fill = (System.Windows.Media.Brush)FindResource("WarnBrush");
+            StatusText.Text = st.Running ? "No controller detected. Connect an Xbox, PlayStation or other gamepad." : "Starting gamepad backend…";
+            BackendText.Text = st.Running ? $"Backend: {st.Backend}" : "";
+        }
+
+        // Labels follow the connected controller; generic positional names when it's unknown or absent.
+        if (st.Layout != _layout)
+        {
+            _layout = st.Layout;
+            foreach (var r in _rows) r.SetLayout(_layout);
+        }
+
+        if (st.LastButton is PadButton lb && st.LastButtonTime is DateTime t)
+        {
+            var ago = DateTime.Now - t;
+            var label = PadNames.Label(lb, _layout);
+            var pos = _layout == PadLayout.Generic ? "" : PadNames.Position(lb, _layout);
+            // The row's draft binding, so Menu, View and Share can be told apart and checked against what they will send.
+            var row = _rows.FirstOrDefault(r => r.Button == lb);
+            string does = row is null ? "not bindable" : row.ActionSummary;
+            LastButtonText.Text = $"Last button detected: {label}{(pos.Length > 0 ? $" ({pos})" : "")} → {does} · SDL {SdlName(lb)} · {(ago.TotalSeconds < 1 ? "just now" : $"{ago.TotalSeconds:0}s ago")}";
+        }
+
+        var snap = st.Snapshot;
+        ulong mask = snap.ButtonsWithTriggers(_profile.TriggerThreshold);
+        foreach (var r in _rows) r.IsPressed = (mask & GamepadSnapshot.Bit(r.Button)) != 0;
+
+        // Stick visualisers: 70px pad, 10px dot.
+        Canvas.SetLeft(LeftStickDot, 30 + snap.LeftX * 30);
+        Canvas.SetTop(LeftStickDot, 30 + snap.LeftY * 30);
+        Canvas.SetLeft(StickDot, 30 + snap.RightX * 30);
+        Canvas.SetTop(StickDot, 30 + snap.RightY * 30);
+    }
+
+    /// <summary>SDL's own name for the button, so a report can be matched with SDL's documentation.</summary>
+    private static string SdlName(PadButton b) => b switch
+    {
+        PadButton.Start => "Start", PadButton.Back => "Back", PadButton.Guide => "Guide", PadButton.Misc1 => "Misc1",
+        PadButton.South => "South", PadButton.East => "East", PadButton.West => "West", PadButton.North => "North",
+        _ => b.ToString(),
+    };
+
+    private void Slider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateSliderLabels();
+
+    private void UpdateSliderLabels()
+    {
+        if (DeadZoneValue is null || SpeedValue is null) return;
+        DeadZoneValue.Text = $"{DeadZoneSlider.Value * 100:0}%";
+        SpeedValue.Text = $"{SpeedSlider.Value:0} px/s";
+        DeadZoneRing.Width = DeadZoneRing.Height = LeftDeadZoneRing.Width = LeftDeadZoneRing.Height = Math.Max(4, 70 * DeadZoneSlider.Value);
+    }
+
+    private void OpenInSteam_Click(object sender, RoutedEventArgs e)
+    {
+        // Read-only navigation: opens the game's page in the Steam Library; nothing is changed.
+        try { Process.Start(new ProcessStartInfo($"steam://nav/games/details/{_entry.SteamAppId}") { UseShellExecute = true })?.Dispose(); }
+        catch (Exception ex) { Log.Warn($"Couldn't open Steam Library: {ex.Message}"); }
+    }
+
+    // ---------- Key capture ----------
+
+    private void SetKey_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: BindingRow row }) return;
+        if (_capturing is not null) _capturing.IsCapturing = false;
+        _capturing = row;
+        row.IsCapturing = true;
+        Keyboard.Focus(this);
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_capturing is null) return;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+        int vk = KeyInterop.VirtualKeyFromKey(key);
+        if (vk > 0 && vk < 0xFF)
+        {
+            _capturing.VirtualKey = (ushort)vk;
+            Log.Info($"Captured key {KeyNames.Name((ushort)vk)} (0x{vk:X2}) for {_capturing.Button}");
+        }
+        _capturing.IsCapturing = false;
+        _capturing = null;
+        e.Handled = true; // Esc/Enter/Alt are captured, not used to close the window
+    }
+
+    // ---------- Save ----------
+
+    /// <summary>Reset is a draft change: nothing is written until Save, and Cancel discards it. Only this edition's profile.</summary>
+    private void Reset_Click(object sender, RoutedEventArgs e)
+    {
+        var name = string.IsNullOrWhiteSpace(_entry.Edition) ? _entry.Title : $"{_entry.Title} ({_entry.Edition})";
+        var r = MessageBox.Show(DialogOwner,
+            $"Reset the controller profile for \"{name}\" to defaults?\n\n" +
+            "This replaces this edition's button bindings and stick settings (mouse cursor, dead zone, speed) with the defaults. " +
+            "Other editions are not affected.\n\nNothing is saved until you press Save. Cancel keeps your current profile.",
+            "Reset controller profile", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
+        if (r != MessageBoxResult.OK) return;
+        var starter = ControllerProfile.CreateStarter();
+        _draftTriggerThreshold = starter.TriggerThreshold;
+        LoadProfileIntoUi(starter);
+        UpdateCaptureHint();
+        ResetNotice.Visibility = Visibility.Visible;
+        Log.Info($"Controller profile draft for '{_entry.Title}' ({_entry.Id}) reset to defaults (not saved yet)");
+    }
+
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        bool saveProfile = ProfileVisible;
+        var profile = BuildProfile();
+        if (saveProfile)
+        {
+            try
+            {
+                App.Services.Store.SaveProfile(_entry.Id, profile);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Saving controller profile failed", ex);
+                MessageBox.Show(DialogOwner, $"Couldn't save the controller profile: {ex.Message}", "Controller", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+
+        if (_isSteam)
+        {
+            var mode = VnLibraryMode.IsChecked == true ? SteamControllerMode.VnLibrary : SteamControllerMode.SteamInput;
+            // Going back to Steam Input means the user re-enables it in Steam; ask again next time VN Library mode is chosen.
+            bool confirmed = mode == SteamControllerMode.VnLibrary && SteamInputConfirmCheck.IsChecked == true;
+            if (_entry.SteamControllerMode != mode || _entry.SteamInputDisabledConfirmed != confirmed)
+            {
+                Log.Info($"Controller mode for Steam edition '{_entry.Title}' (AppID {_entry.SteamAppId}): {_entry.SteamControllerMode} -> {mode}, Steam Input disabled confirmed: {confirmed}");
+                _entry.SteamControllerMode = mode;
+                _entry.SteamInputDisabledConfirmed = confirmed;
+                EntryChanged = true;
+            }
+        }
+        else
+        {
+            bool enabled = RemapperCheck.IsChecked == true;
+            if (_entry.RemapperEnabled != enabled) { _entry.RemapperEnabled = enabled; EntryChanged = true; }
+        }
+
+        // Apply profile edits live to a running remapper session of this edition. Mode changes wait for the next launch.
+        var session = App.Services.ActiveSession;
+        if (saveProfile && session is not null && session.Entry.Id == _entry.Id && session.RemapperEnabled)
+        {
+            if (!_isSteam && RemapperCheck.IsChecked != true) session.StopRemapper();
+            else session.UpdateProfile(profile);
+        }
+        if (saveProfile)
+            Log.Info($"Saved controller profile for '{_entry.Title}' ({profile.Bindings.Count} bindings, left stick {profile.LeftStickMouse}, right stick {profile.RightStickMouse}, dz {profile.StickDeadZone}, speed {profile.StickSpeed})");
+        bool capture = CaptureCheck.IsChecked == true;
+        bool? stored = capture == (_entry.Source == EntrySource.Local) ? null : capture; // default stays implicit
+        if (_entry.CaptureWithVnLibrary != stored)
+        {
+            _entry.CaptureWithVnLibrary = stored;
+            EntryChanged = true;
+            Log.Info($"VN Library screenshots for '{_entry.Title}' ({_entry.Id}): {(capture ? "on" : "off")}");
+        }
+        Finish(true);
+    }
+}

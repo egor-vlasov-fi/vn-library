@@ -1,0 +1,110 @@
+﻿namespace VNLibrary.Core.Models;
+
+/// <summary>v1.13 Library shelf order. Pinned editions come first in both.</summary>
+public enum LibrarySort { Title = 0, LastPlayed = 1 }
+
+public sealed class AppSettings
+{
+    public bool TiltEnabled { get; set; } = true;
+    /// <summary>Fade a background image (user-chosen, or a large landscape banner) behind the library for the selected edition.</summary>
+    public bool BackgroundEnabled { get; set; } = true;
+    /// <summary>Blur what shows through a transparent window (Windows 11 acrylic). Only applies when transparency is above 0%.</summary>
+    public bool AcrylicEnabled { get; set; }
+    /// <summary>
+    /// v1.10 frosted glass: the selected novel's artwork, blurred and tinted, behind the library and details, with light glass
+    /// highlights on the bars and a few controls. Drawn inside VN Library only; independent of <see cref="WindowTransparency"/>.
+    /// </summary>
+    public bool GlassEnabled { get; set; }
+    /// <summary>Colours: the fixed warm theme, or a palette that follows the selected novel's artwork (v1.6).</summary>
+    public AppThemeMode Theme { get; set; } = AppThemeMode.Warm;
+    /// <summary>Show the slim Continue Playing banner under the featured artwork. Off reclaims its space.</summary>
+    public bool ShowContinueBanner { get; set; } = true;
+    /// <summary>Virtual-key code of the screenshot shortcut (F12 by default); 0 = disabled. Applies while a capture-enabled game is in front.</summary>
+    public int ScreenshotKey { get; set; } = 0x7B;
+    /// <summary>Short, quiet shutter sound after a successful VN Library screenshot (v1.7).</summary>
+    public bool ShutterSound { get; set; } = true;
+    /// <summary>Window transparency in percent (0 = solid). Null in settings saved before 1.2.</summary>
+    public int? WindowTransparency { get; set; }
+    /// <summary>Poster width in the library grid, in device-independent pixels.</summary>
+    public double PosterWidth { get; set; } = DefaultPosterWidth;
+    /// <summary>v1.13 Library shelf order (pinned first, then by title or by most recent launch).</summary>
+    public LibrarySort LibrarySort { get; set; } = LibrarySort.Title;
+
+    /// <summary>
+    /// v1.11 Text size (Settings → Appearance), relative to the default size: 1.0 = default. Applied live, saved here.
+    /// </summary>
+    public double TextScale { get; set; } = 1.0;
+    public const double MinTextScale = 0.9, MaxTextScale = 1.5;
+
+    public const int MaxTransparency = 80;
+    public const double MinPosterWidth = 110, MaxPosterWidth = 240, DefaultPosterWidth = 160;
+
+    /// <summary>
+    /// Transparency to apply. Settings from 1.1 had only the acrylic switch, which showed the desktop faintly (about 18%);
+    /// that look is kept until the user moves the new slider.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int EffectiveTransparency => Math.Clamp(WindowTransparency ?? (AcrylicEnabled ? 18 : 0), 0, MaxTransparency);
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double EffectivePosterWidth => double.IsFinite(PosterWidth) ? Math.Clamp(PosterWidth, MinPosterWidth, MaxPosterWidth) : DefaultPosterWidth;
+    /// <summary>
+    /// v1.14: navigate VN Library with a controller (D-pad / left stick, A, B, X, LB/RB) while one of its windows is in front.
+    /// The controller is read only then; once a game is in front VN Library lets go of it.
+    /// </summary>
+    public bool ControllerNavigation { get; set; } = true;
+    /// <summary>
+    /// v1.14 "Return to launcher when the game closes": after a confirmed game exit, bring VN Library back to the front with the
+    /// same page, scroll position, selected game and focus (unless you're using another app).
+    /// </summary>
+    public bool ReturnToLauncherOnExit { get; set; } = true;
+    /// <summary>v1.24 TV Mode size of menus, panels and buttons: Compact, Default (the size TV Mode always had) or Large.</summary>
+    public string TvUiSize { get; set; } = "Default";
+    /// <summary>v1.24 TV Mode: A on a Library cover opens a small launch menu (Play, Newest save, Controller settings); off = A plays at once.</summary>
+    public bool TvLaunchSheet { get; set; } = true;
+    /// <summary>v1.25 TV Mode motion: Off, Subtle (default) or Full. Windows' reduced-motion setting takes precedence.</summary>
+    public string TvMotion { get; set; } = Motion.Default;
+    /// <summary>v1.28 TV Mode interface sounds (navigation, confirm, back, launch). Off by default, also for existing profiles.</summary>
+    public bool TvSounds { get; set; }
+    /// <summary>v1.28 volume of the TV interface sounds only (0–100); games and Windows are never changed.</summary>
+    public int TvSoundVolume { get; set; } = DefaultTvSoundVolume;
+    public const int DefaultTvSoundVolume = 50;
+    /// <summary>v1.26 TV Mode accent (<see cref="TvAppearance.Accents"/>); "Theme" = the app's own accent.</summary>
+    public string TvAccent { get; set; } = TvAppearance.ThemeAccent;
+    /// <summary>v1.26 what fills TV Mode's background: Artwork (the selected game's, default), Image (<see cref="TvBackgroundImage"/>) or Theme.</summary>
+    public string TvBackground { get; set; } = TvAppearance.BackgroundArtwork;
+    public string? TvBackgroundImage { get; set; }
+    /// <summary>v1.26 optional welcome screen when TV Mode starts; A / Start goes to <see cref="TvWelcomeStart"/>.</summary>
+    public bool TvWelcome { get; set; }
+    public string? TvWelcomeImage { get; set; }
+    public string TvWelcomeStart { get; set; } = TvAppearance.StartLast;
+    /// <summary>v1.26 the TV page last shown (Library, Continue, WantToRead), for the welcome screen's "Where I left off".</summary>
+    public string? TvLastPage { get; set; }
+    /// <summary>v1.31 TV Library view: "Grid" (default) or "Carousel" (preview-only: kept in the preview sidecar).</summary>
+    public string TvLibraryView { get; set; } = "Grid";
+    /// <summary>v1.32 TV Details layout: "Legacy" (default; the layout existing profiles have) or "Gallery" (preview sidecar only).</summary>
+    public string TvDetailsLayout { get; set; } = "Legacy";
+    /// <summary>v1.34 Discover's saved "Start from" (see <see cref="Vndb.DiscoverBasis"/>): "none", "favorites" or "vn:v24"; null =
+    /// never chosen (No starting game). Saved when Find suggestions succeeds (preview sidecar only).</summary>
+    public string? DiscoverSource { get; set; }
+    /// <summary>v1.35 Want to read Details: "Rail" (default: the title rail along the bottom) or "Single" (one title, Previous / Next);
+    /// independent of <see cref="TvDetailsLayout"/> (preview sidecar only).</summary>
+    public string TvWantDetailsLayout { get; set; } = "Rail";
+    /// <summary>v1.36 TV Library sort (<see cref="TvSort.LibraryModes"/>); null = never chosen: the Library's own order (preview sidecar only).</summary>
+    public string? TvLibrarySort { get; set; }
+    /// <summary>v1.36 TV Want to read sort (<see cref="TvSort.WantModes"/>); null = Recently saved (preview sidecar only).</summary>
+    public string? TvWantSort { get; set; }
+    /// <summary>v1.29 My Collections: the user's collections sorted by Name or Created (newest first); pinned ones stay first.</summary>
+    public string CollectionSort { get; set; } = CollectionOrder.ByName;
+    /// <summary>v1.29 pinned collections (manual and smart ones of the user's), shown right after All games and Favorites.</summary>
+    public List<Guid> PinnedCollections { get; set; } = new();
+    /// <summary>v1.24 TV UI size as a scale factor of the 1920×1080 design.</summary>
+    public double TvUiScale => TvUiSize switch { "Compact" => 0.88, "Large" => 1.14, _ => 1.0 };
+
+    /// <summary>User-chosen Steam folder, used when automatic detection fails or is wrong.</summary>
+    public string? SteamPathOverride { get; set; }
+    public Guid? LastSelectedEntry { get; set; }
+    public double? WindowWidth { get; set; }
+    public double? WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
+}
