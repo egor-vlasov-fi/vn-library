@@ -13,16 +13,26 @@ public static class ScreenshotPicker
     public static bool IsSuitable(VndbImage s) =>
         !s.IsSensitive && s.Width > 0 && s.Height > 0 && s.Width >= s.Height && !string.IsNullOrWhiteSpace(s.Url);
 
-    /// <summary>Suitable screenshots, safest first (stable, so VNDB's order breaks ties), without duplicates.</summary>
-    public static List<VndbImage> Gallery(IEnumerable<VndbImage>? shots) =>
-        (shots ?? [])
-            .Where(IsSuitable)
-            .DistinctBy(s => s.Url)
+    /// <summary>
+    /// Suitable screenshots, safest first (stable, so VNDB's order breaks ties), without duplicates. v1.35: at the same safety,
+    /// clearly low-resolution ones (narrower than <see cref="LowResShare"/> of the work's widest) follow the full-size ones, so a
+    /// work with both opens on a sharp picture (Virtue's Last Reward lists its 400×240 3DS screenshots before its 960×544 PC ones).
+    /// </summary>
+    public static List<VndbImage> Gallery(IEnumerable<VndbImage>? shots)
+    {
+        var ok = (shots ?? []).Where(IsSuitable).DistinctBy(s => s.Url).ToList();
+        int widest = ok.Count == 0 ? 0 : ok.Max(s => s.Width);
+        return ok
             .Select((s, i) => (s, i))
             .OrderBy(t => Math.Round(t.s.Sexual + t.s.Violence, 1))
+            .ThenBy(t => t.s.Width < widest * LowResShare ? 1 : 0)
             .ThenBy(t => t.i)
             .Select(t => t.s)
             .ToList();
+    }
+
+    /// <summary>v1.35 a screenshot narrower than this share of the work's widest one counts as low resolution (a handheld port).</summary>
+    public const double LowResShare = 0.6;
 
     /// <summary>A screenshot wide and large enough to feature behind the title, or null. Only near-safe images qualify.</summary>
     public static VndbImage? HeroCandidate(IEnumerable<VndbImage> shots) => HeroCandidates(shots).FirstOrDefault();

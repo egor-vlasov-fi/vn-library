@@ -172,6 +172,11 @@ public partial class MainWindow
                     Index = () => GalleryPreferred ? 1 : 0,
                     Choose = i => { S.Settings.TvDetailsLayout = i == 1 ? "Gallery" : "Legacy"; S.SaveSettings(); Log.Info($"TV Settings: Details layout → {S.Settings.TvDetailsLayout}"); },
                     Help = () => "Details for games in Continue, Library and My Collections. Legacy View: the synopsis on the left and a filmstrip along the bottom. Gallery View: one large screenshot with thumbnails beside the synopsis. Discover keeps its own layout." },
+                // v1.35 Want to read's own Details layout (independent of the one above)
+                new SetRow { Key = "wantdetails", Label = "Want to read Details", Kind = SetKind.Choice, Options = () => ["With title rail", "Single title"],
+                    Index = () => WantSingleLayout ? 1 : 0,
+                    Choose = i => { S.Settings.TvWantDetailsLayout = i == 1 ? "Single" : "Rail"; S.SaveSettings(); Log.Info($"TV Settings: Want to read Details → {S.Settings.TvWantDetailsLayout}"); },
+                    Help = () => "Details for saved titles. With title rail: your saved titles along the bottom. Single title: one title over its artwork, with Previous and Next in the saved order." },
                 Toggle("launchsheet", "Launch menu on A", d.TvLaunchSheetCheck, () => "A on a Library cover opens Play, Details, Favorites, Newest save, Controller and Game settings. Off: A starts the game at once. Play buttons always start it directly."),
                 new SetRow { Key = "tvreset", Label = "Reset TV appearance", Kind = SetKind.Action, Verb = "Reset", Run = () => Click(d.TvLookReset),
                     Help = () => "Theme accent, the game's artwork behind TV Mode and no welcome screen. Size, motion and sounds stay." },

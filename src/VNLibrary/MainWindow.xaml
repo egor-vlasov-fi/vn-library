@@ -2014,7 +2014,12 @@
                  the text at the lower left, the rail at the bottom). -->
             <Grid x:Name="TvDiscoverHero" Visibility="Collapsed" IsHitTestVisible="False" ClipToBounds="True" AutomationProperties.Name="Suggestion preview">
                 <Grid x:Name="TvDiscoverHeroArt" Opacity="0">
-                    <Image x:Name="TvDiscoverHeroImg" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <!-- v1.35 a low-resolution screenshot (it would be enlarged more than 2.5×) is shown at a limited size on the right, its
+                         own soft copy filling the screen behind it (decorative, a layer of its own); a large one fills the screen as before -->
+                    <Image x:Name="TvDiscoverHeroSoft" Stretch="UniformToFill" Opacity="0.55" Visibility="Collapsed" />
+                    <Grid x:Name="TvDiscoverHeroFeather">
+                        <Image x:Name="TvDiscoverHeroImg" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                    </Grid>
                     <Border>
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
@@ -2817,7 +2822,7 @@
                         <Grid x:Name="TvDiscoverRailBlock" Grid.Row="3" Margin="20,4,0,0">
                             <TextBlock Text="Suggestions" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
                             <TextBlock x:Name="TvDiscoverStripCount" HorizontalAlignment="Right" FontSize="22" Foreground="{DynamicResource T_FFF8F1EC}" />
-                            <Grid x:Name="TvDiscoverStripClip" ClipToBounds="True" Margin="-14,34,-14,0" Height="196">
+                            <Grid x:Name="TvDiscoverStripClip" ClipToBounds="True" Margin="-14,34,-14,0" Height="262">
                                 <!-- a Canvas measures the row at its full width (no layout clip); the Grid clips -->
                                 <Canvas x:Name="TvDiscoverCanvas" HorizontalAlignment="Left">
                                     <StackPanel x:Name="TvDiscoverStrip" Canvas.Left="0" Orientation="Horizontal" Margin="14,14,30,10" AutomationProperties.Name="TV suggested posters" />
@@ -3107,6 +3112,41 @@
                      neighbouring title without leaving Details; no wraparound; its position at the right). -->
                 <Grid x:Name="TvDdPage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV Discover details">
                     <Border Background="#FF0B0809" />
+                    <!-- v1.35 Want to read › Single title: the title's own artwork behind the page, a soft blur and shading only behind the text
+                         column (the large screenshot stays sharp), and a restrained glow in the artwork's colour -->
+                    <Grid x:Name="TvDdSingleArt" Visibility="Collapsed" IsHitTestVisible="False" ClipToBounds="True">
+                        <Image x:Name="TvDdSingleImg" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <Image x:Name="TvDdSingleSoft" Stretch="UniformToFill">
+                            <Image.OpacityMask>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <GradientStop Color="#FF000000" Offset="0" />
+                                    <GradientStop Color="#FF000000" Offset="0.36" />
+                                    <GradientStop Color="#00000000" Offset="0.56" />
+                                </LinearGradientBrush>
+                            </Image.OpacityMask>
+                        </Image>
+                        <Border>
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <GradientStop Color="#E00B0809" Offset="0" />
+                                    <GradientStop Color="#B80B0809" Offset="0.34" />
+                                    <GradientStop Color="#590B0809" Offset="0.58" />
+                                    <GradientStop Color="#330B0809" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+                        <Border>
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#8C0B0809" Offset="0" />
+                                    <GradientStop Color="#000B0809" Offset="0.16" />
+                                    <GradientStop Color="#000B0809" Offset="0.74" />
+                                    <GradientStop Color="#D90B0809" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+                        <Border x:Name="TvDdSingleGlow" Opacity="0.22" />
+                    </Grid>
                     <!-- v1.30 art backing (not shown since v1.34: the screenshot is shown large on the right instead) -->
                     <Grid x:Name="TvDdArtHost" Visibility="Collapsed" IsHitTestVisible="False">
                         <Image x:Name="TvDdArt" />
@@ -3119,7 +3159,7 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <StackPanel Orientation="Horizontal">
-                            <Border Width="4" Height="28" CornerRadius="2" Margin="0,0,18,0" Background="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                            <Border x:Name="TvDdCrumbBar" Width="4" Height="28" CornerRadius="2" Margin="0,0,18,0" Background="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
                             <TextBlock x:Name="TvDdCrumb" Text="DISCOVER  /  DETAILS" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
                         </StackPanel>
                         <Grid x:Name="TvDdBody" Grid.Row="1" Margin="0,18,0,14">
@@ -3186,11 +3226,31 @@
                                 <TextBlock x:Name="TvDdRailHead" Text="Suggestions" FontSize="27" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
                                 <TextBlock x:Name="TvDdCount" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="24" Foreground="{DynamicResource T_FFF8F1EC}" />
                             </Grid>
-                            <Grid x:Name="TvDdRailClip" ClipToBounds="True" Height="196" Margin="-14,0,-14,0">
+                            <Grid x:Name="TvDdRailClip" ClipToBounds="True" Height="262" Margin="-14,0,-14,0">
                                 <Canvas>
                                     <StackPanel x:Name="TvDdRail" Orientation="Horizontal" Canvas.Left="0" Margin="14,14,0,0" AutomationProperties.Name="Suggestions" />
                                 </Canvas>
                             </Grid>
+                        </StackPanel>
+                        <!-- v1.35 Want to read › Single title: the saved list's order instead of the title rail -->
+                        <StackPanel x:Name="TvDdSingleBar" Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,2,0,4"
+                                    Visibility="Collapsed" AutomationProperties.Name="Saved titles">
+                            <TextBlock Text="Saved titles" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,26,0" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            <Button x:Name="TvDdPrev" Tag="ddprev" Style="{StaticResource TvButton}" Click="TvDdPrev_Click" Height="56" FontSize="21" Padding="18,0,22,0"
+                                    AutomationProperties.Name="Previous saved title">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE76B;" FontSize="16" Margin="0,2,10,0" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <TextBlock Text="Previous" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <TextBlock x:Name="TvDdSinglePos" FontSize="24" MinWidth="96" TextAlignment="Center" VerticalAlignment="Center" Margin="18,0,18,0" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            <Button x:Name="TvDdNext" Tag="ddnext" Style="{StaticResource TvButton}" Click="TvDdNext_Click" Height="56" FontSize="21" Padding="22,0,18,0"
+                                    AutomationProperties.Name="Next saved title">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Next" VerticalAlignment="Center" />
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="16" Margin="10,2,0,0" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                     </Grid>
                 </Grid>

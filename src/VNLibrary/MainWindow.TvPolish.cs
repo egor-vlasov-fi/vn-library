@@ -129,7 +129,8 @@ public partial class MainWindow
             cap.Children.Add(new TextBlock { Text = button, FontSize = 13 * scale, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             var arrows = new System.Windows.Shapes.Path
             {
-                Data = Geometry.Parse("M 0,4 L 4,0 L 8,4 Z M 0,30 L 8,30 L 4,34 Z"), Fill = new SolidColorBrush(Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF)),
+                // v1.35 LS (screenshots): left / right notches; RS (scrolling): up / down
+                Data = Geometry.Parse(button == "LS" ? "M 4,0 L 0,4 L 4,8 Z M 30,0 L 34,4 L 30,8 Z" : "M 0,4 L 4,0 L 8,4 Z M 0,30 L 8,30 L 4,34 Z"), Fill = new SolidColorBrush(Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF)),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -2 * scale, 0, 0),
                 RenderTransform = new ScaleTransform(scale * 1.05, scale * 1.05), RenderTransformOrigin = new Point(0.5, 0.5),
             };

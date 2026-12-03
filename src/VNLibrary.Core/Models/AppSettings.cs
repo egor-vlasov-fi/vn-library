@@ -87,6 +87,9 @@ public sealed class AppSettings
     /// <summary>v1.34 Discover's saved "Start from" (see <see cref="Vndb.DiscoverBasis"/>): "none", "favorites" or "vn:v24"; null =
     /// never chosen (No starting game). Saved when Find suggestions succeeds (preview sidecar only).</summary>
     public string? DiscoverSource { get; set; }
+    /// <summary>v1.35 Want to read Details: "Rail" (default: the title rail along the bottom) or "Single" (one title, Previous / Next);
+    /// independent of <see cref="TvDetailsLayout"/> (preview sidecar only).</summary>
+    public string TvWantDetailsLayout { get; set; } = "Rail";
     /// <summary>v1.29 My Collections: the user's collections sorted by Name or Created (newest first); pinned ones stay first.</summary>
     public string CollectionSort { get; set; } = CollectionOrder.ByName;
     /// <summary>v1.29 pinned collections (manual and smart ones of the user's), shown right after All games and Favorites.</summary>

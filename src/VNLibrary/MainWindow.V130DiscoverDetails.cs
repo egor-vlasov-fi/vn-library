@@ -27,7 +27,10 @@ namespace VNLibrary;
 public partial class MainWindow
 {
     // v1.34 the title rail uses the browse screen's compact cards (one look, one size)
-    private const double DdW = DItemW, DdH = DItemH, DdGap = DGap, DdPitch = DdW + DdGap;
+    private double DdW => DItemW;
+    private double DdH => DItemH;
+    private const double DdGap = DGap;
+    private double DdPitch => DdW + DdGap;
     private bool TvDdOpen => TvDdPage.Visibility == Visibility.Visible;
     private List<int> _ddOrder = [];
     private int _ddIndex, _ddVersion;
@@ -104,8 +107,10 @@ public partial class MainWindow
         Cue(UiCue.Back, "Discover details closed");
         if (_ddWant)
         {
-            // v1.31 back on the shelf, on the title that was shown
-            var card = _wantCards.FirstOrDefault(c => c.VnId == shown?.Result.Vn.Id) ?? _want;
+            // v1.31 back on the shelf, on the title that was shown (v1.35: removed meanwhile → the one now in its place, else the last)
+            var card = _wantCards.FirstOrDefault(c => c.VnId == shown?.Result.Vn.Id)
+                ?? (_wantCards.Count > 0 ? _wantCards[Math.Clamp(_ddIndex, 0, _wantCards.Count - 1)] : null) ?? _want;
+            _ddArtVer++; TvDdSingleImg.Source = TvDdSingleSoft.Source = null;
             Dispatcher.BeginInvoke(() => { FocusWantCard(card); QueueTvHints(); }, DispatcherPriority.Loaded);
             Log.Info($"TV Want to read: Details closed ({how}) → '{card?.Title}' on the shelf");
             return;
@@ -145,16 +150,16 @@ public partial class MainWindow
             var b = (Button)((Panel)item).Children[0];
             AutomationProperties.SetName(b, $"{(_ddWant ? "Saved title" : "Suggestion")}: {r.Title}");
             b.Click += (_, _) => { if (idx != _ddIndex) { _ddIndex = idx; ShowDd(); FocusDdRail(); } else FocusDdActions(); };
-            TvDdRail.Children.Add(item);
-            if (_ddWant && r.Wide is null && Wishlist.Get(r.Result.Vn.Id) is { } saved) LoadRailWide(r, saved.Screenshots); // v1.34 saved data only
-            else if (r.Wide is null && _ddVn.TryGetValue(r.Result.Vn.Id, out var t) && t.IsCompletedSuccessfully && t.Result is { } vn) LoadRailWide(r, vn.Screenshots);
+            TvDdRail.Children.Add(item); // v1.35 its poster (no screenshot is loaded for the rail)
         }
+        if (!_ddWant) SetRailBadges(TvDdRail); // v1.35 Saved (every Want to read title is saved: no badge there)
     }
 
     private Button? DdRailButton(int i) => (TvDdRail.Children.Cast<UIElement>().ElementAtOrDefault(i) as StackPanel)?.Children[0] as Button;
 
     private void FocusDdRail()
     {
+        if (DdSingle) { FocusDdActions(); return; } // v1.35 Single title has no rail: its first action is home
         if (DdRailButton(_ddIndex) is { } b) PadNavigator.SetFocus(b);
         QueueTvHints();
     }
@@ -184,6 +189,9 @@ public partial class MainWindow
         int version = ++_ddVersion;
         string id = r.Result.Vn.Id;
         ResetDdSynopsisView(); // v1.32 every title starts in its normal state: gallery, labels, scroll, focus hints and actions agree
+        ApplyDdLayout();       // v1.35 With title rail / Single title
+        UpdateDdSingleBar();
+        ShowDdSingleArt(r);
         ClearDdLinks();
         _ddSynFull = ""; _ddSynCut = false; _ddFailed = false;
         TvDdSynScroll.ScrollToTop();
@@ -228,7 +236,6 @@ public partial class MainWindow
             ShowDdLinks(vn); // v1.32 verified Previous work / Sequel only
             Dispatcher.BeginInvoke(() => { if (version != _ddVersion) return; FitDdSynopsis(); BuildDdActions(r, syn); }, DispatcherPriority.Loaded);
             ShowDdShots(vn.Id, vn.Screenshots, version);
-            if (r.Wide is null) LoadRailWide(r, vn.Screenshots);
         }, TaskScheduler.FromCurrentSynchronizationContext());
         QueueTvHints();
     }
@@ -424,6 +431,8 @@ public partial class MainWindow
         double col = TvDdShotsCol.ActualWidth > 100 ? TvDdShotsCol.ActualWidth : 860;
         double w = Math.Floor((col - (DdThumbs - 1) * 18) / DdThumbs);
         w = Math.Clamp(w, 150, 300);
+        // v1.35 the strip takes at most about a quarter of the gallery's height, so the large screenshot keeps most of it (Large UI)
+        if (TvDdShotsCol.ActualHeight > 200) w = Math.Max(150, Math.Min(w, Math.Floor((TvDdShotsCol.ActualHeight - 60) * 0.27 * 16 / 9)));
         return (w, Math.Round(w * 9 / 16));
     }
 
@@ -470,22 +479,38 @@ public partial class MainWindow
             if (show && tiles[i].Content is Grid { Children: [_, Image { Source: null } img] }) LoadDdThumb(i, img);
         }
         if (focus && index < tiles.Count) PadNavigator.SetFocus(tiles[index]);
-        // the large picture: the strip's thumbnail first (no empty frame), then the full size
-        if (tiles.ElementAtOrDefault(index)?.Content is Grid { Children: [_, Image { Source: { } quick }] }) { TvDdPreview.Source = quick; TvDdPreviewFrame.Visibility = Visibility.Visible; }
+        // v1.35 the large picture is only ever the full-size file. v1.34 put the strip's thumbnail (VNDB's 136-pixel-wide copy) in
+        // first, so a cold entry opened on a picture enlarged about 13× until the full one arrived (and kept it if that failed).
+        // Until it has loaded: the previous picture of this title stays, or (none yet) the quiet loading note.
+        if (TvDdPreview.Source is null) { TvDdPreviewFrame.Visibility = Visibility.Collapsed; TvDdShotsNote.Text = "Loading screenshot…"; }
         var src = _ddSrc;
         string? path = src == DdSource.Mine ? _ddMine[index].Path : null;
         string? url = src == DdSource.Vndb ? _ddShots[index].Url : null;
         var cache = S.Screenshots;
-        int decode = (int)Math.Min(2560, Math.Max(1280, TvDdPreviewHost.ActualWidth * VisualTreeHelperDpi()));
+        double scale = VisualTreeHelperDpi() * (_tv ? TvScale.ScaleX : 1); // the TV layout is scaled: its pixels are bigger
+        double shownW = TvDdPreviewHost.ActualWidth * scale;
+        int decode = (int)Math.Min(3840, Math.Max(1280, shownW));
         string who = DdRow?.Result.Vn.Id ?? "?";
+        int delay = int.TryParse(DebugEnv("VNLIBRARY_DEBUG_SHOT_DELAY"), out int dl) ? dl : 0;
         Task.Run(async () =>
         {
+            if (delay > 0) await Task.Delay(delay);
             string? p = path ?? (url is null ? null : cache.TryGet(url) ?? await cache.GetAsync(url));
-            return p is not null && System.IO.File.Exists(p) ? Art.Load(p, decode) : null;
+            return p is not null && System.IO.File.Exists(p) ? Art.LoadUpTo(p, decode) : null;
         }).ContinueWith(t =>
         {
-            if (gv != _ddGalVer || !TvDdOpen) { Log.Info($"TV Discover details: {who} picture {index + 1} ({src}) arrived late; dropped"); return; }
-            if (t.IsCompletedSuccessfully && t.Result is BitmapSource bmp) { TvDdPreview.Source = bmp; TvDdPreviewFrame.Visibility = Visibility.Visible; return; }
+            if (gv != _ddGalVer || !TvDdOpen || (DdRow?.Result.Vn.Id ?? "?") != who) { Log.Info($"TV Discover details: {who} picture {index + 1} ({src}) arrived late; dropped"); return; }
+            if (t.IsCompletedSuccessfully && t.Result is BitmapSource bmp)
+            {
+                TvDdPreview.Source = bmp; TvDdPreviewFrame.Visibility = Visibility.Visible; TvDdShotsNote.Text = "";
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (!ReferenceEquals(TvDdPreview.Source, bmp)) return;
+                    double w = TvDdPreview.ActualWidth * scale, h = TvDdPreview.ActualHeight * scale;
+                    Log.Info($"TV Discover details: {who} picture {index + 1} / {n} ({src}) shown: decoded {bmp.PixelWidth}x{bmp.PixelHeight}, drawn {w:0}x{h:0} (enlarged {w / Math.Max(1, bmp.PixelWidth):0.00}x)");
+                }, DispatcherPriority.Loaded);
+                return;
+            }
             if (TvDdPreview.Source is null) TvDdShotsNote.Text = "Couldn't load this screenshot. It may be offline or missing; the others can still be browsed.";
             Log.Info($"TV Discover details: {who} picture {index + 1} ({src}) couldn't load; {(TvDdPreview.Source is null ? "note shown" : "thumbnail kept")}");
         }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -502,15 +527,11 @@ public partial class MainWindow
         Task.Run(async () =>
         {
             string? p = path ?? cache.TryGet(url!) ?? await cache.GetAsync(url!);
-            return p is not null && System.IO.File.Exists(p) ? Art.Load(p, 480) : null;
+            return p is not null && System.IO.File.Exists(p) ? Art.LoadUpTo(p, 480) : null; // thumbnail-sized decodes for the strip
         }).ContinueWith(t =>
         {
             if (version != _ddVersion || src != _ddSrc) { Log.Info($"TV Discover details: thumb {i + 1} dropped (title or source changed)"); return; } // never another title's picture
-            if (t.IsCompletedSuccessfully && t.Result is { } bmp)
-            {
-                img.Source = bmp;
-                if (i == _ddShot && TvDdPreview.Source is null) { TvDdPreview.Source = bmp; TvDdPreviewFrame.Visibility = Visibility.Visible; }
-            }
+            if (t.IsCompletedSuccessfully && t.Result is { } bmp) img.Source = bmp; // v1.35 the strip only (never the large picture)
             else if (img.Parent is Grid g && g.Children[0] is TextBlock note) { note.Text = "Couldn't load"; note.Visibility = Visibility.Visible; }
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
@@ -680,6 +701,7 @@ public partial class MainWindow
         if (cmd == NavCommand.Details) { if (DdSynopsisAvailable) SetDdSynopsis(true, "Y"); return; } // v1.32 Y: the full Synopsis
         // v1.34 LB / RB: My screenshots / VNDB when both have pictures (the TV tabs stay where they are)
         if (cmd is NavCommand.PrevTab or NavCommand.NextTab) { SetDdSource(cmd == NavCommand.PrevTab ? DdSource.Mine : DdSource.Vndb, cmd == NavCommand.PrevTab ? "LB" : "RB"); return; }
+        if (HandleDdSinglePad(f, cmd)) return; // v1.35 Single title: Previous / Next and Down to them
         var current = shots.ElementAtOrDefault(_ddShot);
         var tabs = TvDdSrcTabs.Children.OfType<Button>().ToList();
         if (tag == "ddrail")
@@ -789,6 +811,8 @@ public partial class MainWindow
             if (DdShotCount > 1) yield return ("", "←/→", "Screenshots", () => { });
         }
         else if (tag == "ddsrc") yield return ("A", "Enter", "Show these screenshots", () => HandleTvDdPad(NavCommand.Accept));
+        else if (tag is "ddprev" && DdHasPrev || tag is "ddnext" && DdHasNext) yield return ("A", "Enter", tag == "ddprev" ? "Previous title" : "Next title", () => HandleTvDdPad(NavCommand.Accept));
+        if (_tvPadPrompts && DdShotCount > 1 && tag != "ddshot") yield return ("LS", "", "Screenshots", () => { }); // v1.35 the left stick changes the screenshot
         if (DdBothSources && !_ddReadMore) { yield return ("LB", "", "", () => SetDdSource(DdSource.Mine, "footer")); yield return ("RB", "", "Screenshot source", () => SetDdSource(DdSource.Vndb, "footer")); }
         else if (f is Button b && (TvDdActions.IsAncestorOf(b) || TvDdLinks.IsAncestorOf(b)))
             yield return ("A", "Enter", System.Windows.Automation.AutomationProperties.GetHelpText(b) is { Length: > 0 } h ? h : System.Windows.Automation.AutomationProperties.GetName(b), () => HandleTvDdPad(NavCommand.Accept));

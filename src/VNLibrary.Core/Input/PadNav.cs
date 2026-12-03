@@ -2,9 +2,33 @@ using VNLibrary.Core.Models;
 
 namespace VNLibrary.Core.Input;
 
-/// <summary>What a controller press means inside VN Library's own windows (v1.14 controller navigation).</summary>
-/// <summary>Launcher commands. v1.17: Details (Y). v1.20: Window (Start / ≡: minimize, maximize, exit). Values are fixed (the debug hook sends them as numbers).</summary>
-public enum NavCommand { Up, Down, Left, Right, Accept, Back, Menu, PrevTab, NextTab, Details, Window }
+/// <summary>What a controller press means inside VN Library's own windows (v1.14 controller navigation). Launcher commands. v1.17: Details (Y). v1.20: Window (Start / ≡: minimize, maximize, exit). Values are fixed (the debug hook sends them as numbers).
+/// v1.35: FramePrev / FrameNext (the left stick's horizontal tilt where it browses screenshots) and the raw left-stick marks below,
+/// which <see cref="PadNavInput"/> emits only with <see cref="PadNavInput.MarkHorizontalStick"/> and the navigator always turns into
+/// Left / Right or a frame step before anything else sees them.</summary>
+public enum NavCommand { Up, Down, Left, Right, Accept, Back, Menu, PrevTab, NextTab, Details, Window, FramePrev, FrameNext, StickLeft, StickRight, StickLeftRepeat, StickRightRepeat }
+
+/// <summary>v1.35 the raw left-stick marks.</summary>
+public static class NavCommands
+{
+    /// <summary>A left-stick horizontal mark (a fresh tilt or its hold-to-repeat).</summary>
+    public static bool IsStickMark(this NavCommand c) => c is NavCommand.StickLeft or NavCommand.StickRight or NavCommand.StickLeftRepeat or NavCommand.StickRightRepeat;
+
+    /// <summary>The plain direction of a stick mark (other commands unchanged).</summary>
+    public static NavCommand Plain(this NavCommand c) => c switch
+    {
+        NavCommand.StickLeft or NavCommand.StickLeftRepeat or NavCommand.FramePrev => NavCommand.Left,
+        NavCommand.StickRight or NavCommand.StickRightRepeat or NavCommand.FrameNext => NavCommand.Right,
+        _ => c,
+    };
+
+    /// <summary>
+    /// What a stick mark means where screenshots can be browsed (<paramref name="frames"/>): a fresh tilt is one frame, its repeats
+    /// nothing (the stick must return to neutral first); elsewhere it is plain Left / Right with the usual repeat. Null = dropped.
+    /// </summary>
+    public static NavCommand? Resolve(this NavCommand c, bool frames) => !c.IsStickMark() ? c : !frames ? c.Plain()
+        : c switch { NavCommand.StickLeft => NavCommand.FramePrev, NavCommand.StickRight => NavCommand.FrameNext, _ => null };
+}
 
 /// <summary>
 /// Turns controller snapshots into launcher navigation commands: D-pad and left stick move (with hold-to-repeat), A accepts,
@@ -29,8 +53,15 @@ public sealed class PadNavInput
     private NavCommand? _stick;
     private NavCommand? _dir;
     private double _repeatIn;
+    private bool _dirFromStick;
 
     public bool Armed => _armed;
+
+    /// <summary>
+    /// v1.35 horizontal left-stick input is marked (<see cref="NavCommand.StickLeft"/> for a fresh tilt, <see cref="NavCommand.StickLeftRepeat"/>
+    /// while held) so the UI can let the stick browse screenshots while the D-pad keeps moving focus. Off: plain Left / Right.
+    /// </summary>
+    public bool MarkHorizontalStick { get; set; }
 
     /// <summary>Require everything to be released before the next command.</summary>
     public void Disarm()
@@ -45,7 +76,9 @@ public sealed class PadNavInput
         if (!s.Connected) { Disarm(); return; }
         ulong buttons = s.Buttons;
         var stick = StickDirection(s);
-        var dir = DpadDirection(buttons) ?? stick;
+        var dpad = DpadDirection(buttons);
+        var dir = dpad ?? stick;
+        bool fromStick = dpad is null && stick is not null;
 
         if (!_armed)
         {
@@ -71,22 +104,30 @@ public sealed class PadNavInput
             if ((pressed & GamepadSnapshot.Bit(PadButton.Start)) != 0) output.Add(NavCommand.Window); // v1.20: free in the launcher
         }
 
-        if (dir != _dir)
+        if (dir != _dir || (dir is not null && fromStick != _dirFromStick))
         {
             _dir = dir;
-            if (dir is { } d) { output.Add(d); _repeatIn = RepeatDelay; }
+            _dirFromStick = fromStick;
+            if (dir is { } d) { output.Add(Mark(d, fromStick, repeat: false)); _repeatIn = RepeatDelay; }
         }
         else if (dir is { } held)
         {
             _repeatIn -= dt;
             if (_repeatIn <= 0)
             {
-                output.Add(held);
+                output.Add(Mark(held, fromStick, repeat: true));
                 _repeatIn += RepeatInterval;
                 if (_repeatIn <= 0) _repeatIn = RepeatInterval; // a long stall repeats once, never in a burst
             }
         }
     }
+
+    private NavCommand Mark(NavCommand d, bool fromStick, bool repeat) => !MarkHorizontalStick || !fromStick ? d : d switch
+    {
+        NavCommand.Left => repeat ? NavCommand.StickLeftRepeat : NavCommand.StickLeft,
+        NavCommand.Right => repeat ? NavCommand.StickRightRepeat : NavCommand.StickRight,
+        _ => d,
+    };
 
     private static NavCommand? DpadDirection(ulong b)
     {

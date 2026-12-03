@@ -31,8 +31,11 @@ public partial class MainWindow
     // ---------- Compact title cards (Discover rail, Details title rail) ----------
 
     /// <summary>
-    /// A compact 16:9 card: the title's own wide screenshot once known (else its cover, cropped), opaque in every state; a dark
-    /// layer over the picture (never the card's opacity) softens the neighbours; the current card keeps an accent outline.
+    /// v1.35 a compact upright poster card: the title's actual cover from the shared cover resolver and cache (the content filter
+    /// applied; a saved title's own poster when the user set one), whole (Uniform) over a soft, enlarged copy of itself, so
+    /// any cover shape keeps its proportions. No permitted cover: the title placeholder. v1.34 showed a gameplay screenshot here,
+    /// which could be a configuration screen or a text box. A dark layer over the picture (never the card's opacity) softens the
+    /// neighbours; the current card keeps an accent outline.
     /// </summary>
     private FrameworkElement BuildRailCard(Views.DiscoverRow r, string tag, double w, double h, double gap)
     {
@@ -40,24 +43,28 @@ public partial class MainWindow
         face.Children.Add(new TextBlock
         {
             Text = r.Title, FontSize = 17, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.WordEllipsis, TextAlignment = TextAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10), MaxHeight = h - 16, Foreground = (Brush)FindResource("T_FFEADFD9"),
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10), MaxHeight = h - 40, Foreground = (Brush)FindResource("T_FFEADFD9"),
         });
-        var cover = new Image { Stretch = Stretch.UniformToFill };
-        RenderOptions.SetBitmapScalingMode(cover, BitmapScalingMode.HighQuality);
-        cover.SetBinding(Image.SourceProperty, new Binding(nameof(Views.DiscoverRow.Cover)) { Source = r });
-        var wide = new Image { Stretch = Stretch.UniformToFill };
-        RenderOptions.SetBitmapScalingMode(wide, BitmapScalingMode.HighQuality);
-        wide.SetBinding(Image.SourceProperty, new Binding(nameof(Views.DiscoverRow.Wide)) { Source = r });
         // the note ("Cover hidden (content filter)") sits under the pictures: it shows only while there is no picture at all
         if (!r.HasCover && r.CoverNote.Length > 0)
-            face.Children.Add(new TextBlock { Text = r.CoverNote, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6, 0, 6, 6), Foreground = (Brush)FindResource("MutedBrush") });
+            face.Children.Add(new TextBlock { Text = r.CoverNote, FontSize = 13, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6, 0, 6, 8), Foreground = (Brush)FindResource("MutedBrush") });
+        var soft = new Image { Stretch = Stretch.UniformToFill, Opacity = 0.5 };
+        RenderOptions.SetBitmapScalingMode(soft, BitmapScalingMode.Linear);
+        var cover = new Image { Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapScalingMode(cover, BitmapScalingMode.HighQuality);
+        if (RailCustomCover(r) is { } own) { cover.Source = own; soft.Source = TinyCover.Of(own); }
+        else
+        {
+            cover.SetBinding(Image.SourceProperty, new Binding(nameof(Views.DiscoverRow.Cover)) { Source = r });
+            soft.SetBinding(Image.SourceProperty, new Binding(nameof(Views.DiscoverRow.Cover)) { Source = r, Converter = TinyCover.Converter });
+        }
+        face.Children.Add(soft);
         face.Children.Add(cover);
-        face.Children.Add(wide);
         face.Children.Add(new Border { Tag = "dim", Background = Brushes.Black, Opacity = 0, IsHitTestVisible = false });
         var badgeText = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
         face.Children.Add(new Border
         {
-            Tag = "badge", HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(7), Padding = new Thickness(8, 2, 9, 3),
+            Tag = "badge", HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(6), Padding = new Thickness(7, 2, 8, 3),
             CornerRadius = new CornerRadius(9), Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x12, 0x0D, 0x0F)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)),
             BorderThickness = new Thickness(1), Child = badgeText, Visibility = Visibility.Collapsed, IsHitTestVisible = false,
         });
@@ -65,11 +72,16 @@ public partial class MainWindow
         AutomationProperties.SetName(b, tag == "dposter" ? r.AccessibleName : r.Title);
         var title = new TextBlock
         {
-            Text = r.Title, FontSize = 19, Margin = new Thickness(2, 11, 2, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center,
-            Foreground = (Brush)FindResource("T_FFEADFD9"), IsHitTestVisible = false,
+            Text = r.Title, FontSize = 18, Margin = new Thickness(-gap / 2 + 3, 10, -gap / 2 + 3, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center,
+            Foreground = (Brush)FindResource("T_FFEADFD9"), IsHitTestVisible = false, ToolTip = r.Title,
         };
+        // the label may use most of the gap on each side (one line, trimmed; 6 px stay between labels)
         return new StackPanel { Width = w, Margin = new Thickness(0, 0, gap, 0), Children = { b, title } };
     }
+
+    /// <summary>v1.35 a Discover suggestion that is saved with the user's own poster shows that poster (Want to read rows already do).</summary>
+    private static ImageSource? RailCustomCover(Views.DiscoverRow r) =>
+        Wishlist.Get(r.Result.Vn.Id) is { PosterArt: not null } saved ? Wishlist.Cover(saved, 300) : null;
 
     /// <summary>The current card: its accent outline, a clear picture and an accent title; the others darker (over the picture only).</summary>
     private void MarkRailCards(Panel rail, int selected)
@@ -114,26 +126,23 @@ public partial class MainWindow
             batch.ContinueWith(t => Log.Info(t.IsCompletedSuccessfully ? $"TV Discover: details of {t.Result.Count} of {need.Count} suggestion(s) in one request" : $"TV Discover: details request failed ({t.Exception?.GetBaseException().Message}); titles are retried one by one when shown"),
                 TaskScheduler.Default);
         }
-        foreach (var r in rows)
-            if (r.Wide is null && _ddVn.TryGetValue(r.Result.Vn.Id, out var task))
-            {
-                var row = r;
-                task.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } vn) LoadRailWide(row, vn.Screenshots); }, TaskScheduler.FromCurrentSynchronizationContext());
-            }
     }
 
-    /// <summary>The card's wide art: the title's own best permitted screenshot (the content filter of the gallery), on its own row only.</summary>
-    private void LoadRailWide(Views.DiscoverRow row, IReadOnlyList<VndbImage> shots)
+    /// <summary>
+    /// v1.35 the cards show posters now; instead, the first preview frame of the titles beside the selection is downloaded ahead
+    /// (file only, nothing decoded or shown), so moving along the rail rarely waits for the network.
+    /// </summary>
+    private void WarmDiscoverNeighbours()
     {
-        if (row.Wide is not null) return;
-        var pick = ScreenshotPicker.HeroCandidate(shots) ?? ScreenshotPicker.Gallery(shots).FirstOrDefault();
-        if (pick is null) return;
-        bool sharp = _tv && TvRoot.ActualWidth * VisualTreeHelperDpi() > 2600; // 4K: the full picture (the thumbnail would be soft)
-        string? url = sharp ? pick.Url : pick.Thumbnail ?? pick.Url;
-        if (url is null) return;
+        if (_dSeq.Count == 0) return;
         var cache = S.Screenshots;
-        Task.Run(async () => { var p = cache.TryGet(url) ?? await cache.GetAsync(url); return p is null ? null : Art.Load(p, sharp ? 640 : 400); })
-            .ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } bmp && row.Wide is null) row.Wide = bmp; }, TaskScheduler.FromCurrentSynchronizationContext());
+        foreach (int k in new[] { _dFocus + 1, _dFocus - 1, _dFocus + 2 })
+        {
+            if (k < 0 || k >= _dSeq.Count || _dSeq[k] >= _dPool.Count) continue;
+            if (!_ddVn.TryGetValue(_dPool[_dSeq[k]].Result.Vn.Id, out var task) || !task.IsCompletedSuccessfully || task.Result is not { } vn) continue;
+            var shots = ScreenshotPicker.Gallery(vn.Screenshots);
+            if ((ScreenshotPicker.HeroCandidate(vn.Screenshots) ?? shots.FirstOrDefault()) is { } pick && cache.TryGet(pick.Url) is null) _ = cache.GetAsync(pick.Url);
+        }
     }
 
     // ---------- The preview: the selected suggestion ----------
@@ -219,7 +228,7 @@ public partial class MainWindow
             TvDiscoverSyn.Text = para > 0 ? syn[..para].Trim() : syn;
             TvDiscoverSyn.Visibility = TvDiscoverSyn.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             _dpShots = ScreenshotPicker.Gallery(vn.Screenshots);
-            LoadRailWide(r, vn.Screenshots);
+            WarmDiscoverNeighbours();
             if (_dpShots.Count == 0)
             {
                 UpdateDiscoverPager();
@@ -243,27 +252,62 @@ public partial class MainWindow
         UpdateDiscoverPager();
         var shot = _dpShots[i];
         var cache = S.Screenshots;
-        int decode = (int)Math.Min(3840, Math.Max(1280, TvRoot.ActualWidth * VisualTreeHelperDpi()));
+        // v1.35 the full-size VNDB picture (never its thumbnail), decoded at most at the screen's width and never above its own
+        double dpi = VisualTreeHelperDpi();
+        double screenW = Math.Max(1, TvDiscoverHero.ActualWidth > 0 ? TvDiscoverHero.ActualWidth * dpi : TvRoot.ActualWidth * dpi);
+        double screenH = Math.Max(1, TvDiscoverHero.ActualHeight > 0 ? TvDiscoverHero.ActualHeight * dpi : TvRoot.ActualHeight * dpi);
+        int decode = (int)Math.Min(3840, Math.Max(1280, screenW));
         int delay = int.TryParse(DebugEnv("VNLIBRARY_DEBUG_SHOT_DELAY"), out int d) ? d : 0;
         Task.Run(async () =>
         {
             if (delay > 0) await Task.Delay(delay);
             var path = cache.TryGet(shot.Url) ?? await cache.GetAsync(shot.Url);
-            return path is null ? null : Art.Load(path, decode);
+            if (path is null || Art.LoadUpTo(path, decode) is not { } big) return default((BitmapSource Big, BitmapSource? Soft)?);
+            // a low-resolution picture gets its own soft copy for the backdrop layer behind it
+            bool limited = HeroLayout.Limited(big.PixelWidth, big.PixelHeight, screenW, screenH);
+            return (big, limited ? Art.LoadSoft(path, 240, 5) : null);
         }).ContinueWith(t =>
         {
             if (fv != _dpFrameVer || id != _dpId) { Log.Info($"TV Discover preview: {id} frame {i + 1} arrived late (now {_dpId} frame {_dpIndex + 1}); dropped"); return; }
-            if (!t.IsCompletedSuccessfully || t.Result is not BitmapSource bmp)
+            if (!t.IsCompletedSuccessfully || t.Result is not ({ } bmp, var softCopy))
             {
                 Log.Info($"TV Discover preview: {id} frame {i + 1} couldn't load ({(t.IsFaulted ? t.Exception?.GetBaseException().Message : "offline or missing")}); {(TvDiscoverHeroImg.Source is null ? "backdrop shows" : "previous frame kept")}");
                 return;
             }
+            string how2 = PlaceDiscoverHero(bmp, softCopy);
             TvDiscoverHeroImg.Source = bmp;
             if (!Animate || DebugNoFx("art")) { TvDiscoverHeroArt.BeginAnimation(OpacityProperty, null); TvDiscoverHeroArt.Opacity = 1; }
             else if (TvDiscoverHeroArt.Opacity < 1) TvDiscoverHeroArt.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Ms(220)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
-            Log.Info($"TV Discover preview: {id} frame {i + 1} / {_dpShots.Count} shown ({how}; {bmp.PixelWidth}x{bmp.PixelHeight})");
+            Log.Info($"TV Discover preview: {id} frame {i + 1} / {_dpShots.Count} shown ({how}; full picture {shot.Width}x{shot.Height} on VNDB, decoded {bmp.PixelWidth}x{bmp.PixelHeight}; {how2})");
         }, TaskScheduler.FromCurrentSynchronizationContext());
         if (changed && how != "initial") Cue(UiCue.Navigate, "screenshot");
+    }
+
+    /// <summary>
+    /// v1.35 fill the screen, or (a picture that would be enlarged more than <see cref="HeroLayout.MaxEnlargement"/>×) show it at that
+    /// size on the right, its edges fading into its own soft copy, which fills the screen behind it as a separate layer.
+    /// </summary>
+    private string PlaceDiscoverHero(BitmapSource bmp, BitmapSource? soft)
+    {
+        double dpi = VisualTreeHelperDpi();
+        double w = TvDiscoverHero.ActualWidth * dpi, h = TvDiscoverHero.ActualHeight * dpi;
+        var img = TvDiscoverHeroImg;
+        if (soft is null || w <= 0 || h <= 0)
+        {
+            img.Stretch = Stretch.UniformToFill; img.Width = img.Height = double.NaN;
+            img.HorizontalAlignment = HorizontalAlignment.Stretch; img.VerticalAlignment = VerticalAlignment.Stretch;
+            img.OpacityMask = null; TvDiscoverHeroFeather.OpacityMask = null;
+            TvDiscoverHeroSoft.Source = null; TvDiscoverHeroSoft.Visibility = Visibility.Collapsed;
+            double fill = Math.Max(w / Math.Max(1, bmp.PixelWidth), h / Math.Max(1, bmp.PixelHeight));
+            return $"fills {w:0}x{h:0} (enlarged {fill:0.00}x)";
+        }
+        var (dw, dh) = HeroLayout.LimitedSize(bmp.PixelWidth, bmp.PixelHeight, w, h);
+        img.Stretch = Stretch.Fill; img.Width = dw / dpi; img.Height = dh / dpi;
+        img.HorizontalAlignment = HorizontalAlignment.Right; img.VerticalAlignment = VerticalAlignment.Top;
+        img.OpacityMask = new LinearGradientBrush(new GradientStopCollection { new(Colors.Transparent, 0), new(Colors.Black, 0.22), new(Colors.Black, 1) }, new Point(0, 0), new Point(1, 0));
+        TvDiscoverHeroFeather.OpacityMask = new LinearGradientBrush(new GradientStopCollection { new(Colors.Black, 0), new(Colors.Black, Math.Max(0.2, dh / h - 0.16)), new(Colors.Transparent, Math.Min(1, dh / h)) }, new Point(0, 0), new Point(0, 1));
+        TvDiscoverHeroSoft.Source = soft; TvDiscoverHeroSoft.Visibility = Visibility.Visible;
+        return $"low resolution: shown {dw:0}x{dh:0} of {w:0}x{h:0} (enlarged {dw / bmp.PixelWidth:0.00}x; filling would be {Math.Max(w / bmp.PixelWidth, h / bmp.PixelHeight):0.00}x), soft copy behind";
     }
 
     private void StepDiscoverFrame(int dir, string how)
@@ -441,5 +485,6 @@ public partial class MainWindow
                 break;
         }
         if (DiscoverArtRow is not null && tag is not ("dinfo" or "dshots")) yield return ("Y", "I", "Details", () => HandleTvPad(NavCommand.Details));
+        if (_tvPadPrompts && tag != "dshots" && _dpShots.Count >= 2 && TvDiscoverPager.Visibility == Visibility.Visible) yield return ("LS", "", "Screenshots", () => { }); // v1.35
     }
 }

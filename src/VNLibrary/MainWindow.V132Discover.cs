@@ -44,12 +44,14 @@ public partial class MainWindow
         Grid.SetColumnSpan(TvDdInfo, 1);
         TvDdDivider.Visibility = Visibility.Visible;
         TvDdSynScroll.ScrollToTop();
+        ApplyDdLayout(); // v1.35 Single title keeps its bar and artwork, never the rail
     }
 
     /// <summary>Open (focus on the reading position) or close (the earlier layout, gallery position and focus) the full Synopsis.</summary>
     private void SetDdSynopsis(bool open, string how)
     {
         if (!TvDdOpen || open == _ddReadMore) return;
+        if (open && DdSingle) { if (_ddSynFull.Length > 0) OpenDdSingleSynopsis(how); return; } // v1.35 the same page, gliding to the rest
         if (open)
         {
             if (_ddSynFull.Length == 0) return;

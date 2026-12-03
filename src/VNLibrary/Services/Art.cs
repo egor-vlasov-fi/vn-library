@@ -58,6 +58,17 @@ public static class Art
     }
 
     /// <summary>
+    /// v1.35 a large picture at no more than <paramref name="maxWidth"/> pixels and never wider than the file itself. <see cref="Load"/>
+    /// with a decode width above the original makes the decoder enlarge it (v1.34 decoded Virtue's Last Reward's 960×544 screenshot
+    /// at 3840×2304): one smoothing pass there and another when it is drawn. Here the display does the only enlargement.
+    /// </summary>
+    public static BitmapSource? LoadUpTo(string? path, int maxWidth)
+    {
+        if (PixelSize(path) is not { } size) return Load(path, maxWidth);
+        return Load(path, Math.Max(1, Math.Min(size.Width, maxWidth)));
+    }
+
+    /// <summary>
     /// v1.24 covers: like <see cref="Load"/>, but a thin light scan border on any edge (<see cref="Core.Models.EdgeTrim"/>) is left
     /// out, so a dark rounded poster has no light seam along its edges. Only the outer 1–2 decoded lines; the file is untouched.
     /// </summary>

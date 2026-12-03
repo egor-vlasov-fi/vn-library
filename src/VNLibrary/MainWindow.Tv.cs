@@ -241,6 +241,14 @@ public partial class MainWindow
         var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
         if (hwnd == 0 || !GetMonitorInfo(mon, ref info)) return;
         var r = info.rcMonitor;
+        // v1.35 verification only (debug-window launches): VNLIBRARY_DEBUG_TV_RECT="x,y,w,h" stands in for the display (a 1080p TV
+        // when this PC has only 4K screens)
+        if (DebugEnv("VNLIBRARY_DEBUG_TV_RECT")?.Split(',') is [var rx, var ry, var rw, var rh] && int.TryParse(rx, out int dx) && int.TryParse(ry, out int dy)
+            && int.TryParse(rw, out int dw) && int.TryParse(rh, out int dh) && dw > 0 && dh > 0)
+        {
+            r = new TvRect { Left = dx, Top = dy, Right = dx + dw, Bottom = dy + dh };
+            if (why is null) Log.Info($"TV Mode: debug display {dw}x{dh} at {dx},{dy} (VNLIBRARY_DEBUG_TV_RECT)");
+        }
         if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
         SetWindowPos(hwnd, 0, r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         _tvMonitorPoint = new POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
@@ -257,6 +265,7 @@ public partial class MainWindow
         Log.Info($"TV Mode: scale {s:0.###} (TV UI size {S.Settings.TvUiSize}; layout {TvRoot.ActualWidth / s:0}x{TvRoot.ActualHeight / s:0})");
         TvScale.ScaleX = TvScale.ScaleY = s;
         ApplyTvOverlayScale();
+        ApplyRailCardSize(); // v1.35
     }
 
     /// <summary>Editors, panels and menus opened from TV Mode are enlarged to match it.</summary>
@@ -335,9 +344,16 @@ public partial class MainWindow
         TvWantPage.Visibility = want && _wantCards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvWantEmpty.Visibility = want && _wantCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         // v1.27 the Discover tab is a page of its own: nothing of the other pages shows behind it.
-        if (DiscoverOpen)
-            foreach (var el in new UIElement[] { TvContinueScroll, TvContinueEmpty, TvLibraryScroll, TvLibraryEmpty, TvNoResults, TvFilterBar, TvCollectionHead, TvWantPage, TvWantEmpty })
+        // v1.35 every other page in TvPages, not a fixed list: v1.31 added the Library carousel (TvLibCarousel) without adding it
+        // to the v1.27 list, so Library (Carousel view) → Discover tab drew the carousel and its caption over Discover (the welcome
+        // screen opens Library, which is why it showed after re-entering TV Mode). TvNoResults / TvLibraryEmpty live deeper.
+        if (DiscoverOpen && _tv)
+        {
+            foreach (UIElement el in TvPages.Children)
+                if (el is FrameworkElement { Name.Length: > 0 } && !ReferenceEquals(el, TvDiscoverPage) && el.Visibility != Visibility.Collapsed) el.Visibility = Visibility.Collapsed; // the unnamed header row stays (each page sets its own visibility again)
+            foreach (var el in new UIElement[] { TvLibraryEmpty, TvNoResults, TvFilterBar, TvCollectionHead })
                 el.Visibility = Visibility.Collapsed;
+        }
         LayoutTvQueue(); // v1.27 Play Next poster row
         UpdateTvTabs();  // v1.27 five tabs
         // v1.29: while Details rests on top, the page under it stays hidden from focus (it rises again when Details closes).
@@ -451,6 +467,9 @@ public partial class MainWindow
     private bool FocusTvGame(EntryViewModel? vm, string part)
     {
         FrameworkElement? target = null;
+        // v1.35 a focus request queued for a page that Discover has since replaced (welcome → Library, then the Discover tab at once)
+        // would put focus on a hidden cover under Discover: dropped.
+        if (_tv && DiscoverOpen) { Log.Info($"TV Mode: focus on {_tvPage} ({part}) dropped: Discover is open"); return false; }
         if (_tvPage == LibraryPage.WantToRead) return FocusWantCard(null); // v1.23: the selected saved work (or Discover when empty)
         if (_tvPage == LibraryPage.Continue && part.StartsWith('q') && _vm.PlayNext.Count > 0)
             return FocusQueue(vm?.Id, part); // v1.18 a Play Next row

@@ -38,6 +38,7 @@ public sealed class PreviewSidecar
         "tvLibraryView", // v1.31
         "tvDetailsLayout", // v1.32
         "discoverSource", // v1.34
+        "tvWantDetailsLayout", // v1.35
         "tvSounds", "tvSoundVolume", // v1.28
         "collectionSort", "pinnedCollections", // v1.29
     ];

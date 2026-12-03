@@ -26,6 +26,12 @@ public interface IPadHost
     /// device-independent pixels, without moving focus. Returns a short name of what scrolled, or null when nothing can.
     /// </summary>
     string? ScrollPad(double delta, out double applied);
+
+    /// <summary>
+    /// v1.35 whether a horizontal left-stick tilt browses screenshots now (TV Discover browse and Details with two or more frames,
+    /// nothing in front): then a fresh tilt is one frame and focus stays; otherwise the stick moves focus as before.
+    /// </summary>
+    bool StickBrowsesFrames();
 }
 
 /// <summary>v1.20: a dialog with its own controller rules (Back to a predictable control, sidebar ↔ page). False = generic.</summary>
@@ -58,7 +64,7 @@ public sealed class PadNavigator
     private readonly Window _main;
     private readonly IPadHost _host;
     private readonly DispatcherTimer _timer;
-    private readonly PadNavInput _input = new();
+    private readonly PadNavInput _input = new() { MarkHorizontalStick = true }; // v1.35 the stick can browse screenshots (see Handle)
     private readonly List<NavCommand> _buffer = new();
     private IDisposable? _lease;
     private volatile bool _disarm = true;
@@ -205,7 +211,7 @@ public sealed class PadNavigator
     /// fed through the same <see cref="PadNavInput"/> as a real controller (press threshold, hold delay, repeat rate).</summary>
     public void SimulateLeftStick(float x, int ms)
     {
-        var input = new PadNavInput();
+        var input = new PadNavInput { MarkHorizontalStick = true };
         var buf = new List<NavCommand>();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         double last = 0;
@@ -329,6 +335,16 @@ public sealed class PadNavigator
     public void Handle(NavCommand cmd, string source)
     {
         if (!_enabled && source == "pad") return;
+        if (cmd.IsStickMark() || cmd is NavCommand.FramePrev or NavCommand.FrameNext)
+        {
+            // v1.35 the left stick's horizontal marks: a frame step where screenshots are browsed (repeats dropped: the stick returns
+            // to neutral between frames), plain Left / Right everywhere else (menus, dialogs, Refine, the other tabs).
+            bool frames;
+            try { frames = MenuCursor is null && Keyboard.FocusedElement is not (MenuItem or ComboBoxItem) && _host.StickBrowsesFrames(); }
+            catch (Exception ex) { Log.Warn($"Stick frames check failed: {ex.Message}"); frames = false; }
+            if (cmd.Resolve(frames) is not { } resolved) return;
+            cmd = resolved;
+        }
         CommandReceived?.Invoke(cmd, source); // v1.17: a deliberate controller input (drift never produces a command)
         SetPadMode(true);
         string where;

@@ -210,7 +210,12 @@ public partial class MainWindow
     // Section 2: Discover tab (poster strip + the existing form)
     // =====================================================================================================================
 
-    private const double DItemW = 224, DItemH = 126, DGap = 18, DPitch = DItemW + DGap; // v1.34 compact 16:9 cards
+    // v1.35 compact upright posters (2:3, the shelf's shape; v1.34 had 16:9 screenshots), sized for the room the TV UI size leaves
+    private const double DGap = 16;
+    private double _railH = 198;
+    private double DItemH => _railH;
+    private double DItemW => Math.Round(_railH * 2 / 3);
+    private double DPitch => DItemW + DGap;
     private List<Views.DiscoverRow> _dPool = new();
     /// <summary>Pool indexes in strip order (Next and Right at the end append; Shuffle appends a new order).</summary>
     private readonly List<int> _dSeq = new();
@@ -295,8 +300,17 @@ public partial class MainWindow
 
     private void RefreshTvDiscoverBadges()
     {
+        SetRailBadges(TvDiscoverStrip);
+        if (TvDdOpen && !_ddWant) SetRailBadges(TvDdRail); // v1.35 the Details rail shows Saved too
+        if (_discover?.Applied is { } ap && _dPool.Count > 0) TvDiscoverSummary.Text = ap.Summary + SavedShownNote(ap.State.HideWanted); // v1.32
+        UpdateTvDiscoverSave(); // v1.34 the preview's Save / Saved follows
+    }
+
+    /// <summary>Each card's badge: Play Next #n, Saved, or In your library.</summary>
+    private void SetRailBadges(Panel rail)
+    {
         var saved = Wishlist.Items().Select(i => i.VnId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in TvDiscoverStrip.Children.OfType<Panel>())
+        foreach (var item in rail.Children.OfType<Panel>())
         {
             if (item.Children[0] is not Button { DataContext: Views.DiscoverRow r, Content: Grid face } || face.Children.OfType<Border>().FirstOrDefault(x => x.Tag is "badge") is not Border badge) continue;
             var mine = LibraryEditionsOf(r.Result.Vn.Id);
@@ -305,8 +319,6 @@ public partial class MainWindow
             ((TextBlock)badge.Child).Text = text ?? "";
             badge.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
         }
-        if (_discover?.Applied is { } ap && _dPool.Count > 0) TvDiscoverSummary.Text = ap.Summary + SavedShownNote(ap.State.HideWanted); // v1.32
-        UpdateTvDiscoverSave(); // v1.34 the preview's Save / Saved follows
     }
 
     private List<EntryViewModel> LibraryEditionsOf(string vnId) =>

@@ -50,7 +50,7 @@ public partial class MainWindow
         }
         _pad.CommandReceived += (cmd, _) => { if (_tv) BeginCueInput(cmd switch
         {
-            NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right => UiInputKind.Move,
+            NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right or NavCommand.FramePrev or NavCommand.FrameNext => UiInputKind.Move,
             NavCommand.PrevTab or NavCommand.NextTab => UiInputKind.Tab,
             NavCommand.Accept => UiInputKind.Accept,
             NavCommand.Back => UiInputKind.Back,
