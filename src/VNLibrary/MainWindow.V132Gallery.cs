@@ -103,10 +103,10 @@ public partial class MainWindow
     private void SelectTvGalleryShot(int index, string? empty = null)
     {
         int n = _tvFrames.Count;
-        int v = ++_galVersion;
         for (int i = 0; i < n; i++) _tvFrames[i].IsCurrent = i == index;
         if (n == 0)
         {
+            ++_galVersion;
             _galIndex = -1;
             TvGalleryPreview.Source = null;
             TvGalleryFrame.Visibility = Visibility.Collapsed;
@@ -122,6 +122,9 @@ public partial class MainWindow
         TvGalleryCount.Text = $"{index + 1} / {n}";
         System.Windows.Automation.AutomationProperties.SetName(TvGalleryCount, $"Screenshot {index + 1} of {n}");
         if (index == _galIndex && TvGalleryPreview.Source is not null) return;
+        // v1.34 a new load only now: v1.33 counted the version before the check above, so re-selecting the same picture right
+        // after LB / RB cancelled the load that was bringing it, and the other source's picture stayed in the large view.
+        int v = ++_galVersion;
         _galIndex = index;
         var shot = _tvFrames[index];
         TvGalleryNote.Visibility = Visibility.Collapsed;

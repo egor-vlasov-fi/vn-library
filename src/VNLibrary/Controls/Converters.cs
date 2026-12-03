@@ -50,3 +50,11 @@ public sealed class AtLeastToVisibility : IValueConverter
             ? Visibility.Visible : Visibility.Collapsed;
     public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) => Binding.DoNothing;
 }
+
+/// <summary>v1.34 a number plus the ConverterParameter (a backing sized from the text it sits behind).</summary>
+public sealed class AddConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is double d && double.TryParse(parameter as string, NumberStyles.Float, CultureInfo.InvariantCulture, out double add) ? Math.Max(0, d + add) : DependencyProperty.UnsetValue;
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => throw new NotSupportedException();
+}

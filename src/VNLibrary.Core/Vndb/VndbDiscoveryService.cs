@@ -40,7 +40,14 @@ public sealed class VndbDiscoveryService(VndbClient client)
         if (required is null)
         {
             var tags = VndbDiscovery.SearchTags(refs, []);
-            if (tags.Count > 0 || req.Language is not null || req.Length is not null)
+            if (refs.Count == 0)
+            {
+                // v1.34 No starting game and no tags: general recommendations (well-rated works, with the language / length
+                // filters when set). Before, nothing was asked and the search said "Choose something to go on".
+                progress?.Invoke("Finding well-rated works…");
+                await Query("general", VndbDiscovery.CandidateFilter([], req.Language, req.Length, excl), 80);
+            }
+            else if (tags.Count > 0 || req.Language is not null || req.Length is not null)
             {
                 progress?.Invoke("Finding similar works…");
                 await Query("candidates", VndbDiscovery.CandidateFilter(tags, req.Language, req.Length, excl), 80);

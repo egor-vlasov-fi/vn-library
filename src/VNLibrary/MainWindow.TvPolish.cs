@@ -236,14 +236,7 @@ public partial class MainWindow
         else if (DiscoverOpen && f is not ComboBoxItem && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
         {
             // v1.24 Discover page (v1.27 a tab with a poster strip)
-            string? da = (f?.Tag as string) switch
-            {
-                "dposter" => "Actions", "dshuffle" => "Shuffle", "dnext" => "Next suggestions", "dfind" => "Find suggestions",
-                _ => f is TextBox ? "Type (on-screen keyboard)" : "Select",
-            };
-            Add("A", "Enter", da, Cmd(NavCommand.Accept));
-            if (f?.Tag is "dposter") Add("", "←/→", "Browse", () => { });
-            if (f?.Tag is "dposter") Add("Y", "I", "Details", Cmd(NavCommand.Details)); // v1.30
+            foreach (var (hp, hk, ht, hr) in TvDiscoverBrowseHints(f)) Add(hp, hk, ht, hr); // v1.34 the browse screen
             bool top = f is not null && TvDiscoverInStrip(f);
             if (pad) Add("B", "", top ? "Tabs" : "Back", Cmd(NavCommand.Back));
             else Add("", "Esc", top ? "Desktop Mode" : "Back", Cmd(NavCommand.Back));

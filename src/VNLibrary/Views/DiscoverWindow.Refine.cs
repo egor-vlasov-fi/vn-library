@@ -25,8 +25,9 @@ public partial class DiscoverWindow
 
     public void SetState(RefineState s)
     {
-        SetMode(s.Mode);
+        // v1.34 the game first: choosing a game in the box selects "Like a game" (Game_Changed), so the mode is set after it
         if (s.GameIndex >= 0 && s.GameIndex < GameBox.Items.Count) GameBox.SelectedIndex = s.GameIndex;
+        SetMode(s.Mode);
         LangBox.SelectedIndex = s.LangIndex; LengthBox.SelectedIndex = s.LengthIndex; OwnedCheck.IsChecked = s.Owned;
         MatchAllCheck.IsChecked = s.TagMode == TagMatch.All; HideWantedCheck.IsChecked = s.HideWanted;
         _tags.Clear(); _tags.AddRange(s.Tags);
@@ -35,7 +36,25 @@ public partial class DiscoverWindow
 
     /// <summary>v1.31 the normal search: from the first library game (or filters only), any language and length, no tags (Match any),
     /// owned games and saved titles shown as usual. Applied by the next Find suggestions.</summary>
-    public RefineState DefaultState => new(_games.Count > 0 ? 0 : 2, _games.Count > 0 ? 0 : -1, 0, 0, false, [], TagMatch.Any, false);
+    public RefineState DefaultState => new(DiscoverBasis.ModeNone, GameBox.SelectedIndex, 0, 0, false, [], TagMatch.Any, false); // v1.34 No starting game
+
+    /// <summary>v1.34 the saved "Start from" (Settings.DiscoverSource), shown in Refine; nothing saved: No starting game.</summary>
+    public void ApplySavedSource(string? saved)
+    {
+        var (mode, game, why) = DiscoverBasis.Restore(saved, _games.Select(g => g.VnId).ToList(), _favorites.Count);
+        if (mode == DiscoverBasis.ModeGame) GameBox.SelectedIndex = game;
+        SetMode(mode);
+        Log.Info($"Discover: start from → {ModeNames[mode]}{(mode == 0 ? $" ({_games[game].Title})" : "")} ({why})");
+    }
+
+    /// <summary>v1.34 the form to save for a state ("none", "favorites", "vn:v24").</summary>
+    public string? SavedSourceOf(RefineState s) => DiscoverBasis.Save(s.Mode, s.Mode == 0 && s.GameIndex >= 0 && s.GameIndex < _games.Count ? _games[s.GameIndex].VnId : null);
+
+    /// <summary>v1.34 the applied search's basis (general recommendations, tags only, like a game, like my favorites).</summary>
+    public DiscoverBasisKind? AppliedKind => Applied is { } a ? DiscoverBasis.Kind(a.State.Mode, a.State.Tags.Count) : null;
+
+    /// <summary>v1.34 the title of the game the current (draft) source starts from, or null.</summary>
+    public string? StartGameTitle => Mode == 0 && GameBox.SelectedItem is DiscoverGame g ? g.Title : null;
 
     public void ResetFilters()
     {
@@ -53,7 +72,7 @@ public partial class DiscoverWindow
     public bool HideWanted { get => HideWantedCheck.IsChecked == true; set => HideWantedCheck.IsChecked = value; }
 
     // ---------- Source ----------
-    public IReadOnlyList<string> ModeNames => ["A game in my library", "My favorites", "Filters only"];
+    public IReadOnlyList<string> ModeNames => ["A game in my library", "My favorites", DiscoverBasis.NoStartingGame];
     public bool ModeAvailable(int m) => m switch { 0 => ModeGame.IsEnabled, 1 => ModeFavorites.IsEnabled, _ => true };
     public int Mode => ModeGame.IsChecked == true ? 0 : ModeFavorites.IsChecked == true ? 1 : 2;
     public void SetMode(int m) { (m switch { 0 => ModeGame, 1 => ModeFavorites, _ => ModeFilters }).IsChecked = true; }
@@ -104,13 +123,8 @@ public partial class DiscoverWindow
         get
         {
             var parts = new List<string>();
-            parts.Add(Mode switch
-            {
-                0 => GameBox.SelectedItem is DiscoverGame g ? $"Like {g.Title}" : "Like a game in my library",
-                1 => "Like my favorites",
-                _ => "Filters only",
-            });
-            if (_tags.Count > 0) parts.Add(TagsText);
+            // v1.34 general recommendations, tags only, or like a game / my favorites (with their tags)
+            parts.Add(DiscoverBasis.Lead(Mode, (GameBox.SelectedItem as DiscoverGame)?.Title, TagsText));
             if (LangBox.SelectedIndex > 0) parts.Add(LanguageNames[LangBox.SelectedIndex]);
             if (LengthBox.SelectedIndex > 0) parts.Add(LengthNames[LengthBox.SelectedIndex]);
             if (IncludeOwned) parts.Add("including games I own");
@@ -139,9 +153,10 @@ public partial class DiscoverWindow
     {
         get
         {
-            bool refs = (ModeGame.IsChecked == true && GameBox.SelectedItem is DiscoverGame) || (ModeFavorites.IsChecked == true && _favorites.Count > 0);
-            return refs || _tags.Count > 0 || LangBox.SelectedIndex > 0 || LengthBox.SelectedIndex > 0 ? null
-                : "Choose something to go on: a game to start from, your favorites, a tag, a language or a length.";
+            // v1.34 No starting game always searches (general recommendations, or the tags); a game mode needs its game
+            if (ModeGame.IsChecked == true && GameBox.SelectedItem is not DiscoverGame) return "Choose the game to start from, or pick No starting game.";
+            if (ModeFavorites.IsChecked == true && _favorites.Count == 0) return "You have no favorites yet. Pick a game or No starting game.";
+            return null;
         }
     }
 

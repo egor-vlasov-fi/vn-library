@@ -382,6 +382,7 @@ public partial class MainWindow
             _discover.ResultsChanged += OnDiscoverResultsChanged; // v1.27 TV poster strip
             _discover.SearchStateChanged += () => Dispatcher.BeginInvoke(UpdateTvDiscoverStatus, DispatcherPriority.Background); // v1.30
             _discover.TagMatchesChanged += BuildRefMatches;
+            _discover.ApplySavedSource(S.Settings.DiscoverSource); // v1.34 the saved "Start from" (none saved: No starting game)
             _dSource = null;
             DebugFillDiscover(_discover);
             _discoverKey = key;

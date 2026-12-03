@@ -4,7 +4,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Automation;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using VNLibrary.Core;
 using VNLibrary.Core.Input;
@@ -24,7 +26,8 @@ namespace VNLibrary;
 /// </summary>
 public partial class MainWindow
 {
-    private const double DdW = 150, DdH = 214, DdPitch = DdW + 26;
+    // v1.34 the title rail uses the browse screen's compact cards (one look, one size)
+    private const double DdW = DItemW, DdH = DItemH, DdGap = DGap, DdPitch = DdW + DdGap;
     private bool TvDdOpen => TvDdPage.Visibility == Visibility.Visible;
     private List<int> _ddOrder = [];
     private int _ddIndex, _ddVersion;
@@ -74,7 +77,13 @@ public partial class MainWindow
     private void OpenDdPage()
     {
         BuildDdRail();
-        if (!_ddHooked) { _ddHooked = true; TvDdPage.SizeChanged += (_, _) => { if (TvDdOpen) { FitDdSynopsis(); LayoutDdBacking(); } }; }
+        if (!_ddHooked)
+        {
+            _ddHooked = true;
+            TvDdPage.SizeChanged += (_, _) => { if (TvDdOpen) { FitDdSynopsis(); PlaceDdRail(); } };
+            TvDdPreviewHost.SizeChanged += (_, _) => SizeDdGallery();
+            TvDdShotsCol.SizeChanged += (_, _) => SizeDdGallery();
+        }
         TvDdPage.Visibility = Visibility.Visible;
         ShowDd();
         Cue(UiCue.Confirm, "Discover details opened");
@@ -91,7 +100,7 @@ public partial class MainWindow
         ResetDdSynopsisView();
         var shown = DdRow;
         TvDdPage.Visibility = Visibility.Collapsed;
-        TvDdRail.Children.Clear(); TvDdShots.Children.Clear(); TvDdArt.Source = null;
+        TvDdRail.Children.Clear(); TvDdShots.Children.Clear(); TvDdPreview.Source = null; _ddGalVer++;
         Cue(UiCue.Back, "Discover details closed");
         if (_ddWant)
         {
@@ -118,7 +127,8 @@ public partial class MainWindow
         }
         _dFocus = seq;
         UpdateTvDiscoverFocusable();
-        Dispatcher.BeginInvoke(() => { FocusTvDiscoverPoster(_dFocus); QueueTvHints(); }, DispatcherPriority.Loaded);
+        // v1.34 back on that title in the browse rail, its preview on the screenshot Details showed last
+        Dispatcher.BeginInvoke(() => { FocusTvDiscoverPoster(_dFocus); SyncDiscoverPreviewFrame("back from Details"); QueueTvHints(); }, DispatcherPriority.Loaded);
         Log.Info($"TV Discover: Details closed ({how}) → '{_dPool[pool].Title}' in the rail (poster {seq - _dStart + 1} of the view)");
     }
 
@@ -130,21 +140,14 @@ public partial class MainWindow
         for (int i = 0; i < _ddList.Count; i++)
         {
             var r = _ddList[i];
-            var face = new Grid { Background = (Brush)FindResource("T_B30E0A0B") };
-            // v1.33 the title text is the fallback under the picture, and the picture is always bound: a linked work (Previous
-            // work / Sequel) starts without a known cover, and the one that arrives later used to have nothing to show it.
-            if (!r.HasCover) face.Children.Add(new TextBlock { Text = r.Title, FontSize = 18, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10), Foreground = (Brush)FindResource("T_FFEADFD9") });
-            var img = new Image { Stretch = Stretch.UniformToFill };
-            img.SetBinding(Image.SourceProperty, new System.Windows.Data.Binding(nameof(Views.DiscoverRow.Cover)) { Source = r });
-            face.Children.Add(img);
             int idx = i;
-            var b = new Button { Style = (Style)FindResource("TvCover"), Width = DdW, Height = DdH, Tag = "ddrail", Content = face, DataContext = r };
-            System.Windows.Automation.AutomationProperties.SetName(b, $"Suggestion: {r.Title}");
+            var item = BuildRailCard(r, "ddrail", DdW, DdH, DdGap);
+            var b = (Button)((Panel)item).Children[0];
+            AutomationProperties.SetName(b, $"{(_ddWant ? "Saved title" : "Suggestion")}: {r.Title}");
             b.Click += (_, _) => { if (idx != _ddIndex) { _ddIndex = idx; ShowDd(); FocusDdRail(); } else FocusDdActions(); };
-            var title = new TextBlock { Text = r.Title, FontSize = 19, Margin = new Thickness(0, 10, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC") };
-            var bar = new Border { Height = 3, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(6, 6, 6, 0), Opacity = 0 };
-            bar.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
-            TvDdRail.Children.Add(new StackPanel { Width = DdW, Margin = new Thickness(0, 0, DdPitch - DdW, 0), Children = { b, title, bar } });
+            TvDdRail.Children.Add(item);
+            if (_ddWant && r.Wide is null && Wishlist.Get(r.Result.Vn.Id) is { } saved) LoadRailWide(r, saved.Screenshots); // v1.34 saved data only
+            else if (r.Wide is null && _ddVn.TryGetValue(r.Result.Vn.Id, out var t) && t.IsCompletedSuccessfully && t.Result is { } vn) LoadRailWide(r, vn.Screenshots);
         }
     }
 
@@ -156,14 +159,20 @@ public partial class MainWindow
         QueueTvHints();
     }
 
-    /// <summary>The current title second from the left (as in the reference), gliding with the strip's motion setting.</summary>
+    /// <summary>
+    /// v1.34 the current title second from the left while there are titles before it; the rail never scrolls past its last card (the
+    /// last one rests at the right edge), so both ends are clear and nothing wraps around.
+    /// </summary>
     private void PlaceDdRail()
     {
-        for (int i = 0; i < TvDdRail.Children.Count; i++)
-            if (TvDdRail.Children[i] is StackPanel sp && sp.Children[2] is Border bar) bar.Opacity = i == _ddIndex ? 1 : 0;
-        double to = -Math.Max(0, _ddIndex - 1) * DdPitch;
+        MarkRailCards(TvDdRail, _ddIndex);
+        int n = TvDdRail.Children.Count;
+        double room = TvDdRailClip.ActualWidth - 28;
+        int visible = Math.Max(1, (int)Math.Floor((room + DdGap) / DdPitch));
+        int start = Math.Clamp(_ddIndex - 1, 0, Math.Max(0, n - visible));
+        double to = -start * DdPitch;
         int ms = Motion.StripGlide(TvMotion);
-        if (ms == 0) { TvDdRail.BeginAnimation(Canvas.LeftProperty, null); Canvas.SetLeft(TvDdRail, to); return; }
+        if (ms == 0 || !TvDdRail.IsVisible) { TvDdRail.BeginAnimation(Canvas.LeftProperty, null); Canvas.SetLeft(TvDdRail, to); return; }
         TvDdRail.BeginAnimation(Canvas.LeftProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = MotionEase });
     }
 
@@ -178,20 +187,19 @@ public partial class MainWindow
         ClearDdLinks();
         _ddSynFull = ""; _ddSynCut = false; _ddFailed = false;
         TvDdSynScroll.ScrollToTop();
-        TvDdCount.Text = _ddTrail.Count > 0 ? $"{DdTrailLabel} of {_ddTrail.Peek().Title}" : _ddWant ? $"{_ddIndex + 1} of {_ddList.Count} saved" : $"{_ddIndex + 1} of {_ddOrder.Count} suggestions";
-        TvDdCrumb.Text = (_ddWant ? "Want to read  /  Details" : "Discover  /  Details") + (_ddTrail.Count > 0 ? $"  /  {DdTrailLabel}" : "");
-        TvDdRailHead.Text = _ddWant ? "Want to read" : "Suggestions";
+        // v1.34 the rail's own position ("7 / 12"), at the right of its heading; a linked work says what it is instead
+        TvDdCount.Text = _ddTrail.Count > 0 ? $"{DdTrailLabel} of {_ddTrail.Peek().Title}" : $"{_ddIndex + 1} / {_ddList.Count}";
+        AutomationProperties.SetName(TvDdCount, _ddTrail.Count > 0 ? TvDdCount.Text : $"{(_ddWant ? "Saved title" : "Suggestion")} {_ddIndex + 1} of {_ddList.Count}");
+        TvDdCrumb.Text = (_ddWant ? "WANT TO READ  /  DETAILS" : "DISCOVER  /  DETAILS") + (_ddTrail.Count > 0 ? $"  /  {DdTrailLabel.ToUpperInvariant()}" : "");
+        TvDdRailHead.Text = _ddTrail.Count > 0 ? DdTrailLabel : _ddWant ? "Want to read" : "Suggestions";
         TvDdTitle.Text = r.Title;
         TvDdTags.Text = r.Reason;
         TvDdSynopsis.Text = "Getting the synopsis from VNDB…";
         TvDdSynScroll.MaxHeight = 160;
-        TvDdArt.Source = TvDiscoverCover(r); // the cover until a wide screenshot is ready
-        TvDdArt.Opacity = 0.55;
         _ddShots = [];
-        ShowDdShotsLoading();
+        ShowDdShotsLoading(id, version);
         BuildDdActions(r, null);
         PlaceDdRail();
-        Dispatcher.BeginInvoke(() => { if (version == _ddVersion) LayoutDdBacking(); }, DispatcherPriority.Loaded);
         if (_ddWant && Wishlist.Get(id) is { DetailsUtc: not null } saved) { ShowDdSaved(r, saved, version); QueueTvHints(); return; } // v1.31 offline first
         if (!_ddVn.TryGetValue(id, out var task) || task.IsFaulted) _ddVn[id] = task = FetchDdVn(id);
         task.ContinueWith(t =>
@@ -202,10 +210,7 @@ public partial class MainWindow
             {
                 bool failed = t.IsFaulted;
                 TvDdSynopsis.Text = failed ? "VNDB can't be reached right now. The title, its cover and the actions still work." : "No synopsis on VNDB.";
-                TvDdShots.Children.Clear();
-                TvDdShotsHead.Visibility = Visibility.Visible;
-                TvDdShotsHead.Text = "Screenshots";
-                TvDdShotsNote.Text = failed ? "Couldn't load screenshots: VNDB can't be reached. Retry is with the actions." : "VNDB has no entry details for this title.";
+                ShowDdShots(id, [], version, vndbNote: failed ? "Couldn't load screenshots: VNDB can't be reached. Retry is with the actions." : "VNDB has no entry details for this title.");
                 if (failed) _ddVn.Remove(id); // the next visit (or Retry) asks again
                 _ddFailed = failed;
                 BuildDdActions(r, null);
@@ -221,8 +226,9 @@ public partial class MainWindow
             BuildDdActions(r, syn);
             // The preview is measured once the title, tags and actions have their real size at this width and UI size.
             ShowDdLinks(vn); // v1.32 verified Previous work / Sequel only
-            Dispatcher.BeginInvoke(() => { if (version != _ddVersion) return; FitDdSynopsis(); BuildDdActions(r, syn); LayoutDdBacking(); }, DispatcherPriority.Loaded);
+            Dispatcher.BeginInvoke(() => { if (version != _ddVersion) return; FitDdSynopsis(); BuildDdActions(r, syn); }, DispatcherPriority.Loaded);
             ShowDdShots(vn.Id, vn.Screenshots, version);
+            if (r.Wide is null) LoadRailWide(r, vn.Screenshots);
         }, TaskScheduler.FromCurrentSynchronizationContext());
         QueueTvHints();
     }
@@ -241,21 +247,11 @@ public partial class MainWindow
         _ddSynFull = i.Description is { Length: > 0 } d ? d : "VNDB has no synopsis for this work.";
         TvDdSynopsis.Text = _ddSynFull;
         BuildDdActions(r, i.Description);
-        Dispatcher.BeginInvoke(() => { if (version != _ddVersion) return; FitDdSynopsis(); BuildDdActions(r, i.Description); LayoutDdBacking(); }, DispatcherPriority.Loaded);
-        bool own = i.BackgroundArt is { } ba && File.Exists(Path.Combine(S.Paths.Root, ba.File));
-        ShowDdShots(i.VnId, i.Screenshots, version, heroFromList: !own);
-        if (own)
-        {
-            var own2 = i.BackgroundArt!;
-            var full = Path.Combine(S.Paths.Root, own2.File);
-            double aspect = TvDdArtHost.ActualWidth > 0 && TvDdArtHost.ActualHeight > 0 ? TvDdArtHost.ActualWidth / TvDdArtHost.ActualHeight : 2.6;
-            Task.Run(() => Art.Load(full, 2400)).ContinueWith(a =>
-            {
-                if (version != _ddVersion || a.Result is not { } src) return;
-                TvDdArt.Source = Art.Framed(src, aspect, own2.Framing, 1800); TvDdArt.Opacity = 1;
-            }, TaskScheduler.FromCurrentSynchronizationContext());
-        }
-        Log.Info($"TV Want to read details: {i.VnId} from the saved data ({(own ? "own background" : "automatic background")}, {i.Screenshots.Count} screenshot(s) known)");
+        Dispatcher.BeginInvoke(() => { if (version != _ddVersion) return; FitDdSynopsis(); BuildDdActions(r, i.Description); }, DispatcherPriority.Loaded);
+        // v1.34 its screenshots in the gallery (saved data; thumbnails and pictures from the cache, fetched as needed); the user's own
+        // background art stays managed from Manage saved title › Artwork
+        ShowDdShots(i.VnId, i.Screenshots, version);
+        Log.Info($"TV Want to read details: {i.VnId} from the saved data ({i.Screenshots.Count} screenshot(s) known)");
     }
 
     /// <summary>v1.31 Manage saved title from Details (the same sheet as the shelf's X); focus comes back to Details.</summary>
@@ -277,87 +273,263 @@ public partial class MainWindow
         return await App.Services.Vndb.GetVnAsync(id);
     }
 
-    /// <summary>Permitted screenshots (the library's content filter); thumbnails load as needed, full size only in the viewer.</summary>
-    private void ShowDdShots(string vnId, IReadOnlyList<VndbImage> all, int version, bool heroFromList = true)
+    // ---------- v1.34 the gallery: one large screenshot of this title, a compact strip, My screenshots / VNDB ----------
+
+    private enum DdSource { Vndb, Mine }
+    private DdSource _ddSrc = DdSource.Vndb;
+    private List<PersonalShot> _ddMine = [];
+    private readonly Dictionary<DdSource, int> _ddSrcPos = new();
+    private int _ddShot = -1, _ddGalVer;
+    private string _ddVndbNote = "";
+    private bool _ddVndbDone;
+    private const int DdThumbs = 3;
+    private int DdShotCount => _ddSrc == DdSource.Mine ? _ddMine.Count : _ddShots.Count;
+    private bool DdBothSources => _ddShots.Count > 0 && _ddMine.Count > 0;
+
+    /// <summary>While the title's data loads: an empty frame and a quiet note (the previous title's pictures are gone at once).</summary>
+    private void ShowDdShotsLoading(string vnId, int version)
     {
-        _ddShots = ScreenshotPicker.Gallery(all).ToList();
+        _ddShots = []; _ddMine = []; _ddShot = -1; _ddGalVer++; _ddVndbDone = false; _ddSrc = DdSource.Vndb;
+        _ddSrcPos.Clear();
         TvDdShots.Children.Clear();
-        TvDdShotsHead.Visibility = Visibility.Visible;
-        TvDdShotsHead.Text = _ddShots.Count == 0 ? "Screenshots" : _ddShots.Count == 1 ? "Screenshots  ·  1 picture" : $"Screenshots  ·  {_ddShots.Count} pictures";
-        // v1.31 three different states: none on VNDB, none that the artwork filters allow, or pictures
-        TvDdShotsNote.Text = all.Count == 0 ? "VNDB has no screenshots for this title."
-            : _ddShots.Count == 0 ? $"None of its {all.Count} screenshots pass your artwork filters." : "";
-        Log.Info($"TV Discover details: {vnId} screenshots {_ddShots.Count} shown of {all.Count}");
-        for (int i = 0; i < _ddShots.Count; i++)
-        {
-            var s = _ddShots[i];
-            var img = new Image { Stretch = Stretch.UniformToFill };
-            var tile = new Grid();
-            tile.Children.Add(new Border { CornerRadius = new CornerRadius(10), ClipToBounds = true, Background = (Brush)FindResource("T_B30E0A0B"), Child = img });
-            tile.Children.Add(new TextBlock { FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, Foreground = (Brush)FindResource("T_FFEADFD9") });
-            var b = new Button { Style = (Style)FindResource("TvFrame"), Tag = "ddshot", Width = 300, Height = 170, Margin = new Thickness(0, 0, 22, 0), Padding = new Thickness(0), Content = tile };
-            System.Windows.Automation.AutomationProperties.SetName(b, $"Screenshot {i + 1} of {_ddShots.Count}");
-            int at = i;
-            b.Click += (_, _) => OpenDdViewer(at, b);
-            b.Visibility = i < 3 ? Visibility.Visible : Visibility.Collapsed;
-            TvDdShots.Children.Add(b);
-            if (i < 3) LoadDdThumb(s, img, version);
-        }
-        // Wide artwork: the first screenshot the backdrop rule allows (fetched now: it is what the page shows).
-        if (heroFromList && ScreenshotPicker.HeroCandidate(all) is { } hero)
-            S.Screenshots.GetAsync(hero.Url).ContinueWith(t =>
-            {
-                if (version != _ddVersion || !t.IsCompletedSuccessfully || t.Result is not { } p) return;
-                Task.Run(() => Art.Load(p, 1600)).ContinueWith(a => { if (version == _ddVersion && a.Result is { } bmp) { TvDdArt.Source = bmp; TvDdArt.Opacity = 1; } }, TaskScheduler.FromCurrentSynchronizationContext());
-            }, TaskScheduler.FromCurrentSynchronizationContext());
+        TvDdPreview.Source = null;
+        TvDdPreviewFrame.Visibility = Visibility.Collapsed;
+        TvDdShotsNote.Text = "Loading screenshots…";
+        TvDdShotCount.Text = "";
+        BuildDdSrcTabs();
+        LoadDdMine(vnId, version);
     }
 
-    private void LoadDdThumb(VndbImage s, Image img, int version)
+    /// <summary>My screenshots of this work: every library edition linked to it (VN Library captures and Steam's own), newest first.</summary>
+    private void LoadDdMine(string vnId, int version)
     {
-        if (s.Thumbnail is not { } url) return;
-        S.Screenshots.GetAsync(url).ContinueWith(t =>
+        var eds = LibraryEditionsOf(vnId).Select(e => (Dir: S.Paths.ScreenshotsDir(e.Id), App: e.IsSteam ? e.Model.SteamAppId : null)).ToList();
+        if (eds.Count == 0) return;
+        Task.Run(() =>
         {
-            if (version != _ddVersion) { Log.Info($"TV Discover details: thumb {url} dropped (title changed)"); return; } // never show another title's picture
-            if (!t.IsCompletedSuccessfully || t.Result is not { } p) { DdThumbNote(img, "Couldn't load"); return; }
-            Task.Run(() => Art.Load(p, 400)).ContinueWith(a => { if (version != _ddVersion) return; if (a.Result is { } bmp) img.Source = bmp; else DdThumbNote(img, "Couldn't load"); }, TaskScheduler.FromCurrentSynchronizationContext());
+            string? root = null;
+            var all = new List<PersonalShot>();
+            foreach (var (dir, app) in eds)
+            {
+                string? steam = null;
+                if (app is int a) { root ??= App.Services.DetectSteamRoot(); steam = SteamScreenshots.FindFolder(root, a); }
+                all.AddRange(PersonalScreenshots.List(dir, steam));
+            }
+            return all.DistinctBy(p => p.Path, StringComparer.OrdinalIgnoreCase).OrderByDescending(p => p.TakenUtc).ToList();
+        }).ContinueWith(t =>
+        {
+            if (version != _ddVersion || !TvDdOpen || !t.IsCompletedSuccessfully) return;
+            _ddMine = t.Result;
+            Log.Info($"TV Discover details: {vnId} my screenshots {_ddMine.Count} (from {eds.Count} edition(s))");
+            if (_ddMine.Count == 0) return;
+            // VNDB stays chosen when it has pictures (it was chosen first); with none, mine are shown
+            if (_ddShots.Count == 0 && _ddVndbDone) _ddSrc = DdSource.Mine;
+            BuildDdSrcTabs();
+            if (_ddSrc == DdSource.Mine) { BuildDdThumbs(); SelectDdShot(_ddSrcPos.GetValueOrDefault(DdSource.Mine), focus: false); }
+            QueueTvHints();
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
-    private static void DdThumbNote(Image img, string text)
+    /// <summary>The title's VNDB screenshots arrived (or there are none): the gallery opens on the carried-over or the best picture.</summary>
+    private void ShowDdShots(string vnId, IReadOnlyList<VndbImage> all, int version, string? vndbNote = null)
     {
-        if (img.Parent is Border { Parent: Grid g } && g.Children.OfType<TextBlock>().FirstOrDefault() is { } t) { t.Text = text; t.Visibility = Visibility.Visible; }
+        if (version != _ddVersion) return;
+        _ddShots = ScreenshotPicker.Gallery(all).ToList();
+        _ddVndbDone = true;
+        // three different states: none on VNDB, none that the artwork filters allow, or pictures
+        _ddVndbNote = vndbNote ?? (all.Count == 0 ? "VNDB has no screenshots for this title."
+            : _ddShots.Count == 0 ? $"None of its {all.Count} screenshots pass your artwork filters." : "");
+        Log.Info($"TV Discover details: {vnId} screenshots {_ddShots.Count} shown of {all.Count}");
+        // Discover: the screenshot the browse preview showed (Details opens on it); else the best wide one
+        int start = !_ddWant && _ddTrail.Count == 0 && _dpPos.TryGetValue(vnId, out int p) ? p
+            : Math.Max(0, ScreenshotPicker.HeroCandidate(all) is { } h ? _ddShots.FindIndex(x => x.Url == h.Url) : 0);
+        _ddSrcPos[DdSource.Vndb] = Math.Clamp(start, 0, Math.Max(0, _ddShots.Count - 1));
+        _ddSrc = _ddShots.Count > 0 || _ddMine.Count == 0 ? DdSource.Vndb : DdSource.Mine;
+        BuildDdSrcTabs();
+        BuildDdThumbs();
+        SelectDdShot(_ddSrcPos.GetValueOrDefault(_ddSrc), focus: false);
     }
 
-    /// <summary>v1.31 while the title's gallery is fetched: the heading and three quiet placeholder tiles (not focusable).</summary>
-    private void ShowDdShotsLoading()
+    /// <summary>"VNDB screenshots" (one source) or the two sources as tabs with their LB / RB prompts (both have pictures).</summary>
+    private void BuildDdSrcTabs()
+    {
+        TvDdSrcTabs.Children.Clear();
+        bool both = DdBothSources;
+        if (!both)
+        {
+            string label = _ddMine.Count > 0 && _ddShots.Count == 0 ? "My screenshots" : "VNDB screenshots";
+            TvDdSrcTabs.Children.Add(new TextBlock { Text = label, FontSize = 26, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC") });
+        }
+        else
+            foreach (var src in new[] { DdSource.Mine, DdSource.Vndb })
+            {
+                bool on = src == _ddSrc;
+                int count = src == DdSource.Mine ? _ddMine.Count : _ddShots.Count;
+                var text = new TextBlock { Text = $"{(src == DdSource.Mine ? "My screenshots" : "VNDB")}  {count}", FontSize = 24, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center };
+                if (on) text.SetResourceReference(TextBlock.ForegroundProperty, "AccentHoverBrush"); else text.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
+                var b = new Button { Style = (Style)FindResource("TvQuietButton"), BorderBrush = Brushes.Transparent, Tag = "ddsrc", DataContext = src, Height = 50, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 8, 0), Content = text };
+                AutomationProperties.SetName(b, $"{(src == DdSource.Mine ? "My screenshots" : "VNDB screenshots")}, {count}{(on ? ", shown" : "")}");
+                b.Click += (_, _) => SetDdSource(src, "tab");
+                TvDdSrcTabs.Children.Add(b);
+            }
+        bool glyphs = both && _tvPadPrompts;
+        TvDdSrcLb.Content = glyphs ? PadGlyph("LB", 0.8) : null;
+        TvDdSrcRb.Content = glyphs ? PadGlyph("RB", 0.8) : null;
+        TvDdSrcLb.Visibility = TvDdSrcRb.Visibility = glyphs ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>LB: My screenshots, RB: VNDB (each at its own last picture); with one source nothing changes.</summary>
+    private bool SetDdSource(DdSource src, string how)
+    {
+        if (!DdBothSources) { Log.Info($"TV Discover details: {how} ignored (one screenshot source: {(_ddSrc == DdSource.Mine ? "My screenshots" : "VNDB")} stays)"); return false; }
+        if (src == _ddSrc) return false;
+        var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        bool inStrip = f?.Tag is "ddshot", onTab = f?.Tag is "ddsrc";
+        _ddSrc = src;
+        BuildDdSrcTabs();
+        BuildDdThumbs();
+        SelectDdShot(_ddSrcPos.GetValueOrDefault(src), focus: inStrip);
+        if (onTab && TvDdSrcTabs.Children.OfType<Button>().FirstOrDefault(b => (DdSource)b.DataContext == src) is { } tab) PadNavigator.SetFocus(tab);
+        Cue(UiCue.Navigate, "screenshot source");
+        Log.Info($"TV Discover details: {how} → {(src == DdSource.Mine ? "My screenshots" : "VNDB")} at {_ddShot + 1} / {DdShotCount}");
+        QueueTvHints();
+        return true;
+    }
+
+    /// <summary>The strip for the chosen source: compact cards (the current one outlined as a whole, no underline), three in view.</summary>
+    private void BuildDdThumbs()
     {
         TvDdShots.Children.Clear();
-        TvDdShotsHead.Visibility = Visibility.Visible;
-        TvDdShotsHead.Text = "Screenshots";
-        TvDdShotsNote.Text = "Loading screenshots…";
-        for (int i = 0; i < 3; i++)
-            TvDdShots.Children.Add(new Border { Width = 300, Height = 170, Margin = new Thickness(0, 0, 22, 0), CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)) });
+        int n = DdShotCount;
+        var (w, h) = DdThumbSize();
+        for (int i = 0; i < n; i++)
+        {
+            var img = new Image { Stretch = Stretch.UniformToFill };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            var tile = new Grid { Background = DiscoverFaceBrush };
+            tile.Children.Add(new TextBlock { FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, Foreground = (Brush)FindResource("T_FFEADFD9") });
+            tile.Children.Add(img);
+            var b = new Button { Style = (Style)FindResource("TvRailCard"), Tag = "ddshot", Width = w, Height = h, Margin = new Thickness(0, 0, i < n - 1 ? 18 : 0, 0), Content = tile, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetName(b, $"{(_ddSrc == DdSource.Mine ? "My screenshot" : "VNDB screenshot")} {i + 1} of {n}");
+            int at = i;
+            b.Click += (_, _) => { if (at != _ddShot) { SelectDdShot(at, focus: true); return; } OpenDdViewer(at, b); };
+            TvDdShots.Children.Add(b);
+        }
+        TvDdShotsClip.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Three thumbnails across the gallery's width (16:9), smaller at narrow widths.</summary>
+    private (double W, double H) DdThumbSize()
+    {
+        double col = TvDdShotsCol.ActualWidth > 100 ? TvDdShotsCol.ActualWidth : 860;
+        double w = Math.Floor((col - (DdThumbs - 1) * 18) / DdThumbs);
+        w = Math.Clamp(w, 150, 300);
+        return (w, Math.Round(w * 9 / 16));
+    }
+
+    private void SizeDdGallery()
+    {
+        if (!TvDdOpen) return;
+        var (w, h) = DdThumbSize();
+        foreach (var b in TvDdShots.Children.OfType<Button>()) { b.Width = w; b.Height = h; }
+        TvDdPreview.MaxWidth = Math.Max(100, TvDdPreviewHost.ActualWidth - 2);
+        TvDdPreview.MaxHeight = Math.Max(80, TvDdPreviewHost.ActualHeight - 2);
+    }
+
+    /// <summary>
+    /// Picture <paramref name="index"/> of the chosen source: the strip shows it (outlined), the count says its place, the large view
+    /// shows its thumbnail at once and then the full picture. Every load is tagged with the title, source and picture it was for.
+    /// </summary>
+    private void SelectDdShot(int index, bool focus)
+    {
+        int n = DdShotCount;
+        int gv = ++_ddGalVer;
+        if (n == 0)
+        {
+            _ddShot = -1;
+            TvDdPreview.Source = null;
+            TvDdPreviewFrame.Visibility = Visibility.Collapsed;
+            TvDdShotsNote.Text = _ddSrc == DdSource.Mine ? "No screenshots of your own yet." : _ddVndbNote.Length > 0 ? _ddVndbNote : "No screenshots.";
+            TvDdShotCount.Text = "";
+            return;
+        }
+        index = Math.Clamp(index, 0, n - 1);
+        _ddShot = index;
+        _ddSrcPos[_ddSrc] = index;
+        if (_ddSrc == DdSource.Vndb && !_ddWant && _ddTrail.Count == 0 && DdRow is { } row) _dpPos[row.Result.Vn.Id] = index; // the browse preview follows
+        TvDdShotCount.Text = $"{index + 1} / {n}";
+        AutomationProperties.SetName(TvDdShotCount, $"Screenshot {index + 1} of {n}");
+        TvDdShotsNote.Text = "";
+        var tiles = TvDdShots.Children.OfType<Button>().ToList();
+        int first = Math.Clamp(index - 1, 0, Math.Max(0, n - DdThumbs));
+        for (int i = 0; i < tiles.Count; i++)
+        {
+            bool show = i >= first && i < first + DdThumbs;
+            tiles[i].Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            AutomationProperties.SetItemStatus(tiles[i], i == index ? "selected" : "");
+            if (show && tiles[i].Content is Grid { Children: [_, Image { Source: null } img] }) LoadDdThumb(i, img);
+        }
+        if (focus && index < tiles.Count) PadNavigator.SetFocus(tiles[index]);
+        // the large picture: the strip's thumbnail first (no empty frame), then the full size
+        if (tiles.ElementAtOrDefault(index)?.Content is Grid { Children: [_, Image { Source: { } quick }] }) { TvDdPreview.Source = quick; TvDdPreviewFrame.Visibility = Visibility.Visible; }
+        var src = _ddSrc;
+        string? path = src == DdSource.Mine ? _ddMine[index].Path : null;
+        string? url = src == DdSource.Vndb ? _ddShots[index].Url : null;
+        var cache = S.Screenshots;
+        int decode = (int)Math.Min(2560, Math.Max(1280, TvDdPreviewHost.ActualWidth * VisualTreeHelperDpi()));
+        string who = DdRow?.Result.Vn.Id ?? "?";
+        Task.Run(async () =>
+        {
+            string? p = path ?? (url is null ? null : cache.TryGet(url) ?? await cache.GetAsync(url));
+            return p is not null && System.IO.File.Exists(p) ? Art.Load(p, decode) : null;
+        }).ContinueWith(t =>
+        {
+            if (gv != _ddGalVer || !TvDdOpen) { Log.Info($"TV Discover details: {who} picture {index + 1} ({src}) arrived late; dropped"); return; }
+            if (t.IsCompletedSuccessfully && t.Result is BitmapSource bmp) { TvDdPreview.Source = bmp; TvDdPreviewFrame.Visibility = Visibility.Visible; return; }
+            if (TvDdPreview.Source is null) TvDdShotsNote.Text = "Couldn't load this screenshot. It may be offline or missing; the others can still be browsed.";
+            Log.Info($"TV Discover details: {who} picture {index + 1} ({src}) couldn't load; {(TvDdPreview.Source is null ? "note shown" : "thumbnail kept")}");
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    private void LoadDdThumb(int i, Image img)
+    {
+        int version = _ddVersion;
+        var src = _ddSrc;
+        string? path = src == DdSource.Mine && i < _ddMine.Count ? _ddMine[i].Path : null;
+        string? url = src == DdSource.Vndb && i < _ddShots.Count ? _ddShots[i].Thumbnail ?? _ddShots[i].Url : null;
+        if (path is null && url is null) return;
+        var cache = S.Screenshots;
+        Task.Run(async () =>
+        {
+            string? p = path ?? cache.TryGet(url!) ?? await cache.GetAsync(url!);
+            return p is not null && System.IO.File.Exists(p) ? Art.Load(p, 480) : null;
+        }).ContinueWith(t =>
+        {
+            if (version != _ddVersion || src != _ddSrc) { Log.Info($"TV Discover details: thumb {i + 1} dropped (title or source changed)"); return; } // never another title's picture
+            if (t.IsCompletedSuccessfully && t.Result is { } bmp)
+            {
+                img.Source = bmp;
+                if (i == _ddShot && TvDdPreview.Source is null) { TvDdPreview.Source = bmp; TvDdPreviewFrame.Visibility = Visibility.Visible; }
+            }
+            else if (img.Parent is Grid g && g.Children[0] is TextBlock note) { note.Text = "Couldn't load"; note.Visibility = Visibility.Visible; }
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     private bool _ddFailed, _ddHooked;
 
     /// <summary>
-    /// v1.31 as many synopsis lines as fit between the tags and the actions (2–7), the preview cut at a word with "…" by measuring
-    /// at the real width and UI size; Read more shows all of it.
+    /// v1.34 as many synopsis lines as the text column has room for (the title, tags, links and actions keep theirs), cut at a word
+    /// with "…" by measuring at the real width and UI size; Read more / Y shows all of it.
     /// </summary>
     private void FitDdSynopsis()
     {
         if (_ddSynFull.Length == 0) return;
-        const double lh = 40;
-        double room = 0;
-        if (TvDdInfo.Parent is Grid host)
-            room = host.ActualHeight - TvDdTitle.ActualHeight - TvDdTitle.Margin.Top - TvDdTags.ActualHeight - TvDdTags.Margin.Top - TvDdSynScroll.Margin.Top
-                   - Math.Max(76, TvDdActions.ActualHeight) - TvDdActions.Margin.Top - 8
-                   - (TvDdLinks.Visibility == Visibility.Visible ? TvDdLinks.ActualHeight + TvDdLinks.Margin.Top : 0); // v1.32 room for Previous work
-        int lines = Math.Clamp((int)Math.Floor(room / lh), 2, 7);
         if (_ddReadMore) { LayoutDdSynopsisView(); return; } // v1.32 the full Synopsis has its own room
+        const double lh = 35;
+        double room = TvDdSynHost.ActualHeight - 4;
+        int lines = Math.Clamp((int)Math.Floor(room / lh), 2, 40);
         TvDdSynScroll.OpacityMask = null;
-        double width = TvDdSynopsis.ActualWidth > 50 ? TvDdSynopsis.ActualWidth : TvDdInfo.MaxWidth - 2;
+        double width = TvDdSynHost.ActualWidth > 50 ? TvDdSynHost.ActualWidth - 6 : 600;
         var (preview, cut) = Controls.SynopsisFit.Fit(_ddSynFull, TvDdSynopsis, width, lines);
         TvDdSynopsis.Text = preview;
         _ddSynCut = cut;
@@ -366,39 +538,17 @@ public partial class MainWindow
         QueueTvHints(); // v1.32 Y (Read more) is offered once the preview is known to be cut
     }
 
-    /// <summary>v1.31 the dark backing reaches past the text column (measured) and then blends into the art, whatever the art's brightness.</summary>
-    private void LayoutDdBacking()
-    {
-        double w = TvDdArtHost.ActualWidth;
-        if (w <= 0 || TvDdBacking.Background is not LinearGradientBrush br) return;
-        double right;
-        try { right = TvDdInfo.TranslatePoint(new Point(TvDdInfo.ActualWidth, 0), TvDdArtHost).X; } catch (InvalidOperationException) { return; }
-        double solid = Math.Clamp((right + 40) / w, 0.2, 0.9), blend = Math.Clamp((right + 460) / w, solid + 0.05, 0.98);
-        if (br.IsFrozen) TvDdBacking.Background = br = br.Clone();
-        br.GradientStops[1].Offset = solid; br.GradientStops[2].Offset = blend;
-    }
-
-    /// <summary>Three screenshots show at a time; Left / Right past the edge show the next ones (loaded then).</summary>
-    private void ShowDdShotWindow(int first)
-    {
-        var tiles = TvDdShots.Children.OfType<Button>().ToList();
-        first = Math.Clamp(first, 0, Math.Max(0, tiles.Count - 3));
-        for (int i = 0; i < tiles.Count; i++)
-        {
-            bool show = i >= first && i < first + 3;
-            tiles[i].Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            if (show && tiles[i].Content is Grid { Children: [Border { Child: Image { Source: null } img }, ..] }) LoadDdThumb(_ddShots[i], img, _ddVersion);
-        }
-    }
+    /// <summary>v1.31 kept for the old call sites (v1.34 has no art backing behind the text).</summary>
+    private void LayoutDdBacking() { }
 
     private void OpenDdViewer(int index, Button from)
     {
-        if (_ddShots.Count == 0) return;
+        if (DdShotCount == 0) return;
         _focusBeforeOverlay = from;
         _viewerEntryId = Guid.Empty; // not a library edition
         _viewerWantId = DdRow?.Result.Vn.Id; // v1.31 artwork actions when this title is saved
         UpdateViewerArtActions();
-        _viewerItems = _ddShots.Select(g => new ViewerItem(g, null)).ToList();
+        _viewerItems = _ddSrc == DdSource.Mine ? _ddMine.Select(p => new ViewerItem(null, p)).ToList() : _ddShots.Select(g => new ViewerItem(g, null)).ToList(); // v1.34 the chosen source
         _viewerIndex = Math.Clamp(index, 0, _viewerItems.Count - 1);
         ViewerOverlay.Visibility = Visibility.Visible;
         if (Animate) PanelEntrance(ViewerOverlay, 150, 0);
@@ -419,11 +569,11 @@ public partial class MainWindow
         var mine = LibraryEditionsOf(id);
         void Add(string key, object text, string name, bool primary, Action run)
         {
-            var b = new Button { Style = (Style)FindResource(primary ? "TvAccentButton" : "TvButton"), Tag = "dd" + key, Content = text, Height = 62, FontSize = 23, Padding = new Thickness(26, 0, 26, 0), Margin = new Thickness(0, 0, 16, 14),
+            var b = new Button { Style = (Style)FindResource(primary ? "TvAccentButton" : "TvButton"), Tag = "dd" + key, Content = text, Height = 58, FontSize = 21, Padding = new Thickness(22, 0, 22, 0), Margin = new Thickness(0, 0, 14, 12),
                 VerticalContentAlignment = VerticalAlignment.Center };
             System.Windows.Automation.AutomationProperties.SetName(b, name);
             System.Windows.Automation.AutomationProperties.SetHelpText(b, text as string ?? name); // v1.32 the footer says what the button says
-            if (key == "save") b.Width = 300; // v1.31 one width for both labels (the two styles differ slightly in size)
+            if (key == "save") b.Width = 262; // v1.31 one width for both labels (the two styles differ slightly in size)
             b.Click += (_, _) => run();
             TvDdActions.Children.Add(b);
         }
@@ -528,16 +678,20 @@ public partial class MainWindow
             return;
         }
         if (cmd == NavCommand.Details) { if (DdSynopsisAvailable) SetDdSynopsis(true, "Y"); return; } // v1.32 Y: the full Synopsis
-        if (cmd is NavCommand.PrevTab or NavCommand.NextTab) return; // Details first: the tabs stay where they are
+        // v1.34 LB / RB: My screenshots / VNDB when both have pictures (the TV tabs stay where they are)
+        if (cmd is NavCommand.PrevTab or NavCommand.NextTab) { SetDdSource(cmd == NavCommand.PrevTab ? DdSource.Mine : DdSource.Vndb, cmd == NavCommand.PrevTab ? "LB" : "RB"); return; }
+        var current = shots.ElementAtOrDefault(_ddShot);
+        var tabs = TvDdSrcTabs.Children.OfType<Button>().ToList();
         if (tag == "ddrail")
         {
             switch (cmd)
             {
                 case NavCommand.Left or NavCommand.Right:
-                    int to = Math.Clamp(_ddIndex + (cmd == NavCommand.Right ? 1 : -1), 0, _ddList.Count - 1);
-                    if (to != _ddIndex) { _ddIndex = to; ShowDd(); FocusDdRail(); }
+                    int to = _ddIndex + (cmd == NavCommand.Right ? 1 : -1);
+                    if (to < 0 || to >= _ddList.Count) { Log.Info($"TV Discover details: {cmd} at the {(to < 0 ? "first" : "last")} title (no wraparound)"); return; }
+                    _ddIndex = to; ShowDd(); FocusDdRail(); Cue(UiCue.Navigate, "details title");
                     return;
-                case NavCommand.Up: FocusDdActions(); return;
+                case NavCommand.Up: if (current is { IsVisible: true }) PadNavigator.SetFocus(current); else FocusDdActions(); QueueTvHints(); return;
                 case NavCommand.Accept: FocusDdActions(); return;
                 case NavCommand.Menu when _ddTrail.Count > 0: return; // a linked work: its actions are above
                 case NavCommand.Menu:
@@ -550,18 +704,30 @@ public partial class MainWindow
         if (tag == "ddshot")
         {
             int i = shots.IndexOf((Button)f!);
-            int firstShown = shots.FindIndex(s => s.IsVisible);
             switch (cmd)
             {
-                case NavCommand.Left when i == 0 || i == firstShown && i == 0: if (actions.Count > 0) PadNavigator.SetFocus(actions[^1]); break;
+                case NavCommand.Left when i == 0: if (actions.Count > 0) PadNavigator.SetFocus(actions[^1]); break;
                 case NavCommand.Left or NavCommand.Right:
-                    int to = Math.Clamp(i + (cmd == NavCommand.Right ? 1 : -1), 0, shots.Count - 1);
-                    if (to == i) break;
-                    if (to < firstShown) ShowDdShotWindow(to); else if (to >= firstShown + 3) ShowDdShotWindow(to - 2);
-                    PadNavigator.SetFocus(shots[to]);
+                    int to = i + (cmd == NavCommand.Right ? 1 : -1);
+                    if (to >= 0 && to < shots.Count) { SelectDdShot(to, focus: true); Cue(UiCue.Navigate, "screenshot"); }
                     break;
+                case NavCommand.Up: if (tabs.Count > 0) PadNavigator.SetFocus(tabs.FirstOrDefault(t => (DdSource)t.DataContext == _ddSrc) ?? tabs[0]); else if (actions.Count > 0) PadNavigator.SetFocus(actions[^1]); break;
                 case NavCommand.Down: FocusDdRail(); break;
-                case NavCommand.Accept: PadNavigator.Activate(f!); break;
+                case NavCommand.Accept: OpenDdViewer(i, (Button)f!); break;
+            }
+            QueueTvHints();
+            return;
+        }
+        if (tag == "ddsrc")
+        {
+            int k = tabs.IndexOf((Button)f!);
+            switch (cmd)
+            {
+                case NavCommand.Left when k > 0: PadNavigator.SetFocus(tabs[k - 1]); break;
+                case NavCommand.Left: if (actions.Count > 0) PadNavigator.SetFocus(actions[^1]); break;
+                case NavCommand.Right when k < tabs.Count - 1: PadNavigator.SetFocus(tabs[k + 1]); break;
+                case NavCommand.Down: if (current is { IsVisible: true }) PadNavigator.SetFocus(current); else FocusDdRail(); break;
+                case NavCommand.Accept: SetDdSource((DdSource)f!.DataContext, "A on the tab"); break;
             }
             QueueTvHints();
             return;
@@ -574,6 +740,7 @@ public partial class MainWindow
             {
                 case NavCommand.Left when li > 0: PadNavigator.SetFocus(links[li - 1]); break;
                 case NavCommand.Right when li < links.Count - 1: PadNavigator.SetFocus(links[li + 1]); break;
+                case NavCommand.Right when current is { IsVisible: true }: PadNavigator.SetFocus(current); break;
                 case NavCommand.Down: if (actions.Count > 0) PadNavigator.SetFocus(actions[0]); else FocusDdRail(); break;
                 case NavCommand.Accept: PadNavigator.Activate(lb); break;
             }
@@ -587,7 +754,8 @@ public partial class MainWindow
             {
                 case NavCommand.Left when i > 0: PadNavigator.SetFocus(actions[i - 1]); break;
                 case NavCommand.Right when i < actions.Count - 1: PadNavigator.SetFocus(actions[i + 1]); break;
-                case NavCommand.Right when shots.FirstOrDefault(s => s.IsVisible) is { } s0 && !_ddReadMore: PadNavigator.SetFocus(s0); break;
+                case NavCommand.Right when current is { IsVisible: true }: PadNavigator.SetFocus(current); break;
+                case NavCommand.Right when tabs.Count > 0: PadNavigator.SetFocus(tabs[0]); break;
                 case NavCommand.Up when TvDdLinks.IsVisible && TvDdLinks.Children.OfType<Button>().FirstOrDefault() is { } l0: PadNavigator.SetFocus(l0); break;
                 case NavCommand.Down: FocusDdRail(); break;
                 case NavCommand.Accept: PadNavigator.Activate(f!); break;
@@ -618,12 +786,14 @@ public partial class MainWindow
         else if (tag == "ddshot")
         {
             yield return ("A", "Enter", "View screenshot", () => HandleTvDdPad(NavCommand.Accept));
-            if (_ddShots.Count > 1) yield return ("", "←/→", "Screenshots", () => { });
+            if (DdShotCount > 1) yield return ("", "←/→", "Screenshots", () => { });
         }
+        else if (tag == "ddsrc") yield return ("A", "Enter", "Show these screenshots", () => HandleTvDdPad(NavCommand.Accept));
+        if (DdBothSources && !_ddReadMore) { yield return ("LB", "", "", () => SetDdSource(DdSource.Mine, "footer")); yield return ("RB", "", "Screenshot source", () => SetDdSource(DdSource.Vndb, "footer")); }
         else if (f is Button b && (TvDdActions.IsAncestorOf(b) || TvDdLinks.IsAncestorOf(b)))
             yield return ("A", "Enter", System.Windows.Automation.AutomationProperties.GetHelpText(b) is { Length: > 0 } h ? h : System.Windows.Automation.AutomationProperties.GetName(b), () => HandleTvDdPad(NavCommand.Accept));
         if (DdSynopsisAvailable && tag != "ddmore") yield return ("Y", "I", "Read more", () => HandleTvDdPad(NavCommand.Details));
-        yield return ("B", "Esc", _ddTrail.Count > 0 ? $"Back to {_ddTrail.Peek().Title}" : "Close details", () => HandleTvDdPad(NavCommand.Back));
+        yield return ("B", "Esc", _ddTrail.Count > 0 ? $"Back to {_ddTrail.Peek().Title}" : _ddWant ? "Back to Want to read" : "Back to Discover", () => HandleTvDdPad(NavCommand.Back));
     }
 
     private bool TvDdKey(KeyEventArgs e)

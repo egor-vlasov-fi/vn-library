@@ -40,7 +40,9 @@ public partial class MainWindow
         TvDdSynStop.Focusable = false;
         TvDdSynScroll.OpacityMask = null;
         TvDdSynBar.Visibility = Visibility.Collapsed;
-        TvDdInfo.MaxWidth = 980;
+        TvDdInfo.MaxWidth = double.PositiveInfinity; // v1.34 the text column of the shared Details
+        Grid.SetColumnSpan(TvDdInfo, 1);
+        TvDdDivider.Visibility = Visibility.Visible;
         TvDdSynScroll.ScrollToTop();
     }
 
@@ -59,7 +61,10 @@ public partial class MainWindow
             TvDdActions.Visibility = Visibility.Collapsed;
             TvDdLinks.Visibility = Visibility.Collapsed;
             TvDdSynLabel.Visibility = Visibility.Visible;
+            TvDdDivider.Visibility = Visibility.Collapsed;
+            Grid.SetColumnSpan(TvDdInfo, 3);                     // v1.34 the gallery's room too
             TvDdInfo.MaxWidth = 1240;                            // a comfortable line (about 90 characters) at the screen's left
+            TvDdInfo.HorizontalAlignment = HorizontalAlignment.Left;
             TvDdSynopsis.Text = _ddSynFull;
             TvDdSynStop.Focusable = true;
             TvDdSynScroll.ScrollToTop();
@@ -73,6 +78,7 @@ public partial class MainWindow
         {
             var back = _ddSynOpener;
             ResetDdSynopsisView();
+            TvDdInfo.HorizontalAlignment = HorizontalAlignment.Stretch;
             TvDdCard.UpdateLayout();
             FitDdSynopsis();      // the measured preview again
             LayoutDdBacking();
@@ -90,9 +96,7 @@ public partial class MainWindow
     {
         if (!_ddReadMore) return;
         TvDdSynopsis.Text = _ddSynFull;
-        double top;
-        try { top = TvDdSynScroll.TranslatePoint(new Point(), TvDdBody).Y; } catch (InvalidOperationException) { return; }
-        TvDdSynScroll.MaxHeight = Math.Max(160, TvDdBody.ActualHeight - top - 8);
+        TvDdSynScroll.MaxHeight = Math.Max(160, TvDdSynHost.ActualHeight - 4); // v1.34 the text column's fill area
         TvDdSynScroll.UpdateLayout();
         UpdateDdSynBar();
         if (!_ddSynHooked) { _ddSynHooked = true; TvDdSynScroll.ScrollChanged += (_, _) => { if (_ddReadMore) UpdateDdSynBar(); }; }

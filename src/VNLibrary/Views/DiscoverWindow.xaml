@@ -37,7 +37,7 @@
                     <RadioButton x:Name="ModeGame" GroupName="Mode" Content="Like a game in my library" Margin="0,0,10,6" Checked="Mode_Changed" AutomationProperties.Name="Like a game in my library" />
                     <ComboBox x:Name="GameBox" MinWidth="280" Margin="0,0,22,6" DisplayMemberPath="Title" AutomationProperties.Name="Reference game" SelectionChanged="Game_Changed" />
                     <RadioButton x:Name="ModeFavorites" GroupName="Mode" Content="My favorites" Margin="0,0,22,6" Checked="Mode_Changed" AutomationProperties.Name="Based on my favorites" />
-                    <RadioButton x:Name="ModeFilters" GroupName="Mode" Content="Filters only" Margin="0,0,0,6" Checked="Mode_Changed" AutomationProperties.Name="Filters only" />
+                    <RadioButton x:Name="ModeFilters" GroupName="Mode" Content="No starting game" Margin="0,0,0,6" Checked="Mode_Changed" AutomationProperties.Name="No starting game: general recommendations, or your tags only" />
                 </WrapPanel>
                 <WrapPanel Margin="0,6,0,0">
                     <TextBlock Text="Language" VerticalAlignment="Center" Margin="0,0,8,6" />

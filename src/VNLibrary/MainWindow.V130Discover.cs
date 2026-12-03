@@ -74,6 +74,7 @@ public partial class MainWindow
         d.ResetFilters();
         Cue(UiCue.Back, "filters reset");
         Log.Info($"TV Refine: filters reset → {d.FilterSummary}");
+        BuildRefSources();
         ShowRefSection(_refSection, focus: false);
         Dispatcher.BeginInvoke(() => { if (_refRows.FirstOrDefault(x => x.Key == "reset")?.Ui is { } u) PadNavigator.SetFocus(u); QueueTvHints(); }, DispatcherPriority.Loaded);
     }
@@ -174,7 +175,7 @@ public partial class MainWindow
         bool tags = _refSection == 1;
         TvRefTagsView.Visibility = tags ? Visibility.Visible : Visibility.Collapsed;
         TvRefRowsScroll.Visibility = tags ? Visibility.Collapsed : Visibility.Visible;
-        if (tags) { BuildRefCards(); BuildRefMatches(); }
+        if (tags) { BuildRefSources(); BuildRefCards(); BuildRefMatches(); }
         else BuildRefRows();
         UpdateRefSelected();
         if (focus)
@@ -191,10 +192,11 @@ public partial class MainWindow
     {
         if (_discover is not { } d) return;
         var tags = d.Tags;
+        // v1.34 the draft in words: General recommendations / Tags only: … / Like CLANNAD · … (applied only by Find suggestions)
         TvRefSelected.Text = _refSection == 1
-            ? (tags.Count == 0 ? "No tags chosen: any mood" : $"Selected:  {d.TagsText}{(d.TagsFull ? "   (5 is the most)" : "")}")
+            ? DiscoverBasis.Lead(d.Mode, d.StartGameTitle, d.TagsText) + (tags.Count == 0 && d.Mode != DiscoverBasis.ModeNone ? "  ·  any mood" : "") + (d.TagsFull ? "   (5 tags is the most)" : "")
             : d.FilterSummary;
-        TvRefCheck.Visibility = _refSection == 1 && tags.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        TvRefCheck.Visibility = Visibility.Visible;
         // v1.31 the Discover page still shows the results of the applied filters until Find suggestions
         TvRefPending.Visibility = d.Applied is not null && d.Pending ? Visibility.Visible : Visibility.Collapsed;
         TvRefPending.Text = "Not applied yet · Find suggestions to apply, B to keep the current results";
@@ -222,6 +224,63 @@ public partial class MainWindow
         if (_refSection != 1) BuildRefRows();
         UpdateRefSelected();
         QueueTvHints();
+    }
+
+    // ---------- v1.34 Start from, at the top of Tags ----------
+
+    /// <summary>
+    /// No starting game (general recommendations, or the chosen tags only), Like [a game] (A opens the game list), My favorites (when
+    /// there are some). The draft's choice is filled; nothing is applied before Find suggestions succeeds.
+    /// </summary>
+    private void BuildRefSources()
+    {
+        if (_discover is not { } d) return;
+        TvRefSources.Children.Clear();
+        void Chip(int mode, string text, string help, Action run)
+        {
+            bool on = d.Mode == mode;
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            if (on) row.Children.Add(new TextBlock { Style = (Style)FindResource("Icon"), Text = "\uE73E", FontSize = 17, Margin = new Thickness(0, 1, 12, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("OnAccentBrush") });
+            row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 520 });
+            var b = new Button { Style = (Style)FindResource(on ? "TvAccentButton" : "TvButton"), Tag = "refsrc", DataContext = mode, Height = 56, FontSize = 21, Padding = new Thickness(22, 0, 22, 0), Margin = new Thickness(0, 0, 14, 0), Content = row };
+            System.Windows.Automation.AutomationProperties.SetName(b, $"Start from: {text}{(on ? ", chosen" : "")}");
+            System.Windows.Automation.AutomationProperties.SetItemStatus(b, on ? "selected" : "");
+            System.Windows.Automation.AutomationProperties.SetHelpText(b, help);
+            b.Click += (_, _) => run();
+            TvRefSources.Children.Add(b);
+        }
+        Chip(DiscoverBasis.ModeNone, DiscoverBasis.NoStartingGame, d.Mode == DiscoverBasis.ModeNone ? "Chosen: general recommendations, or your tags only" : "No starting game", () => ChooseRefSource(DiscoverBasis.ModeNone, "chip"));
+        if (d.Games.Count > 0)
+            Chip(DiscoverBasis.ModeGame, d.StartGameTitle is { } gt ? $"Like {gt}  ▾" : "Like a game in my library…", "Choose the game to start from", () => OpenRefGamePicker(fromTags: true));
+        if (d.FavoriteCount > 0)
+            Chip(DiscoverBasis.ModeFavorites, "Like my favorites", d.Mode == DiscoverBasis.ModeFavorites ? "Chosen: like my favorites" : "Like my favorites", () => ChooseRefSource(DiscoverBasis.ModeFavorites, "chip"));
+    }
+
+    private void ChooseRefSource(int mode, string how)
+    {
+        if (_discover is not { } d) return;
+        bool focused = PadNavigator.FocusOf(this) is FrameworkElement { Tag: "refsrc" };
+        if (d.Mode != mode) { d.SetMode(mode); Cue(UiCue.Navigate, "Refine: start from"); }
+        Log.Info($"TV Refine: start from → {d.ModeNames[d.Mode]} ({how}; {(d.Pending ? "not applied yet" : "same as applied")})");
+        BuildRefSources();
+        UpdateRefSelected();
+        if (focused) Dispatcher.BeginInvoke(() => FocusRefSource(mode), DispatcherPriority.Loaded);
+        QueueTvHints();
+    }
+
+    private void FocusRefSource(int mode)
+    {
+        var chips = TvRefSources.Children.OfType<Button>().ToList();
+        if ((chips.FirstOrDefault(b => b.DataContext is int m && m == mode) ?? chips.FirstOrDefault()) is { } c) PadNavigator.SetFocus(c);
+        QueueTvHints();
+    }
+
+    /// <summary>How many tag cards the first row holds (Down from Start from lands in it).</summary>
+    private int RefFirstRowCount()
+    {
+        int n = 0;
+        for (int i = 0; i < _refCards.Count; i++) { if (i > 0 && RefCardInRow(i, -1) is not null) break; n++; }
+        return Math.Max(1, n);
     }
 
     // ---------- Tags: text-only cards (v1.32) ----------
@@ -381,7 +440,7 @@ public partial class MainWindow
                 new SetRow { Key = "tagmode", Label = "Tags must match", Kind = SetKind.Choice, Options = () => ["Any chosen tag", "Every chosen tag"],
                     Index = () => d.TagMode == TagMatch.All ? 1 : 0, Choose = i => d.TagMode = i == 1 ? TagMatch.All : TagMatch.Any },
                 new SetRow { Key = "reset", Label = "Reset filters", Kind = SetKind.Action, Verb = "Reset",
-                    Value = () => "Back to the normal search: first library game, any language and length, no tags", Run = ResetRefine },
+                    Value = () => "Back to the normal search: no starting game, any language and length, no tags", Run = ResetRefine },
             ];
         TvRefRows.Children.Clear();
         foreach (var r in _refRows) { r.Ui = null; if (r.Visible()) TvRefRows.Children.Add(BuildSetRow(r, onFocus: _ => QueueTvHints())); }
@@ -409,10 +468,14 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(() => { if (_refRows.FirstOrDefault(x => x.Key == key)?.Ui is { } u) PadNavigator.SetFocus(u); QueueTvHints(); }, DispatcherPriority.Loaded);
     }
 
-    private void OpenRefGamePicker()
+    private void OpenRefGamePicker() => OpenRefGamePicker(fromTags: false);
+
+    /// <summary>The library's games to start from (v1.34 also from the Tags section's "Like …" choice; B goes back where it was opened).</summary>
+    private void OpenRefGamePicker(bool fromTags)
     {
-        if (_discover is not { } d) return;
-        var from = _refRows.First(r => r.Key == "game");
+        if (_discover is not { } d || d.Games.Count == 0) return;
+        var from = fromTags ? new SetRow { Key = "srcgame", Label = "Starting game", Kind = SetKind.Action } : _refRows.First(r => r.Key == "game");
+        if (fromTags) { TvRefTagsView.Visibility = Visibility.Collapsed; TvRefRowsScroll.Visibility = Visibility.Visible; }
         TvRefRows.Children.Clear();
         var items = new List<Button>();
         for (int i = 0; i < d.Games.Count; i++)
@@ -430,7 +493,7 @@ public partial class MainWindow
             }
             var b = new Button { Style = (Style)FindResource("TvSetRow"), Content = g, Tag = "setpick" };
             System.Windows.Automation.AutomationProperties.SetName(b, $"Starting game: {d.Games[i].Title}");
-            b.Click += (_, _) => { d.GameIndex = idx; Log.Info($"TV Refine: starting game → {d.Games[idx].Title}"); CloseRefPicker("chosen"); };
+            b.Click += (_, _) => { d.GameIndex = idx; Log.Info($"TV Refine: starting game → {d.Games[idx].Title} ({(d.Pending ? "not applied yet" : "same as applied")})"); CloseRefPicker("chosen"); };
             items.Add(b);
             TvRefRows.Children.Add(b);
         }
@@ -450,9 +513,16 @@ public partial class MainWindow
         if (_refPicker is not { } p) return;
         _refPicker = null;
         TvRefTitle.Text = RefTitles[_refSection];
+        if (why != "chosen") Cue(UiCue.Back, "Refine picker closed");
+        if (p.From.Key == "srcgame")
+        {
+            // v1.34 back in Tags on the "Like …" choice (chosen: the game is now the start; B: as it was)
+            ShowRefSection(1, focus: false);
+            Dispatcher.BeginInvoke(() => { FocusRefSource(DiscoverBasis.ModeGame); QueueTvHints(); }, DispatcherPriority.Loaded);
+            return;
+        }
         BuildRefRows();
         UpdateRefSelected();
-        if (why != "chosen") Cue(UiCue.Back, "Refine picker closed");
         Dispatcher.BeginInvoke(() => { if (_refRows.FirstOrDefault(x => x.Key == p.From.Key)?.Ui is { } u) PadNavigator.SetFocus(u); QueueTvHints(); }, DispatcherPriority.Loaded);
     }
 
@@ -506,8 +576,23 @@ public partial class MainWindow
         {
             int card = _refCards.IndexOf(f as Button);
             bool inSearch = TvRefSearchRow.IsAncestorOf(f);
+            if (f.Tag is "refsrc") // v1.34 Start from
+            {
+                var chips = TvRefSources.Children.OfType<Button>().Where(b => b.IsVisible).ToList();
+                int k = chips.IndexOf((Button)f);
+                switch (cmd)
+                {
+                    case NavCommand.Left when k > 0: PadNavigator.SetFocus(chips[k - 1]); break;
+                    case NavCommand.Right when k < chips.Count - 1: PadNavigator.SetFocus(chips[k + 1]); break;
+                    case NavCommand.Down: FocusRefCard(Math.Min(_refCard, Math.Max(0, RefFirstRowCount() - 1))); break;
+                    case NavCommand.Accept: PadNavigator.Activate(f); break;
+                }
+                QueueTvHints();
+                return;
+            }
             switch (cmd)
             {
+                case NavCommand.Up when card >= 0 && RefCardInRow(card, -1) is null: FocusRefSource(_discover!.Mode); break; // v1.34 the first row: Start from
                 case NavCommand.Left or NavCommand.Right when card >= 0: FocusRefCard(card + (cmd == NavCommand.Right ? 1 : -1)); break;
                 case NavCommand.Up or NavCommand.Down when card >= 0:
                     // v1.32 rows of cards: Up / Down move between rows; Down from the last row goes to the tag search
@@ -562,6 +647,7 @@ public partial class MainWindow
             yield return ("", "←/→", "Browse tags", () => { });
         }
         else if (f is TextBox) yield return ("A", "Enter", "Search all tags", () => HandleTvRefinePad(NavCommand.Accept));
+        else if (f?.Tag is "refsrc") yield return ("A", "Enter", System.Windows.Automation.AutomationProperties.GetHelpText(f) is { Length: > 0 } sh ? sh : "Choose", () => HandleTvRefinePad(NavCommand.Accept)); // v1.34
         else if (ReferenceEquals(f, TvRefHideSaved)) yield return ("A", "Enter", System.Windows.Automation.AutomationProperties.GetHelpText(TvRefHideSaved), () => HandleTvRefinePad(NavCommand.Accept)); // v1.32
         else if (f?.Tag is "refmatch" or "refclear" or "refmode") yield return ("A", "Enter", f.Tag switch { "refclear" => "Clear tags", "refmode" => "Change matching", _ => "Add / remove" }, () => HandleTvRefinePad(NavCommand.Accept));
         else if (SetRowKind(f) is SetKind.Choice or SetKind.Toggle) yield return ("", "←/→", "Change", () => { });
@@ -637,8 +723,9 @@ public partial class MainWindow
     {
         int n = _dPool.Count;
         if (n == 0) { TvDiscoverStripCount.Text = _discover?.Applied is { Count: 0 } ? "0 suggestions" : ""; return; }
-        bool onPoster = PadNavigator.FocusOf(this) is FrameworkElement { Tag: "dposter" } && _dFocus >= 0 && _dFocus < _dSeq.Count;
-        TvDiscoverStripCount.Text = onPoster ? $"{_dOrder.IndexOf(_dSeq[_dFocus]) + 1} / {n}" : n == 1 ? "1 suggestion" : $"{n} suggestions";
-        System.Windows.Automation.AutomationProperties.SetName(TvDiscoverStripCount, onPoster ? $"Suggestion {_dOrder.IndexOf(_dSeq[_dFocus]) + 1} of {n}" : TvDiscoverStripCount.Text);
+        // v1.34 the rail holds every suggestion once: the selected card's place is always its real position
+        int at = Math.Clamp(_dFocus, 0, n - 1) + 1;
+        TvDiscoverStripCount.Text = $"{at} / {n}";
+        System.Windows.Automation.AutomationProperties.SetName(TvDiscoverStripCount, $"Suggestion {at} of {n}");
     }
 }

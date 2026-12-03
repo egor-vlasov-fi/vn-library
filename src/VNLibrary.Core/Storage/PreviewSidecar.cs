@@ -37,6 +37,7 @@ public sealed class PreviewSidecar
         "tvAccent", "tvBackground", "tvBackgroundImage", "tvWelcome", "tvWelcomeImage", "tvWelcomeStart", "tvLastPage", // v1.26
         "tvLibraryView", // v1.31
         "tvDetailsLayout", // v1.32
+        "discoverSource", // v1.34
         "tvSounds", "tvSoundVolume", // v1.28
         "collectionSort", "pinnedCollections", // v1.29
     ];

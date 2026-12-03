@@ -31,6 +31,9 @@ public sealed class DiscoverRow : ViewModels.ObservableObject
     private ImageSource? _cover;
     /// <summary>The cover once loaded (v1.31: arrives asynchronously from the app's cache; bind to it).</summary>
     public ImageSource? Cover { get => _cover; set => Set(ref _cover, value); }
+    private ImageSource? _wide;
+    /// <summary>v1.34 a wide picture for the compact rail card (this work's own permitted screenshot); the cover is used until then.</summary>
+    public ImageSource? Wide { get => _wide; set => Set(ref _wide, value); }
     /// <summary>v1.31 the permitted cover's address (null when there is none or the content filter hides it).</summary>
     public string? CoverUrl { get; init; }
     /// <summary>A cover is shown (loaded or still loading).</summary>
@@ -96,8 +99,7 @@ public partial class DiscoverWindow : Window, IPadDialog
             ModeGame.IsChecked = true;
             Title = $"More like {g0.Title}";
         }
-        else if (_games.Count > 0) { GameBox.SelectedIndex = 0; ModeGame.IsChecked = true; }
-        else ModeFilters.IsChecked = true;
+        else ModeFilters.IsChecked = true; // v1.34 No starting game unless a choice was saved (ApplySavedSource): never a game picked silently
         Closed += (_, _) => _cts?.Cancel();
         BuildTagPicker();
         UpdateWishlistButton();
@@ -344,9 +346,10 @@ public partial class DiscoverWindow : Window, IPadDialog
         int? length = (LengthBox.SelectedItem as ComboBoxItem)?.Tag is string lt && int.TryParse(lt, out var ln) && ln > 0 ? ln : null;
         var refs = ModeGame.IsChecked == true && GameBox.SelectedItem is DiscoverGame g ? new List<string> { g.VnId }
             : ModeFavorites.IsChecked == true ? _favorites.Take(10).ToList() : new List<string>();
-        if (refs.Count == 0 && _tags.Count == 0 && lang is null && length is null)
+        if (FindBlocker is { } blocker)
         {
-            ShowEmpty("Choose something to go on", "Pick a game or your favorites, or set a language, length or tags.", retry: false);
+            // v1.34 only an unfinished source blocks (a game mode without a game); No starting game always searches
+            ShowEmpty("Choose a starting game", blocker, retry: false);
             return;
         }
         // v1.30: the last successful results stay listed while searching and when the request fails (Retry is offered).
@@ -384,7 +387,7 @@ public partial class DiscoverWindow : Window, IPadDialog
             LastWasEmpty = rows.Count == 0;
             Applied = (state, summary, rows.Count, req.Key);
             ResultsChanged?.Invoke();
-            string basis = refs.Count == 0 ? "your filters" : refs.Count == 1 ? (refVns.FirstOrDefault()?.Title ?? "the game") : $"{refVns.Count} favorites";
+            string basis = refs.Count == 0 ? (tags.Count > 0 ? "your tags" : "VNDB ratings (no starting game)") : refs.Count == 1 ? (refVns.FirstOrDefault()?.Title ?? "the game") : $"{refVns.Count} favorites";
             StatusText.Text = $"{rows.Count} suggestion{(rows.Count == 1 ? "" : "s")} based on {basis}{(cached ? " (from the last few minutes)" : "")}{(notes.Count > 0 ? $"; {string.Join(", ", notes)}" : "")}.";
             if (rows.Count == 0)
                 ShowEmpty("No matches", "Nothing on VNDB matches all of these filters. Try Match any, fewer tags, another language or length, or include games you own.", retry: false);

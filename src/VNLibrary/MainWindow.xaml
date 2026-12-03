@@ -13,6 +13,7 @@
     </WindowChrome.WindowChrome>
     <Window.Resources>
         <c:BoolToVisibility x:Key="BoolVis" />
+        <c:AddConverter x:Key="AddConverter" />
         <c:StatusBrushConverter x:Key="StatusBrush" />
         <c:AtLeastToVisibility x:Key="AtLeastVis" />
         <c:NotNullToVisibility x:Key="NotNullVis" />
@@ -757,8 +758,9 @@
         </Style>
         <!-- A filmstrip frame: sharp 16:9 picture; focus = an accent outline flush on the frame with a thin white inner line (legible on any picture) -->
         <!-- v1.32 Gallery View thumbnail: the selected one has an accent bar under it (selection); focus is TvFrame's white ring -->
+        <!-- v1.34 the selected thumbnail is outlined as a whole (the short accent bar under it is gone); focus adds the usual ring -->
         <DataTemplate x:Key="TvGalleryThumb">
-            <StackPanel Margin="0,0,16,0">
+            <Grid Margin="0,0,16,0">
                 <Button Tag="dshot" Style="{DynamicResource TvFrame}" Click="TvDetailsShot_Click" Width="240" Height="135" AutomationProperties.Name="{Binding Name}">
                     <Grid>
                         <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="22" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#4DFFFFFF" />
@@ -769,9 +771,9 @@
                         </Border>
                     </Grid>
                 </Button>
-                <Border Height="4" CornerRadius="2" Margin="18,8,18,0" Background="{DynamicResource AccentBrush}"
+                <Border Margin="-3" CornerRadius="9" BorderThickness="3" BorderBrush="{DynamicResource AccentBrush}" IsHitTestVisible="False"
                         Visibility="{Binding IsCurrent, Converter={StaticResource BoolVis}}" />
-            </StackPanel>
+            </Grid>
         </DataTemplate>
         <Style x:Key="TvFrame" TargetType="Button">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -823,6 +825,38 @@
                                 <Setter TargetName="Edge" Property="Opacity" Value="0" />
                                 <Setter TargetName="Ring" Property="Opacity" Value="1" />
                                 <Setter TargetName="Halo" Property="Opacity" Value="0.3" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- v1.34 a compact title card (Discover rail, Details title rail): opaque art; the current title keeps an accent outline even
+             when focus is elsewhere (ItemStatus "selected"), and focus adds the white ring outside it -->
+        <Style x:Key="TvRailCard" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border CornerRadius="12" Background="#000000" Margin="1,5,1,-6" Opacity="0.28" IsHitTestVisible="False" />
+                            <Border x:Name="Bd" CornerRadius="9" Background="{DynamicResource T_B30E0A0B}" c:RoundClip.Radius="9">
+                                <ContentPresenter />
+                            </Border>
+                            <Border x:Name="Edge" CornerRadius="9" BorderBrush="#30FFFFFF" BorderThickness="1" IsHitTestVisible="False" />
+                            <Border x:Name="Sel" Margin="-3.5" CornerRadius="12" BorderThickness="3.5" BorderBrush="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False" />
+                            <Border x:Name="Ring" Margin="-8" CornerRadius="16" BorderThickness="4" BorderBrush="White" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource T_8CF4ECE7}" /></Trigger>
+                            <Trigger Property="AutomationProperties.ItemStatus" Value="selected">
+                                <Setter TargetName="Sel" Property="Opacity" Value="1" />
+                                <Setter TargetName="Edge" Property="Opacity" Value="0" />
+                            </Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Ring" Property="Opacity" Value="1" />
+                                <Setter TargetName="Edge" Property="Opacity" Value="0" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -1974,6 +2008,44 @@
                     </Border.Background>
                 </Border>
             </Grid>
+            <!-- v1.34 Discover's interactive preview: the selected suggestion's screenshot over the whole screen, separate from the passive
+                 backdrop above (which stays the Artwork / Theme / fixed-image setting, and is the fallback while a picture loads or when a
+                 title has none: this layer is then transparent). The artwork stays recognizable: the shading is local (the header strip,
+                 the text at the lower left, the rail at the bottom). -->
+            <Grid x:Name="TvDiscoverHero" Visibility="Collapsed" IsHitTestVisible="False" ClipToBounds="True" AutomationProperties.Name="Suggestion preview">
+                <Grid x:Name="TvDiscoverHeroArt" Opacity="0">
+                    <Image x:Name="TvDiscoverHeroImg" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <Border>
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Color="#E60B0809" Offset="0" />
+                                <GradientStop Color="#A60B0809" Offset="0.13" />
+                                <GradientStop Color="#000B0809" Offset="0.27" />
+                                <GradientStop Color="#000B0809" Offset="0.52" />
+                                <GradientStop Color="#A60B0809" Offset="0.72" />
+                                <GradientStop Color="#F20B0809" Offset="0.86" />
+                                <GradientStop Color="#FA0B0809" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                    <Border>
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0.62" EndPoint="0.66,0.62">
+                                <GradientStop Color="#EB0B0809" Offset="0" />
+                                <GradientStop Color="#C70B0809" Offset="0.42" />
+                                <GradientStop Color="#5C0B0809" Offset="0.78" />
+                                <GradientStop Color="#000B0809" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <Border.OpacityMask>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Color="#00000000" Offset="0.22" />
+                                <GradientStop Color="#FF000000" Offset="0.5" />
+                            </LinearGradientBrush>
+                        </Border.OpacityMask>
+                    </Border>
+                </Grid>
+            </Grid>
             <!-- v1.29 Details backdrop: the game's own wide artwork on the right (subject framing kept), its colours as a gradient when
                  there is none (then the cover stands large on the right), and a matte dark gradient that protects the text on the left.
                  Independent of the TV background setting and of the UI accent. -->
@@ -2370,7 +2442,7 @@
                             </Grid>
                             <!-- v1.32 the same caption as Continue, centred on the selected cover's axis -->
                             <StackPanel x:Name="TvLibCarouselInfo" HorizontalAlignment="Center" Margin="0,-6,0,0">
-                                <c:CarouselCaption x:Name="TvLibCarCaption" />
+                                <c:CarouselCaption x:Name="TvLibCarCaption" ShowPersonalTags="True" />
                             </StackPanel>
                         </StackPanel>
                     </Grid>
@@ -2615,95 +2687,160 @@
                             <WrapPanel x:Name="TvCollectionsGrid" Margin="24,26,0,30" />
                         </ScrollViewer>
                     </Grid>
-                    <!-- v1.27 Discover as a TV tab: a large strip of suggested posters (Shuffle and Next bring a new set in from the right),
-                         then the same search form and results as before, in one page that scrolls. Its state stays between visits. -->
+                    <!-- v1.34 Discover browse (reference: _work\v1.34\refs\discover-browse.png): the selected suggestion's own screenshot fills
+                         the screen (TvDiscoverHero, a layer of its own above the passive backdrop); its title, a few VNDB tags, a short
+                         synopsis, Save and Info sit lower left over localized shading; the dots under them change the screenshot (only
+                         this title's); the compact Suggestions rail at the bottom changes the title. Refine, Shuffle and Next and the
+                         applied summary stay at the top. -->
                     <Grid x:Name="TvDiscoverPage" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Panel.ZIndex="5" AutomationProperties.Name="TV Discover on VNDB">
-                        <!-- v1.29 one page: a fixed, compact Suggestions heading (never scrolled under the header), then the strip, the
-                             filters and the results in one scrolling column; scrolling stops at section starts, so nothing is half cut -->
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <!-- v1.31 the heading: Refine (the main way to change the search) first and accent, then Shuffle and Next; under it the
-                             filters the posters were found with, their count (a position cue while browsing) and a note when Refine has
-                             changes that are not applied yet -->
-                        <StackPanel x:Name="TvDiscoverHeadBlock" Margin="20,0,0,4">
-                                <WrapPanel x:Name="TvDiscoverStripHead" Orientation="Horizontal">
-                                    <TextBlock Text="Suggestions" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="44" VerticalAlignment="Center" Margin="0,0,26,0" />
-                                    <Button x:Name="TvDiscoverRefine" Tag="drefine" Style="{StaticResource TvAccentButton}" Click="TvDiscoverRefine_Click" Margin="0,6,16,6" Height="56" FontSize="21" Padding="22,0"
-                                            AutomationProperties.Name="Refine: tags and filters">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE71C;" FontSize="18" Margin="0,1,12,0" Foreground="{DynamicResource OnAccentBrush}" />
-                                            <TextBlock Text="Refine · tags &amp; filters" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button x:Name="TvDiscoverShuffle" Tag="dshuffle" Style="{StaticResource TvButton}" Click="TvDiscoverShuffle_Click" Margin="0,6,16,6" Height="56" FontSize="21" Padding="22,0"
-                                            AutomationProperties.Name="Shuffle suggestions">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="19" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                            <TextBlock Text="Shuffle" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button x:Name="TvDiscoverNext" Tag="dnext" Style="{StaticResource TvButton}" Click="TvDiscoverNext_Click" Margin="0,6,16,6" Height="56" FontSize="21" Padding="22,0"
-                                            AutomationProperties.Name="Next suggestions">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="Next" />
-                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE72A;" FontSize="17" Margin="12,1,0,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                        </StackPanel>
-                                    </Button>
-                                </WrapPanel>
-                                <StackPanel x:Name="TvDiscoverApplied" Orientation="Horizontal" Margin="2,0,0,0" AutomationProperties.Name="Applied filters">
-                                    <TextBlock x:Name="TvDiscoverStripCount" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" />
-                                    <TextBlock x:Name="TvDiscoverSummary" FontSize="21" Margin="14,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="1180"
+                        <StackPanel x:Name="TvDiscoverHeadBlock" Margin="20,0,0,0">
+                            <WrapPanel x:Name="TvDiscoverStripHead" Orientation="Horizontal">
+                                <Button x:Name="TvDiscoverRefine" Tag="drefine" Style="{StaticResource TvAccentButton}" Click="TvDiscoverRefine_Click" Margin="0,0,14,6" Height="52" FontSize="20" Padding="20,0"
+                                        AutomationProperties.Name="Refine: start from, tags and filters">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE71C;" FontSize="17" Margin="0,1,12,0" Foreground="{DynamicResource OnAccentBrush}" />
+                                        <TextBlock Text="Refine" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="TvDiscoverShuffle" Tag="dshuffle" Style="{StaticResource TvButton}" Click="TvDiscoverShuffle_Click" Margin="0,0,14,6" Height="52" FontSize="20" Padding="20,0"
+                                        AutomationProperties.Name="Shuffle suggestions">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE8B1;" FontSize="18" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                        <TextBlock Text="Shuffle" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="TvDiscoverNext" Tag="dnext" Style="{StaticResource TvButton}" Click="TvDiscoverNext_Click" Margin="0,0,22,6" Height="52" FontSize="20" Padding="20,0"
+                                        AutomationProperties.Name="Next suggestions">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="Next" />
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE72A;" FontSize="16" Margin="12,1,0,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    </StackPanel>
+                                </Button>
+                                <!-- the filters the suggestions on screen were found with (never Refine's draft) -->
+                                <StackPanel x:Name="TvDiscoverApplied" Orientation="Horizontal" Margin="0,0,0,6" VerticalAlignment="Center" AutomationProperties.Name="Applied filters">
+                                    <Border x:Name="TvDiscoverBasisPill" CornerRadius="10" Padding="12,3,13,4" Margin="0,0,12,0" VerticalAlignment="Center" Background="#B3120D0F" BorderBrush="#40FFFFFF" BorderThickness="1"
+                                            Visibility="Collapsed">
+                                        <TextBlock x:Name="TvDiscoverBasis" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource AccentHoverBrush}" />
+                                    </Border>
+                                    <TextBlock x:Name="TvDiscoverSummary" FontSize="20" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="900"
                                                Foreground="{DynamicResource T_FFEADFD9}" AutomationProperties.Name="Filters used for these suggestions" />
-                                    <TextBlock x:Name="TvDiscoverPending" FontSize="20" Margin="18,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" Foreground="{DynamicResource AccentHoverBrush}"
+                                    <TextBlock x:Name="TvDiscoverPending" FontSize="19" Margin="16,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" Foreground="{DynamicResource AccentHoverBrush}"
                                                Text="Refine has changes not applied yet" />
                                 </StackPanel>
+                            </WrapPanel>
+                            <!-- v1.30 compact status: searching, a failed search (the previous suggestions stay) with Retry -->
+                            <StackPanel x:Name="TvDiscoverStatus" Orientation="Horizontal" Margin="0,2,0,4" Visibility="Collapsed">
+                                <TextBlock x:Name="TvDiscoverStatusText" FontSize="20" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="1100" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                <Button x:Name="TvDiscoverRetry" Tag="dretry" Style="{StaticResource TvButton}" Click="TvDiscoverRetry_Click" Margin="22,0,0,0" Height="48" FontSize="19" Padding="20,0"
+                                        Content="Retry" AutomationProperties.Name="Retry the search" Visibility="Collapsed" />
+                            </StackPanel>
                         </StackPanel>
-                        <ScrollViewer x:Name="TvDiscoverScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                            <!-- a soft top edge: results that scroll under the fixed heading fade instead of being cut -->
-                            <ScrollViewer.OpacityMask>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,40" MappingMode="Absolute">
-                                    <GradientStop Color="#00000000" Offset="0" />
-                                    <GradientStop Color="#FF000000" Offset="1" />
+                        <!-- the selected suggestion: lower left, over the hero's localized shading -->
+                        <!-- localized shading behind the text only (it reaches the screen's left edge and fades out on its other sides) -->
+                        <Border x:Name="TvDiscoverInfoBacking" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Left" IsHitTestVisible="False" Margin="-72,0,0,-70"
+                                Width="{Binding ActualWidth, ElementName=TvDiscoverInfo, Converter={StaticResource AddConverter}, ConverterParameter=420}"
+                                Height="{Binding ActualHeight, ElementName=TvDiscoverInfo, Converter={StaticResource AddConverter}, ConverterParameter=170}"
+                                Visibility="{Binding Visibility, ElementName=TvDiscoverInfo}">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <GradientStop Color="#D90B0809" Offset="0" />
+                                    <GradientStop Color="#B80B0809" Offset="0.62" />
+                                    <GradientStop Color="#000B0809" Offset="1" />
                                 </LinearGradientBrush>
-                            </ScrollViewer.OpacityMask>
-                            <StackPanel x:Name="TvDiscoverStack">
-                                <!-- v1.29 the strip's section starts here (the heading above is fixed; 12 px of air under the soft edge) -->
-                                <Border Height="12" />
-                                <Grid x:Name="TvDiscoverStripClip" ClipToBounds="True" Margin="-26,0,-72,0">
-                                    <!-- a Canvas measures the row at its full width (no layout clip), so posters that glide in are drawn; the Grid clips -->
-                                    <Canvas x:Name="TvDiscoverCanvas" HorizontalAlignment="Left">
-                                        <!-- v1.28: moves by Canvas.Left (layout), like the Play Next row: a RenderTransform glide wasn't drawn in captures -->
-                                        <StackPanel x:Name="TvDiscoverStrip" Canvas.Left="0" Orientation="Horizontal" Margin="46,28,30,22" AutomationProperties.Name="TV suggested posters" />
-                                    </Canvas>
-                                    <StackPanel x:Name="TvDiscoverStripEmpty" Margin="46,26,30,26" Visibility="Collapsed">
-                                        <TextBlock x:Name="TvDiscoverStripEmptyTitle" Text="No suggestions yet" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="34" />
-                                        <TextBlock x:Name="TvDiscoverStripEmptyText" FontSize="22" Margin="0,8,0,20" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" MaxWidth="1100" HorizontalAlignment="Left"
-                                                   Text="Posters you might like appear here once you Find suggestions." />
-                                        <!-- v1.29: one Find suggestions (in the filters); this jump button is kept hidden for the old code paths -->
-                                        <Button x:Name="TvDiscoverFind" Tag="dfind" Style="{StaticResource TvAccentButton}" Click="TvDiscoverFind_Click" HorizontalAlignment="Left" Height="56" FontSize="21" Padding="24,0"
-                                                AutomationProperties.Name="Go to Find suggestions">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="18" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                                <TextBlock Text="Find suggestions" />
-                                            </StackPanel>
-                                        </Button>
+                            </Border.Background>
+                            <Border.OpacityMask>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#00000000" Offset="0" />
+                                    <GradientStop Color="#FF000000" Offset="0.3" />
+                                    <GradientStop Color="#FF000000" Offset="0.82" />
+                                    <GradientStop Color="#00000000" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.OpacityMask>
+                        </Border>
+                        <StackPanel x:Name="TvDiscoverInfo" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Left" MaxWidth="1060" Margin="20,0,0,6" Visibility="Collapsed"
+                                    AutomationProperties.Name="Selected suggestion">
+                            <TextBlock x:Name="TvDiscoverTitle" FontFamily="{StaticResource SerifDisplayFont}" FontWeight="SemiBold" FontSize="64" LineHeight="72" LineStackingStrategy="BlockLineHeight"
+                                       TextWrapping="Wrap" TextTrimming="WordEllipsis" MaxHeight="144" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            <TextBlock x:Name="TvDiscoverTags" FontSize="23" Margin="4,6,0,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource T_FFEADFD9}" />
+                            <TextBlock x:Name="TvDiscoverSyn" FontSize="22" LineHeight="32" LineStackingStrategy="BlockLineHeight" Margin="4,8,0,0" TextWrapping="Wrap" TextTrimming="WordEllipsis"
+                                       MaxHeight="64" MaxWidth="1000" HorizontalAlignment="Left" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            <StackPanel x:Name="TvDiscoverActions" Orientation="Horizontal" Margin="0,16,0,0" AutomationProperties.Name="Suggestion actions">
+                                <Button x:Name="TvDiscoverSave" Tag="dsave" Style="{StaticResource TvAccentButton}" Click="TvDiscoverSave_Click" Height="56" FontSize="21" Padding="22,0" Margin="0,0,14,0">
+                                    <Grid>
+                                        <!-- both labels are laid out, so the button keeps one width when it toggles -->
+                                        <StackPanel x:Name="TvDiscoverSaveOff" Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8A4;" FontSize="18" Margin="0,1,12,0" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                            <TextBlock Text="Save to Want to read" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <StackPanel x:Name="TvDiscoverSaveOn" Orientation="Horizontal" Visibility="Hidden" HorizontalAlignment="Center">
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE73E;" FontSize="18" Margin="0,1,12,0" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                            <TextBlock Text="Saved" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+                                <Button x:Name="TvDiscoverInfoButton" Tag="dinfo" Style="{StaticResource TvButton}" Click="TvDiscoverInfo_Click" Height="56" FontSize="21" Padding="20,0" Margin="0,0,22,0"
+                                        AutomationProperties.Name="Info: details of this suggestion" ToolTip="Details (I)">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE946;" FontSize="20" Margin="0,1,12,0" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                        <TextBlock Text="Info" VerticalAlignment="Center" />
                                     </StackPanel>
-                                </Grid>
-                                <!-- v1.30 compact status: searching, a failed search (the previous posters stay) with Retry -->
-                                <StackPanel x:Name="TvDiscoverStatus" Orientation="Horizontal" Margin="20,0,0,10" Visibility="Collapsed">
-                                    <TextBlock x:Name="TvDiscoverStatusText" FontSize="21" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="1100" Foreground="{DynamicResource T_FFF8F1EC}" />
-                                    <Button x:Name="TvDiscoverRetry" Tag="dretry" Style="{StaticResource TvButton}" Click="TvDiscoverRetry_Click" Margin="22,0,0,0" Height="52" FontSize="20" Padding="22,0"
-                                            Content="Retry" AutomationProperties.Name="Retry the search" Visibility="Collapsed" />
+                                </Button>
+                                <StackPanel x:Name="TvDiscoverYHint" Orientation="Horizontal" VerticalAlignment="Center" IsHitTestVisible="False">
+                                    <ContentControl x:Name="TvDiscoverYGlyph" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <TextBlock Text="Details" FontSize="21" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
                                 </StackPanel>
-                                <StackPanel x:Name="TvDiscoverRefineHead" Margin="20,10,0,2" Visibility="Collapsed">
-                                    <TextBlock Text="Refine suggestions" FontSize="30" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
-                                    <TextBlock FontSize="19" Margin="0,4,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap"
-                                               Text="Only public VNDB ids and these filters are sent; your notes and play history stay on this PC." />
+                            </StackPanel>
+                        </StackPanel>
+                        <!-- this title's screenshots: the chevrons and dots change the picture; the pad focuses the whole selector -->
+                        <StackPanel x:Name="TvDiscoverPager" Grid.Row="2" HorizontalAlignment="Center" Margin="0,8,0,0" Visibility="Hidden" AutomationProperties.Name="Screenshots of this suggestion">
+                            <Button x:Name="TvDiscoverShotSel" Tag="dshots" Style="{StaticResource TvQuietButton}" BorderBrush="Transparent" Height="54" Padding="10,0" HorizontalAlignment="Center" Click="TvDiscoverShotSel_Click"
+                                    AutomationProperties.Name="Screenshot selector">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="TvDiscoverShotPrev" Style="{StaticResource TvPlainTarget}" Focusable="False" Cursor="Hand" Click="TvDiscoverShotPrev_Click" AutomationProperties.Name="Previous screenshot">
+                                        <Border Background="Transparent" Padding="10,8"><TextBlock Style="{StaticResource Icon}" Text="&#xE76B;" FontSize="24" Foreground="{DynamicResource T_FFF8F1EC}" /></Border>
+                                    </Button>
+                                    <StackPanel x:Name="TvDiscoverDots" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,10,0" />
+                                    <Button x:Name="TvDiscoverShotNext" Style="{StaticResource TvPlainTarget}" Focusable="False" Cursor="Hand" Click="TvDiscoverShotNext_Click" AutomationProperties.Name="Next screenshot">
+                                        <Border Background="Transparent" Padding="10,8"><TextBlock Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="24" Foreground="{DynamicResource T_FFF8F1EC}" /></Border>
+                                    </Button>
                                 </StackPanel>
-                                <Border x:Name="TvDiscoverCard" Visibility="Collapsed" Margin="20,6,0,34" CornerRadius="20" c:RoundClip.Radius="20" Background="{DynamicResource T_B3150F11}"
-                                        BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1" AutomationProperties.Name="TV Discover search">
+                            </Button>
+                            <TextBlock x:Name="TvDiscoverShotCount" FontSize="20" HorizontalAlignment="Center" Margin="0,2,0,0" Foreground="{DynamicResource T_FFF8F1EC}" />
+                        </StackPanel>
+                        <!-- the Suggestions rail: compact, opaque cards; Left / Right change the title; no wraparound -->
+                        <Grid x:Name="TvDiscoverRailBlock" Grid.Row="3" Margin="20,4,0,0">
+                            <TextBlock Text="Suggestions" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            <TextBlock x:Name="TvDiscoverStripCount" HorizontalAlignment="Right" FontSize="22" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            <Grid x:Name="TvDiscoverStripClip" ClipToBounds="True" Margin="-14,34,-14,0" Height="196">
+                                <!-- a Canvas measures the row at its full width (no layout clip); the Grid clips -->
+                                <Canvas x:Name="TvDiscoverCanvas" HorizontalAlignment="Left">
+                                    <StackPanel x:Name="TvDiscoverStrip" Canvas.Left="0" Orientation="Horizontal" Margin="14,14,30,10" AutomationProperties.Name="TV suggested posters" />
+                                </Canvas>
+                                <StackPanel x:Name="TvDiscoverStripEmpty" Margin="14,8,30,8" Visibility="Collapsed">
+                                    <TextBlock x:Name="TvDiscoverStripEmptyTitle" Text="No suggestions yet" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="32" />
+                                    <TextBlock x:Name="TvDiscoverStripEmptyText" FontSize="21" Margin="0,6,0,14" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" MaxWidth="1100" HorizontalAlignment="Left"
+                                               Text="Suggestions appear here once you Find suggestions." />
+                                    <Button x:Name="TvDiscoverFind" Tag="dfind" Style="{StaticResource TvAccentButton}" Click="TvDiscoverFind_Click" HorizontalAlignment="Left" Height="54" FontSize="21" Padding="24,0"
+                                            AutomationProperties.Name="Go to Find suggestions">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="18" Margin="0,1,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                            <TextBlock Text="Find suggestions" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Grid>
+                        <!-- kept for the old code paths (the form is hosted here, collapsed: TV searches through Refine since v1.30) -->
+                        <ScrollViewer x:Name="TvDiscoverScroll" Grid.Row="1" Visibility="Collapsed" Focusable="False" VerticalScrollBarVisibility="Hidden">
+                            <StackPanel x:Name="TvDiscoverStack">
+                                <StackPanel x:Name="TvDiscoverRefineHead" Visibility="Collapsed" />
+                                <Border x:Name="TvDiscoverCard" Visibility="Collapsed" AutomationProperties.Name="TV Discover search">
                                     <Border x:Name="TvDiscoverHost" />
                                 </Border>
                             </StackPanel>
@@ -2964,82 +3101,94 @@
                      as the other TV controls on every screen. B / Esc / a click outside cancels; nothing changes until a row is chosen. -->
                 <!-- v1.24 Controller settings from the TV game menu: the same form as the desktop window, as a page of TV Mode
                      (scaled with it), with Reset / Cancel / Save in a short footer that is always on screen -->
-                <!-- v1.30 Discover Details (reference: discover-details-lantern-beyond): the title, a short synopsis and actions over its
-                     artwork, its own screenshots on the right, and the suggestions rail underneath (Left / Right switch titles) -->
+                <!-- v1.34 shared Details for Discover and Want to read (reference: _work\v1.34\refs\details.png): title, tags, the synopsis
+                     (as much as fits) and actions on the left; one large screenshot of this title with a compact thumbnail strip on the
+                     right (My screenshots / VNDB with LB / RB when both exist); the title rail at the bottom (Left / Right open the
+                     neighbouring title without leaving Details; no wraparound; its position at the right). -->
                 <Grid x:Name="TvDdPage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV Discover details">
                     <Border Background="#FF0B0809" />
-                    <Grid x:Name="TvDdArtHost" VerticalAlignment="Top" Height="700" ClipToBounds="True" IsHitTestVisible="False">
-                        <!-- v1.31 the art spans the whole width (no image edge inside the screen); the backing below is laid out from
-                             the text column's measured right edge (LayoutDdBacking), dark under the text and blending into the art -->
-                        <Image x:Name="TvDdArt" Stretch="UniformToFill" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
-                        <Border x:Name="TvDdBacking">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                    <GradientStop Color="#FF0B0809" Offset="0" />
-                                    <GradientStop Color="#F20B0809" Offset="0.5" />
-                                    <GradientStop Color="#700B0809" Offset="0.75" />
-                                    <GradientStop Color="#300B0809" Offset="1" />
-                                </LinearGradientBrush>
-                            </Border.Background>
-                        </Border>
-                        <Border VerticalAlignment="Bottom" Height="260">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                    <GradientStop Color="#000B0809" Offset="0" />
-                                    <GradientStop Color="#FF0B0809" Offset="1" />
-                                </LinearGradientBrush>
-                            </Border.Background>
-                        </Border>
+                    <!-- v1.30 art backing (not shown since v1.34: the screenshot is shown large on the right instead) -->
+                    <Grid x:Name="TvDdArtHost" Visibility="Collapsed" IsHitTestVisible="False">
+                        <Image x:Name="TvDdArt" />
+                        <Border x:Name="TvDdBacking" />
                     </Grid>
-                    <Grid x:Name="TvDdCard" Margin="72,26,72,14">
+                    <Grid x:Name="TvDdCard" Margin="72,30,72,12">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <TextBlock x:Name="TvDdCrumb" Text="Discover  /  Details" FontSize="24" Foreground="{DynamicResource T_FFEADFD9}" />
-                        <TextBlock x:Name="TvDdCount" HorizontalAlignment="Right" FontSize="24" Foreground="{DynamicResource T_FFEADFD9}" />
-                        <Grid x:Name="TvDdBody" Grid.Row="1" Margin="0,14,0,10">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="4" Height="28" CornerRadius="2" Margin="0,0,18,0" Background="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TvDdCrumb" Text="DISCOVER  /  DETAILS" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
+                        </StackPanel>
+                        <Grid x:Name="TvDdBody" Grid.Row="1" Margin="0,18,0,14">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="45*" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="55*" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel x:Name="TvDdInfo" MaxWidth="980" HorizontalAlignment="Left" Margin="0,0,40,0">
-                                <TextBlock x:Name="TvDdTitle" FontFamily="{StaticResource DisplayFont}" FontSize="70" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="190"
-                                           TextTrimming="WordEllipsis" LineHeight="86" LineStackingStrategy="BlockLineHeight" Foreground="{DynamicResource T_FFF8F1EC}" />
-                                <TextBlock x:Name="TvDdTags" FontSize="25" Margin="2,6,0,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource T_FFEADFD9}" />
-                                <!-- v1.32 the full Synopsis (Read more / Y): its label; the gallery, links, actions and rail step aside -->
-                                <TextBlock x:Name="TvDdSynLabel" Text="Synopsis" FontSize="24" FontWeight="SemiBold" Margin="2,18,0,0" Foreground="{DynamicResource AccentHoverBrush}" Visibility="Collapsed" />
-                                <Grid>
-                                    <ScrollViewer x:Name="TvDdSynScroll" MaxHeight="160" Margin="2,16,0,0" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                            <!-- the text column: the synopsis takes what the title, tags, links and actions leave (FitDdSynopsis) -->
+                            <DockPanel x:Name="TvDdInfo" LastChildFill="True" Margin="0,0,0,0">
+                                <TextBlock x:Name="TvDdTitle" DockPanel.Dock="Top" FontFamily="{StaticResource SerifDisplayFont}" FontSize="62" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="148"
+                                           TextTrimming="WordEllipsis" LineHeight="72" LineStackingStrategy="BlockLineHeight" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                <TextBlock x:Name="TvDdTags" DockPanel.Dock="Top" FontSize="24" Margin="4,6,0,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource T_FFEADFD9}" />
+                                <TextBlock x:Name="TvDdSynLabel" DockPanel.Dock="Top" Text="Synopsis" FontSize="24" FontWeight="SemiBold" Margin="4,16,0,0" Foreground="{DynamicResource AccentHoverBrush}" Visibility="Collapsed" />
+                                <!-- v1.32 verified VNDB links only: "Previous work" (VNDB prequel) and "Sequel" -->
+                                <WrapPanel x:Name="TvDdActions" DockPanel.Dock="Bottom" Margin="0,16,0,0" AutomationProperties.Name="Actions" />
+                                <WrapPanel x:Name="TvDdLinks" DockPanel.Dock="Bottom" Margin="0,14,0,0" Visibility="Collapsed" AutomationProperties.Name="Related works" />
+                                <Grid x:Name="TvDdSynHost" Margin="4,14,0,0">
+                                    <ScrollViewer x:Name="TvDdSynScroll" VerticalAlignment="Top" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                                         <Button x:Name="TvDdSynStop" Tag="ddsyn" Style="{StaticResource TvPlainTarget}" Focusable="False" AutomationProperties.Name="Synopsis (Discover details)">
-                                            <TextBlock x:Name="TvDdSynopsis" FontSize="27" FontStyle="Italic" LineHeight="40" LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                            <TextBlock x:Name="TvDdSynopsis" FontSize="24" LineHeight="35" LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" Foreground="{DynamicResource T_FFF8F1EC}" />
                                         </Button>
                                     </ScrollViewer>
                                     <!-- v1.32 how far the full synopsis is scrolled (only while it overflows) -->
-                                    <Grid x:Name="TvDdSynBar" HorizontalAlignment="Right" Width="4" Margin="0,20,-18,4" Visibility="Collapsed" IsHitTestVisible="False">
+                                    <Grid x:Name="TvDdSynBar" HorizontalAlignment="Right" Width="4" Margin="0,4,-18,4" Visibility="Collapsed" IsHitTestVisible="False" VerticalAlignment="Top">
                                         <Border CornerRadius="2" Background="#2EFFFFFF" />
                                         <Border x:Name="TvDdSynThumb" CornerRadius="2" VerticalAlignment="Top" Height="40" Background="{DynamicResource AccentHoverBrush}">
                                             <Border.RenderTransform><TranslateTransform x:Name="TvDdSynThumbShift" /></Border.RenderTransform>
                                         </Border>
                                     </Grid>
                                 </Grid>
-                                <!-- v1.32 verified VNDB links only: "Previous work" (VNDB prequel) and "Sequel" -->
-                                <WrapPanel x:Name="TvDdLinks" Margin="0,18,0,0" Visibility="Collapsed" AutomationProperties.Name="Related works" />
-                                <WrapPanel x:Name="TvDdActions" Margin="0,28,0,0" AutomationProperties.Name="Actions" />
-                            </StackPanel>
-                            <StackPanel x:Name="TvDdShotsCol" Grid.Column="1" VerticalAlignment="Bottom" Margin="0,0,0,6">
-                                <TextBlock x:Name="TvDdShotsHead" Text="Screenshots" FontSize="24" FontWeight="SemiBold" Margin="2,0,0,10" Foreground="{DynamicResource T_FFF8F1EC}" />
-                                <StackPanel x:Name="TvDdShots" Orientation="Horizontal" AutomationProperties.Name="Screenshots" />
-                                <TextBlock x:Name="TvDdShotsNote" FontSize="20" Margin="2,6,0,0" Foreground="{DynamicResource T_FFEADFD9}" />
-                            </StackPanel>
+                            </DockPanel>
+                            <Border x:Name="TvDdDivider" Grid.Column="1" Width="1" Margin="36,0,36,0" Background="#26FFFFFF" />
+                            <!-- the gallery: this title's screenshots only (the chosen source), one large, the strip under it -->
+                            <Grid x:Name="TvDdShotsCol" Grid.Column="2">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel x:Name="TvDdSrcRow" Orientation="Horizontal" Margin="0,0,0,10" AutomationProperties.Name="Screenshot source">
+                                    <ContentControl x:Name="TvDdSrcLb" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed" />
+                                    <StackPanel x:Name="TvDdSrcTabs" Orientation="Horizontal" />
+                                    <ContentControl x:Name="TvDdSrcRb" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="4,0,0,0" Visibility="Collapsed" />
+                                </StackPanel>
+                                <TextBlock x:Name="TvDdShotCount" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="24" Margin="0,0,2,10" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                <Grid x:Name="TvDdPreviewHost" Grid.Row="1">
+                                    <Border x:Name="TvDdPreviewFrame" CornerRadius="12" c:RoundClip.Radius="12" BorderBrush="#40FFFFFF" BorderThickness="1" Background="#FF15110F"
+                                            HorizontalAlignment="Center" VerticalAlignment="Top" Visibility="Collapsed">
+                                        <Image x:Name="TvDdPreview" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Selected screenshot" />
+                                    </Border>
+                                    <TextBlock x:Name="TvDdShotsNote" FontSize="21" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                                               Foreground="{DynamicResource T_FFEADFD9}" />
+                                </Grid>
+                                <Grid x:Name="TvDdShotsClip" Grid.Row="2" ClipToBounds="True" Margin="-12,8,-12,0">
+                                    <StackPanel x:Name="TvDdShots" Orientation="Horizontal" Margin="12,10,12,10" AutomationProperties.Name="Screenshots" />
+                                </Grid>
+                                <TextBlock x:Name="TvDdShotsHead" Visibility="Collapsed" />
+                            </Grid>
                         </Grid>
                         <StackPanel x:Name="TvDdRailBlock" Grid.Row="2">
-                            <Border Height="1.5" Background="#38FFFFFF" Margin="0,0,0,12" />
-                            <TextBlock x:Name="TvDdRailHead" Text="Suggestions" FontSize="32" FontWeight="SemiBold" Margin="0,0,0,10" Foreground="{DynamicResource T_FFF8F1EC}" />
-                            <Grid x:Name="TvDdRailClip" ClipToBounds="True" Height="290" Margin="-26,0,-72,0">
+                            <Border Height="1.5" Background="#30FFFFFF" Margin="0,0,0,12" />
+                            <Grid>
+                                <TextBlock x:Name="TvDdRailHead" Text="Suggestions" FontSize="27" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
+                                <TextBlock x:Name="TvDdCount" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="24" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            </Grid>
+                            <Grid x:Name="TvDdRailClip" ClipToBounds="True" Height="196" Margin="-14,0,-14,0">
                                 <Canvas>
-                                    <StackPanel x:Name="TvDdRail" Orientation="Horizontal" Canvas.Left="0" Margin="34,12,0,0" AutomationProperties.Name="Suggestions" />
+                                    <StackPanel x:Name="TvDdRail" Orientation="Horizontal" Canvas.Left="0" Margin="14,14,0,0" AutomationProperties.Name="Suggestions" />
                                 </Canvas>
                             </Grid>
                         </StackPanel>
@@ -3072,16 +3221,22 @@
                             <!-- Tags: the cards, then the full catalog by name -->
                             <Grid x:Name="TvRefTagsView">
                                 <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
+                                <!-- v1.34 where suggestions start, above the moods: No starting game / Like [a game] / My favorites (one chosen) -->
+                                <StackPanel x:Name="TvRefSourceRow" Orientation="Horizontal" Margin="0,0,0,4" AutomationProperties.Name="Start from">
+                                    <TextBlock Text="Start from" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,22,0" Foreground="{DynamicResource T_FFEADFD9}" />
+                                    <StackPanel x:Name="TvRefSources" Orientation="Horizontal" VerticalAlignment="Center" />
+                                </StackPanel>
                                 <!-- v1.31 the cards keep one size for the whole visit: the row below never changes height (it is fixed and one line),
                                      and the strip leaves 22 px on every side for the focus ring -->
                                 <!-- v1.32 text-only tag cards in rows (all featured moods in view; the order is the catalog's) -->
-                                <ScrollViewer x:Name="TvRefCardsScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden" Focusable="False" Margin="-22,0,-22,0">
+                                <ScrollViewer x:Name="TvRefCardsScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden" Focusable="False" Margin="-22,0,-22,0">
                                     <WrapPanel x:Name="TvRefCards" Orientation="Horizontal" Margin="22,22,0,0" AutomationProperties.Name="Tags" />
                                 </ScrollViewer>
-                                <Grid x:Name="TvRefSearchRow" Grid.Row="1" Margin="0,4,0,0" Height="74" ClipToBounds="False">
+                                <Grid x:Name="TvRefSearchRow" Grid.Row="2" Margin="0,4,0,0" Height="74" ClipToBounds="False">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />

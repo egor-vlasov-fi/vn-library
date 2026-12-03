@@ -111,6 +111,16 @@ public sealed class VndbClient : IDisposable
     public async Task<VndbVn?> GetVnAsync(string id, CancellationToken ct = default) =>
         (await QueryAsync("vn", new JsonArray("id", "=", id), VnFields, 1, ct)).Select(ParseVn).FirstOrDefault();
 
+    /// <summary>v1.34 several works at once (at most 100) with the full fields (synopsis, screenshots, tags, relations): one request
+    /// for a whole Discover result set, so the rail's art and each title's preview don't need a request per title.</summary>
+    public async Task<List<VndbVn>> GetVnsAsync(IEnumerable<string> ids, CancellationToken ct = default)
+    {
+        var list = ids.Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToList();
+        if (list.Count == 0) return new();
+        JsonNode filter = list.Count == 1 ? new JsonArray("id", "=", list[0]) : new JsonArray(new JsonNode[] { "or" }.Concat(list.Select(i => (JsonNode)new JsonArray("id", "=", i))).ToArray());
+        return (await QueryAsync("vn", filter, VnFields, list.Count, ct)).Select(ParseVn).ToList();
+    }
+
     public async Task<List<VndbRelease>> ReleasesForVnAsync(string vnId, CancellationToken ct = default)
     {
         var res = await QueryAsync("release", new JsonArray("vn", "=", new JsonArray("id", "=", vnId)), ReleaseFields, 100, ct, sort: "released");

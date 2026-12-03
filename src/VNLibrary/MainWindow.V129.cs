@@ -170,22 +170,37 @@ public partial class MainWindow
     /// </summary>
     private void FitContinueCarousel()
     {
-        double w = TvRecentClip.ActualWidth, h = TvContinueScroll.ActualHeight;
-        if (w <= 0 || h <= 0) return;
-        var (cw, ch) = RailLayout.Fit(h, reserve: 48 + 200 + 112, min: 380, max: 600);
-        var g = CentredRail(w, cw, ch);
-        if (g == RailCarousel.Geometry) return;
-        RailCarousel.Geometry = g;
-        TvRecentClip.Height = ch + 48;
-        RailCarousel.Resize();
+        // v1.34 the handlers are hooked before the size check. v1.33 hooked them only after a successful fit, so a rail built while
+        // Continue was hidden (welcome screen, another tab) never fitted: its geometry kept the placeholder centre (92 px), and the
+        // selected cover sat at the far left, half clipped, beside its centred caption until a Left / Right press placed it again.
         if (!_contFitHooked)
         {
             _contFitHooked = true;
             TvRecentClip.SizeChanged += (_, e) => { if (e.WidthChanged && _railPosters.Count > 0) { FitContinueCarousel(); RailCarousel.Place(animate: false); } };
             TvContinueScroll.SizeChanged += (_, e) => { if (e.HeightChanged && _railPosters.Count > 0) { FitContinueCarousel(); RailCarousel.Place(animate: false); } };
+            // shown again (tab switch, back from Details): placed for the size it has now, before the first frame the user sees
+            TvRecentClip.IsVisibleChanged += (_, _) =>
+            {
+                if (!TvRecentClip.IsVisible || _railPosters.Count == 0) return;
+                TvRecentClip.UpdateLayout();
+                FitContinueCarousel();
+                RailCarousel.Place(animate: false);
+                Log.Info("Continue carousel: placed on show: " + RailCarousel.Describe());
+            };
         }
+        double w = TvRecentClip.ActualWidth, h = TvContinueScroll.ActualHeight;
+        if (w <= 0 || h <= 0) { _contFitted = false; return; }
+        var (cw, ch) = RailLayout.Fit(h, reserve: 48 + 200 + 112, min: 380, max: 600);
+        var g = CentredRail(w, cw, ch);
+        if (g == RailCarousel.Geometry && _contFitted) return;
+        _contFitted = true;
+        RailCarousel.Geometry = g;
+        TvRecentClip.Height = ch + 48;
+        RailCarousel.Resize();
         Log.Info($"Continue carousel: covers {cw:0}×{ch:0} centred at {g.Left:0} (page {w:0}×{h:0})");
     }
+
+    private bool _contFitted;
 
     private bool _contFitHooked;
 

@@ -183,7 +183,7 @@ public static class VndbDiscovery
             if (c.Rating is double r) score += Math.Clamp((r - 60) / 40, 0, 1) * (refs.Count > 0 ? 0.8 : 3.0);
             if (score <= 0 && refs.Count > 0 && req.Tags.Count == 0) continue;
 
-            var reason = Reason(c, shared.Select(s => (s.Tag.Name, s.Ref.Title)).ToList(), picked, rel, dev, refs.Count);
+            var reason = Reason(c, shared.Select(s => (s.Tag.Name, s.Ref.Title)).ToList(), picked, rel, dev, refs.Count, req.Language is not null || req.Length is not null);
             if (req.Tags.Count > 0 && !reason.StartsWith("Tagged", StringComparison.Ordinal))
                 reason = picked.Count > 0 ? $"{string.Join(", ", picked.Take(2).Select(t => t.Name))} · {reason}" : $"Matches your tags · {reason}";
             results.Add(new DiscoverResult(c, Math.Round(score, 3), reason, owned) { MatchedTags = picked.Select(t => t.Name).ToList() });
@@ -192,7 +192,7 @@ public static class VndbDiscovery
     }
 
     private static string Reason(DiscoverVn c, List<(string Tag, string RefTitle)> shared, List<DiscoverTag> picked,
-        (DiscoverVn Ref, (string Id, string Title, string Relation, bool Official) Rel) rel, (DiscoverVn Ref, (string Id, string Name) Dev) dev, int refCount)
+        (DiscoverVn Ref, (string Id, string Title, string Relation, bool Official) Rel) rel, (DiscoverVn Ref, (string Id, string Name) Dev) dev, int refCount, bool filtered = true)
     {
         string ofRef(DiscoverVn r) => refCount > 1 ? $" of {r.Title}" : "";
         if (rel.Ref is not null)
@@ -202,6 +202,6 @@ public static class VndbDiscovery
         if (dev.Ref is not null) return $"Same developer ({dev.Dev.Name}){ofRef(dev.Ref)}";
         if (tags.Count > 0) return $"Shares {string.Join(", ", tags)}{(refCount > 1 && shared.Count > 0 ? $" with {shared[0].RefTitle}" : "")}";
         if (picked.Count > 0) return $"Tagged {string.Join(", ", picked.Take(3).Select(t => t.Name))}";
-        return c.Rating is double r ? $"Well rated on VNDB ({r / 10:0.0}/10) with your filters" : "Matches your filters";
+        return c.Rating is double r ? $"Well rated on VNDB ({r / 10:0.0}/10){(filtered ? " with your filters" : "")}" : filtered ? "Matches your filters" : "On VNDB";
     }
 }

@@ -14,7 +14,12 @@ namespace VNLibrary.Controls;
 /// </summary>
 public sealed class CarouselCaption : Border
 {
-    private readonly TextBlock _title, _edition, _status, _total, _dot, _last, _note;
+    private readonly TextBlock _title, _edition, _status, _total, _dot, _last, _note, _tags;
+    private readonly StackPanel _tagRow;
+    private EntryViewModel? _shown;
+    private string? _shownNote;
+    /// <summary>v1.34 Library / My Collections: the selected edition's own tags (the user's, not VNDB's) under the title.</summary>
+    public bool ShowPersonalTags { get; set; }
     private readonly StatusIcon _icon;
     private readonly Border _running;
     private readonly StackPanel _meta;
@@ -56,17 +61,39 @@ public sealed class CarouselCaption : Border
         _last.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
         _note = new TextBlock { FontSize = 18, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
         _note.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-        Child = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Children = { _title, _meta, _last } }; // v1.32 at most: 2 title lines + 2 lines
+        // v1.34 the user's own tags: one line under the title (tag icon, "#comfy  #rainy day" in the accent's light tone), trimmed
+        // with "…" when long, so the status / play time line and the card size never move.
+        var tagIcon = new TextBlock { Text = "", FontSize = 17, Margin = new Thickness(0, 2, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+        tagIcon.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+        tagIcon.SetResourceReference(TextBlock.ForegroundProperty, "AccentHoverBrush");
+        _tags = new TextBlock { FontSize = 21, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 900, VerticalAlignment = VerticalAlignment.Center };
+        _tags.SetResourceReference(TextBlock.ForegroundProperty, "AccentHoverBrush");
+        _tagRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed, Children = { tagIcon, _tags } };
+        System.Windows.Automation.AutomationProperties.SetName(_tagRow, "Your tags");
+        Child = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Children = { _title, _tagRow, _meta, _last } }; // v1.32 at most: 2 title lines + 2 lines (v1.34 + the user's tags)
     }
 
     /// <summary>The text that was set (for logs and automation).</summary>
-    public string Describe() => string.Join(" | ", new[] { _title.Text, $"{_status.Text} {_total.Text}".Trim(), _last.Text }.Where(t => t.Length > 0));
+    public string Describe() => string.Join(" | ", new[] { _title.Text, _tagRow.Visibility == Visibility.Visible ? "tags " + _tags.Text : "", $"{_status.Text} {_total.Text}".Trim(), _last.Text }.Where(t => t.Length > 0));
 
     /// <summary>Show <paramref name="vm"/>; <paramref name="note"/> is an optional quiet line (a position like "4 / 12").</summary>
     public void Show(EntryViewModel? vm, string? note = null)
     {
         Visibility = vm is null ? Visibility.Collapsed : Visibility.Visible;
+        // v1.34 a tag or favourite edited while this title is shown updates the caption at once
+        if (!ReferenceEquals(_shown, vm))
+        {
+            if (_shown is not null) _shown.PropertyChanged -= OnShownChanged;
+            _shown = vm;
+            if (vm is not null) vm.PropertyChanged += OnShownChanged;
+        }
+        _shownNote = note;
         if (vm is null) return;
+        _tags.Text = ShowPersonalTags ? vm.PersonalTagsText : "";
+        _tagRow.Visibility = _tags.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _tagRow.ToolTip = vm.PersonalTags.Length > 0 ? vm.PersonalTags : null;
+        // two title lines and a tag line would reach the footer: with tags the title keeps one line
+        _title.MaxHeight = _tagRow.Visibility == Visibility.Visible ? 50 : 100;
         _title.Text = vm.Title;
         _edition.Text = vm.HasEditionCue ? vm.EditionCue : "";
         _icon.Status = vm.Status;
@@ -83,5 +110,11 @@ public sealed class CarouselCaption : Border
         _last.Text = string.Join("   ·   ", new[] { _edition.Text, PlayTimeText.LastPlayed(vm.EffectiveLastPlayedUtc, DateTime.UtcNow) ?? "", _note.Text }.Where(t => t.Length > 0));
         _last.Visibility = _last.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         System.Windows.Automation.AutomationProperties.SetName(this, Describe().Replace(" | ", ". "));
+    }
+
+    private void OnShownChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(EntryViewModel.PersonalTags) or nameof(EntryViewModel.PersonalTagsText) && ReferenceEquals(sender, _shown))
+            Dispatcher.BeginInvoke(() => { if (ReferenceEquals(sender, _shown)) Show(_shown, _shownNote); });
     }
 }

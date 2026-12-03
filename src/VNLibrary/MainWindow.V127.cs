@@ -210,7 +210,7 @@ public partial class MainWindow
     // Section 2: Discover tab (poster strip + the existing form)
     // =====================================================================================================================
 
-    private const double DItemW = 236, DItemH = 337, DGap = 28, DPitch = DItemW + DGap;
+    private const double DItemW = 224, DItemH = 126, DGap = 18, DPitch = DItemW + DGap; // v1.34 compact 16:9 cards
     private List<Views.DiscoverRow> _dPool = new();
     /// <summary>Pool indexes in strip order (Next and Right at the end append; Shuffle appends a new order).</summary>
     private readonly List<int> _dSeq = new();
@@ -225,13 +225,15 @@ public partial class MainWindow
     private void SetDiscoverX(double x) { TvDiscoverStrip.BeginAnimation(Canvas.LeftProperty, null); Canvas.SetLeft(TvDiscoverStrip, x); }
     private object? _dSource;
 
-    private bool TvDiscoverInStrip(DependencyObject? d) => d is Visual v && (TvDiscoverStrip.IsAncestorOf(v) || TvDiscoverStripHead.IsAncestorOf(v) || TvDiscoverStripEmpty.IsAncestorOf(v) || TvDiscoverStatus.IsAncestorOf(v));
+    private bool TvDiscoverInStrip(DependencyObject? d) => d is Visual v && (TvDiscoverStrip.IsAncestorOf(v) || TvDiscoverStripHead.IsAncestorOf(v) || TvDiscoverStripEmpty.IsAncestorOf(v) || TvDiscoverStatus.IsAncestorOf(v)
+        || TvDiscoverInfo.IsAncestorOf(v) || TvDiscoverPager.IsAncestorOf(v)); // v1.34 the preview's actions and screenshot selector
 
-    private int TvDiscoverVisible => PosterStrip.Visible(Math.Max(DItemW, TvDiscoverStripClip.ActualWidth - 46 - 40), DPitch, DItemW);
+    private int TvDiscoverVisible => PosterStrip.Visible(Math.Max(DItemW, TvDiscoverStripClip.ActualWidth - 28), DPitch, DItemW); // v1.34 14 px for the ring on each side
 
     /// <summary>The form's results changed (a search finished, failed or was cleared): a new set of posters arrives from the right.</summary>
     private void OnDiscoverResultsChanged()
     {
+        SaveDiscoverSource(); // v1.34 a search succeeded: its "Start from" is the saved choice
         if (!_tv) { _dSource = null; return; }
         Dispatcher.BeginInvoke(() => SyncTvDiscoverStrip(arrive: true), DispatcherPriority.Loaded);
     }
@@ -256,6 +258,7 @@ public partial class MainWindow
         if (arrive && _dPool.Count > 0 && TvDiscoverPage.IsVisible && !TvSheetOpen) ArriveFromRight(TvDiscoverStrip, DPitch);
         if (hadPosterFocus) { if (_dSeq.Count > 0) FocusTvDiscoverPoster(_dFocus); else FocusTvDiscoverStrip(); }
         NoteTvDiscoverArt(); // v1.33 a new set: its selected title's backdrop
+        PrefetchDiscoverMedia(_dPool); // v1.34 one request: every suggestion's synopsis and screenshots
         Log.Info($"TV Discover strip: {_dPool.Count} suggestion(s){(arrive ? " arrived" : "")}; focus was {(had is null ? "none" : System.Windows.Automation.AutomationProperties.GetName(had))}{(hadPosterFocus ? " → first poster" : "")}; now {PadNavigator.DescribeFocus(this)}");
     }
 
@@ -273,50 +276,17 @@ public partial class MainWindow
         RefreshTvDiscoverBadges();
     }
 
+    /// <summary>v1.34 a compact rail card (see <see cref="BuildRailCard"/>); a click selects it, a click on the selected one opens its actions.</summary>
     private FrameworkElement BuildTvDiscoverPoster(Views.DiscoverRow r)
     {
-        var face = new Grid { Background = DiscoverFaceBrush }; // v1.33 opaque: the backdrop never shows through a poster
-        object? cover = r.HasCover ? r : null;
-        if (cover is null)
-            face.Children.Add(new TextBlock
-            {
-                Text = r.Title, FontFamily = (FontFamily)FindResource("SerifHeadingFont"), FontStyle = FontStyles.Italic, FontSize = 24, TextWrapping = TextWrapping.Wrap,
-                TextTrimming = TextTrimming.WordEllipsis, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16), MaxHeight = 200,
-                Foreground = (Brush)FindResource("T_FFEADFD9"),
-            });
-        else
+        var item = BuildRailCard(r, "dposter", DItemW, DItemH, DGap);
+        var b = (Button)((Panel)item).Children[0];
+        b.Click += (_, _) =>
         {
-            // v1.31 bound: the cover appears when the shared download finishes (no per-poster web request)
-            var img = new Image { Stretch = Stretch.UniformToFill };
-            img.SetBinding(Image.SourceProperty, new System.Windows.Data.Binding(nameof(Views.DiscoverRow.Cover)) { Source = r });
-            face.Children.Add(img);
-        }
-        if (cover is null && r.CoverNote.Length > 0)
-            face.Children.Add(new TextBlock { Text = r.CoverNote, FontSize = 15, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(12, 0, 12, 14), Foreground = (Brush)FindResource("MutedBrush") });
-        // v1.33 neighbours are darkened by this layer over the cover (never by the poster's opacity, which showed the backdrop)
-        face.Children.Add(new Border { Tag = "dim", Background = Brushes.Black, Opacity = 0, IsHitTestVisible = false });
-        // Saved / in your library: one small pill at the top (updated in place, never rebuilt)
-        var badgeText = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
-        var badge = new Border
-        {
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10), Padding = new Thickness(10, 3, 11, 4),
-            CornerRadius = new CornerRadius(11), Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x12, 0x0D, 0x0F)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)),
-            BorderThickness = new Thickness(1), Child = badgeText, Visibility = Visibility.Collapsed,
+            int seq = TvDiscoverStrip.Children.IndexOf(item);
+            if (seq >= 0 && seq != _dFocus) { FocusTvDiscoverPoster(seq); Cue(UiCue.Navigate, "suggestion"); return; }
+            OpenTvDiscoverSheet(r, b);
         };
-        face.Children.Add(badge);
-        var b = new Button { Style = (Style)FindResource("TvCover"), Width = DItemW, Height = DItemH, Tag = "dposter", DataContext = r, Content = face };
-        System.Windows.Automation.AutomationProperties.SetName(b, r.AccessibleName);
-        b.Click += (_, _) => OpenTvDiscoverSheet(r, b);
-        var item = new StackPanel { Width = DItemW, Margin = new Thickness(0, 0, DGap, 0) };
-        item.Children.Add(b);
-        item.Children.Add(new TextBlock
-        {
-            Text = r.Title, Margin = new Thickness(2, 14, 2, 0), FontFamily = (FontFamily)FindResource("SerifSubheadingFont"), FontSize = 21, FontWeight = FontWeights.SemiBold,
-            LineHeight = 26, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, TextWrapping = TextWrapping.Wrap, MaxHeight = 52, TextTrimming = TextTrimming.WordEllipsis,
-            Foreground = (Brush)FindResource("T_FFF8F1EC"),
-        });
-        item.Children.Add(new TextBlock { Text = r.Reason, Margin = new Thickness(2, 4, 2, 0), FontSize = 17, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (Brush)FindResource("AccentHoverBrush"), ToolTip = r.Reason });
         return item;
     }
 
@@ -328,7 +298,7 @@ public partial class MainWindow
         var saved = Wishlist.Items().Select(i => i.VnId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var item in TvDiscoverStrip.Children.OfType<Panel>())
         {
-            if (item.Children[0] is not Button { DataContext: Views.DiscoverRow r, Content: Grid face } || face.Children[^1] is not Border badge) continue;
+            if (item.Children[0] is not Button { DataContext: Views.DiscoverRow r, Content: Grid face } || face.Children.OfType<Border>().FirstOrDefault(x => x.Tag is "badge") is not Border badge) continue;
             var mine = LibraryEditionsOf(r.Result.Vn.Id);
             int q = mine.Select(m => _queue.IndexOf(m.Id)).Where(i => i >= 0).DefaultIfEmpty(-1).Min();
             string? text = q >= 0 ? $"Play Next #{q + 1}" : saved.Contains(r.Result.Vn.Id) ? "Saved" : r.Owned || mine.Count > 0 ? "In your library" : null;
@@ -336,6 +306,7 @@ public partial class MainWindow
             badge.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
         }
         if (_discover?.Applied is { } ap && _dPool.Count > 0) TvDiscoverSummary.Text = ap.Summary + SavedShownNote(ap.State.HideWanted); // v1.32
+        UpdateTvDiscoverSave(); // v1.34 the preview's Save / Saved follows
     }
 
     private List<EntryViewModel> LibraryEditionsOf(string vnId) =>
@@ -382,22 +353,14 @@ public partial class MainWindow
         QueueTvHints();
     }
 
-    /// <summary>Right at the last poster: with more suggestions than fit, the next ones keep coming in from the right (they repeat).</summary>
+    /// <summary>v1.34 Left / Right in the rail: the neighbouring suggestion; the rail ends at its first and last card (no wraparound,
+    /// so the position "12 / 30" is always the real one).</summary>
     private void TvDiscoverStep(int dir)
     {
         int to = _dFocus + dir;
-        if (to >= _dSeq.Count)
-        {
-            if (_dPool.Count <= TvDiscoverVisible) return; // all in view already
-            AppendTvDiscover(1);
-        }
-        else if (to < 0)
-        {
-            if (_dPool.Count <= TvDiscoverVisible) return;
-            PrependTvDiscover();
-            to = 0;
-        }
+        if (to < 0 || to >= _dSeq.Count) { NudgeTvDiscover(); return; }
         FocusTvDiscoverPoster(to);
+        Cue(UiCue.Navigate, "suggestion");
     }
 
     private int NextPoolIndex(int poolIndex)
@@ -435,51 +398,42 @@ public partial class MainWindow
 
     private void TvDiscoverPage_Next(string how)
     {
-        int v = TvDiscoverVisible;
+        int v = TvDiscoverVisible, n = _dSeq.Count;
         if (_dPool.Count == 0) return;
-        if (_dPool.Count <= v) { NudgeTvDiscover(); Log.Info($"TV Discover: {how} — all {_dPool.Count} suggestion(s) already in view"); _vm.SetStatus("All suggestions are in view. Find suggestions again for more."); return; }
-        bool onPoster = PadNavigator.FocusOf(this) is FrameworkElement { Tag: "dposter" };
+        int last = Math.Max(0, n - v);
+        if (_dStart >= last && _dFocus >= n - 1) { NudgeTvDiscover(); Log.Info($"TV Discover: {how} — at the end of the {n} suggestion(s)"); _vm.SetStatus("That's the last suggestion. Shuffle or Refine for others."); return; }
+        // v1.34 the next set of cards (the last set stops at the end); the selection moves with it
         int offset = Math.Clamp(_dFocus - _dStart, 0, v - 1);
-        int newStart = _dStart + v;
-        if (_dSeq.Count < newStart + v) AppendTvDiscover(newStart + v - _dSeq.Count);
+        int newStart = Math.Min(_dStart + v, last);
+        int focus = newStart == _dStart ? n - 1 : Math.Min(n - 1, newStart + offset);
         _dStart = newStart;
-        _dFocus = newStart + offset;
+        bool onPoster = PadNavigator.FocusOf(this) is FrameworkElement { Tag: "dposter" };
         GlideTvDiscover();
+        _dFocus = focus;
         UpdateTvDiscoverFocusable();
-        if (onPoster) FocusTvDiscoverPoster(_dFocus);
-        Log.Info($"TV Discover: {how} → posters {_dStart + 1}–{_dStart + v} ({TvMotion})");
+        if (onPoster) FocusTvDiscoverPoster(_dFocus); else { UpdateTvDiscoverCount(); NoteTvDiscoverArt(); }
+        Log.Info($"TV Discover: {how} → cards {_dStart + 1}–{Math.Min(n, _dStart + v)} of {n}, selected {_dFocus + 1} ({TvMotion})");
     }
 
     /// <summary>Shuffle: a new order; its first set arrives from the right (the shown posters go last in the new order).</summary>
     private void TvDiscoverShuffle_Click(object sender, RoutedEventArgs e)
     {
-        int n = _dPool.Count, v = TvDiscoverVisible;
+        int n = _dPool.Count;
         if (n < 2) return;
+        // v1.34 a new order of the same suggestions (the shown ones go last); the rail starts again at its first card
+        int v = TvDiscoverVisible;
         var shown = _dSeq.Skip(_dStart).Take(v).ToHashSet();
         var rest = Enumerable.Range(0, n).Where(i => !shown.Contains(i)).OrderBy(_ => _shuffleRandom.Next()).ToList();
         var again = shown.OrderBy(_ => _shuffleRandom.Next()).ToList();
         _dOrder = rest.Concat(again).ToList();
         bool onPoster = PadNavigator.FocusOf(this) is FrameworkElement { Tag: "dposter" };
-        if (n <= v)
-        {
-            // Everything fits: the new order replaces the posters and arrives from the right.
-            _dSeq.Clear(); _dSeq.AddRange(_dOrder);
-            _dStart = 0; _dFocus = 0;
-            RebuildTvDiscoverStrip();
-            SetDiscoverX(0);
-            ArriveFromRight(TvDiscoverStrip, DPitch);
-        }
-        else
-        {
-            int newStart = _dSeq.Count;
-            foreach (var i in _dOrder.Take(v)) { _dSeq.Add(i); TvDiscoverStrip.Children.Add(BuildTvDiscoverPoster(_dPool[i])); }
-            RefreshTvDiscoverBadges();
-            _dStart = newStart; _dFocus = newStart;
-            GlideTvDiscover();
-            UpdateTvDiscoverFocusable();
-        }
-        if (onPoster) FocusTvDiscoverPoster(_dFocus);
-        Log.Info($"TV Discover: shuffled {n} suggestion(s); first now '{_dPool[_dSeq[_dStart]].Title}' ({TvMotion})");
+        _dSeq.Clear(); _dSeq.AddRange(_dOrder);
+        _dStart = 0; _dFocus = 0;
+        RebuildTvDiscoverStrip();
+        SetDiscoverX(0);
+        ArriveFromRight(TvDiscoverStrip, DPitch);
+        if (onPoster) FocusTvDiscoverPoster(0); else { UpdateTvDiscoverFocusable(); UpdateTvDiscoverCount(); NoteTvDiscoverArt(); }
+        Log.Info($"TV Discover: shuffled {n} suggestion(s); first now '{_dPool[_dSeq[0]].Title}' ({TvMotion})");
     }
 
     private void TvDiscoverFind_Click(object sender, RoutedEventArgs e)
@@ -502,6 +456,7 @@ public partial class MainWindow
     /// <summary>After a glide: posters far behind are dropped (no visible change), so an endless strip stays small.</summary>
     private void TrimTvDiscover()
     {
+        if (_dSeq.Count == _dOrder.Count) return; // v1.34 the rail holds every suggestion once (nothing to drop)
         int v = TvDiscoverVisible, drop = _dStart - v; // keep one set behind for Left
         if (drop <= 0) return;
         for (int k = 0; k < drop; k++) { _dSeq.RemoveAt(0); TvDiscoverStrip.Children.RemoveAt(0); }
@@ -627,13 +582,13 @@ public partial class MainWindow
             return;
         }
         // The strip and its buttons
+        if (HandleTvDiscoverBrowse(f!, cmd)) return; // v1.34 the preview's actions and screenshot selector, Up from the rail
         if (f!.Tag is "dposter")
         {
             switch (cmd)
             {
                 case NavCommand.Left or NavCommand.Right: TvDiscoverStep(cmd == NavCommand.Right ? 1 : -1); return;
-                case NavCommand.Up: PadNavigator.SetFocus(TvDiscoverRefine); TvDiscoverScroll.ScrollToVerticalOffset(0); UpdateTvDiscoverCount(); QueueTvHints(); return; // v1.31 Refine is first
-                case NavCommand.Down: if (TvDiscoverRetry.IsVisible) { PadNavigator.SetFocus(TvDiscoverRetry); QueueTvHints(); } return; // v1.30 the form is gone
+                case NavCommand.Down: return; // v1.34 the rail is the bottom of the page
                 case NavCommand.Accept or NavCommand.Menu: if (f.DataContext is Views.DiscoverRow r) OpenTvDiscoverSheet(r, f); return;
                 case NavCommand.Details: if (f.DataContext is Views.DiscoverRow dr) OpenTvDiscoverDetails(dr, "Y"); return; // v1.30
                 case NavCommand.Back: PadNavigator.SetFocus(TvTabDiscover); QueueTvHints(); return;
@@ -647,13 +602,14 @@ public partial class MainWindow
                 if (side is not null) QueueTvHints();
                 return;
             case NavCommand.Up:
-                if (ReferenceEquals(f, TvDiscoverRetry) || (ReferenceEquals(f, TvDiscoverFind) && TvDiscoverRefine.IsVisible)) { FocusTvDiscoverStrip(); if (ReferenceEquals(PadNavigator.FocusOf(this), TvDiscoverFind)) PadNavigator.SetFocus(TvDiscoverRefine); QueueTvHints(); return; }
+                // v1.34 Retry (under the heading) and the empty rail's Find go up to Refine; the heading goes up to the tabs
+                if (ReferenceEquals(f, TvDiscoverRetry) || ReferenceEquals(f, TvDiscoverFind)) { PadNavigator.SetFocus(TvDiscoverRefine); QueueTvHints(); return; }
                 PadNavigator.SetFocus(TvTabDiscover); QueueTvHints(); return;
             case NavCommand.Down:
-                if (ReferenceEquals(f, TvDiscoverRetry)) return;
-                if (_dSeq.Count > 0 && !ReferenceEquals(f, TvDiscoverFind)) FocusTvDiscoverPoster(_dFocus);
-                else if (TvDiscoverFind.IsVisible && !ReferenceEquals(f, TvDiscoverFind)) PadNavigator.SetFocus(TvDiscoverFind);
-                else if (TvDiscoverRetry.IsVisible) PadNavigator.SetFocus(TvDiscoverRetry);
+                if (ReferenceEquals(f, TvDiscoverFind)) return;
+                if (TvDiscoverRetry.IsVisible && !ReferenceEquals(f, TvDiscoverRetry)) PadNavigator.SetFocus(TvDiscoverRetry);
+                else if (_dSeq.Count > 0) { if (TvDiscoverSave.IsVisible) PadNavigator.SetFocus(TvDiscoverSave); else FocusTvDiscoverPoster(_dFocus); }
+                else if (TvDiscoverFind.IsVisible) PadNavigator.SetFocus(TvDiscoverFind);
                 QueueTvHints();
                 return;
             case NavCommand.Accept: PadNavigator.Activate(f); QueueTvHints(); return;

@@ -39,6 +39,13 @@ public partial class MainWindow
         };
         TvLibCarouselClip.SizeChanged += (_, e) => { if (e.WidthChanged) { CentreLibCarousel(); LibCar.Place(animate: false); } };
         TvLibCarousel.SizeChanged += (_, e) => { if (e.HeightChanged) { CentreLibCarousel(); LibCar.Place(animate: false); } };
+        // v1.34 as on Continue: built while hidden, it is fitted and placed when it shows (never with the placeholder centre)
+        TvLibCarouselClip.IsVisibleChanged += (_, _) =>
+        {
+            if (!TvLibCarouselClip.IsVisible || LibCar.Items.Count == 0) return;
+            TvLibCarouselClip.UpdateLayout();
+            CentreLibCarousel(); LibCar.Place(animate: false);
+        };
     }
 
     /// <summary>
@@ -71,7 +78,9 @@ public partial class MainWindow
             var img = new Image { Stretch = Stretch.UniformToFill };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
             img.SetBinding(Image.SourceProperty, new Binding(nameof(EntryViewModel.Cover)));
-            var b = new Button { Style = (Style)FindResource("TvRailCover"), Tag = "cover", DataContext = vm, Width = LibCar.Geometry.Width, Height = LibCar.Geometry.Height, Content = img };
+            // v1.34 the Grid's favourite star in the cover's top-right corner (every cover, neighbours too; bound, so it follows edits)
+            var face = new Grid { Children = { img, CarouselFavoriteBadge() } };
+            var b = new Button { Style = (Style)FindResource("TvRailCover"), Tag = "cover", DataContext = vm, Width = LibCar.Geometry.Width, Height = LibCar.Geometry.Height, Content = face };
             AutomationProperties.SetName(b, vm.Title);
             b.Click += LibCarousel_Click;
             LibCar.Prepare(b);
@@ -82,6 +91,22 @@ public partial class MainWindow
         LibCar.Place(animate: false);
         UpdateLibCarouselInfo();
         Log.Info($"TV Library carousel: {LibCar.Items.Count} cover(s), selected {LibCar.Index + 1}");
+    }
+
+    /// <summary>v1.34 the same badge as the TV Grid's favourite (a dark disc with a light outline and the accent star).</summary>
+    private FrameworkElement CarouselFavoriteBadge()
+    {
+        var star = new TextBlock { Style = (Style)FindResource("Icon"), Text = "", FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        star.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        var disc = new Border
+        {
+            Width = 38, Height = 38, CornerRadius = new CornerRadius(19), Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x10, 0x0C, 0x0E)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1.5),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 10, 0), IsHitTestVisible = false, Child = star,
+        };
+        AutomationProperties.SetName(disc, "Favorite");
+        disc.SetBinding(VisibilityProperty, new Binding(nameof(EntryViewModel.IsFavorite)) { Converter = (IValueConverter)FindResource("BoolVis") });
+        return disc;
     }
 
     private void LibCarousel_Click(object sender, RoutedEventArgs e)
@@ -169,32 +194,6 @@ public partial class MainWindow
 
     // ---------- Discover rail: the carousel's emphasis on the selected poster ----------
 
-    /// <summary>The selected suggestion full size, its neighbours smaller and softer (as in the carousel); Off: at once.</summary>
-    private void EmphasizeTvDiscover()
-    {
-        int ms = Motion.StripGlide(TvMotion);
-        var dur = TimeSpan.FromMilliseconds(ms);
-        for (int i = 0; i < TvDiscoverStrip.Children.Count; i++)
-        {
-            if (TvDiscoverPoster(i) is not FrameworkElement b) continue;
-            int d = Math.Abs(i - _dFocus);
-            // v1.33 the poster stays fully opaque; neighbours are darkened by a black layer over the cover itself (v1.31 faded the
-            // whole poster to 0.86 / 0.72, so the backdrop — even its text — showed through the covers).
-            double scale = d == 0 ? 1 : 0.86, dim = d == 0 ? 0 : d == 1 ? 0.18 : 0.32;
-            if (b.RenderTransform is not ScaleTransform st) { b.RenderTransformOrigin = new Point(0.5, 1); b.RenderTransform = st = new ScaleTransform(1, 1); }
-            b.BeginAnimation(OpacityProperty, null); b.Opacity = 1;
-            var shade = (b as Button)?.Content is Grid face ? face.Children.OfType<Border>().FirstOrDefault(x => x.Tag is "dim") : null;
-            if (ms == 0)
-            {
-                st.BeginAnimation(ScaleTransform.ScaleXProperty, null); st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                st.ScaleX = st.ScaleY = scale;
-                if (shade is not null) { shade.BeginAnimation(OpacityProperty, null); shade.Opacity = dim; }
-                continue;
-            }
-            var sa = new DoubleAnimation(scale, dur) { EasingFunction = MotionEase };
-            st.BeginAnimation(ScaleTransform.ScaleXProperty, sa);
-            st.BeginAnimation(ScaleTransform.ScaleYProperty, sa);
-            shade?.BeginAnimation(OpacityProperty, new DoubleAnimation(dim, dur) { EasingFunction = MotionEase });
-        }
-    }
+    /// <summary>v1.34 the compact rail: the selected card outlined and clear, its neighbours darker (over the picture; never transparent).</summary>
+    private void EmphasizeTvDiscover() => MarkRailCards(TvDiscoverStrip, _dFocus);
 }

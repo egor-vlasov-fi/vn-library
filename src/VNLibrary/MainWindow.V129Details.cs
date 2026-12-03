@@ -620,7 +620,7 @@ public partial class MainWindow
         TvDetailsShots.BeginAnimation(Canvas.LeftProperty, null);
         Canvas.SetLeft(TvDetailsShots, StripLeft);
         UpdateTvStripCount();
-        if (_tvGallery) { _galIndex = -1; SelectTvGalleryShot(startAt, total == 0 ? TvDetailsNoShots.Text : null); } // v1.32
+        if (_tvGallery) { _galIndex = -1; TvGalleryPreview.Source = null; SelectTvGalleryShot(startAt, total == 0 ? TvDetailsNoShots.Text : null); } // v1.32 (v1.34: never the other source's picture)
         if (total == 0) return;
         Dispatcher.BeginInvoke(() => FollowTvStrip(startAt, animate: false), DispatcherPriority.Loaded);
         Log.Info($"TV Mode: details filmstrip for '{vm}': {where}, {total} frame(s)");

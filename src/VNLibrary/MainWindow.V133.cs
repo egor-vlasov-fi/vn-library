@@ -119,6 +119,7 @@ public partial class MainWindow
     private void NoteTvDiscoverArt()
     {
         if (!_tv || !DiscoverOpen) return;
+        ShowDiscoverPreview(); // v1.34 the preview follows the selection (its own versions)
         string? id = DiscoverArtRow?.Result.Vn.Id;
         if (id == _dArtId) return;
         UpdateTvArt();
