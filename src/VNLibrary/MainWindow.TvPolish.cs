@@ -90,6 +90,7 @@ public partial class MainWindow
         // v1.22: the bumper glyphs sit on the tab each bumper goes to (Library ↔ Continue ↔ Want to read).
         bool onLibrary = _tvPage == LibraryPage.Library, onContinue = _tvPage == LibraryPage.Continue, onWant = _tvPage == LibraryPage.WantToRead;
         UpdateTvTabGlyphs(); // v1.27 five tabs: LB / RB on the neighbouring tabs
+        UpdateTvShotTabGlyphs(); // v1.33 Gallery View: LB / RB on the screenshot sources
         TvEscGlyph.Content = _tvPadPrompts ? null : KeyGlyph("Esc", 0.85);
         TvWindowGlyph.Content = _tvPadPrompts ? PadGlyph("≡", 0.8) : null;
         TvWantMoreGlyph.Content = _tvPadPrompts ? PadGlyph("X", 0.8) : null;
@@ -578,7 +579,7 @@ public partial class MainWindow
     private void PrepareTvShots(EntryViewModel vm, bool keepSource = false)
     {
         int vndb = vm.Gallery.Count, mine = vm.Personal.Count;
-        if (!keepSource) _tvShotSource = ShotSourcePick.Default(vndb, mine, _tvShotChoice);
+        if (!keepSource) { _tvShotSource = ShotSourcePick.Default(vndb, mine, _tvShotChoice); _galPos.Clear(); } // v1.33 a new title starts at its first pictures
         TvShotCountVndb.Text = vndb.ToString();
         TvShotCountMine.Text = mine.ToString();
         System.Windows.Automation.AutomationProperties.SetName(TvShotTabVndb, $"VNDB screenshots, {vndb} (details)");
@@ -587,6 +588,7 @@ public partial class MainWindow
         TvShotTabVndb.IsChecked = _tvShotSource == ShotSource.Vndb;
         TvShotTabMine.IsChecked = _tvShotSource == ShotSource.Mine;
         _tvSyncingShotTabs = false;
+        UpdateTvShotTabGlyphs(); // v1.33
     }
 
     private void TvShotTab_Checked(object sender, RoutedEventArgs e)

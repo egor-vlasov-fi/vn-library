@@ -178,18 +178,23 @@ public partial class MainWindow
         {
             if (TvDiscoverPoster(i) is not FrameworkElement b) continue;
             int d = Math.Abs(i - _dFocus);
-            double scale = d == 0 ? 1 : 0.86, opacity = d == 0 ? 1 : d == 1 ? 0.86 : 0.72;
+            // v1.33 the poster stays fully opaque; neighbours are darkened by a black layer over the cover itself (v1.31 faded the
+            // whole poster to 0.86 / 0.72, so the backdrop — even its text — showed through the covers).
+            double scale = d == 0 ? 1 : 0.86, dim = d == 0 ? 0 : d == 1 ? 0.18 : 0.32;
             if (b.RenderTransform is not ScaleTransform st) { b.RenderTransformOrigin = new Point(0.5, 1); b.RenderTransform = st = new ScaleTransform(1, 1); }
+            b.BeginAnimation(OpacityProperty, null); b.Opacity = 1;
+            var shade = (b as Button)?.Content is Grid face ? face.Children.OfType<Border>().FirstOrDefault(x => x.Tag is "dim") : null;
             if (ms == 0)
             {
                 st.BeginAnimation(ScaleTransform.ScaleXProperty, null); st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                st.ScaleX = st.ScaleY = scale; b.BeginAnimation(OpacityProperty, null); b.Opacity = opacity;
+                st.ScaleX = st.ScaleY = scale;
+                if (shade is not null) { shade.BeginAnimation(OpacityProperty, null); shade.Opacity = dim; }
                 continue;
             }
             var sa = new DoubleAnimation(scale, dur) { EasingFunction = MotionEase };
             st.BeginAnimation(ScaleTransform.ScaleXProperty, sa);
             st.BeginAnimation(ScaleTransform.ScaleYProperty, sa);
-            b.BeginAnimation(OpacityProperty, new DoubleAnimation(opacity, dur) { EasingFunction = MotionEase });
+            shade?.BeginAnimation(OpacityProperty, new DoubleAnimation(dim, dur) { EasingFunction = MotionEase });
         }
     }
 }

@@ -507,6 +507,7 @@ public partial class MainWindow
     private bool WantPanelMove(FrameworkElement f, NavCommand cmd)
     {
         bool inPanel = TvWantPanel.IsAncestorOf(f);
+        if (f.Tag is "wcover" && cmd is NavCommand.Up or NavCommand.Down && TvWantList.IsAncestorOf(f) && WantGridMove(f, cmd)) return true; // v1.33
         if (f.Tag is "wcover" && cmd == NavCommand.Right)
         {
             var next = PadNavigator.Move(TvWantList, cmd, null);
@@ -646,6 +647,7 @@ public partial class MainWindow
                 case NavCommand.Menu when inPanel && f!.Tag is "dshot": OpenTvShotSheet(f); break; // v1.25 picture actions on its thumbnail
                 case NavCommand.Menu when _tvReadMore: break;
                 case NavCommand.Menu: OpenTvGameMenu(inPanel && f!.Tag is "dplay" or "dmore" or "dnote" or "dstatus" or "dclose" ? f : TvDetailsPlay); break;
+                case NavCommand.PrevTab or NavCommand.NextTab when TvGallerySourceKey(cmd): break; // v1.33 Gallery View: LB My screenshots, RB VNDB
                 case NavCommand.PrevTab or NavCommand.NextTab:
                     CloseTvDetails("page changed", refocus: false, animate: false);
                     StepTab(cmd == NavCommand.NextTab ? 1 : -1, cmd == NavCommand.NextTab ? "RB" : "LB");
@@ -803,6 +805,7 @@ public partial class MainWindow
         if (!_tv) return;
         int v = ++_tvArtVersion;
         if (ApplyTvBackgroundOverride(v)) return; // v1.26 fixed image or theme background
+        if (ShowTvDiscoverArt(v)) return; // v1.33 Discover: the focused suggestion's own backdrop
         var wantArt = WantArtSubject(); // v1.23: on Want to read, the focused saved work's cached wide art (or the theme)
         var entry = _tvPage == LibraryPage.WantToRead ? null : _vm.Selected?.Model;
         var paths = S.Paths; var shots = S.Screenshots;

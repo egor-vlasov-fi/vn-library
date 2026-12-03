@@ -2860,6 +2860,7 @@
                                         <RadioButton x:Name="TvShotTabMine" Tag="dtabm" GroupName="TvShotSource" Style="{StaticResource TvTextTab}" Checked="TvShotTab_Checked"
                                                      AutomationProperties.Name="My screenshots (details)">
                                             <StackPanel Orientation="Horizontal">
+                                                <ContentControl x:Name="TvShotTabMineLb" Focusable="False" IsTabStop="False" Margin="0,0,10,0" VerticalAlignment="Center" Visibility="Collapsed" />
                                                 <TextBlock Text="My screenshots" />
                                                 <TextBlock x:Name="TvShotCountMine" Margin="9,0,0,0" Opacity="0.7" />
                                             </StackPanel>
@@ -2869,6 +2870,7 @@
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="VNDB" />
                                                 <TextBlock x:Name="TvShotCountVndb" Margin="9,0,0,0" Opacity="0.7" />
+                                                <ContentControl x:Name="TvShotTabVndbRb" Focusable="False" IsTabStop="False" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
                                             </StackPanel>
                                         </RadioButton>
                                     </StackPanel>
@@ -3086,9 +3088,13 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <Grid Margin="0,0,18,0" VerticalAlignment="Center">
+                                    <!-- v1.33 the same height as Match and Clear tags beside it (56), centred on one line; the icon and the
+                                         placeholder line up with the typed text, as in the Library search box -->
+                                    <Grid Margin="0,0,18,0" Height="56" VerticalAlignment="Center">
                                         <TextBox x:Name="TvRefSearch" Style="{StaticResource TvSearch}" Tag="refsearch" Width="420" AutomationProperties.Name="Search all VNDB tags" />
-                                        <TextBlock x:Name="TvRefSearchHint" Text="Search all VNDB tags…" FontSize="21" Margin="26,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{DynamicResource T_FFEADFD9}" />
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="20" Margin="20,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False" />
+                                        <TextBlock x:Name="TvRefSearchHint" Text="Search all VNDB tags…" FontSize="21" Margin="54,0,0,1" VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{DynamicResource T_FFEADFD9}" />
                                     </Grid>
                                     <Button x:Name="TvRefMode" Grid.Column="1" Tag="refmode" Style="{StaticResource TvButton}" Click="TvRefMode_Click" Height="56" FontSize="21" Padding="22,0" Margin="0,0,14,0"
                                             VerticalAlignment="Center" AutomationProperties.Name="Tag matching" />

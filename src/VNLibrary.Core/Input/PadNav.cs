@@ -216,3 +216,45 @@ public static class SpatialNav
     private static double Gap(double a0, double a1, double b0, double b1) =>
         b1 < a0 ? a0 - b1 : b0 > a1 ? b0 - a1 : 0;
 }
+
+/// <summary>
+/// v1.33 Up / Down in a wrapping grid of equal cells (TV Want to read), by each cell's place in the whole grid rather than by
+/// what is on screen: an offscreen row above is still the row above, so Up never skips it for a header that happens to be
+/// nearer on screen.
+/// </summary>
+public static class GridNav
+{
+    /// <summary>Above the first row (the caller goes to the header).</summary>
+    public const int AboveFirst = -1;
+    /// <summary>Below the last row (the caller stays).</summary>
+    public const int BelowLast = -2;
+
+    /// <summary>
+    /// The cell Up / Down lands on from <paramref name="from"/>: the row above / below, the cell nearest the same column (a shorter
+    /// row gives its nearest cell). Rows are cells whose tops line up (within 2 units). <see cref="AboveFirst"/> /
+    /// <see cref="BelowLast"/> at the edges.
+    /// </summary>
+    public static int Step(IReadOnlyList<NavRect> cells, int from, bool up)
+    {
+        if (from < 0 || from >= cells.Count) throw new ArgumentOutOfRangeException(nameof(from));
+        var tops = new List<double>();
+        foreach (var c in cells.OrderBy(c => c.Y)) if (tops.Count == 0 || Math.Abs(c.Y - tops[^1]) >= 2) tops.Add(c.Y);
+        int RowOf(NavRect r) => tops.FindIndex(t => Math.Abs(t - r.Y) < 2);
+        int to = RowOf(cells[from]) + (up ? -1 : 1);
+        if (to < 0) return AboveFirst;
+        if (to >= tops.Count) return BelowLast;
+        double cx = cells[from].CX;
+        int best = -1;
+        for (int i = 0; i < cells.Count; i++)
+            if (RowOf(cells[i]) == to && (best < 0 || Math.Abs(cells[i].CX - cx) < Math.Abs(cells[best].CX - cx))) best = i;
+        return best;
+    }
+
+    /// <summary>The 1-based row of <paramref name="index"/> and the number of rows (for logs).</summary>
+    public static (int Row, int Rows) RowInfo(IReadOnlyList<NavRect> cells, int index)
+    {
+        var tops = new List<double>();
+        foreach (var c in cells.OrderBy(c => c.Y)) if (tops.Count == 0 || Math.Abs(c.Y - tops[^1]) >= 2) tops.Add(c.Y);
+        return (tops.FindIndex(t => Math.Abs(t - cells[index].Y) < 2) + 1, tops.Count);
+    }
+}

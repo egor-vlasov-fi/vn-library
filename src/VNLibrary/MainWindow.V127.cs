@@ -255,6 +255,7 @@ public partial class MainWindow
         SetDiscoverX(0);
         if (arrive && _dPool.Count > 0 && TvDiscoverPage.IsVisible && !TvSheetOpen) ArriveFromRight(TvDiscoverStrip, DPitch);
         if (hadPosterFocus) { if (_dSeq.Count > 0) FocusTvDiscoverPoster(_dFocus); else FocusTvDiscoverStrip(); }
+        NoteTvDiscoverArt(); // v1.33 a new set: its selected title's backdrop
         Log.Info($"TV Discover strip: {_dPool.Count} suggestion(s){(arrive ? " arrived" : "")}; focus was {(had is null ? "none" : System.Windows.Automation.AutomationProperties.GetName(had))}{(hadPosterFocus ? " → first poster" : "")}; now {PadNavigator.DescribeFocus(this)}");
     }
 
@@ -274,7 +275,7 @@ public partial class MainWindow
 
     private FrameworkElement BuildTvDiscoverPoster(Views.DiscoverRow r)
     {
-        var face = new Grid { Background = (Brush)FindResource("T_B30E0A0B") };
+        var face = new Grid { Background = DiscoverFaceBrush }; // v1.33 opaque: the backdrop never shows through a poster
         object? cover = r.HasCover ? r : null;
         if (cover is null)
             face.Children.Add(new TextBlock
@@ -293,6 +294,8 @@ public partial class MainWindow
         if (cover is null && r.CoverNote.Length > 0)
             face.Children.Add(new TextBlock { Text = r.CoverNote, FontSize = 15, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(12, 0, 12, 14), Foreground = (Brush)FindResource("MutedBrush") });
+        // v1.33 neighbours are darkened by this layer over the cover (never by the poster's opacity, which showed the backdrop)
+        face.Children.Add(new Border { Tag = "dim", Background = Brushes.Black, Opacity = 0, IsHitTestVisible = false });
         // Saved / in your library: one small pill at the top (updated in place, never rebuilt)
         var badgeText = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
         var badge = new Border
@@ -362,6 +365,7 @@ public partial class MainWindow
         PadNavigator.SetFocus(b);
         RevealInTvDiscover(b, top: true);
         UpdateTvDiscoverCount();
+        NoteTvDiscoverArt(); // v1.33
         QueueTvHints();
         return true;
     }

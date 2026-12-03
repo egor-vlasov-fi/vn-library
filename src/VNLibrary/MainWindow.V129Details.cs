@@ -363,7 +363,9 @@ public partial class MainWindow
             TvRoot.UpdateLayout();
             room = Room();
         }
-        int lines = Math.Clamp((int)Math.Floor(room / lh), 1, 6); // v1.30: up to six lines at rest
+        // v1.30: up to six lines at rest. v1.33 Gallery View: the left column has no filmstrip under it, so the preview takes the
+        // measured room (title, info, actions and UI size included) less one line of air above the footer, up to nine lines.
+        int lines = _tvGallery ? Math.Clamp((int)Math.Floor((room - lh) / lh), 1, 9) : Math.Clamp((int)Math.Floor(room / lh), 1, 6);
         bool hidden = total > lines;
         int shown = Math.Min(lines, total);
         if (hidden)
@@ -611,14 +613,16 @@ public partial class MainWindow
         _tvFrames = Enumerable.Range(0, total).Select(i => new TvShot(null, mine ? $"My screenshot {i + 1} of {total}" : $"Screenshot {i + 1} of {total} from VNDB", i, mine,
             mine ? (personal[i].FromSteam ? "Steam" : "VN Library") : "")).ToList();
         TvDetailsShots.ItemsSource = _tvFrames;
+        // v1.33 Gallery View: each source comes back to its own last picture while this title's Details stays open
+        int startAt = _tvGallery && total > 0 && _galPos.TryGetValue(source, out var kept) ? Math.Clamp(kept, 0, total - 1) : 0;
         _tvStripStart = 0;
-        _tvStripFocus = 0;
+        _tvStripFocus = startAt;
         TvDetailsShots.BeginAnimation(Canvas.LeftProperty, null);
         Canvas.SetLeft(TvDetailsShots, StripLeft);
         UpdateTvStripCount();
-        if (_tvGallery) SelectTvGalleryShot(0, total == 0 ? TvDetailsNoShots.Text : null); // v1.32
+        if (_tvGallery) { _galIndex = -1; SelectTvGalleryShot(startAt, total == 0 ? TvDetailsNoShots.Text : null); } // v1.32
         if (total == 0) return;
-        Dispatcher.BeginInvoke(() => FollowTvStrip(0, animate: false), DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(() => FollowTvStrip(startAt, animate: false), DispatcherPriority.Loaded);
         Log.Info($"TV Mode: details filmstrip for '{vm}': {where}, {total} frame(s)");
     }
 

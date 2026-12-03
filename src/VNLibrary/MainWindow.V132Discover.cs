@@ -172,6 +172,9 @@ public partial class MainWindow
         if (DdRow is not { } cur || _ddTrail.Count >= 8) return;
         var vn = new DiscoverVn(l.Id, l.Title);
         var row = new Views.DiscoverRow { Result = new DiscoverResult(vn, 0, $"{l.Label} of {cur.Title}", LibraryEditionsOf(l.Id).Count > 0), IsSaved = Wishlist.Contains(l.Id) };
+        // v1.33 a cover already decoded for this work (a suggestion, a step of the trail, a saved title) shows at once
+        row.Cover = _dPool.Concat(_ddList).Concat(_ddTrail.SelectMany(t => t.List)).FirstOrDefault(x => x.Result.Vn.Id == l.Id && x.Cover is not null)?.Cover
+            ?? (Wishlist.Get(l.Id) is { } saved ? Wishlist.Cover(saved, 460) : null);
         _ddTrail.Push((_ddList, _ddIndex, _ddOrder, _ddWant, cur.Title, l.Id, l.Label));
         _ddList = [row]; _ddIndex = 0; _ddOrder = [0]; _ddWant = false;
         BuildDdRail();
@@ -180,11 +183,23 @@ public partial class MainWindow
         Log.Info($"TV Discover details: {l.Label} {l.Id} '{l.Title}' opened from {cur.Result.Vn.Id} (step {_ddTrail.Count})");
         // Its cover arrives with the work's data (the rail and the art use it).
         if (!_ddVn.TryGetValue(l.Id, out var task) || task.IsFaulted) _ddVn[l.Id] = task = FetchDdVn(l.Id);
+        // Its own cover, downloaded through the app's cache when it was never seen. The picture belongs to this row only, so a
+        // late answer can never land on another title; the backdrop takes it only while this row is still the one shown.
         task.ContinueWith(t =>
         {
-            if (!t.IsCompletedSuccessfully || t.Result?.Image is not { } img || img.IsSensitive) return;
-            _ = RemoteImages.LoadAsync(img.Url, 460).ContinueWith(c => { if (c.IsCompletedSuccessfully && c.Result is { } bmp) { row.Cover = bmp; if (ReferenceEquals(DdRow, row) && TvDdArt.Opacity < 1) TvDdArt.Source = bmp; } },
-                TaskScheduler.FromCurrentSynchronizationContext());
+            if (!t.IsCompletedSuccessfully || t.Result is not { } got) { Log.Info($"TV Discover details: {l.Id} cover: work not loaded (fallback kept)"); return; }
+            if (got.Image is not { } img) { Log.Info($"TV Discover details: {l.Id} cover: none on VNDB (fallback kept)"); return; }
+            if (img.IsSensitive) { Log.Info($"TV Discover details: {l.Id} cover: hidden by the content filter (fallback kept)"); return; }
+            string? url = new[] { img.Url, img.Thumbnail }.FirstOrDefault(u => u is { Length: > 0 } && Uri.TryCreate(u, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host.EndsWith("vndb.org"));
+            if (url is null) { Log.Info($"TV Discover details: {l.Id} cover: no usable address (fallback kept)"); return; }
+            _ = RemoteImages.LoadAsync(url, 460).ContinueWith(c =>
+            {
+                if (!c.IsCompletedSuccessfully || c.Result is not { } bmp) { Log.Info($"TV Discover details: {l.Id} cover failed to load (fallback kept)"); return; }
+                bool shown = ReferenceEquals(DdRow, row) && TvDdOpen;
+                row.Cover = bmp;
+                if (shown && TvDdArt.Opacity < 1) TvDdArt.Source = bmp;
+                Log.Info($"TV Discover details: {l.Id} cover loaded ({(shown ? "shown" : "title no longer shown; kept on its own row only")})");
+            }, TaskScheduler.FromCurrentSynchronizationContext());
         }, TaskScheduler.FromCurrentSynchronizationContext());
         Dispatcher.BeginInvoke(() => { FocusDdActions(); }, DispatcherPriority.Loaded);
     }

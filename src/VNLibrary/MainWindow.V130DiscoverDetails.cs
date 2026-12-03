@@ -131,13 +131,12 @@ public partial class MainWindow
         {
             var r = _ddList[i];
             var face = new Grid { Background = (Brush)FindResource("T_B30E0A0B") };
-            if (r.HasCover)
-            {
-                var img = new Image { Stretch = Stretch.UniformToFill };
-                img.SetBinding(Image.SourceProperty, new System.Windows.Data.Binding(nameof(Views.DiscoverRow.Cover)) { Source = r });
-                face.Children.Add(img);
-            }
-            else face.Children.Add(new TextBlock { Text = r.Title, FontSize = 18, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10), Foreground = (Brush)FindResource("T_FFEADFD9") });
+            // v1.33 the title text is the fallback under the picture, and the picture is always bound: a linked work (Previous
+            // work / Sequel) starts without a known cover, and the one that arrives later used to have nothing to show it.
+            if (!r.HasCover) face.Children.Add(new TextBlock { Text = r.Title, FontSize = 18, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10), Foreground = (Brush)FindResource("T_FFEADFD9") });
+            var img = new Image { Stretch = Stretch.UniformToFill };
+            img.SetBinding(Image.SourceProperty, new System.Windows.Data.Binding(nameof(Views.DiscoverRow.Cover)) { Source = r });
+            face.Children.Add(img);
             int idx = i;
             var b = new Button { Style = (Style)FindResource("TvCover"), Width = DdW, Height = DdH, Tag = "ddrail", Content = face, DataContext = r };
             System.Windows.Automation.AutomationProperties.SetName(b, $"Suggestion: {r.Title}");

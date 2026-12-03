@@ -49,6 +49,7 @@ public partial class MainWindow
         _galIndex = -1;
         ShowTvDetailsLayoutParts();
         LayoutTvGallery();
+        UpdateTvShotTabGlyphs(); // v1.33
         if (!_galHooked) { _galHooked = true; TvDetails.SizeChanged += (_, _) => { if (TvDetailsOpen && _tvGallery) LayoutTvGallery(); }; }
 
         static void Move(FrameworkElement el, Panel to, int index)
@@ -116,6 +117,7 @@ public partial class MainWindow
             return;
         }
         index = Math.Clamp(index, 0, n - 1);
+        _galPos[_tvShotSource] = index; // v1.33 this source's place, for LB / RB and the tabs
         TvGalleryStripHost.Visibility = Visibility.Visible;
         TvGalleryCount.Text = $"{index + 1} / {n}";
         System.Windows.Automation.AutomationProperties.SetName(TvGalleryCount, $"Screenshot {index + 1} of {n}");
