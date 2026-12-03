@@ -181,6 +181,7 @@ public partial class MainWindow
     // ---------- Footer ----------
 
     private sealed record TvHint(string Pad, string Key, string Text, Action Run);
+    private string? _hintsLogged;
 
     /// <summary>The buttons that act on what has focus, each labelled with what it really does. Clicking a hint does the same.</summary>
     private void UpdateTvHints()
@@ -390,15 +391,19 @@ public partial class MainWindow
             if (pad && tag != "window") Add("≡", "", "Minimize / Exit", () => OpenWindowMenu(null, "footer"));
         }
 
-        TvHints.Children.Clear();
+        // v1.32 Settings shows its hints inside its own surface (the page covers the footer row)
+        var host = TvSettingsOpen && !TvControllerOpen && !TvSheetOpen ? TvSetHints : TvHints;
+        TvHints.Children.Clear(); TvSetHints.Children.Clear();
         foreach (var h in hints)
         {
             string glyph = pad ? h.Pad : h.Key;
             if (glyph.Length == 0) glyph = pad ? h.Key : h.Pad; // e.g. Ctrl+Enter has no controller button
             if (glyph.Length == 0) continue;
-            TvHints.Children.Add(HintView(glyph, h.Text, pad && h.Pad.Length > 0, h.Run));
+            host.Children.Add(HintView(glyph, h.Text, pad && h.Pad.Length > 0, h.Run));
         }
-        System.Windows.Automation.AutomationProperties.SetHelpText(TvHints, string.Join("; ", hints.Select(h => $"{(pad ? h.Pad : h.Key)}: {h.Text}")));
+        string said = string.Join("; ", hints.Select(h => $"{(pad ? h.Pad : h.Key)}: {h.Text}"));
+        System.Windows.Automation.AutomationProperties.SetHelpText(host, said);
+        if (DebugHooks && said != _hintsLogged) { _hintsLogged = said; Log.Info($"Hints{(ReferenceEquals(host, TvSetHints) ? " (Settings surface)" : "")}: {said}"); } // v1.32 verification
     }
 
     private FrameworkElement HintView(string glyph, string text, bool padGlyph, Action run)
@@ -544,6 +549,7 @@ public partial class MainWindow
         TvDetailsStatus.Text = vm.HasStatus ? vm.StatusText : "No status";
         TvDetailsEdition.Text = vm.DetailsEditionText;
         TvDetailsPlayInfo.Text = vm.PlayInfoText ?? "Not played yet";
+        if (_tvGallery) FillTvGalleryInfo(vm); // v1.32 Gallery View: total beside the status, last played on its own line
         System.Windows.Automation.AutomationProperties.SetName(TvDetailsPlayRow, $"Play information: {TvDetailsPlayInfo.Text}");
     }
 
@@ -701,7 +707,11 @@ public partial class MainWindow
         var rest = _vm.Filter with { Statuses = null };
         string criteria = rest.IsActive ? " · " + rest.Describe(_vm.TagName) : "";
         if (_vm.SavedFilters.Get(_vm.ActiveSavedFilterId) is { } savedF) criteria = $" · {savedF.Name}" + criteria;
-        TvFilterCount.Text = shown == all && criteria.Length == 0 ? $"{all} {(all == 1 ? "edition" : "editions")}" : $"{shown} of {all}{criteria}";
+        // v1.32 inside a collection the count is the collection's (v1.31 said "1 of 5": one of the whole library's five), and when
+        // nothing narrows it the collection header already says it, so it isn't repeated here.
+        bool inCollection = _vm.ActiveCollectionId is Guid acg;
+        if (inCollection) all = _vm.CollectionCount((Guid)_vm.ActiveCollectionId!);
+        TvFilterCount.Text = shown == all && criteria.Length == 0 ? (inCollection ? "" : $"{all} {(all == 1 ? "edition" : "editions")}") : $"{shown} of {all}{criteria}";
         TvNoResultsText.Text = searching && _vm.HasStatusFilter ? $"Nothing titled \"{_vm.SearchText.Trim()}\" with status {_vm.StatusFilterLabel}."
             : searching ? $"Nothing matches \"{_vm.SearchText.Trim()}\"."
             : _vm.HasStatusFilter ? $"No editions with status {_vm.StatusFilterLabel}." : "No editions match the current filter.";

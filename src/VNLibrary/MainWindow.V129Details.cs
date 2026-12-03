@@ -29,7 +29,10 @@ public partial class MainWindow
     private int _tvStripStart, _tvStripFocus;
     private List<TvShot> _tvFrames = new();
     private FrameworkElement? _tvDetailsLastAction, _tvDetailsLastMinor;
-    private const double FrameW = 360, FramePitch = 380, StripLeft = 92;
+    // v1.32 Gallery View uses the same filmstrip with smaller thumbnails inside its own column
+    private double FrameW => _tvGallery ? 240 : 360;
+    private double FramePitch => _tvGallery ? 256 : 380;
+    private double StripLeft => _tvGallery ? 26 : 92;
 
     // ---------- Open / close ----------
 
@@ -46,6 +49,8 @@ public partial class MainWindow
         _tvDetailsLastAction = _tvDetailsLastMinor = null;
         _tvDetailsSettled = false;
         _tvReadMore = false;
+        _tvReadOpener = null;
+        ApplyTvDetailsLayout(); // v1.32 Legacy View or Gallery View (TV Mode › Details layout)
         if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm;
         TvDetails.DataContext = vm;
         WatchTvDetails(vm);
@@ -93,11 +98,11 @@ public partial class MainWindow
             var textIn = TimeSpan.FromMilliseconds(ms * 0.8);
             // Before a delayed animation starts WPF shows the base value: start from the hidden state so nothing flashes.
             TvDetailsTop.Opacity = 0; TvDetailsShift.X = -Motion.Offset(level, 16);
-            TvDetailsShotsSection.Opacity = 0; TvDetailsStripShift.Y = Motion.Offset(level, 70);
+            TvShotsPanel.Opacity = 0; TvShotsShift.Y = Motion.Offset(level, 70);
             TvDetailsTop.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.3), EasingFunction = MotionEase });
             TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-Motion.Offset(level, 16), 0, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.3), EasingFunction = MotionEase });
-            TvDetailsShotsSection.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.45), EasingFunction = MotionEase });
-            TvDetailsStripShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, 70), 0, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.45), EasingFunction = MotionEase });
+            TvShotsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.45), EasingFunction = MotionEase });
+            TvShotsShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, 70), 0, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.45), EasingFunction = MotionEase });
             MeasureTvTransition($"details open{(first ? " (first)" : "")}", uiMs, ms);
         }
         else
@@ -147,8 +152,8 @@ public partial class MainWindow
         TvDetailsArtZoom.ScaleX = TvDetailsArtZoom.ScaleY = 1;
         TvDetailsTop.BeginAnimation(OpacityProperty, null); TvDetailsTop.Opacity = 1;
         TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, null); TvDetailsShift.X = 0;
-        TvDetailsShotsSection.BeginAnimation(OpacityProperty, null); TvDetailsShotsSection.Opacity = 1;
-        TvDetailsStripShift.BeginAnimation(TranslateTransform.YProperty, null); TvDetailsStripShift.Y = 0;
+        foreach (var panel in new FrameworkElement[] { TvDetailsShotsSection, TvGallery }) { panel.BeginAnimation(OpacityProperty, null); panel.Opacity = 1; }
+        foreach (var t in new[] { TvDetailsStripShift, TvGalleryShift }) { t.BeginAnimation(TranslateTransform.YProperty, null); t.Y = 0; }
     }
 
     private void CloseTvDetails(string how, bool refocus = true, bool animate = true)
@@ -220,8 +225,8 @@ public partial class MainWindow
         var quick = TimeSpan.FromMilliseconds(ms * 0.6);
         TvDetailsTop.BeginAnimation(OpacityProperty, new DoubleAnimation(0, quick));
         TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-Motion.Offset(level, 12), quick));
-        TvDetailsShotsSection.BeginAnimation(OpacityProperty, new DoubleAnimation(0, quick));
-        TvDetailsStripShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, 70), quick));
+        TvShotsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0, quick));
+        TvShotsShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, 70), quick));
         var bd = new DoubleAnimation(0, dur) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
         bd.Completed += (_, _) => Finish();
         _tvDetailsFinishClose = Finish; // v1.25: a press during the close ends it at once and then acts (Y right after B reopens)
@@ -260,7 +265,8 @@ public partial class MainWindow
             new(A(0.97), 0), new(A(0.93), edge * 0.72), new(A(0.80), edge), new(A(0.34), Math.Min(1, edge + 0.13)), new(A(0), Math.Min(1, edge + 0.28)),
         }, new Point(0, 0), new Point(1, 0));
         double stripTop = h * 0.66;
-        try { stripTop = TvDetailsShotsSection.TranslatePoint(new Point(), TvRoot).Y; } catch (InvalidOperationException) { }
+        if (!_tvGallery) try { stripTop = TvDetailsShotsSection.TranslatePoint(new Point(), TvRoot).Y; } catch (InvalidOperationException) { }
+        else stripTop = h * 0.78; // v1.32 Gallery View: only a soft floor under the thumbnails
         double bh = Math.Max(120, h - stripTop + h * 0.12);
         TvDetailsBottomScrim.Height = bh;
         TvDetailsBottomScrim.Background = new LinearGradientBrush(new GradientStopCollection
@@ -345,7 +351,7 @@ public partial class MainWindow
         }
         double top = 0;
         try { top = TvDetailsReadHost.TranslatePoint(new Point(), TvDetails).Y; } catch (InvalidOperationException) { }
-        TvDetailsMinor.Visibility = Visibility.Visible;
+        TvDetailsMinor.Visibility = _tvGallery ? Visibility.Collapsed : Visibility.Visible; // v1.32 Gallery View: Status / Note are in the game menu
         TvRoot.UpdateLayout();
         double Room() => TvDetails.ActualHeight - TvDetailsShotsSection.ActualHeight - top - TvDetailsActionsHost.ActualHeight - TvDetailsActionsHost.Margin.Top - 18;
         double room = Room();
@@ -391,13 +397,18 @@ public partial class MainWindow
         TvDetailsActionsHost.Visibility = Visibility.Visible;
         TvDetailsActionsHost.BeginAnimation(OpacityProperty, null); TvDetailsActionsHost.Opacity = 1;
         TvDetailsActionsShift.BeginAnimation(TranslateTransform.YProperty, null); TvDetailsActionsShift.Y = 0;
-        TvDetailsShotsSection.Visibility = Visibility.Visible;
         TvDetailsReadHost.BeginAnimation(HeightProperty, null);
         TvDetailsScrollBar.Visibility = Visibility.Collapsed;
         TvDetailsAbout.Focusable = false;
+        ShowTvDetailsLayoutParts(); // v1.32 the filmstrip (Legacy) or the gallery (Gallery View)
     }
 
-    private void TvDetailsMore_Click(object sender, RoutedEventArgs e) => SetTvReadMore(true, "Read more");
+    private void TvDetailsMore_Click(object sender, RoutedEventArgs e) { _tvReadOpener = TvDetailsMore; SetTvReadMore(true, "Read more"); }
+
+    /// <summary>v1.32 where focus goes when the full Synopsis closes: the control that opened it (Read more, or what had focus at Y).</summary>
+    private FrameworkElement? _tvReadOpener;
+    /// <summary>v1.32 Read more is offered (the synopsis is cut, or a newest save is listed), so Y opens the full Synopsis.</summary>
+    private bool TvSynopsisAvailable => TvDetailsOpen && !_tvReadMore && TvDetailsMore.Visibility == Visibility.Visible;
 
     /// <summary>A on the expanded synopsis: nothing to do (it is a reading position; B closes it).</summary>
     private void TvDetailsAbout_Click(object sender, RoutedEventArgs e) { }
@@ -417,6 +428,7 @@ public partial class MainWindow
         if (open)
         {
             TvDetailsDescription.Text = _tvDescFull; // v1.31 the whole synopsis (the preview was cut at a word)
+            WidenTvReadColumn(true); // v1.32 Gallery View: the synopsis takes the gallery's room too
             Cue(UiCue.Confirm, "Read more");
             TvDetailsInfo.Visibility = Visibility.Collapsed;
             TvDetailsSynopsisLabel.Visibility = Visibility.Visible;
@@ -428,7 +440,7 @@ public partial class MainWindow
             {
                 TvDetailsReadHost.BeginAnimation(HeightProperty, null); TvDetailsReadHost.Height = to;
                 TvDetailsActionsHost.Visibility = Visibility.Hidden;
-                TvDetailsShotsSection.Visibility = Visibility.Hidden;
+                TvShotsPanel.Visibility = Visibility.Hidden;
             }
             else
             {
@@ -437,9 +449,9 @@ public partial class MainWindow
                 grow.Completed += (_, _) => { if (_tvReadMore && TvDetailsOpen) { TvDetailsReadHost.BeginAnimation(HeightProperty, null); TvDetailsReadHost.Height = to; UpdateTvReadMask(); } };
                 TvDetailsReadHost.BeginAnimation(HeightProperty, grow);
                 var away = new DoubleAnimation(Motion.Offset(level, 110), TimeSpan.FromMilliseconds(ms * 0.7)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
-                away.Completed += (_, _) => { if (_tvReadMore && TvDetailsOpen) TvDetailsShotsSection.Visibility = Visibility.Hidden; };
-                TvDetailsStripShift.BeginAnimation(TranslateTransform.YProperty, away);
-                TvDetailsShotsSection.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(ms * 0.5)));
+                away.Completed += (_, _) => { if (_tvReadMore && TvDetailsOpen) TvShotsPanel.Visibility = Visibility.Hidden; };
+                TvShotsShift.BeginAnimation(TranslateTransform.YProperty, away);
+                TvShotsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(ms * 0.5)));
                 var actions = new DoubleAnimation(0, TimeSpan.FromMilliseconds(ms * 0.4));
                 actions.Completed += (_, _) => { if (_tvReadMore && TvDetailsOpen) TvDetailsActionsHost.Visibility = Visibility.Hidden; };
                 TvDetailsActionsHost.BeginAnimation(OpacityProperty, actions);
@@ -457,7 +469,8 @@ public partial class MainWindow
             TvDetailsSynopsisLabel.Visibility = Visibility.Collapsed;
             TvDetailsInfo.Visibility = Visibility.Visible;
             TvDetailsActionsHost.Visibility = Visibility.Visible;
-            TvDetailsShotsSection.Visibility = Visibility.Visible;
+            WidenTvReadColumn(false);
+            ShowTvDetailsLayoutParts();
             TvDetailsScrollBar.Visibility = Visibility.Collapsed;
             TvRoot.UpdateLayout();
             // The resting height: measured as at open (FitTvAbout), then animated to from where the host is now.
@@ -467,8 +480,8 @@ public partial class MainWindow
             {
                 TvDetailsActionsHost.BeginAnimation(OpacityProperty, null); TvDetailsActionsHost.Opacity = 1;
                 TvDetailsActionsShift.BeginAnimation(TranslateTransform.YProperty, null); TvDetailsActionsShift.Y = 0;
-                TvDetailsShotsSection.BeginAnimation(OpacityProperty, null); TvDetailsShotsSection.Opacity = 1;
-                TvDetailsStripShift.BeginAnimation(TranslateTransform.YProperty, null); TvDetailsStripShift.Y = 0;
+                TvShotsPanel.BeginAnimation(OpacityProperty, null); TvShotsPanel.Opacity = 1;
+                TvShotsShift.BeginAnimation(TranslateTransform.YProperty, null); TvShotsShift.Y = 0;
                 TvDetailsScroll.ScrollToTop();
             }
             else
@@ -480,15 +493,18 @@ public partial class MainWindow
                 // The synopsis shortens first; Play and the filmstrip come back as it clears their room. A delayed animation shows the
                 // base value until it starts, so the base values are set to where things are now (no flash).
                 var later = TimeSpan.FromMilliseconds(ms * 0.3);
-                TvDetailsStripShift.Y = TvDetailsStripShift.Y; TvDetailsShotsSection.Opacity = TvDetailsShotsSection.Opacity;
+                TvShotsShift.Y = TvShotsShift.Y; TvShotsPanel.Opacity = TvShotsPanel.Opacity;
                 TvDetailsActionsHost.Opacity = TvDetailsActionsHost.Opacity; TvDetailsActionsShift.Y = TvDetailsActionsShift.Y;
-                TvDetailsStripShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, dur) { EasingFunction = MotionEase, BeginTime = later });
-                TvDetailsShotsSection.BeginAnimation(OpacityProperty, new DoubleAnimation(1, dur) { EasingFunction = MotionEase, BeginTime = later });
+                TvShotsShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, dur) { EasingFunction = MotionEase, BeginTime = later });
+                TvShotsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(1, dur) { EasingFunction = MotionEase, BeginTime = later });
                 TvDetailsActionsHost.BeginAnimation(OpacityProperty, new DoubleAnimation(1, dur) { EasingFunction = MotionEase, BeginTime = later });
                 TvDetailsActionsShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, dur) { EasingFunction = MotionEase, BeginTime = later });
             }
-            var back = TvDetailsMore.IsVisible ? TvDetailsMore : TvDetailsPlay;
-            PadNavigator.SetFocus(back);
+            var opener = _tvReadOpener;
+            _tvReadOpener = null;
+            if (opener is { DataContext: TvShot shot } && TvDetailsShots.IsAncestorOf(opener)) FocusTvFrame(shot.Index); // v1.32 the same frame
+            else if (opener is not null && TvDetails.IsAncestorOf(opener) && opener.Focusable && opener.Visibility == Visibility.Visible && !ReferenceEquals(opener, TvDetailsAbout)) PadNavigator.SetFocus(opener);
+            else PadNavigator.SetFocus(TvDetailsMore.IsVisible ? TvDetailsMore : TvDetailsPlay);
             Log.Info($"TV Mode: Read more closed ({how}); focus {PadNavigator.DescribeFocus(this)}; filmstrip at {_tvStripFocus + 1}");
         }
         QueueTvHints();
@@ -566,6 +582,9 @@ public partial class MainWindow
         public string Label { get; } = label;
         public bool HasLabel => Label.Length > 0;
         internal bool Requested;
+        private bool _isCurrent;
+        /// <summary>v1.32 Gallery View: the thumbnail shown large (an accent bar; focus is the ring).</summary>
+        public bool IsCurrent { get => _isCurrent; set => Set(ref _isCurrent, value); }
     }
 
     private int TvStripVisible => PosterStrip.Visible(Math.Max(FrameW, TvDetailsStripClip.ActualWidth - StripLeft - 40), FramePitch, FrameW);
@@ -597,6 +616,7 @@ public partial class MainWindow
         TvDetailsShots.BeginAnimation(Canvas.LeftProperty, null);
         Canvas.SetLeft(TvDetailsShots, StripLeft);
         UpdateTvStripCount();
+        if (_tvGallery) SelectTvGalleryShot(0, total == 0 ? TvDetailsNoShots.Text : null); // v1.32
         if (total == 0) return;
         Dispatcher.BeginInvoke(() => FollowTvStrip(0, animate: false), DispatcherPriority.Loaded);
         Log.Info($"TV Mode: details filmstrip for '{vm}': {where}, {total} frame(s)");
@@ -661,6 +681,7 @@ public partial class MainWindow
         b.Focusable = true;
         PadNavigator.SetFocus(b);
         UpdateTvStripCount();
+        if (_tvGallery) SelectTvGalleryShot(index); // v1.32 the large preview follows
         QueueTvHints();
         return true;
     }
@@ -757,6 +778,7 @@ public partial class MainWindow
             }
             return null;
         }
+        if (_tvGallery) return TvGalleryNavMove(f, cmd); // v1.32 two columns: actions on the left, source tabs and thumbnails on the right
         var rows = new List<List<FrameworkElement>>
         {
             PadNavigator.Collect(TvDetailsActions, null).Where(b => b.IsVisible).ToList(),
@@ -833,16 +855,18 @@ public partial class MainWindow
             add("B", "Esc", "Close synopsis", Cmd(NavCommand.Back));
             return;
         }
+        bool canRead = TvSynopsisAvailable; // v1.32 Y: the full Synopsis
         string? a = (f?.Tag as string) switch
         {
-            "dplay" => "Play", "dclose" => "Close details", "dmore" => "Read more", "dshot" => "View screenshot", "dstatus" => "Set status",
+            "dplay" => "Play", "dclose" => "Close details", "dmore" => "Read more", "dshot" => _tvGallery ? "Fullscreen" : "View screenshot", "dstatus" => "Set status",
             "dnote" => (TvDetails.DataContext as EntryViewModel)?.NoteActionText ?? "Note",
             "dtabv" => TvShotTabVndb.IsChecked == true ? null : "Show VNDB screenshots",
             "dtabm" => TvShotTabMine.IsChecked == true ? null : "Show my screenshots",
             _ => null,
         };
         if (a is not null) add("A", "Enter", a, Cmd(NavCommand.Accept));
-        if (f?.Tag is "dshot" && _tvFrames.Count > 1) add("", "←/→", "Browse", () => { });
+        if (f?.Tag is "dshot" && _tvFrames.Count > 1) add("", "←/→", _tvGallery ? "Browse screenshots" : "Browse", () => { });
+        if (canRead && f?.Tag is not "dmore") add("Y", "I", "Read more", Cmd(NavCommand.Details));
         add("X", "Menu", f?.Tag is "dshot" ? "Picture actions" : "Game menu", Cmd(NavCommand.Menu));
         add("B", "Esc", "Back", Cmd(NavCommand.Back));
     }

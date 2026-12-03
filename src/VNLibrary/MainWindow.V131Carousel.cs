@@ -25,7 +25,7 @@ public partial class MainWindow
 {
     private bool LibCarousel => string.Equals(S.Settings.TvLibraryView, "Carousel", StringComparison.OrdinalIgnoreCase);
     private Controls.CoverCarousel? _libCarouselField;
-    private Controls.CoverCarousel LibCar => _libCarouselField ??= new(() => TvMotion, MotionEase, Dispatcher) { Geometry = Rail, KeepBefore = 4, KeepAfter = 9 };
+    private Controls.CoverCarousel LibCar => _libCarouselField ??= new(() => TvMotion, MotionEase, Dispatcher) { Geometry = Rail with { Centered = true }, KeepBefore = 6, KeepAfter = 6 };
     private bool _libCarHooked, _libCarDirty = true;
 
     private void HookLibCarousel()
@@ -38,14 +38,24 @@ public partial class MainWindow
             if (LibCarousel && _tv) Dispatcher.BeginInvoke(() => { if (_libCarDirty) RebuildLibCarousel(); }, DispatcherPriority.Background);
         };
         TvLibCarouselClip.SizeChanged += (_, e) => { if (e.WidthChanged) { CentreLibCarousel(); LibCar.Place(animate: false); } };
+        TvLibCarousel.SizeChanged += (_, e) => { if (e.HeightChanged) { CentreLibCarousel(); LibCar.Place(animate: false); } };
     }
 
-    /// <summary>The selected cover a little left of the centre (the next ones show more of the list).</summary>
+    /// <summary>
+    /// v1.32 the selected cover centred on the page's centre line, which is also the caption's axis (v1.31 put it left of the centre,
+    /// so the centred title drifted beside it: Tsui no Sora Remake, a one-title collection). Covers as large as the page allows.
+    /// </summary>
     private void CentreLibCarousel()
     {
-        double w = TvLibCarouselClip.ActualWidth;
-        if (w <= 0) return;
-        LibCar.Geometry = Rail with { Left = Math.Max(Rail.Left, Math.Round((w - Rail.Width) / 2 - Rail.SmallPitch / 2)) };
+        double w = TvLibCarouselClip.ActualWidth, h = TvLibCarousel.ActualHeight;
+        if (w <= 0 || h <= 0) return;
+        var (cw, ch) = Rail.Width > 0 ? RailLayout.Fit(h, reserve: 48 + 214, min: 380, max: 620) : (Rail.Width, Rail.Height);
+        var g = CentredRail(w, cw, ch);
+        if (g == LibCar.Geometry) return;
+        LibCar.Geometry = g;
+        TvLibCarouselClip.Height = ch + 48;
+        LibCar.Resize();
+        Log.Info($"TV Library carousel: covers {cw:0}×{ch:0} centred at {g.Left:0} (page {w:0}×{h:0})");
     }
 
     private void RebuildLibCarousel()
@@ -61,11 +71,10 @@ public partial class MainWindow
             var img = new Image { Stretch = Stretch.UniformToFill };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
             img.SetBinding(Image.SourceProperty, new Binding(nameof(EntryViewModel.Cover)));
-            var b = new Button { Style = (Style)FindResource("TvRailCover"), Tag = "cover", DataContext = vm, Width = Rail.Width, Height = Rail.Height, Content = img };
+            var b = new Button { Style = (Style)FindResource("TvRailCover"), Tag = "cover", DataContext = vm, Width = LibCar.Geometry.Width, Height = LibCar.Geometry.Height, Content = img };
             AutomationProperties.SetName(b, vm.Title);
             b.Click += LibCarousel_Click;
             LibCar.Prepare(b);
-            Canvas.SetTop(b, Rail.Top);
             TvLibCarouselCanvas.Children.Add(b);
             LibCar.Items.Add(b);
         }
@@ -128,13 +137,12 @@ public partial class MainWindow
 
     private void UpdateLibCarouselInfo()
     {
-        if (LibCar.Items.ElementAtOrDefault(LibCar.Index)?.DataContext is not EntryViewModel vm) { TvLibCarTitle.Text = TvLibCarMeta.Text = ""; return; }
-        TvLibCarTitle.Text = vm.Title;
-        var bits = new List<string>();
-        if (vm.ShelfMeta is { Length: > 0 } meta) bits.Add(meta);
-        if (PlayTimeText.Short(vm.Model.PlayTimeSeconds, vm.Model.LastPlayedUtc, DateTime.UtcNow) is { Length: > 0 } pt) bits.Add(pt);
-        bits.Add($"{LibCar.Index + 1} / {LibCar.Items.Count}");
-        TvLibCarMeta.Text = string.Join("  ·  ", bits);
+        var vm = LibCar.Items.ElementAtOrDefault(LibCar.Index)?.DataContext as EntryViewModel;
+        // v1.32 the same figures as Details: total play time (Steam's own total for Steam editions; v1.31 showed VN Library's count,
+        // so a short latest session read like the total) and last played on its own line. The position counts the list on screen
+        // (the collection when one is open) and is left out when there is one title (the header already says so).
+        int n = LibCar.Items.Count;
+        TvLibCarCaption.Show(vm, n > 1 ? $"{LibCar.Index + 1} / {n}" : null);
     }
 
     /// <summary>View: Grid ⇄ Carousel. The selected title stays selected (and in view) in the other view; focus stays on the button.</summary>

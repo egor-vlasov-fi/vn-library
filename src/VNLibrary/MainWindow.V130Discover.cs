@@ -198,49 +198,39 @@ public partial class MainWindow
         // v1.31 the Discover page still shows the results of the applied filters until Find suggestions
         TvRefPending.Visibility = d.Applied is not null && d.Pending ? Visibility.Visible : Visibility.Collapsed;
         TvRefPending.Text = "Not applied yet · Find suggestions to apply, B to keep the current results";
+        UpdateRefHideSaved();
     }
 
-    // ---------- Tags: illustrated cards ----------
+    /// <summary>v1.32 the button beside Find suggestions shows the value being edited (and whether it differs from the applied one).</summary>
+    private void UpdateRefHideSaved()
+    {
+        if (_discover is not { } d) return;
+        bool on = d.HideWanted;
+        TvRefHideSavedValue.Text = on ? "Hidden" : "Shown";
+        TvRefHideSavedIcon.Text = on ? "\uED1A" : "\uE8A4";
+        bool pending = d.Applied is { } a && a.State.HideWanted != on;
+        System.Windows.Automation.AutomationProperties.SetName(TvRefHideSaved, $"Want to read titles: {(on ? "hidden" : "shown")}{(pending ? " (not applied yet)" : "")}. Press to {(on ? "show" : "hide")} them");
+        System.Windows.Automation.AutomationProperties.SetHelpText(TvRefHideSaved, on ? "Show Want to read titles" : "Hide Want to read titles");
+    }
+
+    private void TvRefHideSaved_Click(object sender, RoutedEventArgs e)
+    {
+        if (_discover is not { } d) return;
+        d.HideWanted = !d.HideWanted;
+        Cue(UiCue.Navigate, "Refine: Want to read titles");
+        Log.Info($"TV Refine: Hide titles in Want to read → {(d.HideWanted ? "on" : "off")} (button; {(d.Pending ? "not applied yet" : "same as applied")})");
+        if (_refSection != 1) BuildRefRows();
+        UpdateRefSelected();
+        QueueTvHints();
+    }
+
+    // ---------- Tags: text-only cards (v1.32) ----------
 
     /// <summary>
-    /// v1.31 the card art: the bundled illustration for the common tags (Assets\TagArt, the same on every PC and offline), or a
-    /// gradient of the tag's own hue for any other VNDB tag (and if an illustration could not be loaded).
+    /// v1.32 the featured tags as clean text cards (the generated mood illustrations are gone; artwork may be chosen later). Each
+    /// card has one fixed size; selecting only changes colours and opacities: the accent fill and edge, the check and the
+    /// "Selected" line (always laid out). Focus is the white ring outside the card.
     /// </summary>
-    private static readonly Dictionary<string, ImageSource?> RefArtCache = new();
-    private static ImageSource? RefTagArt(string tagId)
-    {
-        if (RefArtCache.TryGetValue(tagId, out var hit)) return hit;
-        ImageSource? img = null;
-        try
-        {
-            var uri = new Uri($"pack://application:,,,/Assets/TagArt/{tagId}.jpg");
-            if (Application.GetResourceStream(uri) is { } info)
-            {
-                using var st = info.Stream;
-                var bi = new BitmapImage();
-                bi.BeginInit(); bi.StreamSource = st; bi.CacheOption = BitmapCacheOption.OnLoad; bi.DecodePixelWidth = 900; bi.EndInit(); bi.Freeze();
-                img = bi;
-            }
-        }
-        catch (System.IO.IOException) { }
-        catch (Exception ex) { Log.Warn($"TV Refine: tag art {tagId} not loaded: {ex.Message}"); }
-        return RefArtCache[tagId] = img;
-    }
-
-    private static Brush RefFallback(string tagId)
-    {
-        int h = 0; foreach (char ch in tagId) h = h * 31 + ch;
-        double hue = (h & 0x7fffffff) % 360;
-        static Color Hsl(double hh, double s, double l)
-        {
-            double c = (1 - Math.Abs(2 * l - 1)) * s, x = c * (1 - Math.Abs(hh / 60 % 2 - 1)), m = l - c / 2;
-            var (r, g, b) = hh < 60 ? (c, x, 0d) : hh < 120 ? (x, c, 0d) : hh < 180 ? (0d, c, x) : hh < 240 ? (0d, x, c) : hh < 300 ? (x, 0d, c) : (c, 0d, x);
-            return Color.FromRgb((byte)((r + m) * 255), (byte)((g + m) * 255), (byte)((b + m) * 255));
-        }
-        var br = new LinearGradientBrush(Hsl(hue, 0.55, 0.42), Hsl((hue + 40) % 360, 0.5, 0.12), 90); br.Freeze();
-        return br;
-    }
-
     private void BuildRefCards()
     {
         if (_discover is not { } d) return;
@@ -250,32 +240,23 @@ public partial class MainWindow
         for (int i = 0; i < tags.Count; i++)
         {
             var tag = tags[i];
-            // The face never changes size or framing: the art fills the fixed card (UniformToFill, centred), the name sits on a
-            // reserved line, the "Selected" line under it is always laid out (only its opacity changes), the check is inside the card.
-            var face = new Grid { Background = RefFallback(tag.Id), ClipToBounds = true };
-            if (RefTagArt(tag.Id) is { } art) face.Children.Add(new Image { Source = art, Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-            face.Children.Add(new Border
-            {
-                Background = new LinearGradientBrush(new GradientStopCollection
-                {
-                    new GradientStop(Color.FromArgb(0x00, 0, 0, 0), 0.45), new GradientStop(Color.FromArgb(0xC8, 0x08, 0x05, 0x06), 1),
-                }, 90),
-            });
-            var name = new TextBlock { Text = tag.Name, FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 54, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.NoWrap,
-                TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(20, 0, 20, 64) };
+            var face = new Grid { ClipToBounds = true };
+            var name = new TextBlock { Text = tag.Name, FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 36, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
+                MaxHeight = 92, LineHeight = 44, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, TextTrimming = TextTrimming.WordEllipsis,
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(26, 24, 74, 0) };
             face.Children.Add(name);
-            var selLine = new TextBlock { Text = "✓  Selected", FontSize = 24, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 0, 26), Opacity = 0, Tag = "selline" };
-            selLine.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            var selLine = new TextBlock { Text = "✓  Selected", FontSize = 21, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(26, 0, 0, 20), Opacity = 0, Tag = "selline" };
+            selLine.SetResourceReference(TextBlock.ForegroundProperty, "AccentHoverBrush");
             face.Children.Add(selLine);
-            var check = new Border { Width = 58, Height = 58, CornerRadius = new CornerRadius(29), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 20, 20, 0), BorderThickness = new Thickness(3), BorderBrush = Brushes.White, Tag = "check",
-                Child = new TextBlock { Text = "✔", FontSize = 26, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("OnAccentBrush") } };
+            var check = new Border { Width = 46, Height = 46, CornerRadius = new CornerRadius(23), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 18, 18, 0), BorderThickness = new Thickness(2.5), BorderBrush = Brushes.White, Tag = "check",
+                Child = new TextBlock { Text = "✔", FontSize = 21, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("OnAccentBrush") } };
             check.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
             face.Children.Add(check);
             var b = new Button { Style = (Style)FindResource("TvRefCard"), Content = face, DataContext = tag };
             b.Click += (_, _) => ToggleRefTag(tag);
-            b.GotFocus += (_, _) => { _refCard = _refCards.IndexOf(b); b.BringIntoView(new Rect(-40, -24, b.ActualWidth + 80, b.ActualHeight + 48)); QueueTvHints(); };
+            b.GotFocus += (_, _) => { _refCard = _refCards.IndexOf(b); b.BringIntoView(new Rect(-40, -24, b.ActualWidth + 80, b.ActualHeight + 54)); QueueTvHints(); };
             _refCards.Add(b);
             TvRefCards.Children.Add(b);
             UpdateRefCard(b);
@@ -297,17 +278,29 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetItemStatus(b, on ? "selected" : "");
     }
 
-    /// <summary>Cards fill the height they have (three across at Default UI; fewer at Large), never cut at the top or bottom.</summary>
+    /// <summary>v1.32 one size for every card: four across at Default UI (three at Large), a fixed height; never changed by selection.</summary>
     private void SizeRefCards()
     {
-        // The strip's height only changes with the window or UI size (the row under it is fixed), so the size is stable while
-        // tags are toggled. Width: three across at Default UI, fewer at Large; 30 px gutters (the style's margin).
-        double h = Math.Max(240, TvRefCardsScroll.ActualHeight - 44);
-        double w = Math.Min(560, Math.Max(360, (TvRefCardsScroll.ActualWidth - 44 - 2 * 30) / 3));
+        double avail = TvRefCardsScroll.ActualWidth - 44;
+        int across = avail >= 4 * 290 + 3 * 30 ? 4 : 3;
+        double w = Math.Max(300, (avail - (across - 1) * 30 - 2) / across);
+        double h = 168;
         h = Math.Round(h); w = Math.Round(w);
         if (_refCards.Count > 0 && Math.Abs(_refCards[0].Height - h) < 1 && Math.Abs(_refCards[0].Width - w) < 1) return;
         foreach (var c in _refCards) { c.Height = h; c.Width = w; }
         Log.Info($"TV Refine: cards sized {w}×{h}");
+    }
+
+    /// <summary>v1.32 the card in the row above / below that is nearest horizontally (null: no such row).</summary>
+    private int? RefCardInRow(int from, int dir)
+    {
+        if (from < 0 || from >= _refCards.Count) return null;
+        Point P(Button b) { try { return b.TransformToAncestor(TvRefCards).Transform(new Point(b.ActualWidth / 2, b.ActualHeight / 2)); } catch (InvalidOperationException) { return new Point(); } }
+        var me = P(_refCards[from]);
+        var rows = _refCards.Select((b, i) => (i, p: P(b))).Where(x => dir > 0 ? x.p.Y > me.Y + 10 : x.p.Y < me.Y - 10).ToList();
+        if (rows.Count == 0) return null;
+        double y = dir > 0 ? rows.Min(x => x.p.Y) : rows.Max(x => x.p.Y);
+        return rows.Where(x => Math.Abs(x.p.Y - y) < 10).OrderBy(x => Math.Abs(x.p.X - me.X)).First().i;
     }
 
     private void FocusRefCard(int i)
@@ -379,11 +372,12 @@ public partial class MainWindow
             ]
             :
             [
+                // v1.31 independent of owned games: saved titles can be left out of the posters and the list (v1.32 first, and beside Find)
+                new SetRow { Key = "hidewanted", Label = "Hide titles in Want to read", Kind = SetKind.Toggle, Get = () => d.HideWanted, Set = v => d.HideWanted = v,
+                    Help = () => d.HideWanted ? "Saved titles are left out of the suggestions (after Find suggestions)." : "Saved titles can appear among the suggestions, marked Saved." },
                 new SetRow { Key = "lang", Label = "Language", Kind = SetKind.Choice, Options = () => d.LanguageNames, Index = () => d.LanguageIndex, Choose = i => d.LanguageIndex = i },
                 new SetRow { Key = "length", Label = "Length", Kind = SetKind.Choice, Options = () => d.LengthNames, Index = () => d.LengthIndex, Choose = i => d.LengthIndex = i },
                 new SetRow { Key = "owned", Label = "Include games I own", Kind = SetKind.Toggle, Get = () => d.IncludeOwned, Set = v => d.IncludeOwned = v },
-                // v1.31 independent of owned games: saved titles can be left out of the posters and the list
-                new SetRow { Key = "hidewanted", Label = "Hide titles in Want to read", Kind = SetKind.Toggle, Get = () => d.HideWanted, Set = v => d.HideWanted = v },
                 new SetRow { Key = "tagmode", Label = "Tags must match", Kind = SetKind.Choice, Options = () => ["Any chosen tag", "Every chosen tag"],
                     Index = () => d.TagMode == TagMatch.All ? 1 : 0, Choose = i => d.TagMode = i == 1 ? TagMatch.All : TagMatch.Any },
                 new SetRow { Key = "reset", Label = "Reset filters", Kind = SetKind.Action, Verb = "Reset",
@@ -494,6 +488,19 @@ public partial class MainWindow
         if (cmd == NavCommand.Details && _refSection == 1) { ClearRefTags("Y"); return; } // v1.31
         if (f is null || !TvRefinePage.IsAncestorOf(f)) { ShowRefSection(_refSection, focus: true); return; }
         bool onFind = ReferenceEquals(f, TvRefFind);
+        if (ReferenceEquals(f, TvRefHideSaved)) // v1.32
+        {
+            switch (cmd)
+            {
+                case NavCommand.Right: PadNavigator.SetFocus(TvRefFind); break;
+                case NavCommand.Accept: PadNavigator.Activate(f); break;
+                case NavCommand.Up when _refSection == 1: PadNavigator.SetFocus(TvRefSearch); break;
+                case NavCommand.Up: if (_refRows.Where(r => r.Ui is { IsVisible: true, IsEnabled: true }).LastOrDefault()?.Ui is { } last) PadNavigator.SetFocus(last); break;
+            }
+            QueueTvHints();
+            return;
+        }
+        if (onFind && cmd == NavCommand.Left) { PadNavigator.SetFocus(TvRefHideSaved); QueueTvHints(); return; } // v1.32
         // Tags section
         if (_refSection == 1)
         {
@@ -502,7 +509,11 @@ public partial class MainWindow
             switch (cmd)
             {
                 case NavCommand.Left or NavCommand.Right when card >= 0: FocusRefCard(card + (cmd == NavCommand.Right ? 1 : -1)); break;
-                case NavCommand.Down when card >= 0: PadNavigator.SetFocus(TvRefSearch); break;
+                case NavCommand.Up or NavCommand.Down when card >= 0:
+                    // v1.32 rows of cards: Up / Down move between rows; Down from the last row goes to the tag search
+                    if (RefCardInRow(card, cmd == NavCommand.Down ? 1 : -1) is int to) FocusRefCard(to);
+                    else if (cmd == NavCommand.Down) PadNavigator.SetFocus(TvRefSearch);
+                    break;
                 case NavCommand.Accept when card >= 0: PadNavigator.Activate(f); break;
                 case NavCommand.Left or NavCommand.Right when inSearch: PadNavigator.Move(TvRefSearchRow, cmd, null, (_, _) => { }); break;
                 case NavCommand.Up when inSearch: FocusRefCard(_refCard); break;
@@ -551,6 +562,7 @@ public partial class MainWindow
             yield return ("", "←/→", "Browse tags", () => { });
         }
         else if (f is TextBox) yield return ("A", "Enter", "Search all tags", () => HandleTvRefinePad(NavCommand.Accept));
+        else if (ReferenceEquals(f, TvRefHideSaved)) yield return ("A", "Enter", System.Windows.Automation.AutomationProperties.GetHelpText(TvRefHideSaved), () => HandleTvRefinePad(NavCommand.Accept)); // v1.32
         else if (f?.Tag is "refmatch" or "refclear" or "refmode") yield return ("A", "Enter", f.Tag switch { "refclear" => "Clear tags", "refmode" => "Change matching", _ => "Add / remove" }, () => HandleTvRefinePad(NavCommand.Accept));
         else if (SetRowKind(f) is SetKind.Choice or SetKind.Toggle) yield return ("", "←/→", "Change", () => { });
         else if (SetRowKind(f) is SetKind.Action) yield return ("A", "Enter", _refRows.First(r => ReferenceEquals(r.Ui, f)).Key == "reset" ? "Reset filters" : "Choose game", () => HandleTvRefinePad(NavCommand.Accept));
@@ -587,7 +599,7 @@ public partial class MainWindow
         // v1.31 the line under the heading names the filters the posters on screen were found with (not Refine's pending edits);
         // the status line says what is happening: searching, no matches, or a failed refresh (the previous posters stay, labelled).
         bool rows = d.CurrentRows.Count > 0;
-        TvDiscoverSummary.Text = d.Applied is { } ap ? (rows || ap.Count == 0 ? ap.Summary : "") : "";
+        TvDiscoverSummary.Text = d.Applied is { } ap ? (rows || ap.Count == 0 ? ap.Summary + SavedShownNote(ap.State.HideWanted) : "") : "";
         TvDiscoverPending.Visibility = d.Applied is not null && d.Pending && !d.Busy && !TvRefineOpen ? Visibility.Visible : Visibility.Collapsed;
         TvDiscoverPending.Text = d.LastError is not null ? "New filters not applied: the search failed" : "Refine has changes not applied yet";
         string? text = d.Busy ? $"Searching VNDB… {(d.Requested is { } rq ? rq.Summary : "")}"
@@ -608,6 +620,15 @@ public partial class MainWindow
         // A retry that failed leaves focus on Retry; a search that was started from Retry keeps it there until posters arrive.
         if (!TvDiscoverRetry.IsVisible && PadNavigator.FocusOf(this) is FrameworkElement { IsVisible: false } gone && ReferenceEquals(gone, TvDiscoverRetry)) FocusTvDiscoverStrip();
         QueueTvHints();
+    }
+
+    /// <summary>v1.32 with Hide titles in Want to read off: how many saved titles the rail shows (so the setting is easy to find).</summary>
+    private string SavedShownNote(bool hidden)
+    {
+        if (hidden) return "";
+        var saved = Wishlist.Items().Select(i => i.VnId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int n = _dPool.Count(r => saved.Contains(r.Result.Vn.Id));
+        return n == 0 ? "" : $"  ·  Want to read shown ({n} saved here)";
     }
 
     /// <summary>v1.31 "30 suggestions", or while a poster has focus its place in the list ("4 / 30"), so a strip that wraps

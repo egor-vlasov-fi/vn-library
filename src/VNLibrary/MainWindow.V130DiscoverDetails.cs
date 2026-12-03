@@ -87,6 +87,8 @@ public partial class MainWindow
     {
         if (!TvDdOpen) return;
         _ddVersion++;
+        if (_ddTrail.Count > 0) { var root = _ddTrail.Last(); _ddTrail.Clear(); _ddList = root.List; _ddIndex = root.Index; _ddOrder = root.Order; _ddWant = root.Want; } // v1.32
+        ResetDdSynopsisView();
         var shown = DdRow;
         TvDdPage.Visibility = Visibility.Collapsed;
         TvDdRail.Children.Clear(); TvDdShots.Children.Clear(); TvDdArt.Source = null;
@@ -99,6 +101,7 @@ public partial class MainWindow
             Log.Info($"TV Want to read: Details closed ({how}) → '{card?.Title}' on the shelf");
             return;
         }
+        if (ApplyDiscoverHidden(shown, "Details closed")) return; // v1.32 a title saved in Details left the rail: a nearby one has focus
         int pool = shown is null ? -1 : _dPool.IndexOf(shown);
         if (pool < 0) pool = _ddOrder.ElementAtOrDefault(_ddIndex);
         int v = TvDiscoverVisible;
@@ -172,11 +175,12 @@ public partial class MainWindow
         if (DdRow is not { } r) return;
         int version = ++_ddVersion;
         string id = r.Result.Vn.Id;
-        _ddReadMore = false;
+        ResetDdSynopsisView(); // v1.32 every title starts in its normal state: gallery, labels, scroll, focus hints and actions agree
+        ClearDdLinks();
         _ddSynFull = ""; _ddSynCut = false; _ddFailed = false;
         TvDdSynScroll.ScrollToTop();
-        TvDdCount.Text = _ddWant ? $"{_ddIndex + 1} of {_ddList.Count} saved" : $"{_ddIndex + 1} of {_ddOrder.Count} suggestions";
-        TvDdCrumb.Text = _ddWant ? "Want to read  /  Details" : "Discover  /  Details";
+        TvDdCount.Text = _ddTrail.Count > 0 ? $"{DdTrailLabel} of {_ddTrail.Peek().Title}" : _ddWant ? $"{_ddIndex + 1} of {_ddList.Count} saved" : $"{_ddIndex + 1} of {_ddOrder.Count} suggestions";
+        TvDdCrumb.Text = (_ddWant ? "Want to read  /  Details" : "Discover  /  Details") + (_ddTrail.Count > 0 ? $"  /  {DdTrailLabel}" : "");
         TvDdRailHead.Text = _ddWant ? "Want to read" : "Suggestions";
         TvDdTitle.Text = r.Title;
         TvDdTags.Text = r.Reason;
@@ -217,6 +221,7 @@ public partial class MainWindow
             TvDdSynopsis.Text = _ddSynFull;
             BuildDdActions(r, syn);
             // The preview is measured once the title, tags and actions have their real size at this width and UI size.
+            ShowDdLinks(vn); // v1.32 verified Previous work / Sequel only
             Dispatcher.BeginInvoke(() => { if (version != _ddVersion) return; FitDdSynopsis(); BuildDdActions(r, syn); LayoutDdBacking(); }, DispatcherPriority.Loaded);
             ShowDdShots(vn.Id, vn.Screenshots, version);
         }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -348,17 +353,10 @@ public partial class MainWindow
         double room = 0;
         if (TvDdInfo.Parent is Grid host)
             room = host.ActualHeight - TvDdTitle.ActualHeight - TvDdTitle.Margin.Top - TvDdTags.ActualHeight - TvDdTags.Margin.Top - TvDdSynScroll.Margin.Top
-                   - Math.Max(76, TvDdActions.ActualHeight) - TvDdActions.Margin.Top - 8;
+                   - Math.Max(76, TvDdActions.ActualHeight) - TvDdActions.Margin.Top - 8
+                   - (TvDdLinks.Visibility == Visibility.Visible ? TvDdLinks.ActualHeight + TvDdLinks.Margin.Top : 0); // v1.32 room for Previous work
         int lines = Math.Clamp((int)Math.Floor(room / lh), 2, 7);
-        if (_ddReadMore)
-        {
-            // The whole synopsis in the same room (whole lines, the actions stay in view); the right stick / Up scroll it, and a
-            // soft lower edge says there is more.
-            TvDdSynopsis.Text = _ddSynFull;
-            TvDdSynScroll.MaxHeight = Math.Max(lines, 3) * lh + 4;
-            TvDdSynScroll.OpacityMask = new LinearGradientBrush(new GradientStopCollection { new(Colors.Black, 0), new(Colors.Black, 0.82), new(Color.FromArgb(0x30, 0, 0, 0), 1) }, 90);
-            return;
-        }
+        if (_ddReadMore) { LayoutDdSynopsisView(); return; } // v1.32 the full Synopsis has its own room
         TvDdSynScroll.OpacityMask = null;
         double width = TvDdSynopsis.ActualWidth > 50 ? TvDdSynopsis.ActualWidth : TvDdInfo.MaxWidth - 2;
         var (preview, cut) = Controls.SynopsisFit.Fit(_ddSynFull, TvDdSynopsis, width, lines);
@@ -366,6 +364,7 @@ public partial class MainWindow
         _ddSynCut = cut;
         TvDdSynScroll.MaxHeight = lines * lh + 4;
         Log.Info($"TV Discover details: synopsis {(cut ? $"cut to {lines} line(s)" : "complete")} at width {width:0} (room {room:0})");
+        QueueTvHints(); // v1.32 Y (Read more) is offered once the preview is known to be cut
     }
 
     /// <summary>v1.31 the dark backing reaches past the text column (measured) and then blends into the art, whatever the art's brightness.</summary>
@@ -424,6 +423,7 @@ public partial class MainWindow
             var b = new Button { Style = (Style)FindResource(primary ? "TvAccentButton" : "TvButton"), Tag = "dd" + key, Content = text, Height = 62, FontSize = 23, Padding = new Thickness(26, 0, 26, 0), Margin = new Thickness(0, 0, 16, 14),
                 VerticalContentAlignment = VerticalAlignment.Center };
             System.Windows.Automation.AutomationProperties.SetName(b, name);
+            System.Windows.Automation.AutomationProperties.SetHelpText(b, text as string ?? name); // v1.32 the footer says what the button says
             if (key == "save") b.Width = 300; // v1.31 one width for both labels (the two styles differ slightly in size)
             b.Click += (_, _) => run();
             TvDdActions.Children.Add(b);
@@ -439,8 +439,8 @@ public partial class MainWindow
                 var primary = WantPage.Primary(matches.Count, importable.Count, card.Item.SteamAppIds.Count);
                 string ptext = primary switch { WantPrimary.OpenInLibrary => "Open in Library", WantPrimary.ImportFromSteam => "Import from Steam…", WantPrimary.ViewOnSteam => "View on Steam", _ => "Open on VNDB" };
                 Add("wprimary", ptext, ptext, true, () => { if (!ReferenceEquals(_want, card)) ShowWant(card, keepScroll: true); if (primary == WantPrimary.OpenInLibrary) CloseTvDiscoverDetails("Open in Library"); WantPrimary_Click(this, new RoutedEventArgs()); });
-                if (synopsis is { Length: > 0 } && (_ddReadMore || _ddSynCut))
-                    Add("more", _ddReadMore ? "Show less" : "Read more", "Read more of the synopsis", false, ToggleDdReadMore);
+                if (synopsis is { Length: > 0 } && _ddSynCut)
+                    Add("more", "Read more", "Read more of the synopsis", false, () => SetDdSynopsis(true, "Read more"));
                 Add("manage", "Manage saved title", "Manage saved title", false, () => { if (TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "ddmanage") is { } mb) OpenDdWantMenu(mb); });
                 // Open on VNDB / View on Steam stay one press away in Manage saved title (four buttons would wrap at Large UI)
             }
@@ -456,10 +456,13 @@ public partial class MainWindow
         {
             _discover?.ToggleSave(r); RefreshTvDiscoverBadges(); UpdateWishlistCount();
             Log.Info($"TV Discover details: {(Wishlist.Contains(id) ? "saved" : "removed")} {id}");
+            _ddHiddenDirty = true; // v1.32 the rail behind follows Hide titles in Want to read when Details closes
             BuildDdActions(r, synopsis);
         });
-        if (synopsis is { Length: > 0 } && (_ddReadMore || _ddSynCut))
-            Add("more", _ddReadMore ? "Show less" : "Read more", "Read more of the synopsis", false, ToggleDdReadMore);
+        if (TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "ddsave") is { } sb)
+            System.Windows.Automation.AutomationProperties.SetHelpText(sb, saved ? "Remove from Want to read" : "Save to Want to read");
+        if (synopsis is { Length: > 0 } && _ddSynCut)
+            Add("more", "Read more", "Read more of the synopsis", false, () => SetDdSynopsis(true, "Read more"));
         if (mine.FirstOrDefault() is { } play) // an edition in the library (Launch reports a missing game itself)
             Add("play", "Play", $"Play {play.Title}", false, () => Launch(play, "Discover details (TV)"));
         if (mine.Count > 0)
@@ -493,17 +496,6 @@ public partial class MainWindow
             Dispatcher.BeginInvoke(() => PadNavigator.SetFocus(again), DispatcherPriority.Loaded);
     }
 
-    private void ToggleDdReadMore()
-    {
-        _ddReadMore = !_ddReadMore;
-        FitDdSynopsis(); // open: the whole synopsis, scrollable; closed: the measured preview again
-        TvDdSynScroll.ScrollToTop();
-        TvDdShots.Parent.SetValue(VisibilityProperty, _ddReadMore ? Visibility.Hidden : Visibility.Visible);
-        if (TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "ddmore") is { } m) m.Content = _ddReadMore ? "Show less" : "Read more";
-        Log.Info($"TV Discover details: synopsis {(_ddReadMore ? "expanded" : "collapsed")}");
-        QueueTvHints();
-    }
-
     private void FocusDdActions()
     {
         if (TvDdActions.Children.OfType<Button>().FirstOrDefault() is { } b) PadNavigator.SetFocus(b);
@@ -518,12 +510,25 @@ public partial class MainWindow
         string tag = f?.Tag as string ?? "";
         var actions = TvDdActions.Children.OfType<Button>().Where(b => b.Visibility == Visibility.Visible).ToList(); // v1.31 hidden (no room) skipped
         var shots = TvDdShots.Children.OfType<Button>().ToList();
+        if (_ddReadMore)
+        {
+            // v1.32 the full Synopsis: B or Y back to Details as it was; Up / Down (and the right stick, Page Up / Down) scroll
+            switch (cmd)
+            {
+                case NavCommand.Back or NavCommand.Details: SetDdSynopsis(false, cmd == NavCommand.Back ? "B" : "Y"); break;
+                case NavCommand.Up or NavCommand.Down: ScrollDdSynopsis(cmd == NavCommand.Down ? 120 : -120); break;
+                default: if (!ReferenceEquals(f, TvDdSynStop)) PadNavigator.SetFocus(TvDdSynStop); break;
+            }
+            QueueTvHints();
+            return;
+        }
         if (cmd == NavCommand.Back)
         {
-            if (_ddReadMore) { ToggleDdReadMore(); if (actions.FirstOrDefault(b => b.Tag as string == "ddmore") is { } m) PadNavigator.SetFocus(m); return; }
+            if (_ddTrail.Count > 0) { CloseDdLink("B"); return; } // v1.32 back from a linked work to the work it was opened from
             CloseTvDiscoverDetails("B");
             return;
         }
+        if (cmd == NavCommand.Details) { if (DdSynopsisAvailable) SetDdSynopsis(true, "Y"); return; } // v1.32 Y: the full Synopsis
         if (cmd is NavCommand.PrevTab or NavCommand.NextTab) return; // Details first: the tabs stay where they are
         if (tag == "ddrail")
         {
@@ -535,6 +540,7 @@ public partial class MainWindow
                     return;
                 case NavCommand.Up: FocusDdActions(); return;
                 case NavCommand.Accept: FocusDdActions(); return;
+                case NavCommand.Menu when _ddTrail.Count > 0: return; // a linked work: its actions are above
                 case NavCommand.Menu:
                     if (_ddWant) { if (DdRailButton(_ddIndex) is { } wb) OpenDdWantMenu(wb); return; } // v1.31 Manage saved title
                     if (DdRow is { } r && DdRailButton(_ddIndex) is { } b) OpenTvDiscoverSheet(r, b);
@@ -561,6 +567,20 @@ public partial class MainWindow
             QueueTvHints();
             return;
         }
+        if (tag == "ddlink" && f is Button lb)
+        {
+            var links = TvDdLinks.Children.OfType<Button>().ToList();
+            int li = links.IndexOf(lb);
+            switch (cmd)
+            {
+                case NavCommand.Left when li > 0: PadNavigator.SetFocus(links[li - 1]); break;
+                case NavCommand.Right when li < links.Count - 1: PadNavigator.SetFocus(links[li + 1]); break;
+                case NavCommand.Down: if (actions.Count > 0) PadNavigator.SetFocus(actions[0]); else FocusDdRail(); break;
+                case NavCommand.Accept: PadNavigator.Activate(lb); break;
+            }
+            QueueTvHints();
+            return;
+        }
         if (TvDdActions.IsAncestorOf(f ?? (DependencyObject)TvDdPage))
         {
             int i = actions.IndexOf((Button)f!);
@@ -569,7 +589,7 @@ public partial class MainWindow
                 case NavCommand.Left when i > 0: PadNavigator.SetFocus(actions[i - 1]); break;
                 case NavCommand.Right when i < actions.Count - 1: PadNavigator.SetFocus(actions[i + 1]); break;
                 case NavCommand.Right when shots.FirstOrDefault(s => s.IsVisible) is { } s0 && !_ddReadMore: PadNavigator.SetFocus(s0); break;
-                case NavCommand.Up when _ddReadMore: TvDdSynScroll.ScrollToVerticalOffset(TvDdSynScroll.VerticalOffset - 120); break;
+                case NavCommand.Up when TvDdLinks.IsVisible && TvDdLinks.Children.OfType<Button>().FirstOrDefault() is { } l0: PadNavigator.SetFocus(l0); break;
                 case NavCommand.Down: FocusDdRail(); break;
                 case NavCommand.Accept: PadNavigator.Activate(f!); break;
             }
@@ -579,25 +599,32 @@ public partial class MainWindow
         FocusDdRail();
     }
 
+    /// <summary>v1.32 the footer: what each button really does on the focused control, in the current state.</summary>
     private IEnumerable<(string Pad, string Key, string Text, Action Run)> TvDdHints()
     {
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         string tag = f?.Tag as string ?? "";
+        if (_ddReadMore)
+        {
+            if (TvDdSynScroll.ScrollableHeight > 1) yield return ("RS", "PgUp/PgDn", "Scroll", () => { });
+            yield return ("B", "Esc", "Close synopsis", () => HandleTvDdPad(NavCommand.Back));
+            yield break;
+        }
         if (tag == "ddrail")
         {
-            yield return ("A", "Enter", "Select", () => HandleTvDdPad(NavCommand.Accept));
-            yield return ("", "←/→", "Browse", () => { });
-            yield return ("X", "", "Actions", () => HandleTvDdPad(NavCommand.Menu));
+            yield return ("A", "Enter", "Actions", () => HandleTvDdPad(NavCommand.Accept));
+            if (_ddList.Count > 1) yield return ("", "←/→", "Browse", () => { });
+            if (_ddTrail.Count == 0) yield return ("X", "", _ddWant ? "Manage saved title" : "More actions", () => HandleTvDdPad(NavCommand.Menu));
         }
         else if (tag == "ddshot")
         {
             yield return ("A", "Enter", "View screenshot", () => HandleTvDdPad(NavCommand.Accept));
             if (_ddShots.Count > 1) yield return ("", "←/→", "Screenshots", () => { });
         }
-        else if (f is Button b && TvDdActions.IsAncestorOf(b))
-            yield return ("A", "Enter", System.Windows.Automation.AutomationProperties.GetName(b), () => HandleTvDdPad(NavCommand.Accept));
-        if (_ddReadMore) yield return ("RS", "PgUp/PgDn", "Scroll", () => { });
-        yield return ("B", "Esc", _ddReadMore ? "Show less" : "Close details", () => HandleTvDdPad(NavCommand.Back));
+        else if (f is Button b && (TvDdActions.IsAncestorOf(b) || TvDdLinks.IsAncestorOf(b)))
+            yield return ("A", "Enter", System.Windows.Automation.AutomationProperties.GetHelpText(b) is { Length: > 0 } h ? h : System.Windows.Automation.AutomationProperties.GetName(b), () => HandleTvDdPad(NavCommand.Accept));
+        if (DdSynopsisAvailable && tag != "ddmore") yield return ("Y", "I", "Read more", () => HandleTvDdPad(NavCommand.Details));
+        yield return ("B", "Esc", _ddTrail.Count > 0 ? $"Back to {_ddTrail.Peek().Title}" : "Close details", () => HandleTvDdPad(NavCommand.Back));
     }
 
     private bool TvDdKey(KeyEventArgs e)
@@ -606,7 +633,7 @@ public partial class MainWindow
         NavCommand? c = key switch
         {
             Key.Escape or Key.Back => NavCommand.Back, Key.Up => NavCommand.Up, Key.Down => NavCommand.Down, Key.Left => NavCommand.Left, Key.Right => NavCommand.Right,
-            Key.Enter or Key.Space => NavCommand.Accept, Key.I => NavCommand.Back, _ => null,
+            Key.Enter or Key.Space => NavCommand.Accept, Key.I => NavCommand.Details, _ => null, // v1.32 I = Y (Read more)
         };
         if (c is null) return key is Key.PageUp or Key.PageDown && PageKeyScroll(key);
         HandleTvDdPad(c.Value);

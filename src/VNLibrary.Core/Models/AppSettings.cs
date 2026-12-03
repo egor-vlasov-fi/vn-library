@@ -82,6 +82,8 @@ public sealed class AppSettings
     public string? TvLastPage { get; set; }
     /// <summary>v1.31 TV Library view: "Grid" (default) or "Carousel" (preview-only: kept in the preview sidecar).</summary>
     public string TvLibraryView { get; set; } = "Grid";
+    /// <summary>v1.32 TV Details layout: "Legacy" (default; the layout existing profiles have) or "Gallery" (preview sidecar only).</summary>
+    public string TvDetailsLayout { get; set; } = "Legacy";
     /// <summary>v1.29 My Collections: the user's collections sorted by Name or Created (newest first); pinned ones stay first.</summary>
     public string CollectionSort { get; set; } = CollectionOrder.ByName;
     /// <summary>v1.29 pinned collections (manual and smart ones of the user's), shown right after All games and Favorites.</summary>

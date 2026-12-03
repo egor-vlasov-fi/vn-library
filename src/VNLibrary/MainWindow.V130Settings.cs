@@ -167,6 +167,11 @@ public partial class MainWindow
                 new SetRow { Key = "bgpic", Label = "Background picture", Kind = SetKind.Action, Verb = "Choose picture", Run = () => PickSetPicture(d, d.TvBgChoose, "Background picture"),
                     Value = () => string.IsNullOrWhiteSpace(S.Settings.TvBackgroundImage) ? "None" : System.IO.Path.GetFileName(S.Settings.TvBackgroundImage),
                     Help = () => HintOf(d.TvBgStatus), Visible = () => d.TvBgImage.IsChecked == true },
+                // v1.32 Gallery View beside the Legacy layout (Continue, Library and My Collections; Discover keeps its own Details)
+                new SetRow { Key = "detailslayout", Label = "Details layout", Kind = SetKind.Choice, Options = () => ["Legacy View", "Gallery View"],
+                    Index = () => GalleryPreferred ? 1 : 0,
+                    Choose = i => { S.Settings.TvDetailsLayout = i == 1 ? "Gallery" : "Legacy"; S.SaveSettings(); Log.Info($"TV Settings: Details layout → {S.Settings.TvDetailsLayout}"); },
+                    Help = () => "Details for games in Continue, Library and My Collections. Legacy View: the synopsis on the left and a filmstrip along the bottom. Gallery View: one large screenshot with thumbnails beside the synopsis. Discover keeps its own layout." },
                 Toggle("launchsheet", "Launch menu on A", d.TvLaunchSheetCheck, () => "A on a Library cover opens Play, Details, Favorites, Newest save, Controller and Game settings. Off: A starts the game at once. Play buttons always start it directly."),
                 new SetRow { Key = "tvreset", Label = "Reset TV appearance", Kind = SetKind.Action, Verb = "Reset", Run = () => Click(d.TvLookReset),
                     Help = () => "Theme accent, the game's artwork behind TV Mode and no welcome screen. Size, motion and sounds stay." },

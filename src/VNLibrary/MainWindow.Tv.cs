@@ -638,7 +638,11 @@ public partial class MainWindow
             switch (cmd)
             {
                 case NavCommand.Back when _tvReadMore: SetTvReadMore(false, "B"); break; // v1.29: Read more closes first
-                case NavCommand.Back or NavCommand.Details: CloseTvDetails(cmd == NavCommand.Back ? "B" : "Y"); break;
+                case NavCommand.Back: CloseTvDetails("B"); break;
+                // v1.32 inside Details, Y opens the full Synopsis when there is more to read (and closes it again)
+                case NavCommand.Details when _tvReadMore: SetTvReadMore(false, "Y"); break;
+                case NavCommand.Details when TvSynopsisAvailable: _tvReadOpener = inPanel ? f : null; SetTvReadMore(true, "Y"); break;
+                case NavCommand.Details: break;
                 case NavCommand.Menu when inPanel && f!.Tag is "dshot": OpenTvShotSheet(f); break; // v1.25 picture actions on its thumbnail
                 case NavCommand.Menu when _tvReadMore: break;
                 case NavCommand.Menu: OpenTvGameMenu(inPanel && f!.Tag is "dplay" or "dmore" or "dnote" or "dstatus" or "dclose" ? f : TvDetailsPlay); break;
@@ -761,7 +765,7 @@ public partial class MainWindow
         if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { FocusTvSearch(); return true; }
         if (!TvDetailsOpen && QueueKey(e)) return true; // v1.18 Ctrl+Up / Ctrl+Down / Delete on a Play Next row
         if (TvDetailsOpen && key is Key.Escape or Key.Back) { HandleTvPad(NavCommand.Back); return true; } // v1.29: Read more closes first
-        if (TvDetailsOpen && key == Key.I) { CloseTvDetails("I"); return true; }
+        if (TvDetailsOpen && key == Key.I) { HandleTvPad(NavCommand.Details); return true; } // v1.32 I = Y: Read more
         if (TvDetailsOpen && PageKeyScroll(key)) return true; // v1.21: Page Up / Down scroll About and Screenshots
         switch (key)
         {

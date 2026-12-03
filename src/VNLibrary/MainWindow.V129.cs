@@ -31,10 +31,12 @@ public partial class MainWindow
     private bool _tvQueueOpen;
 
     private static readonly RailLayout Rail = new(Width: 300, Height: 428, Small: 0.74, Gap: 34, Left: 92, Top: 24);
+    /// <summary>v1.32 the centred carousel (Continue, Library, collections): sized by <see cref="FitCarousel"/>.</summary>
+    private static RailLayout CentredRail(double clipWidth, double w, double h) => new RailLayout(w, h, 0.7, 40, Math.Round(clipWidth / 2), 24) { Centered = true };
 
     /// <summary>v1.31 the shared carousel (also the Library Carousel view and the Discover rail); Continue's covers are its items.</summary>
     private Controls.CoverCarousel? _railCarouselField;
-    private Controls.CoverCarousel RailCarousel => _railCarouselField ??= new(() => TvMotion, MotionEase, Dispatcher) { Geometry = Rail };
+    private Controls.CoverCarousel RailCarousel => _railCarouselField ??= new(() => TvMotion, MotionEase, Dispatcher) { Geometry = Rail with { Centered = true }, KeepBefore = 5, KeepAfter = 5 };
 
     // ---------- Rail ----------
 
@@ -66,8 +68,8 @@ public partial class MainWindow
             Style = (Style)FindResource("TvRailCover"),
             Tag = "rcover",
             DataContext = vm,
-            Width = Rail.Width,
-            Height = Rail.Height,
+            Width = RailCarousel.Geometry.Width,
+            Height = RailCarousel.Geometry.Height,
             Content = img,
         };
         AutomationProperties.SetName(b, vm.Title);
@@ -90,7 +92,8 @@ public partial class MainWindow
         if (n == 0) { UpdateTvRecentInfo(null, 0); return; }
         _railIndex = Math.Clamp(_railIndex, 0, n - 1);
         var c = RailCarousel;
-        if (c.Items.Count != n || !c.Items.SequenceEqual(_railPosters)) { c.Items.Clear(); c.Items.AddRange(_railPosters); }
+        if (c.Items.Count != n || !c.Items.SequenceEqual(_railPosters)) { c.Items.Clear(); c.Items.AddRange(_railPosters); c.Resize(); }
+        FitContinueCarousel();
         c.Index = _railIndex;
         c.Place(animate);
         UpdateTvRecentInfo(_railPosters[_railIndex].DataContext as EntryViewModel, animate ? dir : 0);
@@ -151,24 +154,40 @@ public partial class MainWindow
     {
         bool changed = !ReferenceEquals(_tvRecentInfoFor, vm);
         _tvRecentInfoFor = vm;
-        if (vm is null) { TvRecentTitle.Text = ""; TvRecentEdition.Text = ""; TvRecentMeta.Visibility = Visibility.Collapsed; return; }
-        TvRecentTitle.Text = vm.Title;
-        TvRecentEdition.Text = vm.HasEditionCue ? vm.EditionCue : "";
-        TvRecentEdition.Visibility = vm.HasEditionCue ? Visibility.Visible : Visibility.Collapsed;
-        TvRecentMeta.Visibility = Visibility.Visible;
-        TvRecentStatusPart.Visibility = vm.HasStatus ? Visibility.Visible : Visibility.Collapsed;
-        TvRecentStatusIcon.Status = vm.Status;
-        TvRecentStatus.Text = vm.HasStatus ? vm.StatusText : "";
-        TvRecentPlayed.Text = vm.PlayInfoText ?? vm.RecentMeta ?? "";
-        TvRecentPlayedPart.Visibility = TvRecentPlayed.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvRecentRunning.Visibility = vm.IsRunning ? Visibility.Visible : Visibility.Collapsed;
-        AutomationProperties.SetName(TvRecentInfo, $"{vm.Title}. {(vm.HasStatus ? vm.StatusText + ". " : "")}{TvRecentPlayed.Text}");
+        TvRecentCaption.Show(vm); // v1.32 centred under the cover: title, status · total, last played
+        if (vm is null) return;
+        AutomationProperties.SetName(TvRecentInfo, System.Windows.Automation.AutomationProperties.GetName(TvRecentCaption));
         // The text changes at once (always readable); with motion it eases in from the side the row moved to.
         if (!changed || dir == 0 || !Animate) { TvRecentInfo.BeginAnimation(OpacityProperty, null); TvRecentInfo.Opacity = 1; TvRecentInfoShift.BeginAnimation(TranslateTransform.XProperty, null); return; }
         var dur = TimeSpan.FromMilliseconds(Motion.Duration(TvMotion, 180));
         TvRecentInfo.BeginAnimation(OpacityProperty, new DoubleAnimation(0.35, 1, dur) { EasingFunction = MotionEase });
         TvRecentInfoShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(Motion.Offset(TvMotion, 10) * dir, 0, dur) { EasingFunction = MotionEase });
     }
+
+    /// <summary>
+    /// v1.32 Continue's covers as large as the page allows: the rail, the caption and the Play Next entry fit above the footer at
+    /// every screen and TV UI size. The selected cover's centre is the page's centre line (the caption's axis too).
+    /// </summary>
+    private void FitContinueCarousel()
+    {
+        double w = TvRecentClip.ActualWidth, h = TvContinueScroll.ActualHeight;
+        if (w <= 0 || h <= 0) return;
+        var (cw, ch) = RailLayout.Fit(h, reserve: 48 + 200 + 112, min: 380, max: 600);
+        var g = CentredRail(w, cw, ch);
+        if (g == RailCarousel.Geometry) return;
+        RailCarousel.Geometry = g;
+        TvRecentClip.Height = ch + 48;
+        RailCarousel.Resize();
+        if (!_contFitHooked)
+        {
+            _contFitHooked = true;
+            TvRecentClip.SizeChanged += (_, e) => { if (e.WidthChanged && _railPosters.Count > 0) { FitContinueCarousel(); RailCarousel.Place(animate: false); } };
+            TvContinueScroll.SizeChanged += (_, e) => { if (e.HeightChanged && _railPosters.Count > 0) { FitContinueCarousel(); RailCarousel.Place(animate: false); } };
+        }
+        Log.Info($"Continue carousel: covers {cw:0}×{ch:0} centred at {g.Left:0} (page {w:0}×{h:0})");
+    }
+
+    private bool _contFitHooked;
 
     /// <summary>A game's data changed (status, play time, running): the title area follows when it shows that game.</summary>
     private void RefreshTvRecentInfo()

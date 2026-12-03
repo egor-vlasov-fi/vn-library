@@ -247,7 +247,7 @@ public partial class MainWindow
             || (arrive && (ReferenceEquals(had, _discover?.FindButton) || ReferenceEquals(had, _discover?.CancelSearchButton) || ReferenceEquals(had, TvDiscoverRefine) || ReferenceEquals(had, TvDiscoverRetry)))); // a search just finished: its posters
         _dStripFallback = false;
         _dSource = rows;
-        _dPool = rows.ToList();
+        _dPool = VisibleDiscoverRows(rows); // v1.32 Hide titles in Want to read also covers titles saved after the search
         _dOrder = Enumerable.Range(0, _dPool.Count).ToList();
         _dSeq.Clear(); _dSeq.AddRange(_dOrder);
         _dStart = 0; _dFocus = 0;
@@ -332,6 +332,7 @@ public partial class MainWindow
             ((TextBlock)badge.Child).Text = text ?? "";
             badge.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
         }
+        if (_discover?.Applied is { } ap && _dPool.Count > 0) TvDiscoverSummary.Text = ap.Summary + SavedShownNote(ap.State.HideWanted); // v1.32
     }
 
     private List<EntryViewModel> LibraryEditionsOf(string vnId) =>
@@ -558,7 +559,7 @@ public partial class MainWindow
     {
         if (_discover is not { } d) return;
         int seq = _dFocus;
-        void Back() => Dispatcher.BeginInvoke(() => FocusTvDiscoverPoster(seq), DispatcherPriority.Loaded);
+        void Back() => Dispatcher.BeginInvoke(() => { if (!ApplyDiscoverHidden(r, "actions closed")) FocusTvDiscoverPoster(seq); }, DispatcherPriority.Loaded); // v1.32
         void Again(string key) => Dispatcher.BeginInvoke(() => OpenTvDiscoverSheet(r, anchor, key), DispatcherPriority.Loaded);
         bool saved = Wishlist.Contains(r.Result.Vn.Id);
         var rows = new List<SheetRow>
@@ -675,6 +676,7 @@ public partial class MainWindow
     /// <summary>Back on the Discover tab: where it was left (a poster, a button or a field), else the strip.</summary>
     private void FocusTvDiscover()
     {
+        if (ApplyDiscoverHidden(_dSeq.Count > 0 && _dFocus < _dSeq.Count && _dSeq[_dFocus] < _dPool.Count ? _dPool[_dSeq[_dFocus]] : null, "back on Discover")) return; // v1.32 saved elsewhere meanwhile
         if (_discoverFocus is { IsVisible: true } f && (_discoverRoot?.IsAncestorOf(f) == true || TvDiscoverInStrip(f)))
         {
             if (f.Tag is "dposter") { FocusTvDiscoverPoster(_dFocus); return; }

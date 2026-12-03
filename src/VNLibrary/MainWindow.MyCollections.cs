@@ -193,6 +193,7 @@ public partial class MainWindow
             }
         }
         Log.Info($"TV collection opened: header, then {rows.Count} row(s) fade in ({level}; {boxes.Count} poster(s))");
+        if (DebugHooks) Dispatcher.BeginInvoke(() => { try { Log.Info($"Debug layout: filter bar at {TvFilterBar.TranslatePoint(new Point(), TvPages).Y:0}, transform {TvFilterBar.RenderTransform} Y={(TvFilterBar.RenderTransform as TranslateTransform)?.Y ?? (TvFilterBar.RenderTransform as TransformGroup)?.Value.OffsetY}; head at {TvCollectionHead.TranslatePoint(new Point(), TvPages).Y:0} h{TvCollectionHead.ActualHeight:0}; head transform {TvCollectionHead.RenderTransform?.Value.OffsetY}"); } catch { } }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
     /// <summary>Any press during the reveal: everything is shown at once (the press then acts as usual).</summary>

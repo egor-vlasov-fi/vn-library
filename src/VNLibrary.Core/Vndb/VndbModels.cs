@@ -25,6 +25,39 @@ public sealed record VndbVn(
     public int? LengthMinutes { get; init; }
     public int LengthVotes { get; init; }
     public IReadOnlyList<VndbTag> Tags { get; init; } = [];
+    /// <summary>v1.32 VNDB's relations of this work, as VNDB states them from this work's side (see <see cref="VndbRelations"/>).</summary>
+    public IReadOnlyList<VndbRelation> Relations { get; init; } = [];
+}
+
+/// <summary>
+/// v1.32 one VNDB relation, read from the side of the work it is listed on: on Tomoyo After (v12) the entry {v4 CLANNAD, "preq"}
+/// means CLANNAD is Tomoyo After's prequel. <paramref name="Official"/> false = a fan or unofficial relation.
+/// </summary>
+public sealed record VndbRelation(string Id, string Title, string Relation, bool Official, string? Released = null);
+
+/// <summary>
+/// v1.32 the links Details may show: only official prequel ("Previous work") and sequel ("Sequel") relations, exactly as VNDB
+/// states them. Alternative versions, side stories, fandiscs, same setting / series / characters and unofficial relations are
+/// never shown as a predecessor or a sequel (nothing is inferred from titles or dates).
+/// </summary>
+public static class VndbRelations
+{
+    public enum LinkKind { Previous, Sequel }
+    public sealed record Link(LinkKind Kind, string Id, string Title)
+    {
+        public string Label => Kind == LinkKind.Previous ? "Previous work" : "Sequel";
+    }
+
+    /// <summary>At most <paramref name="max"/> of each kind, prequels first (oldest first when VNDB gives dates), the work itself never.</summary>
+    public static List<Link> Links(string workId, IEnumerable<VndbRelation> relations, int max = 2)
+    {
+        var ok = relations.Where(r => r.Official && r.Id.Length > 0 && r.Title.Length > 0 && !string.Equals(r.Id, workId, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(r => r.Id, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+        static string Order(VndbRelation r) => r.Released is { Length: >= 4 } d && char.IsDigit(d[0]) ? d : "9999";
+        var prev = ok.Where(r => r.Relation == "preq").OrderBy(Order, StringComparer.Ordinal).Take(max).Select(r => new Link(LinkKind.Previous, r.Id, r.Title));
+        var next = ok.Where(r => r.Relation == "seq").OrderBy(Order, StringComparer.Ordinal).Take(max).Select(r => new Link(LinkKind.Sequel, r.Id, r.Title));
+        return prev.Concat(next).ToList();
+    }
 }
 
 /// <summary>v1.18: one VNDB tag on a work (category "cont", "ero" or "tech"; spoiler 0 none, 1 minor, 2 major).</summary>

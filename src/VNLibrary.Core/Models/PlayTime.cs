@@ -104,6 +104,16 @@ public static class PlayTimeText
         return parts.Count == 0 ? null : string.Join(" · ", parts);
     }
 
+    /// <summary>
+    /// v1.32 the cumulative total, said as such: "24 h 18 min total", "45 min total", "under a minute total". Null when unknown or
+    /// zero. Never the length of the last session (that is a different figure).
+    /// </summary>
+    public static string? Total(long? playSeconds) => playSeconds is long s && s > 0
+        ? (s < 60 ? "under a minute total" : $"{Duration(TimeSpan.FromSeconds(s))} total") : null;
+
+    /// <summary>v1.32 its own line: "Last played today", "Last played yesterday", "Last played 3 days ago", "Last played on 3 Mar". Null when unknown.</summary>
+    public static string? LastPlayed(DateTime? lastPlayedUtc, DateTime nowUtc) => lastPlayedUtc is DateTime lp ? $"Last played {DayPhrase(lp, nowUtc)}" : null;
+
     /// <summary>"today", "yesterday", "3 days ago", "on 3 Mar", "on 3 Mar 2025" (to follow "Last played").</summary>
     public static string DayPhrase(DateTime utc, DateTime nowUtc)
     {

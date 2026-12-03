@@ -114,7 +114,7 @@ public partial class DiscoverWindow
             if (LangBox.SelectedIndex > 0) parts.Add(LanguageNames[LangBox.SelectedIndex]);
             if (LengthBox.SelectedIndex > 0) parts.Add(LengthNames[LengthBox.SelectedIndex]);
             if (IncludeOwned) parts.Add("including games I own");
-            if (HideWanted) parts.Add("hiding Want to read");
+            if (HideWanted) parts.Add("Want to read hidden"); // v1.32 plain wording, also on the Discover page
             return string.Join("  ·  ", parts);
         }
     }

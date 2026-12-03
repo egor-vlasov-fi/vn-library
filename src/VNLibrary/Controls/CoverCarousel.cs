@@ -30,13 +30,22 @@ public sealed class CoverCarousel(Func<MotionLevel> motion, IEasingFunction ease
     /// <summary>A cover ready for the carousel: scaled from its bottom-left corner, at the rail's top.</summary>
     public T Prepare<T>(T cover) where T : FrameworkElement
     {
-        cover.RenderTransformOrigin = new Point(0, 1);
+        cover.RenderTransformOrigin = Origin;
         cover.RenderTransform = new ScaleTransform(1, 1);
         Canvas.SetTop(cover, Geometry.Top);
         return cover;
     }
 
     /// <summary>Place every cover for <see cref="Index"/>; animated per the Motion level when <paramref name="animate"/>.</summary>
+    /// <summary>v1.32 centred rails scale each cover about its own centre (upright, uniform); the left-anchored rail from its bottom-left.</summary>
+    private Point Origin => Geometry.Centered ? new Point(0.5, 0.5) : new Point(0, 1);
+
+    /// <summary>v1.32 every cover takes the geometry's size (the rail grew or shrank with the window or the TV UI size).</summary>
+    public void Resize()
+    {
+        foreach (var p in Items) { p.Width = Geometry.Width; p.Height = Geometry.Height; Canvas.SetTop(p, Geometry.Top); p.RenderTransformOrigin = Origin; }
+    }
+
     public void Place(bool animate)
     {
         int n = Items.Count;
@@ -52,7 +61,8 @@ public sealed class CoverCarousel(Func<MotionLevel> motion, IEasingFunction ease
             if (FocusSelectedOnly) p.Focusable = i == Index;
             if (!keep) continue;
             var (x, scale, opacity) = Geometry.Place(i, Index);
-            if (p.RenderTransform is not ScaleTransform st) { p.RenderTransformOrigin = new Point(0, 1); p.RenderTransform = st = new ScaleTransform(1, 1); }
+            if (p.RenderTransform is not ScaleTransform st) { p.RenderTransform = st = new ScaleTransform(1, 1); }
+            p.RenderTransformOrigin = Origin;
             if (ms == 0)
             {
                 p.BeginAnimation(Canvas.LeftProperty, null); Canvas.SetLeft(p, x);
