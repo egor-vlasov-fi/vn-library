@@ -148,9 +148,13 @@ public sealed class GameSession : IDisposable
         }
     }
 
+    /// <summary>v1.37 tests only: stands in for the real foreground check (so a session can be driven without taking the
+    /// user's foreground). Null in the app.</summary>
+    internal Func<bool>? ForegroundProbe { get; set; }
+
     private void OnTick(in GamepadSnapshot snap, double dt)
     {
-        bool fg = _tracker.IsForeground();
+        bool fg = ForegroundProbe?.Invoke() ?? _tracker.IsForeground();
         _foreground = fg;
         _connected = snap.Connected;
         LogCenterPresses(snap, fg);

@@ -23,7 +23,12 @@ public sealed class WantCard : ObservableObject
 {
     public required WantToReadItem Item { get; set; }
     private ImageSource? _cover;
-    public ImageSource? Cover { get => _cover; set { if (Set(ref _cover, value)) Raise(nameof(ShowTitleTile)); } }
+    public ImageSource? Cover { get => _cover; set { if (Set(ref _cover, value)) { _ddCover = null; _ddCoverDone = false; Raise(nameof(ShowTitleTile)); } } }
+    private ImageSource? _ddCover;
+    private bool _ddCoverDone;
+    /// <summary>v1.37 the Details rail's poster (460 px), decoded once per card. A card is rebuilt whenever its cover or poster changes
+    /// (ReloadWant), so this never goes stale; before, every Details open decoded every saved poster again (~150 ms for 20 at 4K).</summary>
+    public ImageSource? DdCover { get { if (!_ddCoverDone) { _ddCover = Services.Wishlist.Cover(Item, 460); _ddCoverDone = true; } return _ddCover; } }
     public string Title => Item.Title;
     public string VnId => Item.VnId;
     /// <summary>No cover to show (hidden by the content filter, not cached yet, or none on VNDB): a quiet title tile instead.</summary>
@@ -117,7 +122,7 @@ public partial class MainWindow
         if (!TvDdOpen || !_ddWant || DdRow is not { } r) return;
         var id = r.Result.Vn.Id;
         if (Wishlist.Get(id) is not { } item) { CloseTvDiscoverDetails("title removed"); return; }
-        _ddList = _wantCards.Select(w => WantDdRow(w.Item)).ToList();
+        _ddList = _wantCards.Select(w => WantDdRow(w.Item, w.DdCover)).ToList();
         _ddIndex = Math.Max(0, _ddList.FindIndex(x => x.Result.Vn.Id == id));
         var keep = PadNavigator.FocusOf(this) as FrameworkElement;
         string? keepTag = keep?.Tag as string;

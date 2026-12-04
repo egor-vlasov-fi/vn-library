@@ -165,27 +165,52 @@ public sealed class PreviewSidecar
     public const string WantToReadSection = "wantToRead";
     private static readonly JsonSerializerOptions WantJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
-    /// <summary>The saved works, newest first; unreadable or duplicate items are skipped.</summary>
+    /// <summary>v1.37 reading also accepts enum names (e.g. a framing mode written as "Fill" by hand or by another build); writing
+    /// keeps numbers, so older builds still read what this one saves.</summary>
+    private static readonly JsonSerializerOptions WantReadJson = new(WantJson) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
+
+    private static Models.WantToReadItem? TryReadWant(JsonObject o)
+    {
+        try { return o.Deserialize<Models.WantToReadItem>(WantReadJson); }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException or FormatException) { return null; }
+    }
+
+    /// <summary>The saved works, newest first; duplicate items are skipped. An item this build can't read is skipped here (with a
+    /// warning) but stays in the file: <see cref="WriteWantToRead"/> keeps it (v1.37).</summary>
     public List<Models.WantToReadItem> ReadWantToRead()
     {
         var list = new List<Models.WantToReadItem>();
         if (_root[WantToReadSection]?["items"] is not JsonArray items) return list;
         foreach (var o in items.OfType<JsonObject>())
         {
-            try
-            {
-                if (o.Deserialize<Models.WantToReadItem>(WantJson) is { } i && Models.WantToRead.NormalizeId(i.VnId) is { } id && !list.Any(x => x.VnId == id))
-                    list.Add(i with { VnId = id });
-            }
-            catch (JsonException) { }
+            if (TryReadWant(o) is { } i && Models.WantToRead.NormalizeId(i.VnId) is { } id) { if (!list.Any(x => x.VnId == id)) list.Add(i with { VnId = id }); }
+            else Log.Warn($"Want to read: a saved item ({(o["vnId"] as JsonValue)?.ToString() ?? "no id"}) couldn't be read; it is kept in {FileName} unchanged");
         }
         return list;
     }
 
+    /// <summary>
+    /// Replaces the saved works. v1.37: items already in the file that this build can't read are carried over unchanged (they were
+    /// never shown, so no user action can have removed them), unless the new list has a readable item for the same work id.
+    /// Before, any Want to read change rewrote the section from what was read and erased them.
+    /// </summary>
     public void WriteWantToRead(IEnumerable<Models.WantToReadItem> items)
     {
         var arr = new JsonArray();
-        foreach (var i in items) arr.Add(JsonSerializer.SerializeToNode(i, WantJson));
+        var ids = new HashSet<string>();
+        foreach (var i in items)
+        {
+            arr.Add(JsonSerializer.SerializeToNode(i, WantJson));
+            if (Models.WantToRead.NormalizeId(i.VnId) is { } id) ids.Add(id);
+        }
+        if (_root[WantToReadSection]?["items"] is JsonArray old)
+            foreach (var o in old.OfType<JsonObject>())
+            {
+                if (TryReadWant(o) is { } r && Models.WantToRead.NormalizeId(r.VnId) is not null) continue; // readable: the caller's list decides
+                var oid = Models.WantToRead.NormalizeId((o["vnId"] as JsonValue)?.ToString());
+                if (oid is not null && ids.Contains(oid)) continue; // saved again in a readable form
+                arr.Add(o.DeepClone());
+            }
         _root[WantToReadSection] = new JsonObject { ["items"] = arr, ["savedUtc"] = DateTime.UtcNow };
     }
 

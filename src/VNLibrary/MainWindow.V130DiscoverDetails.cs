@@ -63,18 +63,20 @@ public partial class MainWindow
     private void OpenWantDetails(WantCard? c, string how)
     {
         if (TvDdOpen || c is null || _wantCards.Count == 0) return;
-        _ddList = _wantCards.Select(w => WantDdRow(w.Item)).ToList();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        _ddList = _wantCards.Select(w => WantDdRow(w.Item, w.DdCover)).ToList(); // v1.37 posters decoded once per card
+        long rows = sw.ElapsedMilliseconds;
         _ddIndex = Math.Max(0, _wantCards.IndexOf(c));
         _ddWant = true;
         OpenDdPage();
-        Log.Info($"TV Want to read: Details for {c.VnId} '{c.Title}' ({how}); {_ddList.Count} saved");
+        Log.Info($"TV Want to read: Details for {c.VnId} '{c.Title}' ({how}); {_ddList.Count} saved; UI work {sw.ElapsedMilliseconds} ms (rows {rows} ms)");
     }
 
     /// <summary>A saved title as a Details row (its poster — the user's own when set — and what was saved; nothing fetched).</summary>
-    private Views.DiscoverRow WantDdRow(WantToReadItem i)
+    private Views.DiscoverRow WantDdRow(WantToReadItem i, ImageSource? cover = null)
     {
         var vn = new Core.Vndb.DiscoverVn(i.VnId, i.Title) { AltTitle = i.AltTitle, Released = i.Released, Languages = i.Languages, ImageUrl = i.ImageUrl, Rating = i.Rating, VoteCount = i.VoteCount, LengthCategory = i.LengthCategory, LengthMinutes = i.LengthMinutes };
-        return new Views.DiscoverRow { Result = new Core.Vndb.DiscoverResult(vn, 0, i.Reason ?? "", WantLinks(i).Matches.Count > 0), Cover = Wishlist.Cover(i, 460), IsSaved = true };
+        return new Views.DiscoverRow { Result = new Core.Vndb.DiscoverResult(vn, 0, i.Reason ?? "", WantLinks(i).Matches.Count > 0), Cover = cover ?? Wishlist.Cover(i, 460), IsSaved = true };
     }
 
     private void OpenDdPage()

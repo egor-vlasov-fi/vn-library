@@ -75,9 +75,18 @@ public sealed class ScreenshotCache
         try
         {
             if (!Directory.Exists(_dir)) return;
-            foreach (var f in new DirectoryInfo(_dir).GetFiles("*.part")) f.Delete();
-            var files = new DirectoryInfo(_dir).GetFiles().OrderByDescending(f => f.LastWriteTimeUtc).ToList();
-            foreach (var f in files.Skip(MaxFiles)) f.Delete();
+            // v1.37: one file that is busy (being read at startup, or held by a scanner) is skipped; before, the first failure
+            // stopped the whole cleanup and the cache grew past its bound (seen in a real profile: 413 files, 4 failures).
+            int skipped = 0; string? first = null;
+            void Del(FileInfo f)
+            {
+                try { f.Delete(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { skipped++; first ??= ex.Message; }
+            }
+            foreach (var f in new DirectoryInfo(_dir).GetFiles("*.part")) Del(f);
+            var files = new DirectoryInfo(_dir).GetFiles().Where(f => f.Extension != ".part").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+            foreach (var f in files.Skip(MaxFiles)) Del(f);
+            if (skipped > 0) Log.Warn($"Screenshot cache cleanup: {skipped} busy file(s) skipped (next start retries): {first}");
         }
         catch (Exception ex) { Log.Warn($"Screenshot cache cleanup failed: {ex.Message}"); }
     }

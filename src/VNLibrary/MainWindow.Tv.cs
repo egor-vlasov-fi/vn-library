@@ -721,6 +721,14 @@ public partial class MainWindow
                     if (side is not null) { OnTvFocus(side); TvReveal(side); }
                     return true;
                 }
+                if (f.Tag is "cover" && cmd is NavCommand.Up or NavCommand.Down && TvLibraryList.IsAncestorOf(f))
+                {
+                    // v1.37: Up / Down between Grid rows are chosen in the grid's own coordinates. On the page, a row scrolled up under
+                    // the fixed filter bar ended up "further away" than the bar, so Up from row 2 skipped row 1 (seen at Large and
+                    // from the 2nd column). Only when there is no row that way does focus leave the grid (Up: the bar, as before).
+                    var row = PadNavigator.Move(TvLibraryList, cmd, null, (_, _) => { });
+                    if (row is not null) { OnTvFocus(row); TvReveal(row); return true; }
+                }
                 var moved = PadNavigator.Move(TvRoot, cmd, null, TvEdgeScroll);
                 if (moved is not null) { OnTvFocus(moved); TvReveal(moved); }
                 return true;
