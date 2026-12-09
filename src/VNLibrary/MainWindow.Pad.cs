@@ -177,6 +177,9 @@ public partial class MainWindow : IPadHost
         string verb = text[..colon], name = text[(colon + 1)..];
         if (verb == "refbounds") { LogRefBounds(); return; } // v1.38
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
+#if DEBUG
+        if (verb == "fx") { DebugFx(name); return; } // v1.38.2 measurement only: render tier, effects off by kind
+#endif
         FrameworkElement? found = null;
         bool Match(string an) => name.EndsWith('*') ? an.StartsWith(name[..^1], StringComparison.Ordinal) : an == name;
         void Walk(DependencyObject d)
@@ -195,6 +198,40 @@ public partial class MainWindow : IPadHost
         else PadNavigator.SetFocus(found);
         Log.Info($"Debug {verb}: '{name}' → focus {PadNavigator.DescribeFocus(this)}");
     }
+
+#if DEBUG
+    /// <summary>v1.38.2 measurement only: "fx:tier" logs the render tier; "fx:off:Blur|Shadow|All" removes those effects in the
+    /// main window (logged with their sizes); "fx:list" lists visible effects with their element's size in device pixels.</summary>
+    private void DebugFx(string arg)
+    {
+        Log.Info($"Debug fx: render tier {System.Windows.Media.RenderCapability.Tier >> 16}, max texture {System.Windows.Media.RenderCapability.MaxHardwareTextureSize}, " +
+                 $"process render mode {System.Windows.Media.RenderOptions.ProcessRenderMode}, PS3 {System.Windows.Media.RenderCapability.IsPixelShaderVersionSupported(3, 0)}");
+        if (arg == "tier") return;
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        int n = 0;
+        void Walk(DependencyObject d)
+        {
+            if (d is UIElement u && u.Effect is { } fx && u.IsVisible)
+            {
+                var sz = u is FrameworkElement fe ? fe.TransformToAncestor(this).TransformBounds(new Rect(0, 0, fe.ActualWidth, fe.ActualHeight)) : Rect.Empty;
+                string kind = fx is System.Windows.Media.Effects.BlurEffect b ? $"Blur r{b.Radius}" : fx is System.Windows.Media.Effects.DropShadowEffect s ? $"Shadow r{s.BlurRadius}" : fx.GetType().Name;
+                bool off = arg.StartsWith("off:") && (arg == "off:All" || kind.StartsWith(arg[4..]));
+                if (arg == "list" || off) Log.Info($"Debug fx: {kind} on {(u as FrameworkElement)?.Name}{u.GetType().Name} {sz.Width * dpi.DpiScaleX:0}x{sz.Height * dpi.DpiScaleY:0}{(off ? " → off" : "")}");
+                if (off) { u.Effect = null; n++; }
+            }
+            else if (d is System.Windows.Media.ContainerVisual cv && cv.Effect is { } vfx)
+            {
+                bool off = arg.StartsWith("off:") && (arg == "off:All" || (vfx is System.Windows.Media.Effects.BlurEffect ? "Blur" : "Shadow").StartsWith(arg[4..]));
+                if (arg == "list" || off) Log.Info($"Debug fx: visual {vfx.GetType().Name} in {cv.GetType().Name}{(off ? " → off" : "")}");
+                if (off) { cv.Effect = null; n++; }
+            }
+            if (d is Visual or System.Windows.Media.Media3D.Visual3D)
+                for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(d); i++) Walk(System.Windows.Media.VisualTreeHelper.GetChild(d, i));
+        }
+        Walk(this);
+        Log.Info($"Debug fx: {arg}: {n} removed");
+    }
+#endif
 
     public void ApplyControllerSettings() => _pad.Enabled = S.Settings.ControllerNavigation;
 

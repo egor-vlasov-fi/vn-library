@@ -745,7 +745,7 @@ public partial class MainWindow
         both.Children.Add(new TextBlock { Text = "Saved · Remove", Visibility = saved ? Visibility.Visible : Visibility.Hidden, HorizontalAlignment = HorizontalAlignment.Center });
         Add("save", new Viewbox { Child = both, Stretch = Stretch.None }, saved ? $"Remove {r.Title} from Want to read" : $"Save {r.Title} to Want to read", !saved, () =>
         {
-            _discover?.ToggleSave(r); RefreshTvDiscoverBadges(); UpdateWishlistCount();
+            ToggleDdSaved(r); RefreshTvDiscoverBadges(); UpdateWishlistCount();
             Log.Info($"TV Discover details: {(Wishlist.Contains(id) ? "saved" : "removed")} {id}");
             _ddHiddenDirty = true; // v1.32 the rail behind follows Hide titles in Want to read when Details closes
             BuildDdActions(r, synopsis);
@@ -785,6 +785,39 @@ public partial class MainWindow
         }, DispatcherPriority.Loaded);
         if (keep is not null && TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == keep) is { } again)
             Dispatcher.BeginInvoke(() => PadNavigator.SetFocus(again), DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// v1.38.2 Save / Remove in Details. Before, this went only through the Discover tab (<c>_discover?.ToggleSave</c>), so
+    /// Details opened from anywhere else — a Series part, a relation link — while Discover had never been opened did nothing.
+    /// A row from Discover's results keeps Discover's path (its status line and saved toast); every other row saves here, by
+    /// the row's own VNDB ID. Wishlist.Save upserts by ID, so repeated presses never add a second entry.
+    /// </summary>
+    private void ToggleDdSaved(Views.DiscoverRow r)
+    {
+        var vn = r.Result.Vn;
+        if (_discover is { } d && _dPool.Contains(r)) { d.ToggleSave(r); Log.Info($"Details save: {vn.Id} via Discover"); return; }
+        if (Wishlist.Contains(vn.Id))
+        {
+            Wishlist.Remove(vn.Id, "Details");
+            r.IsSaved = false;
+            _vm.SetStatus($"“{vn.Title}” removed from Want to read.");
+        }
+        else
+        {
+            Wishlist.Save(WantToRead.FromDiscover(vn, r.Reason));
+            r.IsSaved = true;
+            _vm.SetStatus($"“{vn.Title}” saved to Want to read.");
+            _ = FetchDdSavedAsync(vn.Id); // as Discover does: synopsis, releases and media, continuing on the UI thread
+        }
+        _seriesCards.Remove(vn.Id); // the shelf's card caption ("In Want to read") is rebuilt on Back
+        Log.Info($"Details save: {vn.Id} '{vn.Title}' {(r.IsSaved ? "saved" : "removed")} (not from Discover; {Wishlist.Items().Count} in Want to read)");
+    }
+
+    private static async Task FetchDdSavedAsync(string id)
+    {
+        try { if (await Wishlist.RefreshDetailsAsync(id) is { } item) _ = Wishlist.PrefetchMediaAsync(item); }
+        catch (Exception ex) { Log.Warn($"Details save: details of {id} not fetched ({ex.Message})"); }
     }
 
     private void FocusDdActions()

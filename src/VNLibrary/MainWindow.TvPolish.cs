@@ -591,11 +591,21 @@ public partial class MainWindow
         var started = new Dictionary<DispatcherOperation, double>();
         var method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
         DispatcherHookEventHandler onStart = (_, e) => started[e.Operation] = sw.Elapsed.TotalMilliseconds;
+        // v1.38.2 per render pass: animation tick → Rendering event, Rendering → end of layout, end of layout → end of the pass
+        // (drawing the changed visuals and handing them to the render thread). Passes over 25 ms are listed.
+        double tTick = -1, tLayout = -1;
+        var passes = new List<string>();
+        EventHandler onLayout = (_, _) => { if (tTick >= 0) tLayout = sw.Elapsed.TotalMilliseconds; };
+        LayoutUpdated += onLayout;
         DispatcherHookEventHandler onDone = (_, e) =>
         {
             if (!started.Remove(e.Operation, out var t0)) return;
-            double ms = sw.Elapsed.TotalMilliseconds - t0;
-            if (ms > 40) slow.Add($"{(method?.GetValue(e.Operation) as Delegate)?.Method.Name ?? "?"}@{e.Operation.Priority} {ms:0} ms at {t0:0}");
+            double end = sw.Elapsed.TotalMilliseconds, ms = end - t0;
+            string name = (method?.GetValue(e.Operation) as Delegate)?.Method.Name ?? "?";
+            if (ms > 40) slow.Add($"{name}@{e.Operation.Priority} {ms:0} ms at {t0:0}");
+            if (name.Contains("RenderMessageHandler") && ms > 25 && tTick >= t0)
+                passes.Add($"{t0:0}+{ms:0}(tick {tTick - t0:0}, layout {(tLayout >= tTick ? tLayout - tTick : 0):0}, draw/commit {end - (tLayout >= tTick ? tLayout : tTick):0})");
+            if (name.Contains("RenderMessageHandler")) tTick = tLayout = -1;
         };
         Dispatcher.Hooks.OperationStarted += onStart;
         Dispatcher.Hooks.OperationCompleted += onDone;
@@ -603,12 +613,16 @@ public partial class MainWindow
         {
             if (e is RenderingEventArgs r) { if (r.RenderingTime == lastStamp) return; lastStamp = r.RenderingTime; }
             double now = sw.Elapsed.TotalMilliseconds;
+            tTick = now;
             if (now > durationMs + 40)
             {
+                // v1.38.2 the wait for this last tick counts too: a stall to past the slide's end used to read as a short gap
+                if (firstFrame >= 0) { worst = Math.Max(worst, now - last); gaps.Add((int)Math.Round(now - last)); }
                 CompositionTarget.Rendering -= OnRendering;
                 Dispatcher.Hooks.OperationStarted -= onStart;
                 Dispatcher.Hooks.OperationCompleted -= onDone;
-                Log.Info($"Timing: {what}{(LegacyDetails ? " [smoothing off]" : "")}: UI work {uiMs:0} ms, first frame after {firstFrame:0} ms, {frames} frames during the {durationMs} ms slide, longest frame gap {worst:0} ms, GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}; gaps {string.Join(" ", gaps)}{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}");
+                LayoutUpdated -= onLayout;
+                Log.Info($"Timing: {what}{(LegacyDetails ? " [smoothing off]" : "")}: UI work {uiMs:0} ms, first frame after {firstFrame:0} ms, {frames} frames during the {durationMs} ms slide, longest frame gap {worst:0} ms, GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}; gaps {string.Join(" ", gaps)}{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}{(passes.Count > 0 ? $"; long passes: {string.Join(" ", passes)}" : "")}");
                 return;
             }
             if (firstFrame < 0) firstFrame = now;

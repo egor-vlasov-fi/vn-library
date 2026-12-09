@@ -398,11 +398,11 @@ public partial class MainWindow
         if (!SeriesKnown().TryGetValue(id, out var n) || !n.Loaded) { _ = PrefetchSeriesWork(id, vm); return; }
         if (!SeriesBuilder.Build(id, SeriesKnown()).Any) return;
         var b = SeriesButton(id, vm.Title, "library Details");
-        // v1.38.1 in the info row under the title, after status and play time (was: after Play / Read more, where it was easy to
-        // miss). The title is capped at two lines and the synopsis has a fixed height, so it stays on screen; Up from the actions.
-        b.Height = 46; b.Padding = new Thickness(16, 0, 16, 0); b.Margin = new Thickness(28, -4, 0, 6); b.VerticalAlignment = VerticalAlignment.Center;
-        foreach (var t in ((StackPanel)b.Content).Children.OfType<TextBlock>()) t.FontSize = t.FontSize >= 21 ? 22 : 19;
-        TvDetailsInfo.Children.Add(b);
+        // v1.38.2 back where v1.38.0 had it: beside Play and Read more below the synopsis (the main action row is shown in every
+        // Details layout), the same size as Read more; it moves with the other actions. (v1.38.1 had it in the info row.)
+        b.Height = 72; b.Padding = new Thickness(26, 0, 26, 0); b.Margin = new Thickness(0, 0, 22, 14);
+        foreach (var t in ((StackPanel)b.Content).Children.OfType<TextBlock>()) t.FontSize = t.FontSize >= 21 ? 27 : 24;
+        TvDetailsActions.Children.Add(b);
     }
 
     /// <summary>One small request for the work's relations, so its Details can offer the shelf; silent when VNDB can't be reached.</summary>
@@ -506,7 +506,8 @@ public partial class MainWindow
         _seriesReturnId = p.Id;
         _seriesRoot!.Visibility = Visibility.Collapsed; // kept as it is: B returns here
         Log.Info($"Series: Details of {p.Id} '{p.Title}' ({(TvDdOpen ? "from Details" : "from the library's Details")})");
-        var open = new Views.DiscoverRow { Result = new DiscoverResult(new DiscoverVn(p.Id, p.Title) { Released = p.Released }, 0, $"Part of the {_seriesWork} series", LibraryEditionsOf(p.Id).Count > 0), IsSaved = Wishlist.Contains(p.Id), Cover = row.Cover };
+        var node = SeriesKnown().GetValueOrDefault(p.Id); // v1.38.2 the cover URL too, so Save in this Details stores it (as the sheet's Save does)
+        var open = new Views.DiscoverRow { Result = new DiscoverResult(new DiscoverVn(p.Id, p.Title) { Released = p.Released, ImageUrl = node is { ImageSensitive: false } ? node.ImageUrl : null }, 0, $"Part of the {_seriesWork} series", LibraryEditionsOf(p.Id).Count > 0), IsSaved = Wishlist.Contains(p.Id), Cover = row.Cover };
         if (TvDdOpen && DdRow is { } cur)
         {
             _ddTrail.Push((_ddList, _ddIndex, _ddOrder, _ddWant, cur.Title, p.Id, "Series part"));

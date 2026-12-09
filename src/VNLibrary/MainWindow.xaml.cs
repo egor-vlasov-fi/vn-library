@@ -33,6 +33,16 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+#if DEBUG
+        // v1.38.2 measurement only: VNLIBRARY_DEBUG_SCALING=Linear|LowQuality replaces HighQuality image scaling as elements load
+        if (Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_SCALING") is { Length: > 0 } dsm && Enum.TryParse<BitmapScalingMode>(dsm, out var dmode))
+            EventManager.RegisterClassHandler(typeof(FrameworkElement), LoadedEvent, new RoutedEventHandler((s, _) =>
+            {
+                if (s is DependencyObject d && RenderOptions.GetBitmapScalingMode(d) is BitmapScalingMode.HighQuality) RenderOptions.SetBitmapScalingMode(d, dmode);
+                if (s is Visual v) for (int i = 0; i < VisualTreeHelper.GetChildrenCount(v); i++)
+                    if (VisualTreeHelper.GetChild(v, i) is DrawingVisual dv && RenderOptions.GetBitmapScalingMode(dv) is BitmapScalingMode.HighQuality) RenderOptions.SetBitmapScalingMode(dv, dmode);
+            }), true);
+#endif
         InitializeComponent();
         PlayedText.SizeChanged += (_, _) => UpdatePlayLineSeparator(_vm?.Selected, _playLineW); // v1.28
         LastPlayedText.SizeChanged += (_, _) => UpdatePlayLineSeparator(_vm?.Selected, _playLineW);
