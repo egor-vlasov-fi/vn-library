@@ -111,7 +111,7 @@ class LinkTests(Base):
         iid = self.store.open_items()[0]["id"]
         self.store.ack(iid, "imported", "v4", "CLANNAD", None)
         self.chat.send("https://vndb.org/v4")
-        self.assertIn("Already added earlier", self.chat.last()["text"])
+        self.assertIn("Already in Want to read: CLANNAD", self.chat.last()["text"])  # v1.42: membership, not "added earlier"
         self.assertEqual(self.store.open_items(), [])
 
     def test_dismissed_link_can_be_sent_again(self):
@@ -515,7 +515,7 @@ class HostedProcessTests(unittest.TestCase):
         items = self.call("GET", "/v1/items")[1]["items"]
         self.assertEqual([(i["id"], i["key"]) for i in items], [(1001, "vndb:v12402"), (1002, "steam:658620")])
         self.assertEqual(set(items[0]), {"id", "kind", "key", "url", "receivedUtc", "note", "attempts"})  # the v1.40 contract
-        self.assertEqual(self.call("GET", "/v1/health")[1], {"ok": True, "version": 1, "open": 2})
+        self.assertEqual(self.call("GET", "/v1/health")[1], {"ok": True, "version": 1, "open": 2, "changes": 0})
         self.assertEqual(self.call("POST", "/v1/items/1001/ack", {"result": "imported", "vnId": "v12402", "title": "x"})[0], 200)
         self.wait(lambda: any("Imported to Want to read: The House in Fata Morgana (#1001)" == m.get("text") for m in ft.sent), "import notice")
         self.assertEqual(self.call("POST", "/v1/items/1002/note", {"note": "Choose one"})[0], 200)
@@ -651,7 +651,7 @@ class MiniAppHttpTests(unittest.TestCase):
         ids = [x["id"] for x in r["results"]]
         self.assertEqual(ids[:3], ["v12402", "v28264", "v18397"])
         first = r["results"][0]
-        self.assertEqual((first["title"], first["year"], first["saved"], first["queue"]), ("The House in Fata Morgana", "2012", False, None))
+        self.assertEqual((first["title"], first["year"], first["saved"], first["status"], first["item"]), ("The House in Fata Morgana", "2012", False, "none", None))
         self.assertTrue(first["cover"].startswith("https://t.vndb.org/"))
         code, d = self.app_get("/app/api/vn/v12402")
         self.assertEqual(code, 200)
@@ -688,7 +688,7 @@ class MiniAppHttpTests(unittest.TestCase):
         last = self.store.meta("last_update_id")
         c1, a = self.call("POST", "/app/api/add", {"vnId": "v12402"}, init=signed())[:2]
         c2, b = self.call("POST", "/app/api/add", {"vnId": "V12402"}, init=signed())[:2]
-        self.assertEqual((c1, a["id"], a["dup"], a["queue"]["state"]), (200, 1001, False, "open"))
+        self.assertEqual((c1, a["id"], a["dup"], a["item"]["state"], a["status"]), (200, 1001, False, "open", "adding"))
         self.assertEqual((c2, b["id"], b["dup"]), (200, 1001, True))
         self.assertEqual(self.store.meta("last_update_id"), last)  # the Telegram offset is untouched
         self.assertEqual(self.store.open_items()[0]["url"], "https://vndb.org/v12402")
@@ -719,13 +719,14 @@ class MiniAppHttpTests(unittest.TestCase):
         q = {i["id"]: i["state"] for i in self.app_get("/app/api/queue")[1]["items"]}
         self.assertEqual(q, {1001: "imported", 1002: "present", 1003: "attention", 1004: "dismissed"})
         self.assertTrue(self.app_get("/app/api/vn/v12402")[1]["saved"])
-        self.assertEqual(self.app_get("/app/api/vn/v18397")[1]["queue"]["note"], "Steam app matches 2 works")
+        self.assertEqual(self.app_get("/app/api/vn/v18397")[1]["item"]["note"], "Steam app matches 2 works")
+        self.assertEqual(self.app_get("/app/api/vn/v18397")[1]["status"], "attention")
         self.assertTrue(any("Imported to Want to read" in (m.get("text") or "") and m["chat_id"] == ME for m in ft.sent))
         # a dismissed work can be added again
         self.assertEqual(self.call("POST", "/app/api/add", {"vnId": "v99999"}, init=signed())[1]["dup"], False)
 
     def test_want_snapshot(self):
-        self.assertEqual(self.app_get("/app/api/want")[1], {"synced": False, "items": []})
+        self.assertEqual(self.app_get("/app/api/want")[1], {"synced": False, "items": [], "seq": 0})
         snap = {"generatedUtc": "2026-12-09T12:00:00Z", "items": [
             {"vnId": "v4", "title": "CLANNAD", "released": "2004-04-28", "imageUrl": "https://t.vndb.org/cv/1/1.jpg", "imageSexual": 0, "imageViolence": 0,
              "addedUtc": "2026-12-01T10:00:00Z", "coverFile": "C:\\Users\\x\\covers\\v4.jpg", "playtime": 12345},
@@ -766,8 +767,7 @@ class MiniAppHttpTests(unittest.TestCase):
         self.assertEqual(len(ft.answers), n)
         bot = v.Bot(self.store, self.tg, ME, None, app_url="https://inbox.example.org/app/")
         kb = bot.menu_screen().kb
-        self.assertEqual(kb[0][0]["web_app"]["url"], "https://inbox.example.org/app/")
-        self.assertEqual([b.get("callback_data") for row in kb[1:] for b in row], ["s", "q"])
+        self.assertEqual(kb, [[{"text": "Open VN Library", "web_app": {"url": "https://inbox.example.org/app/"}}]])  # v1.42: one action
         self.assertEqual(v.Bot(self.store, self.tg, ME, None).menu_screen().kb[0][0]["callback_data"], "s")
 
     def test_miniapp_address_from_the_environment(self):
@@ -779,6 +779,219 @@ class MiniAppHttpTests(unittest.TestCase):
         self.assertFalse(v.env_config({**env, "VNL_MINIAPP_MENU": "false"})["miniapp_menu"])
         with self.assertRaises(v.ConfigError):
             v.env_config({**env, "VNL_PUBLIC_URL": "http://inbox.example.org"})
+
+
+class V142Tests(unittest.TestCase):
+    """v1.42 removal and recovery from the phone, membership from the synced list, the change sequence (over real HTTP)."""
+
+    API = MiniAppHttpTests.API
+    setUp, start, stop, tearDown, call, app_get = (MiniAppHttpTests.setUp, MiniAppHttpTests.start, MiniAppHttpTests.stop,
+                                                    MiniAppHttpTests.tearDown, MiniAppHttpTests.call, MiniAppHttpTests.app_get)
+
+    # -- helpers: the phone, the launcher (v1.42 sends X-VNL-Removals: 1; v1.41 doesn't)
+    def phone(self, op, vid, op_id=None):
+        body = {"vnId": vid, **({"opId": op_id} if op_id else {})}
+        code, r = self.call("POST", f"/app/api/{op}", body, init=signed())[:2]
+        self.assertEqual(code, 200, r)
+        return r
+
+    def launcher(self, method, path, body=None, new=True):
+        h = {"Authorization": f"Bearer {self.API}", **({"X-VNL-Removals": "1"} if new else {})}
+        data = None if body is None else json.dumps(body).encode()
+        if data is not None:
+            h["Content-Type"] = "application/json"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.base + path, data=data, method=method, headers=h), timeout=10) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def snapshot(self, vids, gen):
+        code, r = self.launcher("PUT", "/v1/want", {"generatedUtc": gen, "items": [{"vnId": x, "title": "T " + x} for x in vids]})
+        self.assertEqual(code, 200)
+        return r
+
+    def status(self, vid):
+        return self.app_get(f"/app/api/pulse?ids={vid}")[1]["states"][vid]["status"]
+
+    def shelf(self):
+        return [i["id"] for i in self.app_get("/app/api/want")[1]["items"]]
+
+    def import_open(self, new=True):
+        """What a launcher sync does with the adds: import every open item."""
+        for i in self.launcher("GET", "/v1/items", new=new)[1]["items"]:
+            self.launcher("POST", f"/v1/items/{i['id']}/ack", {"result": "imported", "vnId": i["key"][5:], "title": "T"}, new=new)
+
+    def apply_changes(self, on_pc):
+        """What a v1.42 launcher sync does with the removals: apply each, then acknowledge (restores come back as adds)."""
+        out = []
+        for c in self.launcher("GET", "/v1/changes")[1]["changes"]:
+            res = "applied" if c["vnId"] in on_pc else "absent"
+            on_pc.discard(c["vnId"])
+            out.append(self.launcher("POST", f"/v1/changes/{c['id']}/ack", {"result": res})[1])
+        return out
+
+    # -- the round trip the user asked for: add → remove → restore for the same VNDB id
+    def test_add_remove_restore_round_trip(self):
+        pc = set()
+        a = self.phone("add", "v12402")
+        self.assertEqual((a["result"], a["status"], a["id"]), ("queued", "adding", 1001))
+        self.assertEqual(self.shelf(), ["v12402"])  # waiting for the PC, on the shelf as such
+        self.import_open(); pc.add("v12402"); self.snapshot(sorted(pc), "2026-12-10T10:00:00Z")
+        self.assertEqual(self.status("v12402"), "saved")
+        r = self.phone("remove", "v12402")
+        self.assertEqual((r["result"], r["status"]), ("removing", "removing"))
+        self.assertEqual(self.shelf(), [])  # gone from the shelf at once (the snapshot still lists it)
+        self.assertEqual(self.launcher("GET", "/v1/items")[1]["items"], [])  # never offered as an add
+        self.assertEqual(self.launcher("GET", "/v1/health")[1]["changes"], 1)
+        q = self.app_get("/app/api/queue")[1]
+        self.assertEqual([(c["kind"], c["state"], c["vnId"]) for c in q["removals"]], [("remove", "pending", "v12402")])
+        self.assertEqual(self.apply_changes(pc), [{"ok": True, "changed": True, "restoreQueued": False}])
+        self.assertEqual(self.status("v12402"), "none")  # confirmed before the next snapshot arrives
+        self.assertEqual([x["vnId"] for x in self.app_get("/app/api/queue")[1]["recentlyRemoved"]], ["v12402"])
+        self.snapshot(sorted(pc), "2026-12-10T10:05:00Z")
+        # Restore (after the Undo prompt is gone): a normal add, marked as a restore
+        r = self.phone("add", "v12402")
+        self.assertEqual((r["result"], r["status"], r["id"]), ("queued", "adding", 1002))
+        self.assertTrue(self.store.get(1002)["origin"] == "restore")
+        self.assertEqual(self.app_get("/app/api/queue")[1]["recentlyRemoved"], [])
+        self.import_open(); pc.add("v12402")
+        self.assertEqual(self.status("v12402"), "saved")
+        self.assertTrue(any(m.get("text", "").startswith("Restored to Want to read") for m in ft.sent))
+        self.snapshot(sorted(pc), "2026-12-10T10:10:00Z")
+        self.assertEqual(self.shelf(), ["v12402"])
+
+    def test_undo_before_the_pc_takes_it_cancels_safely(self):
+        self.snapshot(["v4"], "2026-12-10T10:00:00Z")
+        self.phone("remove", "v4")
+        u = self.phone("add", "v4")  # Undo
+        self.assertEqual((u["result"], u["status"]), ("undone", "saved"))
+        self.assertEqual(self.launcher("GET", "/v1/changes")[1]["changes"], [])
+        self.assertEqual(self.launcher("GET", "/v1/items")[1]["items"], [])  # nothing to restore: it never left the PC
+        self.assertEqual(self.shelf(), ["v4"])
+        self.assertEqual([c["state"] for c in self.app_get("/app/api/queue")[1]["removals"]], ["cancelled"])
+
+    def test_undo_during_sync_loses_the_race_and_is_restored(self):
+        pc = {"v4"}
+        self.snapshot(["v4"], "2026-12-10T10:00:00Z")
+        self.phone("remove", "v4")
+        changes = self.launcher("GET", "/v1/changes")[1]["changes"]  # the PC has it ...
+        self.phone("add", "v4")  # ... Undo reaches the service first
+        pc.discard("v4")  # ... the PC removes it and acknowledges
+        r = self.launcher("POST", f"/v1/changes/{changes[0]['id']}/ack", {"result": "applied"})[1]
+        self.assertEqual(r, {"ok": True, "changed": True, "restoreQueued": True})
+        self.assertEqual(self.status("v4"), "adding")
+        items = self.launcher("GET", "/v1/items")[1]["items"]
+        self.assertEqual([i["key"] for i in items], ["vndb:v4"])  # the normal sync flow puts it back
+        self.import_open()
+        self.assertEqual(self.status("v4"), "saved")
+        # acknowledging again is harmless
+        self.assertEqual(self.launcher("POST", f"/v1/changes/{changes[0]['id']}/ack", {"result": "applied"})[1]["changed"], False)
+
+    def test_retries_and_double_taps(self):
+        self.snapshot(["v4"], "2026-12-10T10:00:00Z")
+        a = self.phone("remove", "v4", "op-remove-0001")
+        b = self.phone("remove", "v4", "op-remove-0001")  # the same request again (a retry)
+        self.assertEqual((a["changeId"], b["changeId"], b.get("repeat")), (a["changeId"], a["changeId"], True))
+        self.phone("remove", "v4")  # a second tap
+        self.assertEqual(len(self.launcher("GET", "/v1/changes")[1]["changes"]), 1)
+        self.phone("add", "v4", "op-undo-00001")
+        # a late retry of the first remove must not remove it again
+        self.assertTrue(self.phone("remove", "v4", "op-remove-0001")["repeat"])
+        self.assertEqual(self.launcher("GET", "/v1/changes")[1]["changes"], [])
+        self.assertEqual(self.status("v4"), "saved")
+        self.assertEqual(self.call("POST", "/app/api/remove", {"vnId": "v4", "opId": "x y"}, init=signed())[0], 400)
+
+    def test_old_imports_never_block_or_fake_membership(self):
+        self.phone("add", "v4"); self.import_open()
+        self.snapshot(["v4"], "2026-12-10T10:00:00Z")
+        self.snapshot([], "2026-12-10T11:00:00Z")  # removed on the PC itself
+        self.assertEqual(self.status("v4"), "none")  # the old Imported item doesn't count any more
+        self.assertEqual(self.shelf(), [])
+        self.assertEqual(self.phone("add", "v4")["result"], "queued")  # and doesn't block adding it again
+        Chat(self.store).send("https://vndb.org/v4")
+        self.assertIn("Already waiting", ft.sent[-1]["text"])
+
+    def test_stale_snapshots_are_ignored(self):
+        self.snapshot(["v4"], "2026-12-10T11:00:00Z")
+        self.assertTrue(self.snapshot([], "2026-12-10T10:00:00Z")["stale"])
+        self.assertEqual(self.shelf(), ["v4"])
+
+    def test_removing_a_title_still_waiting_cancels_the_add(self):
+        self.phone("add", "v12402")
+        r = self.phone("remove", "v12402")
+        self.assertEqual((r["result"], r["status"]), ("cancelled", "none"))
+        self.assertEqual(self.launcher("GET", "/v1/items")[1]["items"], [])
+        self.assertEqual(self.launcher("GET", "/v1/changes")[1]["changes"], [])
+        self.assertEqual(self.app_get("/app/api/queue")[1]["items"][0]["state"], "cancelled")
+        self.assertEqual(self.phone("add", "v12402")["result"], "queued")  # Undo: queued again
+
+    def test_cancel_racing_an_import(self):
+        # a v1.41 launcher took the add, the phone cancelled it, then the launcher acknowledges: the PC is the truth
+        self.phone("add", "v12402")
+        items = self.launcher("GET", "/v1/items", new=False)[1]["items"]
+        self.phone("remove", "v12402")
+        self.assertEqual(self.launcher("POST", f"/v1/items/{items[0]['id']}/ack", {"result": "imported", "vnId": "v12402"}, new=False)[0], 200)
+        self.assertEqual(self.status("v12402"), "saved")
+        self.assertEqual(self.launcher("GET", "/v1/changes", new=False)[1]["changes"], [])
+        # a v1.42 launcher in the same race: the phone's later intent wins (a removal is queued)
+        self.phone("add", "v18397")
+        items = self.launcher("GET", "/v1/items")[1]["items"]
+        self.phone("remove", "v18397")
+        self.launcher("POST", f"/v1/items/{items[0]['id']}/ack", {"result": "imported", "vnId": "v18397"})
+        self.assertEqual(self.status("v18397"), "removing")
+        self.assertEqual([c["vnId"] for c in self.launcher("GET", "/v1/changes")[1]["changes"]], ["v18397"])
+
+    def test_simultaneous_removal_on_the_pc(self):
+        self.snapshot(["v4"], "2026-12-10T10:00:00Z")
+        self.phone("remove", "v4")
+        self.assertEqual(self.apply_changes(set()), [{"ok": True, "changed": True, "restoreQueued": False}])  # absent on the PC
+        self.assertEqual(self.status("v4"), "none")
+        self.assertEqual([x["state"] for x in self.app_get("/app/api/queue")[1]["recentlyRemoved"]], ["absent"])
+
+    def test_pending_work_survives_a_restart(self):
+        self.snapshot(["v4"], "2026-12-10T10:00:00Z")
+        self.phone("remove", "v4"); self.phone("add", "v12402")
+        seq = self.store.seq()
+        self.stop(); self.start()
+        self.assertEqual((self.status("v4"), self.status("v12402")), ("removing", "adding"))
+        self.assertEqual(self.store.seq(), seq)
+        self.assertEqual(len(self.launcher("GET", "/v1/changes")[1]["changes"]), 1)
+
+    def test_old_launcher_contract(self):
+        self.snapshot(["v4"], "2026-12-10T10:00:00Z")
+        self.phone("remove", "v4"); self.phone("add", "v12402")
+        items = self.launcher("GET", "/v1/items", new=False)[1]["items"]
+        self.assertEqual([i["key"] for i in items], ["vndb:v12402"])  # adds only
+        self.assertEqual(set(items[0]), {"id", "kind", "key", "url", "receivedUtc", "note", "attempts"})
+        self.assertFalse(self.app_get("/app/api/queue")[1]["removalsSupported"])  # no v1.42 launcher seen yet
+        self.launcher("GET", "/v1/changes")
+        self.assertTrue(self.app_get("/app/api/queue")[1]["removalsSupported"])
+
+    def test_pulse(self):
+        p0 = self.app_get("/app/api/pulse?ids=v4,v12402,bad")[1]
+        self.assertEqual((p0["waiting"], p0["attention"], set(p0["states"])), (0, 0, {"v4", "v12402"}))
+        self.phone("add", "v12402")
+        p1 = self.app_get("/app/api/pulse?ids=v12402")[1]
+        self.assertGreater(p1["seq"], p0["seq"])
+        self.assertEqual((p1["waiting"], p1["states"]["v12402"]["status"]), (1, "adding"))
+        self.import_open()
+        p2 = self.app_get("/app/api/pulse?ids=v12402")[1]
+        self.assertEqual((p2["waiting"], p2["states"]["v12402"]["status"]), (0, "saved"))
+        self.assertGreater(p2["seq"], p1["seq"])
+        self.assertEqual(self.call("GET", "/app/api/pulse")[0], 401)
+
+    def test_bot_start_and_typed_titles_open_the_app(self):
+        url = "https://inbox.example.org/app/"
+        chat = Chat(self.store); chat.bot.app_url = url
+        chat.send("/start")
+        self.assertEqual(ft.sent[-1]["reply_markup"], {"inline_keyboard": [[{"text": "Open VN Library", "web_app": {"url": url}}]]})
+        chat.send("tsui no sora")
+        kb = ft.sent[-1]["reply_markup"]["inline_keyboard"]
+        self.assertEqual(kb, [[{"text": "Search in VN Library", "web_app": {"url": url + "?q=tsui+no+sora"}}]])
+        chat.send("https://vndb.org/v4")
+        self.assertIn("Queued #1001", ft.sent[-1]["text"])
+        self.assertEqual(ft.sent[-1]["reply_markup"]["inline_keyboard"], [[{"text": "Open VN Library", "web_app": {"url": url}}]])
 
 
 class UpgradeTests(unittest.TestCase):
@@ -801,9 +1014,10 @@ class UpgradeTests(unittest.TestCase):
         s = v.Store(p, 1001)
         self.assertEqual(s.meta("last_update_id"), "77")
         self.assertEqual(s.get(1001)["state"], "imported")
-        self.assertEqual(s.enqueue(ME, "vndb", "vndb:v4", "https://vndb.org/v4", None)["dup"], True)
-        self.assertEqual(s.enqueue(ME, "vndb", "vndb:v12402", "https://vndb.org/v12402", "Fata")["id"], 1002)
+        self.assertEqual(s.want_op("add", "v4", None, None, ME, None)["result"], "saved")  # imported before any snapshot: saved
+        self.assertEqual(s.want_op("add", "v12402", "Fata", None, ME, None)["id"], 1002)
         self.assertIsNone(s.get_want())
+        self.assertEqual(s.pending_changes(), [])
 
 
 class ImageRecipeTests(unittest.TestCase):

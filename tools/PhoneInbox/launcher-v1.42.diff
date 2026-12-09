@@ -1,0 +1,712 @@
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Platforms>x64</Platforms>
+     <PlatformTarget>x64</PlatformTarget>
+     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+-    <Version>1.41.0</Version>
++    <Version>1.42.0</Version>
+     <Company>VN Library</Company>
+     <Product>VN Library</Product>
+     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+--- a/src/VNLibrary.Core/Inbox/PhoneInbox.cs
++++ b/src/VNLibrary.Core/Inbox/PhoneInbox.cs
+@@ -51,6 +51,26 @@
+ /// <summary>One open item of the queue, as the service lists it.</summary>
+ public sealed record InboxItem(long Id, string Kind, string Key, string Url, string? ReceivedUtc, string? Note, int Attempts);
+ 
++/// <summary>v1.42 one change from the phone that isn't an add (GET /v1/changes). Only "remove" exists; other actions are left for
++/// a newer VN Library. They are never listed in /v1/items, so older versions can't mistake one for an add.</summary>
++public sealed record InboxChange(long Id, string Action, string VnId, string? Title, string? CreatedUtc);
++
++/// <summary>v1.42 what VN Library did with a removal from the phone (kept in phone-inbox.json). The removed entry is kept as it was
++/// (with its cover, artwork, notes and links) so that Restore on the phone puts back the same entry, not a fresh copy from VNDB.</summary>
++public sealed record InboxRemoval
++{
++    public long Id { get; init; }
++    public string VnId { get; init; } = "";
++    public string? Title { get; init; }
++    /// <summary>"applied" (removed here) or "absent" (it wasn't in Want to read).</summary>
++    public string Result { get; init; } = "applied";
++    /// <summary>Done here, the service not told yet: the next sync only tells it (never removed twice).</summary>
++    public bool AckPending { get; init; }
++    /// <summary>The entry as it was before the removal (null once restored, expired, or when it wasn't saved).</summary>
++    public WantToReadItem? Stash { get; init; }
++    public DateTime UpdatedUtc { get; init; }
++}
++
+ /// <summary>What a link points at: a VNDB work or a Steam app.</summary>
+ public sealed record InboxTarget(string? VnId, int? SteamAppId)
+ {
+@@ -104,6 +124,38 @@
+     public string? LastError { get; set; }
+     /// <summary>v1.41 when the phone last received the Want to read list (null: never, or the service is older).</summary>
+     public DateTime? WantSharedUtc { get; set; }
++    /// <summary>v1.42 removals from the phone (newest first).</summary>
++    public List<InboxRemoval> Removals { get; set; } = new();
++
++    /// <summary>How long a removed entry is kept for Restore (its cover and artwork files stay on disk until then).</summary>
++    public static readonly TimeSpan StashKeep = TimeSpan.FromDays(30);
++
++    public InboxRemoval? GetRemoval(long id) => Removals.FirstOrDefault(r => r.Id == id);
++
++    public void PutRemoval(InboxRemoval r)
++    {
++        int i = Removals.FindIndex(x => x.Id == r.Id);
++        if (i >= 0) Removals[i] = r; else Removals.Insert(0, r);
++        var keep = Removals.Where(x => x.AckPending || x.Stash is not null).Concat(Removals.Take(60)).Select(x => x.Id).ToHashSet();
++        Removals = Removals.Where(x => keep.Contains(x.Id)).OrderByDescending(x => x.Id).ToList();
++    }
++
++    /// <summary>The entry removed from the phone most recently for this work, taken for a restore (it can be used once).</summary>
++    public WantToReadItem? TakeStash(string vnId)
++    {
++        var r = Removals.Where(x => x.Stash is not null && string.Equals(x.VnId, vnId, StringComparison.OrdinalIgnoreCase)).OrderByDescending(x => x.UpdatedUtc).FirstOrDefault();
++        if (r is null) return null;
++        PutRemoval(r with { Stash = null });
++        return r.Stash;
++    }
++
++    /// <summary>Kept entries older than <see cref="StashKeep"/>: dropped from the list and returned (their files can go).</summary>
++    public List<WantToReadItem> ExpireStashes(DateTime nowUtc)
++    {
++        var old = Removals.Where(x => x.Stash is not null && nowUtc - x.UpdatedUtc > StashKeep).ToList();
++        foreach (var r in old) PutRemoval(r with { Stash = null });
++        return old.Select(r => r.Stash!).ToList();
++    }
+ 
+     [JsonIgnore] public IEnumerable<InboxRecord> NeedsAttention => Records.Where(r => r.Status == InboxStatus.Attention);
+     [JsonIgnore] public IEnumerable<InboxRecord> Done => Records.Where(r => r.Status is InboxStatus.Imported or InboxStatus.Present);
+@@ -138,6 +190,16 @@
+     /// <summary>v1.41: replaces the service's read-only copy of Want to read (see <see cref="WantSnapshot"/>). False when the
+     /// service is older and has no place for it (nothing to do then).</summary>
+     Task<bool> PutWantAsync(JsonObject snapshot, CancellationToken ct) => Task.FromResult(false);
++
++    /// <summary>v1.42: the removals waiting for this PC; null when the service is older (it has no removals).</summary>
++    Task<List<InboxChange>?> PendingChangesAsync(CancellationToken ct) => Task.FromResult<List<InboxChange>?>(null);
++
++    /// <summary>v1.42: a removal was done ("applied") or the work wasn't saved ("absent"). True when the service queued an add
++    /// in answer (Undo on the phone reached it first): the caller fetches the adds again.</summary>
++    Task<bool> AckChangeAsync(long id, string result, CancellationToken ct) => Task.FromResult(false);
++
++    /// <summary>v1.42 between syncs: how many adds and removals wait (cheap). Null when unknown.</summary>
++    Task<(int Open, int Changes)?> WaitingAsync(CancellationToken ct) => Task.FromResult<(int, int)?>(null);
+ }
+ 
+ /// <summary>
+@@ -173,7 +235,9 @@
+         _http.BaseAddress = new Uri(c.Url.TrimEnd('/') + "/");
+         _http.Timeout = TimeSpan.FromSeconds(20);
+         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", c.Token);
+-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("VNLibrary-PhoneInbox/1");
++        _http.DefaultRequestHeaders.UserAgent.ParseAdd("VNLibrary-PhoneInbox/2");
++        // v1.42: this version applies removals (the service then queues a removal for an import that raced a cancel on the phone)
++        _http.DefaultRequestHeaders.Add("X-VNL-Removals", "1");
+     }
+ 
+     public async Task<List<InboxItem>> OpenItemsAsync(CancellationToken ct)
+@@ -208,6 +272,32 @@
+         return true;
+     }
+ 
++    public async Task<List<InboxChange>?> PendingChangesAsync(CancellationToken ct)
++    {
++        using var r = await _http.GetAsync("v1/changes", ct);
++        if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotImplemented) return null; // v1.41 service
++        Ensure(r);
++        var node = JsonNode.Parse(await r.Content.ReadAsStringAsync(ct));
++        return (node?["changes"] as JsonArray ?? []).OfType<JsonObject>().Select(o => new InboxChange(
++            o["id"]!.GetValue<long>(), (string?)o["action"] ?? "", (string?)o["vnId"] ?? "", (string?)o["title"], (string?)o["createdUtc"])).ToList();
++    }
++
++    public async Task<bool> AckChangeAsync(long id, string result, CancellationToken ct)
++    {
++        using var r = await _http.PostAsync($"v1/changes/{id}/ack", new StringContent(new JsonObject { ["result"] = result }.ToJsonString(), Encoding.UTF8, "application/json"), ct);
++        Ensure(r);
++        try { return (bool?)JsonNode.Parse(await r.Content.ReadAsStringAsync(ct))?["restoreQueued"] ?? false; }
++        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
++    }
++
++    public async Task<(int Open, int Changes)?> WaitingAsync(CancellationToken ct)
++    {
++        using var r = await _http.GetAsync("v1/health", ct);
++        Ensure(r);
++        var n = JsonNode.Parse(await r.Content.ReadAsStringAsync(ct));
++        return (n?["open"]?.GetValue<int>() ?? 0, n?["changes"]?.GetValue<int>() ?? 0);
++    }
++
+     private static void Ensure(HttpResponseMessage r)
+     {
+         if (r.IsSuccessStatusCode) return;
+@@ -242,17 +332,28 @@
+     string? TitleOf(string vnId);
+     /// <summary>Saves the work (deduplicated by VNDB ID); true when it was added. Must be on disk when it returns.</summary>
+     bool Save(DiscoverVn vn, string reason);
++
++    /// <summary>v1.42: whether removals from the phone can be applied (false: they stay waiting on the service).</summary>
++    bool CanRemove => false;
++    /// <summary>v1.42: takes the work out of Want to read (membership only; its files stay for a restore) and returns the entry
++    /// as it was, or null when it wasn't saved. Must be on disk when it returns.</summary>
++    WantToReadItem? Remove(string vnId) => null;
++    /// <summary>v1.42: puts a removed entry back as it was. True when it was added.</summary>
++    bool Restore(WantToReadItem item) => false;
+ }
+ 
+ /// <summary>One sync's outcome, for the status line.</summary>
+-public sealed record InboxSyncResult(int Imported, int Present, int Attention, int Waiting, string? Error)
++public sealed record InboxSyncResult(int Imported, int Present, int Attention, int Waiting, string? Error, int Removed = 0)
+ {
++    public bool Changed => Imported + Present + Attention + Removed > 0;
++
+     public string Summary =>
+         Error is not null ? $"Add from phone: couldn't sync ({Error})."
+-        : Imported + Present + Attention == 0 ? "Add from phone: nothing new."
++        : Imported + Present + Attention + Removed == 0 ? "Add from phone: nothing new."
+         : "Add from phone: " + string.Join(", ", new[]
+         {
+             Imported > 0 ? $"{Imported} added to Want to read" : null,
++            Removed > 0 ? $"{Removed} removed from Want to read" : null,
+             Present > 0 ? $"{Present} already saved" : null,
+             Attention > 0 ? $"{Attention} need{(Attention == 1 ? "s" : "")} attention" : null,
+             Waiting > 0 ? $"{Waiting} waiting for VNDB" : null,
+@@ -265,21 +366,95 @@
+ /// and saved, and only after the save the item is acknowledged "imported". A failed acknowledgement is retried on the next sync
+ /// (the title is then found present, so it is never saved twice). Network problems leave items open for the next start.
+ /// </summary>
+-public sealed class InboxSync(IInboxApi api, IInboxResolver resolver, IWantSaver want, InboxState state)
++public sealed class InboxSync(IInboxApi api, IInboxResolver resolver, IWantSaver want, InboxState state, Action? persist = null)
+ {
+     public const string Reason = "Added from phone";
++    private int imported, present, attention, waiting, removed;
+ 
++    /// <summary>
++    /// One sync: the adds (as in v1.40), then (v1.42) the removals. A removal takes the work out of Want to read, keeps the entry
++    /// for a restore, is recorded, and only then acknowledged; a lost acknowledgement is only repeated next time (never removed
++    /// twice, so a title saved again on this PC in between stays). When Undo on the phone reached the service before the
++    /// acknowledgement, the service answers with a restore (an add), which is imported in the same sync from the kept entry.
++    /// </summary>
+     public async Task<InboxSyncResult> RunAsync(CancellationToken ct)
+     {
+-        int imported = 0, present = 0, attention = 0, waiting = 0;
+-        List<InboxItem> items;
+-        try { items = await api.OpenItemsAsync(ct); }
++        imported = present = attention = waiting = removed = 0;
++        try { await AddsAsync(ct); }
+         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+         {
+             state.LastError = ex.Message;
+             Log.Warn($"Add from phone: queue not reached ({ex.GetType().Name}: {ex.Message})");
+             return new(0, 0, 0, 0, ex.Message);
+         }
++        if (want.CanRemove)
++        {
++            bool restore;
++            try { restore = await RemovalsAsync(ct); }
++            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
++            {
++                Log.Warn($"Add from phone: removals not fetched ({ex.Message}); next sync tries again");
++                restore = false;
++            }
++            if (restore)
++            {
++                try { await AddsAsync(ct); }
++                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) { Log.Warn($"Add from phone: restore not fetched ({ex.Message}); next sync"); }
++            }
++        }
++        state.LastSyncUtc = DateTime.UtcNow;
++        state.LastError = null;
++        return new(imported, present, attention, waiting, null, removed);
++    }
++
++    private async Task<bool> RemovalsAsync(CancellationToken ct)
++    {
++        var changes = await api.PendingChangesAsync(ct);
++        if (changes is null) return false; // an older service: no removals
++        bool restore = false;
++        foreach (var c in changes)
++        {
++            ct.ThrowIfCancellationRequested();
++            if (c.Action != "remove" || WantToRead.NormalizeId(c.VnId) is not { } vid)
++            {
++                Log.Info($"Add from phone: change #{c.Id} ({c.Action}) left for a newer VN Library");
++                continue;
++            }
++            if (state.GetRemoval(c.Id) is { } done && string.Equals(done.VnId, vid, StringComparison.OrdinalIgnoreCase))
++            {
++                restore |= await TryAckChange(done, ct); // done earlier; only the acknowledgement was lost
++                continue;
++            }
++            var item = want.Remove(vid);
++            var rec = new InboxRemoval { Id = c.Id, VnId = vid, Title = item?.Title ?? c.Title, Result = item is null ? "absent" : "applied", AckPending = true, Stash = item, UpdatedUtc = DateTime.UtcNow };
++            state.PutRemoval(rec);
++            persist?.Invoke();
++            if (item is not null) removed++;
++            Log.Info($"Add from phone: removal #{c.Id} {vid} '{rec.Title}' → {(item is null ? "wasn't in Want to read" : "removed from Want to read (entry kept for Restore)")}");
++            restore |= await TryAckChange(rec, ct);
++        }
++        return restore;
++    }
++
++    private async Task<bool> TryAckChange(InboxRemoval r, CancellationToken ct)
++    {
++        try
++        {
++            bool restore = await api.AckChangeAsync(r.Id, r.Result, ct);
++            state.PutRemoval((state.GetRemoval(r.Id) ?? r) with { AckPending = false });
++            Log.Info($"Add from phone: removal #{r.Id} acknowledged ({r.Result}){(restore ? "; Undo came first, restoring it" : "")}");
++            return restore;
++        }
++        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
++        {
++            Log.Warn($"Add from phone: removal #{r.Id} done here, acknowledgement failed ({ex.Message}); retried next sync");
++            return false;
++        }
++    }
++
++    private async Task AddsAsync(CancellationToken ct)
++    {
++        var items = await api.OpenItemsAsync(ct);
+         Log.Info($"Add from phone: {items.Count} open item(s) in the queue");
+         foreach (var item in items)
+         {
+@@ -301,9 +476,6 @@
+                 default: waiting++; break;
+             }
+         }
+-        state.LastSyncUtc = DateTime.UtcNow;
+-        state.LastError = null;
+-        return new(imported, present, attention, waiting, null);
+     }
+ 
+     /// <summary>One item: resolved and saved (returns its new status), or left as it was (null: retry later).</summary>
+@@ -317,6 +489,14 @@
+         }
+         if (target.VnId is { } known && want.Contains(known))
+             return await Done(rec, InboxStatus.Present, known, rec.Title ?? want.TitleOf(known), rec.Note, ct);
++        // v1.42 Restore / Undo on the phone after a removal: the same entry comes back (cover, artwork, notes), not a new copy
++        if (target.VnId is { } back && WantToRead.NormalizeId(back) is { } bid && state.TakeStash(bid) is { } kept)
++        {
++            persist?.Invoke();
++            bool put = want.Restore(kept);
++            Log.Info($"Add from phone: #{item.Id} {bid} '{kept.Title}' {(put ? "restored to Want to read (the entry removed from the phone)" : "was already saved")}");
++            return await Done(rec, put ? InboxStatus.Imported : InboxStatus.Present, bid, kept.Title, put ? "Restored" : rec.Note, ct);
++        }
+         InboxResolution res;
+         try { res = target.VnId is { } v ? await resolver.VndbAsync(v, ct) : await resolver.SteamAsync(target.SteamAppId!.Value, ct); }
+         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or VndbException or IOException) { res = InboxResolution.Failed(ex.Message); }
+--- a/src/VNLibrary/Services/PhoneInboxService.cs
++++ b/src/VNLibrary/Services/PhoneInboxService.cs
+@@ -57,7 +57,7 @@
+         Changed?.Invoke();
+     }
+ 
+-    private static InboxSync Engine(IInboxApi api) => new(api, new Resolver(), new Saver(), State);
++    private static InboxSync Engine(IInboxApi api) => new(api, new Resolver(), new Saver(), State, Persist);
+ 
+     /// <summary>Fetches the queue and imports what it can. Null when not connected or a sync is already running.</summary>
+     public static async Task<InboxSyncResult?> SyncAsync(string how)
+@@ -72,7 +72,11 @@
+             var r = await Engine(api).RunAsync(CancellationToken.None);
+             LastResult = r;
+             Log.Info($"{r.Summary} ({sw.ElapsedMilliseconds} ms)");
+-            if (r.Error is null) await ShareWantAsync(api);
++            if (r.Error is null)
++            {
++                foreach (var gone in State.ExpireStashes(DateTime.UtcNow)) Wishlist.DeleteFiles(gone); // removed from the phone over 30 days ago
++                await ShareWantAsync(api, force: true);
++            }
+             return r;
+         }
+         catch (Exception ex)
+@@ -110,14 +114,51 @@
+         finally { Persist(); Changed?.Invoke(); }
+     }
+ 
+-    /// <summary>v1.41 after a successful sync: the read-only Want to read list for the phone's Mini App (quiet on failure).</summary>
+-    private static async Task ShareWantAsync(IInboxApi api)
++    /// <summary>
++    /// v1.42 between syncs (every 45 s while VN Library runs): one small request asks whether adds or removals wait; only then a
++    /// full sync runs. A Want to read list changed on this PC is shared with the phone (once it has been quiet for a few seconds).
++    /// Returns the sync's result when one ran.
++    /// </summary>
++    public static async Task<InboxSyncResult?> CheckAsync()
++    {
++        if (Syncing || Connection is not { } c) return null;
++        (int Open, int Changes)? waiting;
++        Syncing = true;
++        try
++        {
++            using var api = new InboxHttpApi(c);
++            waiting = await api.WaitingAsync(CancellationToken.None);
++            if (waiting is not { Open: > 0 } and not { Changes: > 0 } && _wantDirtyUtc is { } d && DateTime.UtcNow - d > TimeSpan.FromSeconds(5))
++                await ShareWantAsync(api, force: false);
++        }
++        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
++        {
++            return null; // offline: the next check tries again (quietly)
++        }
++        finally { Syncing = false; }
++        return waiting is { Open: > 0 } or { Changes: > 0 } ? await SyncAsync("phone changes waiting") : null;
++    }
++
++    private static DateTime? _wantDirtyUtc;
++    private static string? _sharedSignature;
++
++    /// <summary>Want to read changed on this PC: the phone gets the new list at the next check.</summary>
++    public static void WantChanged() { if (Connected) _wantDirtyUtc = DateTime.UtcNow; }
++
++    /// <summary>v1.41 after a successful sync: the read-only Want to read list for the phone's Mini App (quiet on failure).
++    /// v1.42: also between syncs when the list changed here; the same list is not sent twice in a row unless forced.</summary>
++    private static async Task ShareWantAsync(IInboxApi api, bool force)
+     {
+         try
+         {
+             var items = Wishlist.Items();
+-            if (await api.PutWantAsync(WantSnapshot.Build(items, DateTime.UtcNow), CancellationToken.None))
++            var snap = WantSnapshot.Build(items, DateTime.UtcNow);
++            var sig = snap["items"]!.ToJsonString();
++            _wantDirtyUtc = null;
++            if (!force && sig == _sharedSignature) return;
++            if (await api.PutWantAsync(snap, CancellationToken.None))
+             {
++                _sharedSignature = sig;
+                 State.WantSharedUtc = DateTime.UtcNow;
+                 Log.Info($"Add from phone: Want to read shared with the phone ({items.Count} title(s))");
+             }
+@@ -139,6 +180,9 @@
+         public bool Contains(string vnId) => Wishlist.Contains(vnId);
+         public string? TitleOf(string vnId) => Wishlist.Get(vnId)?.Title;
+         public bool Save(DiscoverVn vn, string reason) => Wishlist.SaveFound(vn, reason);
++        public bool CanRemove => true;
++        public WantToReadItem? Remove(string vnId) => Wishlist.RemoveKeepingFiles(vnId, "removed from phone");
++        public bool Restore(WantToReadItem item) => Wishlist.Restore(item, "restored from phone");
+     }
+ 
+     /// <summary>The app's VNDB client and Steam matching.</summary>
+--- a/src/VNLibrary/Services/Wishlist.cs
++++ b/src/VNLibrary/Services/Wishlist.cs
+@@ -58,13 +58,45 @@
+         var list = WantToRead.Remove(Items(), vnId);
+         App.Services.Store.SaveWantToRead(list);
+         // The cached cover and the user's artwork copies belong only to the list entry.
+-        foreach (var rel in new[] { item?.CoverFile, item?.BackgroundArt?.File, item?.PosterArt?.File })
+-            if (rel is not null)
+-                try { var full = Path.Combine(App.Services.Paths.Root, rel); if (File.Exists(full)) File.Delete(full); } catch (Exception ex) { Log.Warn($"Want to read: file not deleted: {ex.Message}"); }
++        DeleteFiles(item);
+         Log.Info($"Want to read: removed {vnId} '{item?.Title}' ({how}); {list.Count} saved");
+         Changed?.Invoke();
+     }
+ 
++    /// <summary>
++    /// v1.42 a removal from the phone: only the list membership changes. The entry is returned as it was and its cover and artwork
++    /// files stay on disk, so Restore on the phone can put back the same entry (Add from phone keeps it for 30 days). Null when the
++    /// work wasn't saved.
++    /// </summary>
++    public static WantToReadItem? RemoveKeepingFiles(string vnId, string how)
++    {
++        var item = Get(vnId);
++        if (item is null) return null;
++        var list = WantToRead.Remove(Items(), vnId);
++        App.Services.Store.SaveWantToRead(list);
++        Log.Info($"Want to read: removed {item.VnId} '{item.Title}' ({how}; files kept for a restore); {list.Count} saved");
++        Changed?.Invoke();
++        return item;
++    }
++
++    /// <summary>v1.42 puts back an entry removed from the phone, as it was (true when it was added; a saved work is left alone).</summary>
++    public static bool Restore(WantToReadItem item, string how)
++    {
++        if (Contains(item.VnId)) { Log.Info($"Want to read: {item.VnId} already saved; restore skipped ({how})"); return false; }
++        bool added = Save(item);
++        Log.Info($"Want to read: restored {item.VnId} '{item.Title}' ({how})");
++        return added;
++    }
++
++    /// <summary>The cover and artwork copies of an entry; nothing when the work is saved again (its files use the same names).</summary>
++    public static void DeleteFiles(WantToReadItem? item)
++    {
++        if (item is null || Contains(item.VnId)) return;
++        foreach (var rel in new[] { item.CoverFile, item.BackgroundArt?.File, item.PosterArt?.File })
++            if (rel is not null)
++                try { var full = Path.Combine(App.Services.Paths.Root, rel); if (File.Exists(full)) File.Delete(full); } catch (Exception ex) { Log.Warn($"Want to read: file not deleted: {ex.Message}"); }
++    }
++
+     /// <summary>Remember that a library edition is this work (after an explicit import or a confirmed link).</summary>
+     public static void Link(string vnId, Guid entryId)
+     {
+--- a/src/VNLibrary/MainWindow.V140Phone.cs
++++ b/src/VNLibrary/MainWindow.V140Phone.cs
+@@ -20,6 +20,12 @@
+         PhoneInbox.Changed += () => Dispatcher.BeginInvoke(UpdatePhoneButton);
+         TvWantScroll.SizeChanged += (_, e) => { if (e.WidthChanged) FitWantToolbar(); };
+         UpdatePhoneButton();
++        // v1.42 while VN Library runs: a cheap check every 45 s (adds or removals waiting → sync; Want to read changed here → the
++        // phone gets the new list), so changes from the phone arrive without a restart
++        Wishlist.Changed += PhoneInbox.WantChanged;
++        var check = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(45) };
++        check.Tick += (_, _) => _ = CheckPhoneAsync();
++        check.Start();
+         if (!PhoneInbox.Connected) return;
+         // at start-up, quietly after the first screen is up (the network may still be connecting)
+         var t = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(2.5) };
+@@ -27,11 +33,22 @@
+         t.Start();
+     }
+ 
++    private async Task CheckPhoneAsync()
++    {
++        if (!PhoneInbox.Connected) return;
++        if (await PhoneInbox.CheckAsync() is { } r) ReportPhoneSync(r, quietWhenNothing: true);
++    }
++
+     private async Task SyncPhoneAsync(string how, bool quietWhenNothing = false)
+     {
+         var r = await PhoneInbox.SyncAsync(how);
+         if (r is null) return;
+-        bool nothing = r.Error is null && r.Imported + r.Present + r.Attention + r.Waiting == 0;
++        ReportPhoneSync(r, quietWhenNothing);
++    }
++
++    private void ReportPhoneSync(InboxSyncResult r, bool quietWhenNothing)
++    {
++        bool nothing = r.Error is null && !r.Changed && r.Waiting == 0;
+         if (!(nothing && quietWhenNothing)) _vm.SetStatus(r.Summary, error: r.Error is not null);
+         if (r.Imported > 0 && _tv) Cue(UiCue.Confirm, "phone inbox imported");
+     }
+@@ -81,6 +98,15 @@
+                 { Glyph = r.Status == InboxStatus.Imported ? "" : "", Note = (r.Status == InboxStatus.Imported ? "Added " : "Already saved · ") + Ago(r.UpdatedUtc), Key = $"d{r.Id}" });
+             }
+         }
++        // v1.42 titles removed from Want to read on the phone (Restore is on the phone; it brings back the same entry)
++        var removed = st.Removals.Where(x => x.Result == "applied").Take(8).ToList();
++        if (removed.Count > 0)
++        {
++            rows.Add(new SheetRow(null, false, "Removed from phone", false, "Removed from phone", () => { }) { Heading = true });
++            foreach (var r in removed)
++                rows.Add(new SheetRow(null, false, r.Title ?? r.VnId, false, $"{r.Title}: removed from Want to read on the phone", () => { })
++                { Glyph = "", Note = "Removed " + Ago(r.UpdatedUtc), Key = $"r{r.Id}" });
++        }
+         rows.Add(new SheetRow(null, false, PhoneInbox.Syncing ? "Syncing…" : "Sync now", false, "Sync now", () => _ = SyncPhoneAndReopen())
+         { Glyph = "", Key = "sync", Stay = true, Note = st.LastSyncUtc is { } ls ? $"Last {Ago(ls)}" : null });
+         string sub = PhoneInbox.Connection is { } c
+--- /dev/null
++++ b/tests/VNLibrary.Tests/V142Tests.cs
+@@ -0,0 +1,218 @@
++using System.Net;
++using System.Text.Json.Nodes;
++using VNLibrary.Core.Inbox;
++using VNLibrary.Core.Models;
++using VNLibrary.Core.Vndb;
++using Xunit;
++
++namespace VNLibrary.Tests;
++
++/// <summary>v1.42 removals from the phone: applied once, acknowledged after the change is on disk, restored as the same entry.</summary>
++public sealed class V142Tests
++{
++    private static WantToReadItem Item(string id, string title) => new()
++    {
++        VnId = id, Title = title, CoverFile = $@"covers\want\{id}.jpg", Reason = "Saved from Discover", Description = "kept synopsis",
++        AddedUtc = new DateTime(2026, 11, 1, 10, 0, 0, DateTimeKind.Utc), LinkedEntries = [Guid.NewGuid()],
++    };
++
++    private sealed class Api : IInboxApi
++    {
++        public List<InboxItem> Open = new();
++        public List<InboxChange> Changes = new();
++        public List<(long Id, string Result)> Acks = new(), ChangeAcks = new();
++        public int FailChangeAcks;
++        public bool OldService, RestoreOnAck;
++        public Task<List<InboxItem>> OpenItemsAsync(CancellationToken ct) => Task.FromResult(Open.ToList());
++        public Task AckAsync(long id, string result, string? vnId, string? title, string? note, CancellationToken ct)
++        { Acks.Add((id, result)); Open.RemoveAll(i => i.Id == id); return Task.CompletedTask; }
++        public Task NoteAsync(long id, string note, CancellationToken ct) => Task.CompletedTask;
++        public Task<List<InboxChange>?> PendingChangesAsync(CancellationToken ct) => Task.FromResult(OldService ? null : Changes.ToList());
++        public Task<bool> AckChangeAsync(long id, string result, CancellationToken ct)
++        {
++            if (FailChangeAcks-- > 0) throw new HttpRequestException("connection reset");
++            ChangeAcks.Add((id, result));
++            var c = Changes.First(x => x.Id == id);
++            Changes.Remove(c);
++            if (RestoreOnAck) { Open.Add(new InboxItem(900 + id, "vndb", $"vndb:{c.VnId}", $"https://vndb.org/{c.VnId}", "2026-12-10T10:00:00Z", null, 0)); return Task.FromResult(true); }
++            return Task.FromResult(false);
++        }
++        public void Remove(long id, string vid) => Changes.Add(new InboxChange(id, "remove", vid, "T " + vid, "2026-12-10T10:00:00Z"));
++    }
++
++    private sealed class Want : IWantSaver
++    {
++        public Dictionary<string, WantToReadItem> Saved = new();
++        public int Removes, Restores, Saves;
++        public bool Removable = true;
++        public bool Contains(string vnId) => Saved.ContainsKey(vnId);
++        public string? TitleOf(string vnId) => Saved.GetValueOrDefault(vnId)?.Title;
++        public bool Save(DiscoverVn vn, string reason) { Saves++; return Saved.TryAdd(vn.Id, new WantToReadItem { VnId = vn.Id, Title = vn.Title }); }
++        public bool CanRemove => Removable;
++        public WantToReadItem? Remove(string vnId) { Removes++; return Saved.Remove(vnId, out var i) ? i : null; }
++        public bool Restore(WantToReadItem item) { Restores++; return Saved.TryAdd(item.VnId, item); }
++    }
++
++    private sealed class Resolver : IInboxResolver
++    {
++        public Task<InboxResolution> VndbAsync(string vnId, CancellationToken ct) => Task.FromResult(InboxResolution.One(new DiscoverVn(vnId, "Fresh " + vnId)));
++        public Task<InboxResolution> SteamAsync(int appId, CancellationToken ct) => Task.FromResult(InboxResolution.None("none"));
++    }
++
++    [Fact]
++    public async Task A_removal_is_applied_kept_and_acknowledged_once()
++    {
++        var api = new Api(); var want = new Want(); var st = new InboxState(); int saves = 0;
++        want.Saved["v1"] = Item("v1", "Tsui no Sora");
++        api.Remove(5, "v1"); api.Remove(6, "V2"); // v2 isn't saved here
++        var r = await new InboxSync(api, new Resolver(), want, st, () => saves++).RunAsync(default);
++        Assert.Equal((1, 0), (r.Removed, r.Imported));
++        Assert.Contains("1 removed from Want to read", r.Summary);
++        Assert.False(want.Contains("v1"));
++        Assert.Equal([(5L, "applied"), (6L, "absent")], api.ChangeAcks);
++        var rec = st.GetRemoval(5)!;
++        Assert.Equal(("v1", "applied", false, "kept synopsis"), (rec.VnId, rec.Result, rec.AckPending, rec.Stash!.Description));
++        Assert.Equal("absent", st.GetRemoval(6)!.Result);
++        Assert.True(saves >= 2); // recorded on disk before each acknowledgement
++    }
++
++    [Fact]
++    public async Task A_lost_acknowledgement_is_only_repeated()
++    {
++        var api = new Api { FailChangeAcks = 1 }; var want = new Want(); var st = new InboxState();
++        want.Saved["v1"] = Item("v1", "A");
++        api.Remove(5, "v1");
++        await new InboxSync(api, new Resolver(), want, st).RunAsync(default);
++        Assert.True(st.GetRemoval(5)!.AckPending);
++        Assert.Single(api.Changes); // still pending on the service
++        want.Saved["v1"] = Item("v1", "A") with { Title = "saved again on the PC" };
++        await new InboxSync(api, new Resolver(), want, st).RunAsync(default);
++        Assert.Equal(1, want.Removes); // not removed a second time
++        Assert.True(want.Contains("v1"));
++        Assert.Equal([(5L, "applied")], api.ChangeAcks);
++        Assert.False(st.GetRemoval(5)!.AckPending);
++    }
++
++    [Fact]
++    public async Task A_removal_id_reused_for_another_work_is_not_mistaken_for_a_done_one()
++    {
++        var api = new Api(); var want = new Want(); var st = new InboxState();
++        st.PutRemoval(new InboxRemoval { Id = 5, VnId = "v9", Result = "applied" }); // from an earlier service
++        want.Saved["v1"] = Item("v1", "A");
++        api.Remove(5, "v1");
++        await new InboxSync(api, new Resolver(), want, st).RunAsync(default);
++        Assert.False(want.Contains("v1"));
++    }
++
++    [Fact]
++    public async Task Undo_that_lost_the_race_restores_the_same_entry_in_the_same_sync()
++    {
++        var api = new Api { RestoreOnAck = true }; var want = new Want(); var st = new InboxState();
++        var original = Item("v1", "Tsui no Sora");
++        want.Saved["v1"] = original;
++        api.Remove(5, "v1");
++        var r = await new InboxSync(api, new Resolver(), want, st).RunAsync(default);
++        Assert.Same(original, want.Saved["v1"]); // the kept entry, not a fresh copy from VNDB
++        Assert.Equal((1, 0, 1), (want.Restores, want.Saves, r.Imported));
++        Assert.Equal([(905L, "imported")], api.Acks);
++        Assert.Null(st.GetRemoval(5)!.Stash); // used once
++    }
++
++    [Fact]
++    public async Task Restore_later_from_the_phone_uses_the_kept_entry()
++    {
++        var api = new Api(); var want = new Want(); var st = new InboxState();
++        want.Saved["v1"] = Item("v1", "A");
++        api.Remove(5, "v1");
++        await new InboxSync(api, new Resolver(), want, st).RunAsync(default);
++        api.Open.Add(new InboxItem(1003, "vndb", "vndb:v1", "https://vndb.org/v1", "2026-12-11T10:00:00Z", null, 0)); // Restore on the phone
++        await new InboxSync(api, new Resolver(), want, st).RunAsync(default);
++        Assert.Equal("kept synopsis", want.Saved["v1"].Description);
++        // removed again and restored again: the second removal's entry is used
++        api.Remove(6, "v1");
++        await new InboxSync(api, new Resolver(), want, st).RunAsync(default);
++        api.Open.Add(new InboxItem(1004, "vndb", "vndb:v1", "https://vndb.org/v1", null, null, 0));
++        await new InboxSync(api, new Resolver(), want, st).RunAsync(default);
++        Assert.True(want.Contains("v1"));
++        Assert.Equal(2, want.Restores);
++    }
++
++    [Fact]
++    public async Task Older_services_and_savers_never_see_removals()
++    {
++        var api = new Api { OldService = true }; var want = new Want(); var st = new InboxState();
++        want.Saved["v1"] = Item("v1", "A");
++        await new InboxSync(api, new Resolver(), want, st).RunAsync(default);
++        Assert.True(want.Contains("v1"));
++        var api2 = new Api(); api2.Remove(5, "v1");
++        var old = new Want { Removable = false }; old.Saved["v1"] = Item("v1", "A");
++        await new InboxSync(api2, new Resolver(), old, st).RunAsync(default);
++        Assert.Equal((0, 1), (old.Removes, api2.Changes.Count)); // left waiting on the service
++    }
++
++    [Fact]
++    public async Task Unknown_change_actions_are_left_alone()
++    {
++        var api = new Api(); var want = new Want(); var st = new InboxState();
++        api.Changes.Add(new InboxChange(7, "rename", "v1", null, null));
++        await new InboxSync(api, new Resolver(), want, st).RunAsync(default);
++        Assert.Empty(api.ChangeAcks);
++        Assert.Single(api.Changes);
++    }
++
++    [Fact]
++    public void Kept_entries_expire_after_30_days_and_survive_a_save()
++    {
++        var st = new InboxState();
++        var now = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
++        st.PutRemoval(new InboxRemoval { Id = 1, VnId = "v1", Stash = Item("v1", "Old"), UpdatedUtc = now.AddDays(-31) });
++        st.PutRemoval(new InboxRemoval { Id = 2, VnId = "v2", Stash = Item("v2", "New"), UpdatedUtc = now.AddDays(-2) });
++        var dir = Directory.CreateTempSubdirectory().FullName;
++        st.Save(dir);
++        var back = InboxState.Load(dir);
++        Assert.Equal("New", back.GetRemoval(2)!.Stash!.Title);
++        Assert.Equal(back.GetRemoval(2)!.Stash!.LinkedEntries, st.GetRemoval(2)!.Stash!.LinkedEntries);
++        var gone = back.ExpireStashes(now);
++        Assert.Equal(["v1"], gone.Select(i => i.VnId));
++        Assert.Null(back.GetRemoval(1)!.Stash);
++        Assert.NotNull(back.TakeStash("V2"));
++        Assert.Null(back.TakeStash("v2"));
++    }
++
++    private sealed class Handler(HttpStatusCode code, string body) : HttpMessageHandler
++    {
++        public List<HttpRequestMessage> Seen = new();
++        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
++        {
++            Seen.Add(r);
++            return Task.FromResult(new HttpResponseMessage(code) { Content = new StringContent(body) });
++        }
++    }
++
++    private static InboxConnection Conn => new("https://inbox.example.org", new string('t', 32));
++
++    [Fact]
++    public async Task Http_changes_contract()
++    {
++        var h = new Handler(HttpStatusCode.OK, """{"changes":[{"id":3,"action":"remove","vnId":"v3246","title":"Tsui no Sora","createdUtc":"2026-12-10T10:00:00Z"}]}""");
++        using var api = new InboxHttpApi(Conn, h);
++        var c = (await api.PendingChangesAsync(default))!;
++        Assert.Equal(new InboxChange(3, "remove", "v3246", "Tsui no Sora", "2026-12-10T10:00:00Z"), c.Single());
++        Assert.Equal("https://inbox.example.org/v1/changes", h.Seen[0].RequestUri!.ToString());
++        Assert.Equal("1", h.Seen[0].Headers.GetValues("X-VNL-Removals").Single()); // so the service may queue removals for this PC
++        Assert.Contains("VNLibrary-PhoneInbox/2", h.Seen[0].Headers.UserAgent.ToString());
++        using var old = new InboxHttpApi(Conn, new Handler(HttpStatusCode.NotFound, "{}"));
++        Assert.Null(await old.PendingChangesAsync(default)); // a v1.41 service
++        using var ack = new InboxHttpApi(Conn, new Handler(HttpStatusCode.OK, """{"ok":true,"changed":true,"restoreQueued":true}"""));
++        Assert.True(await ack.AckChangeAsync(3, "applied", default));
++        using var health = new InboxHttpApi(Conn, new Handler(HttpStatusCode.OK, """{"ok":true,"version":1,"open":2}""")); // no "changes": older service
++        Assert.Equal((2, 0), await health.WaitingAsync(default));
++    }
++
++    [Fact]
++    public void Summary_mentions_removals()
++    {
++        Assert.Equal("Add from phone: 1 added to Want to read, 2 removed from Want to read.", new InboxSyncResult(1, 0, 0, 0, null, 2).Summary);
++        Assert.False(new InboxSyncResult(0, 0, 0, 0, null).Changed);
++    }
++}
