@@ -547,5 +547,275 @@ class HostedProcessTests(unittest.TestCase):
         self.assertNotIn(self.token, r.stdout + r.stderr)
 
 
+# ---------------------------------------------------------------- v1.41 Mini App
+
+import hashlib, hmac, time, urllib.parse  # noqa: E402
+
+BOT = "123456:TEST-miniapp-token"
+
+
+def signed(user=ME, token=BOT, auth=None, extra=None, tamper=False):
+    f = {"auth_date": str(int(time.time()) if auth is None else auth), "query_id": "AAEq", "user": json.dumps({"id": user, "first_name": "T"}, separators=(",", ":"))}
+    f.update(extra or {})
+    dcs = "\n".join(f"{k}={f[k]}" for k in sorted(f))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    f["hash"] = hmac.new(secret, dcs.encode(), hashlib.sha256).hexdigest()
+    if tamper:
+        f["user"] = f["user"].replace(str(user), str(user + 1))
+    return urllib.parse.urlencode(f)
+
+
+class InitDataTests(unittest.TestCase):
+    def test_valid_and_invalid(self):
+        self.assertEqual(v.check_init_data(signed(), BOT)["id"], ME)
+        self.assertEqual(v.check_init_data(signed(extra={"signature": "abc", "chat_type": "sender"}), BOT)["id"], ME)
+        self.assertIsNone(v.check_init_data(signed(tamper=True), BOT))                  # changed after signing
+        self.assertIsNone(v.check_init_data(signed(token="999:other"), BOT))           # another bot's data
+        self.assertIsNone(v.check_init_data(signed(auth=int(time.time()) - 2 * 86400), BOT))  # stale
+        self.assertIsNone(v.check_init_data(signed(auth=int(time.time()) + 3600), BOT))       # from the future
+        self.assertIsNone(v.check_init_data("", BOT))
+        self.assertIsNone(v.check_init_data("user=%7B%22id%22%3A42%7D&auth_date=1", BOT))  # no hash
+        self.assertIsNone(v.check_init_data(signed() + "&auth_date=1", BOT))           # a repeated field
+        self.assertIsNone(v.check_init_data(signed(), ""))
+
+
+class MiniAppHttpTests(unittest.TestCase):
+    """The Mini App API and the launcher's Want to read snapshot over real HTTP (in-process server, fake Telegram + VNDB)."""
+
+    API = "launcher-api-token-0123456789abcdef"
+
+    def setUp(self):
+        reset_fake()
+        self.dir = tempfile.mkdtemp()
+        self.start()
+
+    def start(self):
+        self.store = v.Store(os.path.join(self.dir, "q.sqlite3"), 1001)
+        self.tg = v.Telegram(BOT, BASE)
+        cfg = {"api_token": self.API, "telegram_token": BOT, "allowed_user_id": ME, "notify_on_import": True}
+        self.app = v.MiniApp(self.store, v.Vndb(BASE + "/vndb/kana"), ME)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), v.make_handler(self.store, self.tg, cfg, self.app))
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def stop(self):
+        self.httpd.shutdown(); self.httpd.server_close(); self.store.db.close()
+
+    def tearDown(self):
+        self.stop()
+
+    def call(self, method, path, body=None, init=None, token=None, raw=False):
+        h = {}
+        if init is not None:
+            h["X-Telegram-Init-Data"] = init
+        if token:
+            h["Authorization"] = f"Bearer {token}"
+        data = None if body is None else json.dumps(body).encode()
+        if data is not None:
+            h["Content-Type"] = "application/json"
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                b = r.read()
+                return r.status, (b if raw else json.loads(b or b"{}")), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            b = e.read()
+            return e.code, (b if raw else json.loads(b or b"{}")), dict(e.headers)
+
+    def app_get(self, path, user=ME):
+        return self.call("GET", path, init=signed(user))[:2]
+
+    def test_needs_telegram_init_data_of_the_allowed_account(self):
+        self.assertEqual(self.call("GET", "/app/api/queue")[0], 401)
+        self.assertEqual(self.call("GET", "/app/api/queue", init=signed(tamper=True))[0], 401)
+        self.assertEqual(self.app_get("/app/api/queue", user=777)[0], 403)
+        self.assertEqual(self.call("POST", "/app/api/add", {"vnId": "v12402"}, init=signed(777))[0], 403)
+        self.assertEqual(self.call("GET", "/app/api/queue", token=self.API)[0], 401)  # the launcher token is not a Telegram session
+        self.assertEqual(self.app_get("/app/api/queue")[0], 200)
+        self.assertEqual(self.store.counts(), {})
+
+    def test_static_page(self):
+        code, body, h = self.call("GET", "/app/", raw=True)
+        self.assertEqual(code, 200)
+        self.assertIn(b"telegram-web-app.js", body)
+        self.assertIn("frame-ancestors", h["Content-Security-Policy"])
+        self.assertEqual(self.call("GET", "/app/app.js", raw=True)[0], 200)
+        for bad in ("/app/../vnl_inbox.py", "/app/..%2Fvnl_inbox.py", "/app/vnl_inbox.py", "/app/q.sqlite3"):
+            self.assertEqual(self.call("GET", bad, raw=True)[0], 404, bad)
+        self.assertEqual(self.call("GET", "/app", raw=True)[0], 200)  # redirected to /app/
+        self.assertEqual(self.call("GET", "/healthz")[1], {"ok": True})
+
+    def test_search_details_and_screenshots(self):
+        code, r = self.app_get("/app/api/search?q=fata%20morgana")
+        self.assertEqual(code, 200)
+        ids = [x["id"] for x in r["results"]]
+        self.assertEqual(ids[:3], ["v12402", "v28264", "v18397"])
+        first = r["results"][0]
+        self.assertEqual((first["title"], first["year"], first["saved"], first["queue"]), ("The House in Fata Morgana", "2012", False, None))
+        self.assertTrue(first["cover"].startswith("https://t.vndb.org/"))
+        code, d = self.app_get("/app/api/vn/v12402")
+        self.assertEqual(code, 200)
+        self.assertEqual(d["length"], "~35 h")
+        self.assertEqual(d["languages"][:2], ["English", "Japanese"])
+        self.assertNotIn("spoiler", d["description"].lower())
+        self.assertEqual(len(d["screenshots"]), 3)  # the explicit one is left out
+        self.assertEqual(d["hiddenScreenshots"], 1)
+        self.assertTrue(all("/st/" in s["thumb"] and "/sf/" in s["url"] for s in d["screenshots"]))
+        code, d = self.app_get("/app/api/vn/v28264")
+        self.assertEqual((code, d["screenshots"], d["hiddenScreenshots"]), (200, [], 0))  # a title without screenshots
+        self.assertEqual(self.app_get("/app/api/vn/v424242")[0], 404)
+        self.assertEqual(self.app_get("/app/api/vn/x1")[0], 404)
+        self.assertEqual(self.app_get("/app/api/search?q=a")[0], 400)
+
+    def test_explicit_cover_policy(self):
+        r = self.app_get("/app/api/search?q=explicit")[1]["results"][0]
+        self.assertEqual((r["cover"], r["coverHidden"]), (None, True))
+        self.app.show_explicit = True
+        self.app._cache.clear()
+        r = self.app_get("/app/api/search?q=explicit")[1]["results"][0]
+        self.assertTrue(r["cover"])
+        self.assertEqual(len(self.app_get("/app/api/vn/v12402")[1]["screenshots"]), 4)
+
+    def test_vndb_down(self):
+        ft.config["vndb"] = "error"
+        code, r = self.app_get("/app/api/search?q=fata")
+        self.assertEqual(code, 502)
+        self.assertIn("Try again", r["error"])
+        self.assertEqual(self.app_get("/app/api/vn/v12402")[0], 502)
+
+    def test_add_twice_is_one_item_and_survives_a_restart(self):
+        self.app_get("/app/api/vn/v12402")
+        last = self.store.meta("last_update_id")
+        c1, a = self.call("POST", "/app/api/add", {"vnId": "v12402"}, init=signed())[:2]
+        c2, b = self.call("POST", "/app/api/add", {"vnId": "V12402"}, init=signed())[:2]
+        self.assertEqual((c1, a["id"], a["dup"], a["queue"]["state"]), (200, 1001, False, "open"))
+        self.assertEqual((c2, b["id"], b["dup"]), (200, 1001, True))
+        self.assertEqual(self.store.meta("last_update_id"), last)  # the Telegram offset is untouched
+        self.assertEqual(self.store.open_items()[0]["url"], "https://vndb.org/v12402")
+        self.assertEqual(self.store.get(1001)["label"], "The House in Fata Morgana")
+        self.assertEqual(self.store.get(1001)["chatId"], ME)  # import notifications go to the owner's chat
+        # the chat's card sees the same item (one queue for both)
+        Chat(self.store).send("https://vndb.org/v12402")
+        self.assertIn("Already waiting as #1001", ft.sent[-1]["text"])
+        self.stop()
+        self.start()  # a restart: same file
+        self.assertEqual([i["id"] for i in self.store.open_items()], [1001])
+        self.assertEqual(self.call("POST", "/app/api/add", {"vnId": "v12402"}, init=signed())[1]["dup"], True)
+        q = self.app_get("/app/api/queue")[1]["items"]
+        self.assertEqual([(i["id"], i["state"], i["vnId"], i["title"]) for i in q], [(1001, "open", "v12402", "The House in Fata Morgana")])
+        self.assertEqual(self.call("POST", "/app/api/add", {"vnId": "x"}, init=signed())[0], 400)
+
+    def test_queue_states_and_the_launcher(self):
+        for vid in ("v12402", "v28264", "v18397"):
+            self.call("POST", "/app/api/add", {"vnId": vid, "title": vid.upper()}, init=signed())
+        self.call("POST", "/app/api/add", {"vnId": "v99999"}, init=signed())
+        # the v1.40 launcher API: list, ack, note
+        code, items, _ = self.call("GET", "/v1/items", token=self.API)
+        self.assertEqual([i["key"] for i in items["items"]], ["vndb:v12402", "vndb:v28264", "vndb:v18397", "vndb:v99999"])
+        self.call("POST", "/v1/items/1001/ack", {"result": "imported", "vnId": "v12402", "title": "The House in Fata Morgana"}, token=self.API)
+        self.call("POST", "/v1/items/1002/ack", {"result": "present", "vnId": "v28264"}, token=self.API)
+        self.call("POST", "/v1/items/1003/note", {"note": "Steam app matches 2 works"}, token=self.API)
+        self.call("POST", "/v1/items/1004/ack", {"result": "dismissed"}, token=self.API)
+        q = {i["id"]: i["state"] for i in self.app_get("/app/api/queue")[1]["items"]}
+        self.assertEqual(q, {1001: "imported", 1002: "present", 1003: "attention", 1004: "dismissed"})
+        self.assertTrue(self.app_get("/app/api/vn/v12402")[1]["saved"])
+        self.assertEqual(self.app_get("/app/api/vn/v18397")[1]["queue"]["note"], "Steam app matches 2 works")
+        self.assertTrue(any("Imported to Want to read" in (m.get("text") or "") and m["chat_id"] == ME for m in ft.sent))
+        # a dismissed work can be added again
+        self.assertEqual(self.call("POST", "/app/api/add", {"vnId": "v99999"}, init=signed())[1]["dup"], False)
+
+    def test_want_snapshot(self):
+        self.assertEqual(self.app_get("/app/api/want")[1], {"synced": False, "items": []})
+        snap = {"generatedUtc": "2026-12-09T12:00:00Z", "items": [
+            {"vnId": "v4", "title": "CLANNAD", "released": "2004-04-28", "imageUrl": "https://t.vndb.org/cv/1/1.jpg", "imageSexual": 0, "imageViolence": 0,
+             "addedUtc": "2026-12-01T10:00:00Z", "coverFile": "C:\\Users\\x\\covers\\v4.jpg", "playtime": 12345},
+            {"vnId": "v99999", "title": "Explicit Cover Test", "imageUrl": "https://t.vndb.org/cv/2/2.jpg", "imageSexual": 2},
+            {"vnId": "../etc", "title": "bad"}, {"vnId": "v4", "title": "dup"},
+            {"vnId": "v5", "title": "Local", "imageUrl": "file:///C:/covers/v5.jpg"}]}
+        self.assertEqual(self.call("PUT", "/v1/want", snap)[0], 401)
+        self.assertEqual(self.call("PUT", "/v1/want", snap, init=signed())[0], 401)  # a Telegram session can't write it
+        code, r, _ = self.call("PUT", "/v1/want", snap, token=self.API)
+        self.assertEqual((code, r["count"]), (200, 3))
+        stored = self.store.get_want()["items"]
+        self.assertEqual(set(stored[0]), set(v.WANT_FIELDS))  # extra fields dropped
+        self.assertNotIn("covers", json.dumps(stored))
+        self.assertIsNone(stored[2]["imageUrl"])
+        w = self.app_get("/app/api/want")[1]
+        self.assertTrue(w["synced"])
+        self.assertEqual([(i["id"], i["year"]) for i in w["items"]], [("v4", "2004"), ("v99999", None), ("v5", None)])
+        self.assertEqual((w["items"][1]["cover"], w["items"][1]["coverHidden"]), (None, True))
+        # saved on the PC → Saved in search and details; details work from the snapshot when VNDB is down
+        self.assertTrue(self.app_get("/app/api/vn/v99999")[1]["saved"])
+        ft.config["vndb"] = "error"
+        code, d = self.app_get("/app/api/vn/v4")
+        self.assertEqual((code, d["title"], d["saved"], d["partial"], d["screenshots"]), (200, "CLANNAD", True, True, None))
+        # the list survives a restart (browsable while the PC is off)
+        self.stop(); self.start()
+        self.assertEqual(len(self.app_get("/app/api/want")[1]["items"]), 3)
+        self.assertEqual(self.call("PUT", "/v1/want", {"items": "nope"}, token=self.API)[0], 400)
+        self.assertEqual(self.call("PUT", "/v1/other", {}, token=self.API)[0], 404)
+
+    def test_menu_button_and_start_menu(self):
+        v.set_menu_button(self.store, self.tg, ME, "https://inbox.example.org/app/")
+        self.assertEqual(ft.answers[-1]["menu"]["menu_button"]["web_app"]["url"], "https://inbox.example.org/app/")
+        self.assertEqual(ft.answers[-1]["menu"]["chat_id"], ME)
+        v.set_menu_button(self.store, self.tg, ME, None)  # turned off: back to the command list
+        self.assertEqual(ft.answers[-1]["menu"]["menu_button"], {"type": "default"})
+        n = len(ft.answers)
+        v.set_menu_button(self.store, self.tg, ME, None)  # never set: left alone
+        self.assertEqual(len(ft.answers), n)
+        bot = v.Bot(self.store, self.tg, ME, None, app_url="https://inbox.example.org/app/")
+        kb = bot.menu_screen().kb
+        self.assertEqual(kb[0][0]["web_app"]["url"], "https://inbox.example.org/app/")
+        self.assertEqual([b.get("callback_data") for row in kb[1:] for b in row], ["s", "q"])
+        self.assertEqual(v.Bot(self.store, self.tg, ME, None).menu_screen().kb[0][0]["callback_data"], "s")
+
+    def test_miniapp_address_from_the_environment(self):
+        env = {"VNL_API_TOKEN": "x" * 30, "VNL_DATA_DIR": self.dir}
+        self.assertNotIn("miniapp_url", v.env_config(env))
+        self.assertEqual(v.env_config({**env, "RAILWAY_PUBLIC_DOMAIN": "vn-inbox-production.up.railway.app", "RAILWAY_VOLUME_MOUNT_PATH": self.dir})["miniapp_url"],
+                         "https://vn-inbox-production.up.railway.app/app/")
+        self.assertEqual(v.env_config({**env, "VNL_PUBLIC_URL": "https://inbox.example.org/"})["miniapp_url"], "https://inbox.example.org/app/")
+        self.assertFalse(v.env_config({**env, "VNL_MINIAPP_MENU": "false"})["miniapp_menu"])
+        with self.assertRaises(v.ConfigError):
+            v.env_config({**env, "VNL_PUBLIC_URL": "http://inbox.example.org"})
+
+
+class UpgradeTests(unittest.TestCase):
+    def test_a_v140_production_database_upgrades_in_place(self):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "q.sqlite3")
+        old = sqlite3.connect(p)  # the shape of the database the v1.41 bot menu left behind
+        old.executescript("""
+            CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+            CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL, url TEXT NOT NULL,
+                received_utc TEXT NOT NULL, update_id INTEGER, chat_id INTEGER, state TEXT NOT NULL DEFAULT 'open', note TEXT, vn_id TEXT,
+                title TEXT, done_utc TEXT, attempts INTEGER NOT NULL DEFAULT 0, label TEXT);
+            CREATE TABLE searches (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, query TEXT NOT NULL, results TEXT,
+                more INTEGER NOT NULL DEFAULT 0, error TEXT, created_utc TEXT NOT NULL);
+            INSERT INTO sqlite_sequence(name, seq) VALUES('items', 1000);
+            INSERT INTO items(kind,key,url,received_utc,update_id,chat_id,state,label) VALUES('vndb','vndb:v4','https://vndb.org/v4','2026-12-09T10:00:00Z',77,42,'imported','CLANNAD');
+            INSERT INTO meta VALUES('last_update_id','77');
+        """)
+        old.commit(); old.close()
+        s = v.Store(p, 1001)
+        self.assertEqual(s.meta("last_update_id"), "77")
+        self.assertEqual(s.get(1001)["state"], "imported")
+        self.assertEqual(s.enqueue(ME, "vndb", "vndb:v4", "https://vndb.org/v4", None)["dup"], True)
+        self.assertEqual(s.enqueue(ME, "vndb", "vndb:v12402", "https://vndb.org/v12402", "Fata")["id"], 1002)
+        self.assertIsNone(s.get_want())
+
+
+class ImageRecipeTests(unittest.TestCase):
+    def test_the_container_gets_the_mini_app(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        docker = open(os.path.join(here, "Dockerfile"), encoding="utf-8").read()
+        ignore = open(os.path.join(here, ".dockerignore"), encoding="utf-8").read().split()
+        self.assertIn("COPY webapp/ /app/webapp/", docker)
+        for f in v.WEBAPP_FILES:
+            self.assertIn(f"!webapp/{f}", ignore)
+            self.assertTrue(os.path.isfile(os.path.join(v.WEBAPP_DIR, f)), f)
+
+
 if __name__ == "__main__":
     unittest.main()

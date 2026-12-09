@@ -13,7 +13,7 @@ A tiny stand-in for the Telegram Bot API (and VNDB's search), for testing vnl_in
   POST /control/reset                                                               forget sent messages and answers
   /bot<token>/<method>   getUpdates, sendMessage, sendPhoto, editMessageText, editMessageCaption, deleteMessage,
                          answerCallbackQuery, sendChatAction, setMyCommands, getMe
-  POST /vndb/kana/vn     canned VNDB search answers (Fata Morgana family; "real" forwards to api.vndb.org)
+  POST /vndb/kana/vn     canned VNDB search and id answers (Fata Morgana family, screenshots; "real" forwards to api.vndb.org)
 """
 import argparse, json, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,6 +42,12 @@ VNDB = [
         "ファタモルガーナの館 -Another Episodes-", "2015-08-16", ["en", "ja"], 3, 830, 300, "The story of [b]Requiem[/b]."),
     _vn("v99999", "Explicit Cover Test", None, None, None, [], None, None, 0, None, sexual=2.0),
 ]
+# v1.41 screenshots (by id lookups only, as VNDB's detail fields): one explicit, one title without any
+SHOTS = {
+    "v12402": [{"url": f"https://t.vndb.org/sf/0{i}/1000{i}.jpg", "thumbnail": f"https://t.vndb.org/st/0{i}/1000{i}.jpg", "dims": [1280, 720],
+                "thumbnail_dims": [256, 144], "sexual": 2.0 if i == 3 else 0.0, "violence": 0.0} for i in range(1, 5)],
+    "v28264": [],
+}
 
 
 class H(BaseHTTPRequestHandler):
@@ -130,7 +136,11 @@ class H(BaseHTTPRequestHandler):
                 req = urllib.request.Request("https://api.vndb.org/kana/vn", data=json.dumps(b).encode(), headers={"Content-Type": "application/json", "User-Agent": "vnl-inbox-test/1"})
                 with urllib.request.urlopen(req, timeout=20) as r:
                     return self._json(json.loads(r.read()))
-            q = str((b.get("filters") or ["", "", ""])[2]).lower()
+            f = b.get("filters") or ["", "", ""]
+            if f[0] == "id":  # one work by id (Mini App details), with screenshots when asked for
+                res = [dict(v, **({"screenshots": SHOTS.get(v["id"], [])} if "screenshots" in b.get("fields", "") else {})) for v in VNDB if v["id"] == f[2]]
+                return self._json({"results": [] if mode == "empty" else res, "more": False})
+            q = str(f[2]).lower()
             res = [] if mode == "empty" else [v for v in VNDB if any(w in (v["title"] + " " + " ".join(t["title"] for t in v["titles"])).lower() for w in q.split())]
             return self._json({"results": res[: b.get("results", 10)], "more": False})
         if not p.startswith("/bot"):
@@ -176,6 +186,9 @@ class H(BaseHTTPRequestHandler):
             return self._json({"ok": True, "result": True})
         if method == "getMe":
             return self._json({"ok": True, "result": {"id": 1, "is_bot": True, "username": "fake_vnl_bot"}})
+        if method == "setChatMenuButton":
+            answers.append({"menu": b})
+            return self._json({"ok": True, "result": True})
         if method in ("sendChatAction", "setMyCommands"):
             return self._json({"ok": True, "result": True})
         self._json({"ok": False, "description": "unknown method"}, 404)

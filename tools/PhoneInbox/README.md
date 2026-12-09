@@ -5,7 +5,9 @@ chosen work in a small queue on an always-on host and replies "Queued #N". The n
 link done (the bot tells you). Links it can't resolve on its own (a Steam bundle with several works, an unknown app) stay in
 the queue and show under **Want to read › From phone** in TV Mode, where you choose a work, try again or dismiss.
 
-The service only stores the links you send and their import state. Your library, Want to read list and saves stay on the PC.
+The service stores the links you send and their import state and, from VN Library 1.41, a read-only copy of your Want to read
+list (VNDB id, title, release date, VNDB cover address and its content rating, date saved) so the phone can show it while the
+PC is off. Your library, play time, saves, local files and settings stay on the PC.
 
 ## What you need
 
@@ -56,7 +58,7 @@ variables, the HTTP API listens on `0.0.0.0:$PORT`, and the SQLite queue lives o
   storage that a redeploy throws away.
 * **Variables**: `VNL_API_TOKEN` (24+ characters, see below), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_ID`. Without the
   two Telegram variables the service runs API only. Optional: `VNL_FIRST_ITEM_ID` (default 1001, see Notes),
-  `VNL_NOTIFY_ON_IMPORT`, `VNL_SHOW_EXPLICIT_COVERS`.
+  `VNL_NOTIFY_ON_IMPORT`, `VNL_SHOW_EXPLICIT_COVERS`, `VNL_PUBLIC_URL`, `VNL_MINIAPP_MENU` (see Mini App).
 * **Networking**: generate a public domain (target port = the one the logs show, normally 8080).
 
 Make the API token and the launcher's connection code on your PC once Railway shows the domain:
@@ -86,7 +88,8 @@ settings, backups or logs. From then on VN Library syncs at every start (and **S
 
 ## Using it
 
-* `/start` opens the menu: **Search VNDB** and **Queue**. After that it's buttons and ordinary text.
+* `/start` opens the menu: **Open VN Library** (the Mini App, when the service has an HTTPS address), **Search VNDB** and
+  **Queue**. After that it's buttons and ordinary text.
 * **Search VNDB**, then type a title (any text that isn't a link or a command also searches). Results show the official English
   title when VNDB has one, the year and developer, so originals, remakes and side stories are told apart ("Fata Morgana" →
   *The House in Fata Morgana (2012)* and *… A Requiem for Innocence (2015)* are separate choices).
@@ -102,6 +105,33 @@ settings, backups or logs. From then on VN Library syncs at every start (and **S
 * A demo's Steam page saves the work it is a demo of (to read it); it never makes the full game count as owned.
 * Old buttons (from a menu the service no longer knows) answer "That button is out of date" and show the menu. Covers VNDB
   rates as explicit are hidden unless `show_explicit_covers` is true. VNDB errors and empty results say so, with Try again.
+
+## Mini App (v1.41)
+
+The chat's menu button **Open VN Library** opens a touch app inside Telegram, served by the same service at `/app/`:
+
+* **Search**: VNDB results with covers and years. A result opens its page: large cover, title, year, languages, estimated
+  length, a short description, **Add to Want to read**, a **Screenshots** strip (thumbnails load when the section scrolls into
+  view; tap for a full-screen viewer, swipe between them, ✕ / Back / swipe down to close) and facts. Back keeps the query and
+  the scroll position.
+* **Want to read**: the list VN Library last shared (including titles saved on the PC), with "Last synced". It stays
+  browsable while the PC is off. Until a 1.41+ launcher has synced once it says so.
+* **Queue**: Queued, Needs attention, Imported, Already saved (and Dismissed). Adding works while the PC is off.
+
+Adding is the same queue as the chat: one item per VNDB work, whichever way it was sent. The button reads **Queued #N** when
+the service has it and **Saved in Want to read** once VN Library confirmed it (or the shared list has it). Covers and
+screenshots VNDB rates as explicit follow `VNL_SHOW_EXPLICIT_COVERS` (hidden by default; the page says how many).
+
+Every API call carries Telegram's signed `initData`; the service checks the signature with the bot token, its age (24 h) and
+the allowed user id. The bot token and the launcher token never reach the page. Only the allowed account's chat gets the menu
+button (`setChatMenuButton` at start-up).
+
+Settings: the address comes from `VNL_PUBLIC_URL` or, on Railway, from `RAILWAY_PUBLIC_DOMAIN` (set automatically when the
+service has a public domain). `VNL_MINIAPP_MENU=false` turns the button off (the chat's menu button goes back to the command
+list on the next start). Without an HTTPS address the bot works as before, without the Mini App button.
+
+Local preview without Telegram: `_work/v1.41/dev.py` in the VN folder, not deployed (fake Telegram, real VNDB) prints a URL with test `initData` signed
+with its fake bot token.
 
 ## Run it on this PC (local test)
 
@@ -123,5 +153,7 @@ time (Telegram rejects a second `getUpdates`), so stop the local one before you 
 * Search pages are kept in the same SQLite file (the newest 300), so Back and old cards work after restarts. Upgrading from
   v1.40 adds a `label` column in place; the launcher API is unchanged.
 * `GET /healthz` answers `{"ok": true}` without a token and without any queue data (for the host's health check).
+* v1.41 adds a `want_snapshot` table in place (nothing else changes; v1.40 launchers keep working and simply don't send a
+  list). `PUT /v1/want` uses the launcher's token.
 * Tests: `python3 -I test_vnl_inbox.py`. `fake_telegram.py` is a stand-in Telegram API (buttons, photos, edits) and VNDB search
   for local testing (`telegram_api_base` / `vndb_api_base` in the config).
