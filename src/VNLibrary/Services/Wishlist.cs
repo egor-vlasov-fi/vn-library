@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows.Media;
 using VNLibrary.Core;
 using VNLibrary.Core.Models;
@@ -29,6 +29,27 @@ public static class Wishlist
         Log.Info($"Want to read: {(added ? "saved" : "updated")} {item.VnId} '{item.Title}' ({list.Count} saved)");
         Changed?.Invoke();
         return added;
+    }
+
+    /// <summary>
+    /// v1.40 the one save path for a work found by its VNDB ID (Search VNDB, Details, Add from phone): saved from what VNDB
+    /// returned for the work (deduplicated by VNDB ID: an entry that is already saved is left as it is), then its synopsis,
+    /// releases, cover and media are fetched in the background, as after a Save in Discover. Returns true when it was added.
+    /// A work and its remake are different VNDB works, so they stay separate entries; demos are releases, never works.
+    /// </summary>
+    public static bool SaveFound(DiscoverVn vn, string reason)
+    {
+        if (Contains(vn.Id)) { Log.Info($"Want to read: {vn.Id} '{vn.Title}' already saved ({reason}); left as it is"); return false; }
+        Save(WantToRead.FromDiscover(vn, reason));
+        _ = FetchAfterSaveAsync(WantToRead.NormalizeId(vn.Id) ?? vn.Id);
+        return true;
+    }
+
+    /// <summary>v1.40 after a save: synopsis, releases and cover, then the page's media (quiet on failure; Update from VNDB retries).</summary>
+    public static async Task FetchAfterSaveAsync(string vnId)
+    {
+        try { if (await RefreshDetailsAsync(vnId) is { } item) _ = PrefetchMediaAsync(item); }
+        catch (Exception ex) { Log.Warn($"Want to read: details of {vnId} not fetched after save ({ex.Message})"); }
     }
 
     public static void Remove(string vnId, string how)

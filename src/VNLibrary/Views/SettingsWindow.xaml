@@ -213,6 +213,13 @@
                                 AutomationProperties.Name="Preview interface sounds" ToolTip="Plays the navigation, confirm, back and launch sounds at this volume" />
                     </Grid>
                     <TextBlock x:Name="TvSoundHint" Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="Only VN Library's interface sounds. Games and Windows keep their own volume." />
+                    <!-- v1.40 start mode -->
+                    <TextBlock Text="Start VN Library in" Margin="0,18,0,6" />
+                    <WrapPanel>
+                        <RadioButton x:Name="StartTv" GroupName="StartMode" Content="TV Mode" Checked="StartMode_Changed" Margin="0,0,24,4" AutomationProperties.Name="Start in: TV Mode" />
+                        <RadioButton x:Name="StartDesktop" GroupName="StartMode" Content="Desktop Mode" Checked="StartMode_Changed" Margin="0,0,0,4" AutomationProperties.Name="Start in: Desktop Mode" />
+                    </WrapPanel>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="The TV Mode shortcut always opens TV Mode." />
                     <TextBlock Text="LOOK" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,24,0,0" />
                     <!-- v1.26 TV look: accent, background, welcome screen -->
                     <TextBlock Text="Accent" Margin="0,14,0,6" />

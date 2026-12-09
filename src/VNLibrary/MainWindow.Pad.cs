@@ -149,6 +149,8 @@ public partial class MainWindow : IPadHost
             // v1.17 verification hook: the search text (Desktop and TV share it), as if typed.
             string q = search.cbData > 0 ? System.Runtime.InteropServices.Marshal.PtrToStringUni(search.lpData, search.cbData / 2) : "";
             if (TvRefineOpen) { TvRefSearch.Text = q; Log.Info($"Debug: Refine tag search set to '{q}'"); } // v1.31
+            else if (TvVsOpen) { TvVsBox.Text = q; TvVsBox.CaretIndex = q.Length; Log.Info($"Debug: Search VNDB text set to '{q}'"); } // v1.40
+            else if (_tv && _tvPage == LibraryPage.WantToRead) { TvWantSearchBox.Text = q; TvWantSearchBox.CaretIndex = q.Length; Log.Info($"Debug: Search saved text set to '{q}'"); } // v1.40
             else { _vm.SearchText = q; Log.Info($"Debug: search set to '{q}'"); }
             handled = true;
             return 1;
@@ -179,6 +181,8 @@ public partial class MainWindow : IPadHost
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
         if (verb == "dd" && DebugHooks) { _ = DebugOpenDiscoverDetails(name); return; } // v1.39 verification: Discover Details of one VNDB work
         if (verb == "steamimport" && DebugHooks && int.TryParse(name, out int importApp)) { var ids = ImportFromSteam(importApp, this); Log.Info($"Debug: Steam import of {importApp}: {ids.Count} edition(s)"); return; } // v1.39 verification: the import dialog with the AppID ticked
+        if (verb == "inboxcode" && DebugHooks) { ConnectPhone(name, "debug hook"); return; } // v1.40 verification: connect without the clipboard
+        if (verb == "inboxsync" && DebugHooks) { _ = SyncPhoneAsync("debug hook"); return; } // v1.40
         if (verb == "demo" && DebugHooks) { _ = ClassifyDemosAsync("debug hook", force: true); return; } // v1.39 verification: check every edition again
 #if DEBUG
         if (verb == "fx") { DebugFx(name); return; } // v1.38.2 measurement only: render tier, effects off by kind

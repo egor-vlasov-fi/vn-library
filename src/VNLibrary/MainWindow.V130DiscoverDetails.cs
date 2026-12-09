@@ -108,6 +108,7 @@ public partial class MainWindow
         TvDdPage.Visibility = Visibility.Collapsed;
         TvDdRail.Children.Clear(); TvDdShots.Children.Clear(); TvDdPreview.Source = null; _ddGalVer++;
         Cue(UiCue.Back, "Discover details closed");
+        if (_ddFromVs) { CloseVsDetails(shown, how); return; } // v1.40 Details opened from Search VNDB: back on that result
         if (_ddStandalone)
         {
             // v1.38 Details of a series part opened over the library's Details: back to the Series shelf on that part
@@ -807,10 +808,9 @@ public partial class MainWindow
         }
         else
         {
-            Wishlist.Save(WantToRead.FromDiscover(vn, r.Reason));
+            Wishlist.SaveFound(vn, r.Reason); // v1.40 the shared save path (synopsis, releases and media fetched after it)
             r.IsSaved = true;
             _vm.SetStatus($"“{vn.Title}” saved to Want to read.");
-            _ = FetchDdSavedAsync(vn.Id); // as Discover does: synopsis, releases and media, continuing on the UI thread
         }
         _seriesCards.Remove(vn.Id); // the shelf's card caption ("In Want to read") is rebuilt on Back
         Log.Info($"Details save: {vn.Id} '{vn.Title}' {(r.IsSaved ? "saved" : "removed")} (not from Discover; {Wishlist.Items().Count} in Want to read)");

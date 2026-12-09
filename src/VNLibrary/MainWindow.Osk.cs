@@ -29,6 +29,7 @@ public partial class MainWindow
     private string? _oskTitle;
     private Action<bool, string>? _oskDone;
     private TextBlock? _oskHeading;
+    private TextBlock? _oskLegend;
 
     private static readonly string[] OskRows = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.-"];
 
@@ -43,6 +44,7 @@ public partial class MainWindow
         UpdateOskKeys();
         UpdateOskText();
         _oskHeading!.Text = _oskTitle ?? "";
+        if (_oskLegend is { } lg) lg.Text = $"A type   ·   X delete   ·   Y space   ·   B {(OskKeepsOnBack ? "close" : "cancel")}   ·   ≡ done   ·   a keyboard works too"; // v1.40
         _oskHeading.Visibility = _oskTitle is null ? Visibility.Collapsed : Visibility.Visible;
         double s = Math.Max(0.8, TvScale.ScaleX);
         _oskCard!.LayoutTransform = new ScaleTransform(s, s);
@@ -99,7 +101,7 @@ public partial class MainWindow
             CornerRadius = new CornerRadius(14), Padding = new Thickness(20, 10, 20, 10), Background = (Brush)FindResource("T_B30E0A0B"),
             BorderBrush = (Brush)FindResource("AccentBrush"), BorderThickness = new Thickness(2), Child = _oskText,
         };
-        var hint = new TextBlock
+        var hint = _oskLegend = new TextBlock
         {
             Text = "A type   ·   X delete   ·   Y space   ·   B cancel   ·   ≡ done   ·   a keyboard works too",
             FontSize = 18, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Foreground = (Brush)FindResource("T_FFEADFD9"),
@@ -164,7 +166,7 @@ public partial class MainWindow
     {
         switch (cmd)
         {
-            case NavCommand.Back: CloseOsk(keep: false, "B"); return;
+            case NavCommand.Back: CloseOsk(keep: OskKeepsOnBack, "B"); return; // v1.40 the two Want to read searches keep what was typed
             case NavCommand.Window: CloseOsk(keep: true, "Menu"); return;
             case NavCommand.Menu: OskBackspace(); break;          // X
             case NavCommand.Details: OskType(" "); break;         // Y
@@ -187,7 +189,7 @@ public partial class MainWindow
         switch (e.Key)
         {
             case Key.Enter: CloseOsk(keep: true, "Enter"); break;
-            case Key.Escape: CloseOsk(keep: false, "Esc"); break;
+            case Key.Escape: CloseOsk(keep: OskKeepsOnBack, "Esc"); break;
             case Key.Back: OskBackspace(); break;
             case Key.Left or Key.Right or Key.Up or Key.Down: HandleOskPad(e.Key switch { Key.Left => NavCommand.Left, Key.Right => NavCommand.Right, Key.Up => NavCommand.Up, _ => NavCommand.Down }); break;
             case Key.Space: OskType(" "); break;

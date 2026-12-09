@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -146,6 +146,11 @@ public partial class MainWindow
         [
             new("tv", "TV Mode", () =>
             [
+                // v1.40 TV Mode is the default start; Desktop Mode can be chosen here (the --tv / --desktop arguments still win)
+                new SetRow { Key = "startmode", Label = "Start in", Kind = SetKind.Choice, Options = () => ["TV Mode", "Desktop Mode"],
+                    Index = () => Core.Models.StartupMode.Normalize(S.Settings.StartupMode) == Core.Models.StartupMode.Desktop ? 1 : 0,
+                    Choose = i => { S.Settings.StartupMode = i == 1 ? Core.Models.StartupMode.Desktop : Core.Models.StartupMode.Tv; S.SaveSettings(); d.SyncStartMode(); Log.Info($"TV Settings: Start in → {S.Settings.StartupMode}"); },
+                    Help = () => "The mode VN Library opens in. The TV Mode shortcut (--tv) always opens TV Mode." },
                 Radio("size", "UI size", size, ["Compact", "Default", "Large"], () => "Menus, panels, buttons and text in TV Mode. Default is the size TV Mode always had. Applies at once."),
                 Radio("motion", "Motion", motion, ["Off", "Subtle", "Full"], () => HintOf(d.TvMotionHint)),
                 Toggle("sounds", "Interface sounds", d.TvSoundsCheck, () => "Soft cues in TV Mode only: a quiet tick when the selection moves, Confirm, Back, and a launch sound when a game starts."),
@@ -247,6 +252,7 @@ public partial class MainWindow
                     Help = () => d.SteamText.Text, Visible = () => S.Settings.SteamPathOverride is { Length: > 0 } },
                 new SetRow { Key = "steamplay", Label = "Play time", Kind = SetKind.Note, Help = () => d.SteamPlayText.Text, Value = () => d.SteamPlayText.Text },
             ]),
+            new("phone", "Add from phone", PhoneSettingsRows), // v1.40 the Telegram inbox
             new("data", "Data", () =>
             [
                 new SetRow { Key = "datafolder", Label = "Open data folder", Kind = SetKind.Action, Verb = "Open folder", Run = () => Click(d.OpenDataButton),

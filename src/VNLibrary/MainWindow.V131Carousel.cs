@@ -94,9 +94,10 @@ public partial class MainWindow
     }
 
     /// <summary>v1.39 the DEMO ribbon in a poster's upper-left corner, bound to the edition (shown only for demos; every cover, neighbours too).</summary>
-    private FrameworkElement DemoRibbonFor(double fraction = 0.36, double max = 120)
+    private FrameworkElement DemoRibbonFor(double fraction = 0.50, double max = 230)
     {
-        var r = new Controls.DemoRibbon { Fraction = fraction, Size = max };
+        // v1.40 larger and bolder in TV carousels (was 0.36 / 120): readable on a neighbouring poster at 0.7 scale
+        var r = new Controls.DemoRibbon { Fraction = fraction, Size = max, Bold = true };
         r.SetBinding(VisibilityProperty, new Binding(nameof(EntryViewModel.IsDemo)) { Converter = (IValueConverter)FindResource("BoolVis") });
         return r;
     }

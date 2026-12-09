@@ -184,6 +184,7 @@ public partial class MainWindow : Window
         InitShotActions(); // v1.26 verification chord hook
         _vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.Page) && _vm.Page != LibraryPage.Library) CloseDeskCollectionsPage(refocus: false); }; // v1.25
         InitWantPage(); // v1.23 Want to read as a page of this window
+        InitPhoneInbox(); // v1.40 Add from phone (sync at start-up once connected)
         InitV127();     // v1.27 TV tabs, poster strips
         InitSaves();    // v1.23 Phase 5A read-only save detection
         InitPlayNext();

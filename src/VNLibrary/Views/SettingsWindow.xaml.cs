@@ -58,6 +58,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         (Core.Models.Motion.Parse(App.Services.Settings.TvMotion) switch { Core.Models.MotionLevel.Off => TvMotionOff, Core.Models.MotionLevel.Full => TvMotionFull, _ => TvMotionSubtle }).IsChecked = true;
         if (!SystemParameters.ClientAreaAnimation) TvMotionHint.Text = "Windows animation effects are off (Settings → Accessibility → Visual effects), so TV Mode doesn't animate whatever is chosen here.";
         TvLaunchSheetCheck.IsChecked = App.Services.Settings.TvLaunchSheet;
+        SyncStartMode(); // v1.40
         TvSoundsCheck.IsChecked = App.Services.Settings.TvSounds; // v1.28
         TvSoundVolumeSlider.Value = Math.Clamp(App.Services.Settings.TvSoundVolume, 0, 100);
         UpdateTvSoundUi();
@@ -365,6 +366,23 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         // v1.21: the controller keeps working here until Settings closes; say so, with a one-press way back.
         PadNavWarning.Visibility = _navWasOn && PadNavCheck.IsChecked != true ? Visibility.Visible : Visibility.Collapsed;
         Log.Info($"Settings: controller navigation {(PadNavCheck.IsChecked == true ? "on" : "off (applies when Settings closes)")}, return to launcher {(ReturnCheck.IsChecked == true ? "on" : "off")}");
+    }
+
+    /// <summary>v1.40 reflect the saved Start in choice (not chosen = TV Mode).</summary>
+    public void SyncStartMode()
+    {
+        bool desk = Core.Models.StartupMode.Normalize(App.Services.Settings.StartupMode) == Core.Models.StartupMode.Desktop;
+        bool was = _ready; _ready = false;
+        StartDesktop.IsChecked = desk; StartTv.IsChecked = !desk;
+        _ready = was;
+    }
+
+    private void StartMode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        App.Services.Settings.StartupMode = StartDesktop.IsChecked == true ? Core.Models.StartupMode.Desktop : Core.Models.StartupMode.Tv;
+        App.Services.SaveSettings();
+        Log.Info($"Settings: Start in {App.Services.Settings.StartupMode}");
     }
 
     /// <summary>v1.24 TV UI size and the TV launch menu: saved and applied at once (TV Mode re-scales behind this window).</summary>

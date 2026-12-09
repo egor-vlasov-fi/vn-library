@@ -1,0 +1,196 @@
+﻿using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using VNLibrary.Core;
+using VNLibrary.Core.Inbox;
+using VNLibrary.Core.Models;
+using VNLibrary.Core.Vndb;
+
+namespace VNLibrary.Services;
+
+/// <summary>
+/// v1.40 Add from phone, app side. The connection (the queue's address and its access token) is kept in this profile as
+/// <c>phone-inbox.key</c>, encrypted with Windows DPAPI for the current user: it is not in settings.json, backups, logs or the
+/// build. Sync runs at start-up once connected (and from TV Mode on request), on the UI thread with awaited network calls, and
+/// saves through <see cref="Wishlist.SaveFound"/> — the same path as Search VNDB.
+/// </summary>
+public static class PhoneInbox
+{
+    public const string KeyFile = "phone-inbox.key";
+    public static event Action? Changed;
+
+    private static InboxState? _state;
+    public static InboxState State => _state ??= InboxState.Load(App.Services.Paths.Root);
+    public static bool Syncing { get; private set; }
+    public static InboxSyncResult? LastResult { get; private set; }
+
+    public static InboxConnection? Connection
+    {
+        get
+        {
+            var path = Path.Combine(App.Services.Paths.Root, KeyFile);
+            if (!File.Exists(path)) return null;
+            try { return InboxConnection.FromCode(Encoding.UTF8.GetString(Dpapi.Unprotect(File.ReadAllBytes(path)))); }
+            catch (Exception ex) { Log.Warn($"Add from phone: connection not readable ({ex.GetType().Name}); connect again"); return null; }
+        }
+    }
+
+    public static bool Connected => Connection is not null;
+
+    /// <summary>Saves a connection code (validated). Returns the connection, or null when the code isn't one.</summary>
+    public static InboxConnection? Connect(string code)
+    {
+        var c = InboxConnection.FromCode(code);
+        if (c is null) { Log.Warn("Add from phone: that isn't a connection code (or the address isn't HTTPS)"); return null; }
+        var path = Path.Combine(App.Services.Paths.Root, KeyFile);
+        File.WriteAllBytes(path, Dpapi.Protect(Encoding.UTF8.GetBytes(code.Trim())));
+        Log.Info($"Add from phone: connected to {c.Display}");
+        Changed?.Invoke();
+        return c;
+    }
+
+    public static void Disconnect()
+    {
+        var path = Path.Combine(App.Services.Paths.Root, KeyFile);
+        try { if (File.Exists(path)) File.Delete(path); } catch (IOException ex) { Log.Warn($"Add from phone: key not removed: {ex.Message}"); }
+        Log.Info("Add from phone: disconnected (the queue keeps its links)");
+        Changed?.Invoke();
+    }
+
+    private static InboxSync Engine(IInboxApi api) => new(api, new Resolver(), new Saver(), State);
+
+    /// <summary>Fetches the queue and imports what it can. Null when not connected or a sync is already running.</summary>
+    public static async Task<InboxSyncResult?> SyncAsync(string how)
+    {
+        if (Syncing || Connection is not { } c) return null;
+        Syncing = true; Changed?.Invoke();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            Log.Info($"Add from phone: sync ({how}) with {c.Display}");
+            using var api = new InboxHttpApi(c);
+            var r = await Engine(api).RunAsync(CancellationToken.None);
+            LastResult = r;
+            Log.Info($"{r.Summary} ({sw.ElapsedMilliseconds} ms)");
+            return r;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Add from phone: sync failed ({ex.GetType().Name}: {ex.Message})");
+            return LastResult = new InboxSyncResult(0, 0, 0, 0, ex.Message);
+        }
+        finally
+        {
+            Persist();
+            Syncing = false;
+            Changed?.Invoke();
+        }
+    }
+
+    /// <summary>The user chose one of the candidates (or retries the link): imported and acknowledged as a normal item.</summary>
+    public static async Task<InboxStatus?> ResolveAsync(InboxRecord rec, string? chosenVnId, string how)
+    {
+        if (Connection is not { } c) return null;
+        try
+        {
+            using var api = new InboxHttpApi(c);
+            var item = new InboxItem(rec.Id, "", "", rec.Url, rec.ReceivedUtc.ToString("o"), rec.Note, 0);
+            var st = await Engine(api).ImportAsync(item, rec, CancellationToken.None, chosenVnId);
+            Log.Info($"Add from phone: #{rec.Id} {how} → {st?.ToString() ?? "still waiting"}");
+            return st;
+        }
+        finally { Persist(); Changed?.Invoke(); }
+    }
+
+    public static async Task<bool> DismissAsync(InboxRecord rec)
+    {
+        if (Connection is not { } c) return false;
+        try { using var api = new InboxHttpApi(c); return await Engine(api).DismissAsync(rec, CancellationToken.None); }
+        finally { Persist(); Changed?.Invoke(); }
+    }
+
+    private static void Persist()
+    {
+        try { State.Save(App.Services.Paths.Root); } catch (Exception ex) { Log.Warn($"Add from phone: {InboxState.FileName} not saved: {ex.Message}"); }
+    }
+
+    private sealed class Saver : IWantSaver
+    {
+        public bool Contains(string vnId) => Wishlist.Contains(vnId);
+        public string? TitleOf(string vnId) => Wishlist.Get(vnId)?.Title;
+        public bool Save(DiscoverVn vn, string reason) => Wishlist.SaveFound(vn, reason);
+    }
+
+    /// <summary>The app's VNDB client and Steam matching.</summary>
+    private sealed class Resolver : IInboxResolver
+    {
+        public async Task<InboxResolution> VndbAsync(string vnId, CancellationToken ct)
+        {
+            var got = await App.Services.Vndb.DiscoverByIdsAsync([vnId], VndbDiscovery.VnFields, ct);
+            return got.FirstOrDefault() is { } vn ? InboxResolution.One(vn) : InboxResolution.None($"{vnId} isn't on VNDB.");
+        }
+
+        public async Task<InboxResolution> SteamAsync(int appId, CancellationToken ct)
+        {
+            var releases = await App.Services.Vndb.ReleasesBySteamAppIdAsync(appId, ct);
+            var cands = InboxSteam.Candidates(appId, releases);
+            string? how = null;
+            if (cands.Count == 0 && DemoParent(appId) is int parent)
+            {
+                // not on VNDB under the demo's own AppID: Steam's app data names its full game
+                releases = await App.Services.Vndb.ReleasesBySteamAppIdAsync(parent, ct);
+                cands = InboxSteam.Candidates(parent, releases);
+                how = $"Steam demo {appId} of {parent}";
+            }
+            if (cands.Count == 0) return InboxResolution.None($"No VNDB work lists Steam app {appId}.");
+            if (cands.Count > 1) return InboxResolution.Many(cands, $"Steam app {appId} matches {cands.Count} works on VNDB. Choose one.");
+            var c = cands[0];
+            var got = await App.Services.Vndb.DiscoverByIdsAsync([c.VnId], VndbDiscovery.VnFields, ct);
+            if (got.FirstOrDefault() is not { } vn) return InboxResolution.None($"{c.VnId} isn't on VNDB.");
+            if (c.Trial) how ??= "from a demo's store page (the demo isn't counted as owned)";
+            return InboxResolution.One(vn, how);
+        }
+
+        private static int? DemoParent(int appId)
+        {
+            try
+            {
+                if (App.Services.DetectSteamRoot() is not { } root) return null;
+                var k = Core.Steam.SteamAppInfo.Read(root, [appId]);
+                return k.TryGetValue(appId, out var kind) && kind.IsDemo && kind.ParentAppId is int p and > 0 ? p : null;
+            }
+            catch (Exception ex) { Log.Warn($"Add from phone: Steam app data not read ({ex.Message})"); return null; }
+        }
+    }
+
+    /// <summary>Windows DPAPI (current user) through crypt32, so no extra package is needed.</summary>
+    private static class Dpapi
+    {
+        [StructLayout(LayoutKind.Sequential)] private struct Blob { public int Size; public IntPtr Data; }
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CryptProtectData(ref Blob input, string? desc, IntPtr entropy, IntPtr reserved, IntPtr prompt, int flags, ref Blob output);
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CryptUnprotectData(ref Blob input, IntPtr desc, IntPtr entropy, IntPtr reserved, IntPtr prompt, int flags, ref Blob output);
+        [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr h);
+        private const int UiForbidden = 0x1;
+
+        public static byte[] Protect(byte[] data) => Run(data, true);
+        public static byte[] Unprotect(byte[] data) => Run(data, false);
+
+        private static byte[] Run(byte[] data, bool protect)
+        {
+            var h = GCHandle.Alloc(data, GCHandleType.Pinned);
+            try
+            {
+                var input = new Blob { Size = data.Length, Data = h.AddrOfPinnedObject() };
+                var output = new Blob();
+                bool ok = protect ? CryptProtectData(ref input, "VN Library phone inbox", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, UiForbidden, ref output)
+                                  : CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, UiForbidden, ref output);
+                if (!ok) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                try { var r = new byte[output.Size]; Marshal.Copy(output.Data, r, 0, output.Size); return r; }
+                finally { LocalFree(output.Data); }
+            }
+            finally { h.Free(); }
+        }
+    }
+}

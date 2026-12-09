@@ -210,7 +210,7 @@ public partial class MainWindow
             Add("X", "Backspace", "Delete", () => HandleOskPad(NavCommand.Menu));
             Add("Y", "Space", "Space", () => HandleOskPad(NavCommand.Details));
             Add("≡", "Enter", "Done", () => HandleOskPad(NavCommand.Window));
-            Add("B", "Esc", "Cancel", () => HandleOskPad(NavCommand.Back));
+            Add("B", "Esc", OskKeepsOnBack ? "Close keyboard" : "Cancel", () => HandleOskPad(NavCommand.Back));
         }
         else if (NoteOverlay.Visibility == Visibility.Visible)
         {
@@ -235,6 +235,10 @@ public partial class MainWindow
         {
             // v1.30 Discover details
             foreach (var (hp, hk, ht, hr) in TvDdHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
+        else if (TvVsOpen && !TvSheetOpen) // v1.40 Search VNDB
+        {
+            foreach (var (hp, hk, ht, hr) in TvVsHints(f)) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
         }
         else if (TvRefineOpen)
         {
@@ -357,7 +361,10 @@ public partial class MainWindow
                 "wmore" => "Manage saved title",
                 "wshots" => TvWantShotsText.Text, // v1.25
                 "wdiscover" => "Discover on VNDB",
-                "search" => pad ? "Type (on-screen keyboard)" : null,
+                "search" or "wsearch" => pad ? "Type (on-screen keyboard)" : null,
+                "wsearchclear" => "Clear search", // v1.40
+                "wvsearch" => "Search VNDB",
+                "wphone" => "Added from phone",
                 _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
                 "window" => "Window menu",
                 _ when IsTvTabButton(f) => TvTabOrder.First(t => ReferenceEquals(TvTabButton(t), f)) is var ft && ft == CurrentTvTab ? null : $"Open {TvTabName(ft)}", // v1.27
@@ -383,7 +390,9 @@ public partial class MainWindow
                 "pick" or "discover" or "wishlist" => "Back to games",
                 "wprimary" or "wrefresh" or "wvndb" or "wmore" => "Back to posters",
                 "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort" => "Back to games",
-                "wsort" => "Back to posters", // v1.36
+                "wsort" or "wsearchclear" or "wvsearch" or "wphone" => "Back to posters", // v1.36
+                "wsearch" => WantFiltering ? "Clear search" : "Back to posters", // v1.40
+                "wcover" when WantFiltering => "Back to search",
                 _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || IsTvTabButton(f) => DiscoverOpen ? "Back to Discover" : TvCollectionsOpen ? "Back to collections" : "Back to games",
                 _ => "Exit TV Mode…",
             };

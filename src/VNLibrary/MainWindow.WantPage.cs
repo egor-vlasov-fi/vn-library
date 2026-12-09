@@ -443,7 +443,7 @@ public partial class MainWindow
         c = c is not null && _wantCards.Contains(c) ? c : _want is { } w && _wantCards.Contains(w) ? w : _wantCards.FirstOrDefault();
         if (c is null)
         {
-            var empty = _tv ? (FrameworkElement)TvWantDiscoverButton : WantDiscoverButton;
+            var empty = _tv ? WantFiltering ? TvWantSearchBox : (FrameworkElement)TvWantDiscoverButton : WantDiscoverButton; // v1.40 no matches: the query
             PadNavigator.SetFocus(empty);
             if (_tv) OnTvFocus(empty);
             return false;

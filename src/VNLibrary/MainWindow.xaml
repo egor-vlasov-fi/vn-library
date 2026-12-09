@@ -2560,7 +2560,46 @@
                                     <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="13" Margin="14,2,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
+                            <!-- v1.40 Search saved (offline filter, keeps the sort) and Search VNDB (find any work and save it) -->
+                            <Grid x:Name="TvWantSearchCell" Width="330" Height="58" Margin="22,0,0,0">
+                                <TextBox x:Name="TvWantSearchBox" Style="{StaticResource TvSearch}" Tag="wsearch" TextChanged="TvWantSearch_TextChanged"
+                                         AutomationProperties.Name="Search saved titles" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="20" Margin="20,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False" />
+                                <TextBlock x:Name="TvWantSearchHint" Text="Search saved" FontSize="21" Margin="54,0,0,1" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}"
+                                           IsHitTestVisible="False" />
+                            </Grid>
+                            <Button x:Name="TvWantSearchClear" Tag="wsearchclear" Style="{StaticResource TvButton}" Click="TvWantSearchClear_Click" Height="58" FontSize="20" Padding="18,0"
+                                    Margin="16,0,0,0" Visibility="Collapsed" AutomationProperties.Name="Clear saved search">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE894;" FontSize="16" Margin="0,1,10,0" Foreground="{DynamicResource MutedBrush}" />
+                                    <TextBlock Text="Clear" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="TvWantVndbSearch" Tag="wvsearch" Style="{StaticResource TvButton}" Click="TvWantVndbSearch_Click" Height="58" FontSize="21" Padding="20,0"
+                                    Margin="22,0,0,0" AutomationProperties.Name="Search VNDB">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xF6FA;" FontSize="18" Margin="0,1,12,0" Foreground="{DynamicResource MutedBrush}" />
+                                    <TextBlock Text="Search VNDB" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <!-- v1.40 Add from phone: what came in from the Telegram inbox and what needs attention (only once connected) -->
+                            <Button x:Name="TvWantPhone" Tag="wphone" Style="{StaticResource TvButton}" Click="TvWantPhone_Click" Height="58" FontSize="21" Padding="20,0"
+                                    Margin="22,0,0,0" Visibility="Collapsed" AutomationProperties.Name="Added from phone">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8EA;" FontSize="18" Margin="0,1,12,0" Foreground="{DynamicResource MutedBrush}" />
+                                    <TextBlock Text="From phone" VerticalAlignment="Center" />
+                                    <Border x:Name="TvWantPhoneBadge" CornerRadius="12" Padding="10,1,10,2" Margin="12,0,0,0" Background="{DynamicResource AccentBrush}" Visibility="Collapsed" VerticalAlignment="Center">
+                                        <TextBlock x:Name="TvWantPhoneBadgeText" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource OnAccentBrush}" />
+                                    </Border>
+                                </StackPanel>
+                            </Button>
                             <TextBlock x:Name="TvWantSortCount" FontSize="20" Margin="24,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
+                        </StackPanel>
+                        <StackPanel x:Name="TvWantNoMatch" Grid.Row="1" Margin="20,60,0,0" Visibility="Collapsed">
+                            <TextBlock x:Name="TvWantNoMatchTitle" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="40" TextWrapping="Wrap" />
+                            <TextBlock Text="Try fewer words, or the original title. Search VNDB finds works you haven't saved." FontSize="22" Margin="0,10,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource T_FFEADFD9}" />
                         </StackPanel>
                         <ScrollViewer x:Name="TvWantScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                             <ItemsControl x:Name="TvWantList" Focusable="False" AutomationProperties.Name="TV saved works" Margin="20,14,0,0" Grid.IsSharedSizeScope="True">
@@ -3143,6 +3182,40 @@
                      (as much as fits) and actions on the left; one large screenshot of this title with a compact thumbnail strip on the
                      right (My screenshots / VNDB with LB / RB when both exist); the title rail at the bottom (Left / Right open the
                      neighbouring title without leaving Details; no wraparound; its position at the right). -->
+<!-- v1.40 Want to read › Search VNDB: type a title (on-screen keyboard or a physical keyboard); results from VNDB's own title
+                     search, each with what tells similar titles apart. A row opens Details (over this page); its second button saves it to
+                     Want to read, or opens the saved entry. B: keyboard → field → this page closes (focus back on Search VNDB). -->
+                <Grid x:Name="TvVsPage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV Search VNDB">
+                    <Border Background="#FF0B0809" />
+                    <Grid Margin="72,28,72,18">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="Want to read  /  Search VNDB" FontSize="24" Foreground="{DynamicResource T_FFEADFD9}" />
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,18,0,0">
+                            <Grid Width="760" Height="64">
+                                <TextBox x:Name="TvVsBox" Style="{StaticResource TvSearch}" Tag="vsbox" FontSize="24" TextChanged="TvVsBox_TextChanged" AutomationProperties.Name="Search VNDB titles" />
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="22" Margin="20,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False" />
+                                <TextBlock x:Name="TvVsHint" Text="Type a title, or paste a VNDB link" FontSize="23" Margin="56,0,0,1" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}"
+                                           IsHitTestVisible="False" />
+                            </Grid>
+                            <Path x:Name="TvVsSpinner" Width="26" Height="26" Margin="24,0,0,0" Stretch="Uniform" Visibility="Collapsed" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2.6"
+                                  Data="M 12,2 A 10,10 0 1 1 2,12" RenderTransformOrigin="0.5,0.5" VerticalAlignment="Center">
+                                <Path.RenderTransform><RotateTransform x:Name="TvVsSpin" /></Path.RenderTransform>
+                            </Path>
+                            <TextBlock x:Name="TvVsStatus" FontSize="21" Margin="20,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" TextTrimming="CharacterEllipsis" MaxWidth="900" />
+                        </StackPanel>
+                        <Button x:Name="TvVsRetry" Grid.Row="2" Tag="vsretry" Style="{StaticResource TvButton}" Click="TvVsRetry_Click" HorizontalAlignment="Left" Height="58" FontSize="21"
+                                Margin="0,22,0,0" Visibility="Collapsed" AutomationProperties.Name="Try the search again" Content="Try again" />
+                        <ScrollViewer x:Name="TvVsScroll" Grid.Row="3" Margin="-22,10,-22,0" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                            <StackPanel x:Name="TvVsList" Margin="22,18,22,22" AutomationProperties.Name="VNDB results" />
+                        </ScrollViewer>
+                    </Grid>
+                </Grid>
                 <Grid x:Name="TvDdPage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV Discover details">
                     <Border Background="#FF0B0809" />
                     <!-- v1.35 Want to read › Single title: the title's own artwork behind the page, a soft blur and shading only behind the text

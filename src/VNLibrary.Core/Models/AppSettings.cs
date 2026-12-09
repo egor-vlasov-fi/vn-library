@@ -96,6 +96,8 @@ public sealed class AppSettings
     /// artwork); on, they are hidden everywhere (the pre-v1.39 rule). A saved choice is always kept. Preview sidecar only.
     /// </summary>
     public bool HideNsfwArtwork { get; set; }
+    /// <summary>v1.40 "Start in": "Tv", "Desktop", or null (not chosen: TV Mode). --tv / --desktop override it. Preview sidecar only.</summary>
+    public string? StartupMode { get; set; }
     /// <summary>v1.38 TV Mode idle screen (see <see cref="IdleScreen"/>): off by default. Preview sidecar only.</summary>
     public bool TvIdleScreen { get; set; }
     /// <summary>v1.38 minutes without input before the idle screen comes up (1 when first switched on).</summary>

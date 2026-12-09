@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 
@@ -27,6 +27,15 @@ public sealed class DemoRibbon : FrameworkElement
     public double Fraction { get => (double)GetValue(FractionProperty); set => SetValue(FractionProperty, value); }
 
 
+    public static readonly DependencyProperty BoldProperty = DependencyProperty.Register(nameof(Bold), typeof(bool), typeof(DemoRibbon),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>v1.40 TV carousels: a wider sash with larger lettering and a soft text shadow, readable on a scaled-down
+    /// neighbouring poster from the couch.</summary>
+    public bool Bold { get => (bool)GetValue(BoldProperty); set => SetValue(BoldProperty, value); }
+
+    private static readonly Brush TextShadow = Freeze(new SolidColorBrush(Color.FromArgb(0x73, 0x05, 0x30, 0x14)));
+
     private static readonly Brush Band = Freeze(new LinearGradientBrush(Color.FromRgb(0x2F, 0xB3, 0x5A), Color.FromRgb(0x1E, 0x8E, 0x45), 90));
     private static readonly Pen Edge = FreezePen(new Pen(new SolidColorBrush(Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF)), 1));
     private static readonly Brush Shadow = Freeze(new SolidColorBrush(Color.FromArgb(0x66, 0, 0, 0)));
@@ -46,9 +55,15 @@ public sealed class DemoRibbon : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
+        try { RenderRibbon(dc); }
+        catch (Exception ex) { VNLibrary.Core.Log.Warn($"DemoRibbon render failed: {ex.Message}"); }
+    }
+
+    private void RenderRibbon(DrawingContext dc)
+    {
         double s = Side;
         // the band between two diagonals: from (0, a)-(a, 0) to (0, b)-(b, 0); a leaves the rounded corner (radius ≤ 0.2·s) clear
-        double a = s * 0.30, b = s * 0.62;
+        double a = s * (Bold ? 0.25 : 0.30), b = s * (Bold ? 0.64 : 0.62);
         var clip = new RectangleGeometry(new Rect(0, 0, s, s));
         dc.PushClip(clip);
         dc.DrawGeometry(Shadow, null, Band4(a + 2, b + 2.5));
@@ -56,13 +71,22 @@ public sealed class DemoRibbon : FrameworkElement
         dc.DrawLine(Edge, new Point(0, a + 0.5), new Point(a + 0.5, 0));
         dc.DrawLine(Edge, new Point(0, b - 0.5), new Point(b - 0.5, 0));
         double thick = (b - a) / Math.Sqrt(2);
-        double em = Math.Max(7, thick * 0.62);
-        var text = new FormattedText("DEMO", CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), em, Brushes.White,
-            VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        // Bold: the lettering's inner (corner-side) edge must fit the band's chord there, so the word never touches the clip
+        // square's edges (chord at distance d from the corner is 2d; "DEMO" in Black is about 2.8 em wide)
+        double em = Bold ? Math.Max(11, Math.Min(thick * 0.60, 0.50 * ((a + b) / 2) / Math.Sqrt(2)))
+                         : Math.Max(7, thick * 0.62);
+        var face = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, Bold ? FontWeights.Black : FontWeights.Bold, FontStretches.Normal);
+        double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var text = new FormattedText("DEMO", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, em, Brushes.White, dip);
         double mid = (a + b) / 2; // the band's centre line runs from (0, mid) to (mid, 0); its centre point is (mid/2, mid/2)
         dc.PushTransform(new TranslateTransform(mid / 2, mid / 2));
         dc.PushTransform(new RotateTransform(-45));
+        if (Bold)
+        {
+            var sh = new FormattedText("DEMO", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, em, TextShadow, dip);
+            double off = Math.Max(1, em * 0.06);
+            dc.DrawText(sh, new Point(-text.Width / 2 + off, -text.Height / 2 - em * 0.02 + off));
+        }
         dc.DrawText(text, new Point(-text.Width / 2, -text.Height / 2 - em * 0.02));
         dc.Pop(); dc.Pop();
         dc.Pop();

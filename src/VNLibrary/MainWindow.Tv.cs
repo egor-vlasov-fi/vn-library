@@ -36,8 +36,8 @@ public partial class MainWindow
     private const uint MONITOR_DEFAULTTONEAREST = 2, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010, SWP_FRAMECHANGED = 0x0020;
     private const int WM_DISPLAYCHANGE = 0x007E, DWMWCP_DONOTROUND = 1;
 
-    /// <summary>"--tv" (the TV Mode shortcut): open straight into TV Mode.</summary>
-    private static readonly bool StartInTv = Environment.GetCommandLineArgs().Skip(1).Any(a => string.Equals(a, "--tv", StringComparison.OrdinalIgnoreCase));
+    /// <summary>v1.40 TV Mode unless --desktop or Start in: Desktop Mode ("--tv", the TV Mode shortcut, always opens TV Mode).</summary>
+    private static (bool Tv, string Origin) StartMode => Core.Models.StartupMode.Resolve(Environment.GetCommandLineArgs().Skip(1), App.Services.Settings.StartupMode);
 
     private bool _tv, _tvStarting;
     public bool IsTvMode => _tv;
@@ -76,8 +76,10 @@ public partial class MainWindow
         Activated += (_, _) => { if (_tv && !_tvTransition) Dispatcher.BeginInvoke(EnsureTvFocus, DispatcherPriority.Loaded); };
         SourceInitialized += (_, _) => (PresentationSource.FromVisual(this) as HwndSource)?.AddHook(TvHook);
         StateChanged += (_, _) => { if (_tv && _tvFitPending && WindowState == WindowState.Normal) FitTvToMonitor("restored from minimized", fromWindow: true); }; // v1.38
-        if (StartInTv)
-            Loaded += (_, _) => Dispatcher.BeginInvoke(() => EnterTvMode("--tv shortcut"), DispatcherPriority.Loaded);
+        var start = StartMode;
+        Log.Info($"Start mode: {(start.Tv ? "TV Mode" : "Desktop Mode")} ({start.Origin})");
+        if (start.Tv)
+            Loaded += (_, _) => Dispatcher.BeginInvoke(() => EnterTvMode(start.Origin), DispatcherPriority.Loaded);
     }
 
     private nint TvHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
@@ -170,6 +172,8 @@ public partial class MainWindow
         SetSoundsHalted(true, "TV Mode off"); // v1.28 interface sounds stop with TV Mode
         ShowTvPointer("leaving TV Mode");
         ClosePicker("leaving TV Mode", refocus: false);
+        if (TvVsOpen) { if (OskOpen) CloseOsk(keep: true, "leaving TV Mode"); TvVsPage.Visibility = Visibility.Collapsed; } // v1.40
+        ClearWantSearch("leaving TV Mode"); // v1.40 Desktop's Want to read page always shows every saved title
         CoverDeskUnderTv(false); // v1.38.3 the desktop's backdrop shows through the fading TV screen again
         Fade(TvRoot, 1, 0, 160, zoom: true, done: () =>
         {
@@ -372,8 +376,11 @@ public partial class MainWindow
         if (TvCollectionsOpen) TvLibraryScroll.Visibility = TvLibCarousel.Visibility = TvLibraryEmpty.Visibility = TvNoResults.Visibility = TvFilterBar.Visibility = Visibility.Collapsed; // v1.24 My Collections covers them
         UpdateTvCollectionHead(); // v1.25
         // v1.23: Want to read is a page here too (posters + the focused work's panel).
-        TvWantPage.Visibility = want && _wantCards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvWantEmpty.Visibility = want && _wantCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // v1.40 a Search saved query with no matches keeps the page (toolbar and a short message), not "Nothing saved yet"
+        TvWantPage.Visibility = want && (_wantCards.Count > 0 || WantFiltering) ? Visibility.Visible : Visibility.Collapsed;
+        TvWantEmpty.Visibility = want && _wantCards.Count == 0 && !WantFiltering ? Visibility.Visible : Visibility.Collapsed;
+        TvWantNoMatch.Visibility = WantFiltering && _wantCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvWantPanel.Visibility = TvWantScroll.Visibility = _wantCards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         // v1.27 the Discover tab is a page of its own: nothing of the other pages shows behind it.
         // v1.35 every other page in TvPages, not a fixed list: v1.31 added the Library carousel (TvLibCarousel) without adding it
         // to the v1.27 list, so Library (Carousel view) → Discover tab drew the carousel and its caption over Discover (the welcome
@@ -557,7 +564,7 @@ public partial class MainWindow
     /// </summary>
     private bool WantPanelMove(FrameworkElement f, NavCommand cmd)
     {
-        if (WantSortMove(f, cmd)) return true; // v1.36 the Sort button above the posters
+        if (WantToolbarMove(f, cmd)) return true; // v1.36 the Sort button above the posters (v1.40 and the two searches)
         bool inPanel = TvWantPanel.IsAncestorOf(f);
         if (f.Tag is "wcover" && cmd is NavCommand.Up or NavCommand.Down && TvWantList.IsAncestorOf(f) && WantGridMove(f, cmd)) return true; // v1.33
         if (f.Tag is "wcover" && cmd == NavCommand.Right)
@@ -683,6 +690,7 @@ public partial class MainWindow
         if (TvSheetOpen) { HandleTvSheetPad(cmd); return true; } // v1.21 status sheet
         if (SeriesOpen) { HandleSeriesPad(cmd); return true; }           // v1.38 Series shelf
         if (TvDdOpen) { HandleTvDdPad(cmd); return true; }               // v1.30 Discover details
+        if (TvVsOpen) { HandleTvVsPad(cmd); return true; }               // v1.40 Want to read › Search VNDB
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inHeader = f is not null && TvHeader.IsAncestorOf(f) && f.IsVisible; // v1.27: the header is the same on every tab
         if (TvCollectionsOpen && !inHeader) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
@@ -775,6 +783,9 @@ public partial class MainWindow
     {
         if (!inTv) { EnsureTvFocus(); return; }
         if (f!.Tag is "wprimary" or "wrefresh" or "wvndb" or "wmore" or "wshots") { FocusWantCard(null); return; } // v1.23: panel → the work's poster
+        if (f.Tag is "wcover" && WantFiltering) { FocusWantSearch("B on a found title"); return; } // v1.40 Search saved: back to the query
+        if (f.Tag is "wsearch") { WantSearchBack(); return; } // v1.40
+        if (f.Tag is "wsearchclear" or "wvsearch" or "wphone") { FocusWantCard(null); return; } // v1.40
         if (f.Tag is "wcover" && ResumeParkedDiscover("B on Want to read")) return; // v1.24: came from Discover → back to it
         if (f.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "rcover"); return; }
         if (ReferenceEquals(f, TvQueueEntry) && _tvRecent.Count > 0) { FocusTvRail(null); return; } // v1.29 back up to the rail
@@ -813,6 +824,7 @@ public partial class MainWindow
     {
         if (!_tv) return false;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (Keyboard.FocusedElement is TextBox wtb && WantSearchKey(wtb, key)) return true; // v1.40 Search saved / Search VNDB fields
         if (Keyboard.FocusedElement is TextBox tb && ReferenceEquals(tb, TvSearchBox))
         {
             // Typing searches; Enter or Down goes to the covers, Esc leaves the box, Up reaches the header.
