@@ -102,6 +102,8 @@ public sealed class InboxState
     public List<InboxRecord> Records { get; set; } = new();
     public DateTime? LastSyncUtc { get; set; }
     public string? LastError { get; set; }
+    /// <summary>v1.41 when the phone last received the Want to read list (null: never, or the service is older).</summary>
+    public DateTime? WantSharedUtc { get; set; }
 
     [JsonIgnore] public IEnumerable<InboxRecord> NeedsAttention => Records.Where(r => r.Status == InboxStatus.Attention);
     [JsonIgnore] public IEnumerable<InboxRecord> Done => Records.Where(r => r.Status is InboxStatus.Imported or InboxStatus.Present);
@@ -132,6 +134,33 @@ public interface IInboxApi
     Task<List<InboxItem>> OpenItemsAsync(CancellationToken ct);
     Task AckAsync(long id, string result, string? vnId, string? title, string? note, CancellationToken ct);
     Task NoteAsync(long id, string note, CancellationToken ct);
+
+    /// <summary>v1.41: replaces the service's read-only copy of Want to read (see <see cref="WantSnapshot"/>). False when the
+    /// service is older and has no place for it (nothing to do then).</summary>
+    Task<bool> PutWantAsync(JsonObject snapshot, CancellationToken ct) => Task.FromResult(false);
+}
+
+/// <summary>
+/// v1.41 the read-only copy of Want to read that the phone's Mini App browses while the PC is off. Only what a list needs:
+/// the VNDB id, title, release date, VNDB cover address with its content ratings (the service applies the bot's explicit
+/// artwork policy) and when it was saved. No local paths, artwork copies, links to library entries, play time or settings.
+/// </summary>
+public static class WantSnapshot
+{
+    public static JsonObject Build(IEnumerable<WantToReadItem> items, DateTime nowUtc) => new()
+    {
+        ["generatedUtc"] = nowUtc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"),
+        ["items"] = new JsonArray(items.Where(i => WantToRead.NormalizeId(i.VnId) is not null).Select(i => (JsonNode)new JsonObject
+        {
+            ["vnId"] = WantToRead.NormalizeId(i.VnId),
+            ["title"] = i.Title,
+            ["released"] = i.Released,
+            ["imageUrl"] = i.ImageUrl is { } u && u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? u : null,
+            ["imageSexual"] = i.ImageSexual,
+            ["imageViolence"] = i.ImageViolence,
+            ["addedUtc"] = i.AddedUtc == default ? null : i.AddedUtc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"),
+        }).ToArray()),
+    };
 }
 
 public sealed class InboxHttpApi : IInboxApi, IDisposable
@@ -168,6 +197,15 @@ public sealed class InboxHttpApi : IInboxApi, IDisposable
     {
         using var r = await _http.PostAsync($"v1/items/{id}/note", new StringContent(new JsonObject { ["note"] = note }.ToJsonString(), Encoding.UTF8, "application/json"), ct);
         Ensure(r);
+    }
+
+    public async Task<bool> PutWantAsync(JsonObject snapshot, CancellationToken ct)
+    {
+        using var r = await _http.PutAsync("v1/want", new StringContent(snapshot.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        // a v1.40 service doesn't know the call (404, or 501 for the method): the queue still works, the phone just has no list
+        if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotImplemented) return false;
+        Ensure(r);
+        return true;
     }
 
     private static void Ensure(HttpResponseMessage r)

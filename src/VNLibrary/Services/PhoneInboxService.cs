@@ -72,6 +72,7 @@ public static class PhoneInbox
             var r = await Engine(api).RunAsync(CancellationToken.None);
             LastResult = r;
             Log.Info($"{r.Summary} ({sw.ElapsedMilliseconds} ms)");
+            if (r.Error is null) await ShareWantAsync(api);
             return r;
         }
         catch (Exception ex)
@@ -107,6 +108,25 @@ public static class PhoneInbox
         if (Connection is not { } c) return false;
         try { using var api = new InboxHttpApi(c); return await Engine(api).DismissAsync(rec, CancellationToken.None); }
         finally { Persist(); Changed?.Invoke(); }
+    }
+
+    /// <summary>v1.41 after a successful sync: the read-only Want to read list for the phone's Mini App (quiet on failure).</summary>
+    private static async Task ShareWantAsync(IInboxApi api)
+    {
+        try
+        {
+            var items = Wishlist.Items();
+            if (await api.PutWantAsync(WantSnapshot.Build(items, DateTime.UtcNow), CancellationToken.None))
+            {
+                State.WantSharedUtc = DateTime.UtcNow;
+                Log.Info($"Add from phone: Want to read shared with the phone ({items.Count} title(s))");
+            }
+            else Log.Info("Add from phone: this inbox doesn't keep a Want to read list (older service); skipped");
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException)
+        {
+            Log.Warn($"Add from phone: Want to read not shared ({ex.Message}); next sync tries again");
+        }
     }
 
     private static void Persist()

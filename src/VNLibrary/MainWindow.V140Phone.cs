@@ -142,7 +142,9 @@ public partial class MainWindow
             Value = () => PhoneInbox.Connection is { } c ? $"Connected to {c.Display}" : "Not connected",
             Help = () => PhoneInbox.Connection is null
                 ? "Send VNDB or Steam links to your private Telegram bot, even while this PC is off. They are added to Want to read the next time VN Library starts online. Connect with the code your inbox service prints (vnl_inbox.py connect-code)."
-                : (PhoneInbox.State.LastSyncUtc is { } t ? $"Last sync {Ago(t)}. " : "Not synced yet. ") + (PhoneInbox.LastResult?.Summary ?? "") },
+                : (PhoneInbox.State.LastSyncUtc is { } t ? $"Last sync {Ago(t)}. " : "Not synced yet. ") + (PhoneInbox.LastResult?.Summary ?? "")
+                  // v1.41 the Mini App's read-only list: titles, years and VNDB covers only
+                  + (PhoneInbox.State.WantSharedUtc is { } w ? $" Want to read (titles, years and VNDB covers) shared with the phone app {Ago(w)}." : " After each sync the phone app gets a read-only copy of Want to read (titles, years and VNDB covers).") },
         new SetRow { Key = "phonepaste", Label = "Paste connection code", Kind = SetKind.Action, Verb = "Paste",
             Run = () => ConnectPhone(ReadClipboardText(), "pasted"),
             Help = () => "Copy the code (vnlinbox1:…) on this PC, then Paste. It is stored encrypted for your Windows account, never in settings or backups." },
