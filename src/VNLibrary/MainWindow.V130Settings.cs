@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -167,6 +167,29 @@ public partial class MainWindow
                 new SetRow { Key = "bgpic", Label = "Background picture", Kind = SetKind.Action, Verb = "Choose picture", Run = () => PickSetPicture(d, d.TvBgChoose, "Background picture"),
                     Value = () => string.IsNullOrWhiteSpace(S.Settings.TvBackgroundImage) ? "None" : System.IO.Path.GetFileName(S.Settings.TvBackgroundImage),
                     Help = () => HintOf(d.TvBgStatus), Visible = () => d.TvBgImage.IsChecked == true },
+                // v1.38 OLED Black and Cinematic Lighting (saved with the other TV settings; applied at once)
+                new SetRow { Key = "oled", Label = "OLED Black", Kind = SetKind.Toggle, Get = () => S.Settings.TvOledBlack,
+                    Set = v => { S.Settings.TvOledBlack = v; S.SaveSettings(); ApplyTvLook(); Log.Info($"TV Settings: OLED Black → {(v ? "on" : "off")}"); },
+                    Help = () => "A true black screen: no wallpaper or gradient, white titles and focus, grey details. Posters and screenshots keep their colours. Replaces Background while on." },
+                new SetRow { Key = "lighting", Label = "Cinematic Lighting", Kind = SetKind.Toggle, Get = () => S.Settings.TvCinematicLighting,
+                    Set = v => { S.Settings.TvCinematicLighting = v; S.SaveSettings(); ApplyTvLook(); Log.Info($"TV Settings: Cinematic Lighting → {(v ? "on" : "off")}"); },
+                    Help = () => "A soft glow in the colours of the focused poster, and of the large screenshot in Details. It stays close to the picture and fades into the background." },
+                // v1.38 idle screen
+                new SetRow { Key = "idle", Label = "Idle screen", Kind = SetKind.Toggle, Get = () => S.Settings.TvIdleScreen,
+                    Set = v => { S.Settings.TvIdleScreen = v; S.SaveSettings(); Log.Info($"TV Settings: Idle screen → {(v ? $"on, after {IdleScreen.Label(S.Settings.TvIdleMinutes)}" : "off")}"); },
+                    Help = () => "After a while without input, TV Mode fades to black with a small clock that moves now and then. The first press only wakes it. While on, the display is kept awake in TV Mode (not during a game)." },
+                new SetRow { Key = "idledelay", Label = "Idle screen after", Kind = SetKind.Choice, Visible = () => S.Settings.TvIdleScreen,
+                    Options = () => ["1 minute", "2 minutes", IdleScreen.IsPreset(S.Settings.TvIdleMinutes) ? "Custom" : $"Custom: {IdleScreen.Label(S.Settings.TvIdleMinutes)}"],
+                    Index = () => Math.Abs(S.Settings.TvIdleMinutes - 1) < 0.001 ? 0 : Math.Abs(S.Settings.TvIdleMinutes - 2) < 0.001 ? 1 : 2,
+                    Choose = i => { S.Settings.TvIdleMinutes = i == 0 ? 1 : i == 1 ? 2 : IdleScreen.IsPreset(S.Settings.TvIdleMinutes) ? IdleScreen.CustomChoices[1] : S.Settings.TvIdleMinutes; S.SaveSettings(); Log.Info($"TV Settings: Idle screen after {IdleScreen.Label(S.Settings.TvIdleMinutes)}"); },
+                    Help = () => "How long without mouse, keyboard or controller input." },
+                new SetRow { Key = "idlecustom", Label = "Custom delay", Kind = SetKind.Choice, Visible = () => S.Settings.TvIdleScreen && !IdleScreen.IsPreset(S.Settings.TvIdleMinutes),
+                    Options = () => IdleScreen.CustomChoices.Select(IdleScreen.Label).ToArray(),
+                    Index = () => Math.Max(0, Array.FindIndex(IdleScreen.CustomChoices, c => Math.Abs(c - S.Settings.TvIdleMinutes) < 0.001)),
+                    Choose = i => { S.Settings.TvIdleMinutes = IdleScreen.CustomChoices[i]; S.SaveSettings(); Log.Info($"TV Settings: Idle screen after {IdleScreen.Label(S.Settings.TvIdleMinutes)} (custom)"); },
+                    Help = () => $"Now {IdleScreen.Label(S.Settings.TvIdleMinutes)}. Any other value can be set as tvIdleMinutes in the settings file." },
+                new SetRow { Key = "idletitle", Label = "Show the last opened title", Kind = SetKind.Toggle, Visible = () => S.Settings.TvIdleScreen, Get = () => S.Settings.TvIdleShowTitle,
+                    Set = v => { S.Settings.TvIdleShowTitle = v; S.SaveSettings(); }, Help = () => "A quiet line under the clock." },
                 // v1.32 Gallery View beside the Legacy layout (Continue, Library and My Collections; Discover keeps its own Details)
                 new SetRow { Key = "detailslayout", Label = "Details layout", Kind = SetKind.Choice, Options = () => ["Legacy View", "Gallery View"],
                     Index = () => GalleryPreferred ? 1 : 0,
@@ -199,6 +222,7 @@ public partial class MainWindow
                     ? "When Settings closes, the controller will stop moving around VN Library (keyboard and mouse still work). You'll be asked first."
                     : "A plays, B goes back, X opens the game menu, Y shows details, LB / RB switch tabs, the right stick scrolls long text. Read only while VN Library is in front."),
                 Toggle("return", "Return to launcher when a game closes", d.ReturnCheck, () => "Back on the same page and game. Stays behind if you're using another app."),
+                Toggle("worder", "Keep game windows in order", d.WindowOrderCheck, () => "A game window left over VN Library or over the app you switched to is placed behind it."),
                 new SetRow { Key = "profile", Label = _setGame is null ? "Controller profile" : $"Controller profile: {_setGame.Title}", Kind = SetKind.Action, Verb = "Open profile",
                     Run = () => { if (_setGame is { } g) OpenTvController(g, () => Dispatcher.BeginInvoke(() => { if (TvSettingsOpen) FocusSetRow("profile"); }, DispatcherPriority.Loaded)); },
                     Help = () => d.GameProfileText.Text, Visible = () => _setGame is not null },

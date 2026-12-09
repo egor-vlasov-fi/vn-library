@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -164,7 +164,11 @@ public partial class MainWindow
             b.Click += (_, _) => OpenDdLink(l, b);
             TvDdLinks.Children.Add(b);
         }
-        TvDdLinks.Visibility = links.Count > 0 && !_ddReadMore ? Visibility.Visible : Visibility.Collapsed;
+        // v1.38 the whole series (and other versions) on its own shelf, first in the row
+        RememberSeriesWork(vn);
+        bool series = vn.Relations.Any(r => r.Official && r.Relation is "seq" or "preq" or "alt" or "side" or "par" or "fan" or "ser");
+        if (series) TvDdLinks.Children.Insert(0, SeriesButton(vn.Id, vn.Title, "Details"));
+        TvDdLinks.Visibility = (links.Count > 0 || series) && !_ddReadMore ? Visibility.Visible : Visibility.Collapsed;
         if (_ddFocusLink is { } want && TvDdLinks.Children.OfType<Button>().FirstOrDefault(x => (x.DataContext as VndbRelations.Link)?.Id == want) is { } again)
         {
             _ddFocusLink = null;
@@ -221,6 +225,7 @@ public partial class MainWindow
         ShowDd();
         Cue(UiCue.Back, "linked work closed");
         Log.Info($"TV Discover details: back to '{title}' ({how})");
+        if (ReturnToSeries(how)) { _ddFocusLink = null; return; } // v1.38 the part was opened from the Series shelf
         Dispatcher.BeginInvoke(() => { if (_ddFocusLink is not null) FocusDdRail(); }, DispatcherPriority.Loaded);
     }
 

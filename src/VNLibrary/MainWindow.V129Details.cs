@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -42,6 +42,7 @@ public partial class MainWindow
         Cue(UiCue.Confirm, $"Details opened ({how})"); // v1.28
         bool first = !_tvDetailsOpenedOnce;
         _tvDetailsOpenedOnce = true;
+        UpdateTvDetailsSeries(vm); // v1.38
         _tvDetailsFinishClose?.Invoke();
         if (TvDetailsOpen) CloseTvDetails("replaced", refocus: false, animate: false);
         _tvDetailsReturn = null; // v1.24: set again by the game menu when it opened Details

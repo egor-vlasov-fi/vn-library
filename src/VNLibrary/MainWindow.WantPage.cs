@@ -29,6 +29,9 @@ public sealed class WantCard : ObservableObject
     /// <summary>v1.37 the Details rail's poster (460 px), decoded once per card. A card is rebuilt whenever its cover or poster changes
     /// (ReloadWant), so this never goes stale; before, every Details open decoded every saved poster again (~150 ms for 20 at 4K).</summary>
     public ImageSource? DdCover { get { if (!_ddCoverDone) { _ddCover = Services.Wishlist.Cover(Item, 460); _ddCoverDone = true; } return _ddCover; } }
+    /// <summary>v1.38 the Details poster decoded ahead of time off the UI thread (frozen); ignored once the card has one.</summary>
+    public void SetDdCover(ImageSource? cover) { if (!_ddCoverDone) { _ddCover = cover; _ddCoverDone = true; } }
+    public bool DdCoverReady => _ddCoverDone;
     public string Title => Item.Title;
     public string VnId => Item.VnId;
     /// <summary>No cover to show (hidden by the content filter, not cached yet, or none on VNDB): a quiet title tile instead.</summary>
@@ -175,6 +178,38 @@ public partial class MainWindow
                 Dispatcher.BeginInvoke(() => { if (WantPageShown && PadNavigator.FocusOf(this) is not FrameworkElement { IsVisible: true }) FocusWantCard(pick); }, DispatcherPriority.Loaded);
         }
         finally { _wantReloading = false; }
+        PrewarmWantPosters();
+    }
+
+    private int _wantPrewarmVer;
+
+    /// <summary>
+    /// v1.38: the 460 px Details posters are decoded in the background as soon as the shelf is loaded, so the first Details
+    /// open doesn't decode them on the UI thread (measured: 136–141 ms of a 260–275 ms first open with 20 saved titles).
+    /// Only plain VNDB covers (a frozen bitmap straight from the file); a user's own framed poster is still made on first
+    /// use on the UI thread. A card rebuilt meanwhile simply doesn't get the stale picture.
+    /// </summary>
+    private void PrewarmWantPosters()
+    {
+        int ver = ++_wantPrewarmVer;
+        var todo = _wantCards.Where(c => !c.DdCoverReady && c.Item.PosterArt is null && !c.Item.CoverHidden && c.Item.CoverFile is not null)
+            .Select(c => (Card: c, File: System.IO.Path.Combine(S.Paths.Root, c.Item.CoverFile!))).ToList();
+        if (todo.Count == 0) return;
+        Task.Run(() =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int done = 0;
+            foreach (var (card, file) in todo)
+            {
+                if (ver != _wantPrewarmVer) return;
+                System.Windows.Media.Imaging.BitmapSource? bmp;
+                try { bmp = Art.LoadCover(file, 460); } catch { continue; }
+                if (bmp is null || !bmp.IsFrozen) continue;
+                done++;
+                Dispatcher.BeginInvoke(() => { if (_wantCards.Contains(card)) card.SetDdCover(bmp); }, DispatcherPriority.Background);
+            }
+            Log.Info($"Want to read: {done} Details poster(s) decoded ahead in the background in {sw.ElapsedMilliseconds} ms");
+        });
     }
 
     private void UpdateWantVisibility()

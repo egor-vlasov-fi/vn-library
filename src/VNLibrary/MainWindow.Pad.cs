@@ -175,6 +175,7 @@ public partial class MainWindow : IPadHost
         int colon = text.IndexOf(':');
         if (colon < 0) return;
         string verb = text[..colon], name = text[(colon + 1)..];
+        if (verb == "refbounds") { LogRefBounds(); return; } // v1.38
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
         FrameworkElement? found = null;
         bool Match(string an) => name.EndsWith('*') ? an.StartsWith(name[..^1], StringComparison.Ordinal) : an == name;
@@ -605,6 +606,7 @@ public partial class MainWindow : IPadHost
     {
         ctx.Tracked = tracked;
         _awaiting = ctx;
+        BeginFocusWatch(); // v1.38
         _pad.Disarm();
         _returnTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => WatchForeground(), Dispatcher);
         _returnTimer.Start();
@@ -614,11 +616,16 @@ public partial class MainWindow : IPadHost
     private void WatchForeground()
     {
         if (_awaiting is not { } ctx) { _returnTimer?.Stop(); return; }
-        var session = S.ActiveSession is { } s && s.Entry.Id == ctx.EntryId ? s : _trackOnly is { } t && t.Entry.Id == ctx.EntryId ? t : null;
+        var session = AwaitedSession(ctx);
         bool alive = session is not null ? !session.HasEnded && session.Tracker.TrackedPids.Count > 0
             : ctx.SteamAppId is int app && SteamLauncher.GetRunningAppId() == app;
-        ctx.Watch.Tick(WindowActivation.Classify(session?.Tracker.TrackedPids), alive, 0.25);
-        if (alive) ctx.GoneTick = null;
+        SampleFocus("watch"); // v1.38: judge focus and stacking, act, log changes
+        // v1.38: a game whose window has closed is no longer "running" for the return decision, even while its processes take
+        // a few more seconds to go: the window that comes to the front then was put there by the game closing, not chosen by
+        // the user, and the launcher wasn't "used during the game".
+        bool playing = alive && _arbiter?.WindowGoneAt is null;
+        ctx.Watch.Tick(WindowActivation.Classify(session?.Tracker.TrackedPids), playing, 0.25);
+        if (alive) ctx.GoneTick = null; // (unchanged: keyboard/mouse input counts from when the processes are gone)
         else if (ctx.GoneTick is null && (session is null || session.Tracker.IsConfirmed)) ctx.GoneTick = (uint)Environment.TickCount;
     }
 
@@ -638,6 +645,7 @@ public partial class MainWindow : IPadHost
         if (_awaiting is not { } ctx || ctx.EntryId != entryId) return;
         _awaiting = null;
         _returnTimer?.Stop();
+        EndFocusWatch($"{kind}, {how}"); // v1.38
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == entryId);
         string title = vm?.Title ?? ctx.Title;
         var owner = WindowActivation.Classify(null);

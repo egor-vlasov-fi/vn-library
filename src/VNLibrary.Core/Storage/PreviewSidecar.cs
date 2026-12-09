@@ -42,6 +42,7 @@ public sealed class PreviewSidecar
         "tvLibrarySort", "tvWantSort", // v1.36
         "tvSounds", "tvSoundVolume", // v1.28
         "collectionSort", "pinnedCollections", // v1.29
+        "keepGameWindowsInOrder", "tvOledBlack", "tvCinematicLighting", "tvIdleScreen", "tvIdleMinutes", "tvIdleShowTitle", // v1.38
     ];
 
     /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>

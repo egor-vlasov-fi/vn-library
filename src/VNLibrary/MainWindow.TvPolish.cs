@@ -224,6 +224,13 @@ public partial class MainWindow
             Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
             Add("B", "Esc", "Close", () => CloseShuffle("footer"));
         }
+        else if (SeriesOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem))
+        {
+            // v1.38 Series shelf
+            Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
+            Add("Y", "I", "Details", Cmd(NavCommand.Details));
+            Add("B", "Esc", "Back", Cmd(NavCommand.Back));
+        }
         else if (TvDdOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem))
         {
             // v1.30 Discover details
@@ -494,6 +501,78 @@ public partial class MainWindow
         TvDetails.Opacity = 1;
         Log.Info($"TV Mode: details panel prepared in {sw.Elapsed.TotalMilliseconds:0} ms (first open stays smooth)");
     }
+
+    /// <summary>
+    /// v1.38 how long a page takes to open, from the action (<paramref name="sw"/> started there) to: the end of the
+    /// synchronous work; the first frame WPF renders with the page in it ("visible": layout and render done, handed to the
+    /// compositor); and the first moment the UI thread is free to take the next input after that frame ("ready"). Also the
+    /// longest stretch the UI thread didn't answer in the first 700 ms and any single operation over 30 ms, named. One log
+    /// line; no capture is involved.
+    /// </summary>
+    private void MeasureOpen(string what, System.Diagnostics.Stopwatch sw)
+    {
+        double sync = sw.Elapsed.TotalMilliseconds, ready = -1, worstGap = sync; // the synchronous work is itself a wait
+        var slow = new List<string>();
+        var started = new Dictionary<DispatcherOperation, double>();
+        var method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        DispatcherHookEventHandler onStart = (_, e) => started[e.Operation] = sw.Elapsed.TotalMilliseconds;
+        DispatcherHookEventHandler onDone = (_, e) =>
+        {
+            if (!started.Remove(e.Operation, out var t0)) return;
+            double ms = sw.Elapsed.TotalMilliseconds - t0;
+            if (ms > PerfSlowMs) slow.Add($"{(method?.GetValue(e.Operation) as Delegate)?.Method.Name ?? "?"}@{e.Operation.Priority} {ms:0} ms at {t0:0}");
+        };
+        Dispatcher.Hooks.OperationStarted += onStart;
+        Dispatcher.Hooks.OperationCompleted += onDone;
+        // Responsiveness: a background thread asks the window to answer an empty message every 4 ms (answered whenever the UI
+        // thread pumps messages, as it must for a key or controller press). The longest wait is the longest time the thread
+        // could not have taken an input. The synchronous work before this point counts as the first such wait.
+        nint hwnd = MainHandle;
+        double worstAt = 0;
+        int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+        var pause0 = GC.GetTotalPauseDuration();
+        var probe = Task.Run(() =>
+        {
+            while (sw.Elapsed.TotalMilliseconds < 780)
+            {
+                double t0 = sw.Elapsed.TotalMilliseconds;
+                SendMessageTimeoutW(hwnd, 0 /* WM_NULL */, 0, 0, 0, 3000, out _);
+                double waited = sw.Elapsed.TotalMilliseconds - t0;
+                if (waited > worstGap) { worstGap = waited; worstAt = t0; }
+                Thread.Sleep(4);
+            }
+        });
+        // "Built": the first moment after WPF's layout + render pass for the page has run (an operation queued below Render
+        // priority runs right after it). It doesn't need a display, so it also works with the screens asleep or on a test
+        // desktop. "Presented" is the first frame the compositor asked for afterwards, when there is one.
+        double built = -1;
+        Dispatcher.BeginInvoke(() =>
+        {
+            built = sw.Elapsed.TotalMilliseconds;
+            Dispatcher.BeginInvoke(() => ready = sw.Elapsed.TotalMilliseconds, DispatcherPriority.Input);
+        }, DispatcherPriority.Loaded);
+        // Finished from a thread timer at Normal priority (a dispatcher timer below Render priority can be starved while WPF
+        // redraws continuously; no frame callback is used, because asking for one makes WPF render every frame).
+        System.Threading.Timer? done = null;
+        done = new System.Threading.Timer(_ => Dispatcher.BeginInvoke(() =>
+        {
+          try
+          {
+            done?.Dispose();
+            _perfTimers.Remove(done!);
+            Dispatcher.Hooks.OperationStarted -= onStart;
+            Dispatcher.Hooks.OperationCompleted -= onDone;
+            Log.Info($"Perf: {what}: synchronous work {sync:0} ms; page built at {built:0} ms; ready for input at {ready:0} ms; longest wait for the UI thread {worstGap:0} ms{(worstAt > 0 ? $" (from {worstAt:0} ms)" : " (the synchronous work)")}; GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}, paused {(GC.GetTotalPauseDuration() - pause0).TotalMilliseconds:0} ms{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}");
+          }
+          catch (Exception ex) { Log.Error("Perf measurement failed", ex); }
+        }, DispatcherPriority.Normal), null, 800, System.Threading.Timeout.Infinite);
+        _perfTimers.Add(done); // rooted until it fires (a timer only its own callback refers to is collected)
+    }
+
+    private readonly HashSet<System.Threading.Timer> _perfTimers = new();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint SendMessageTimeoutW(nint h, uint msg, nint w, nint l, uint flags, uint timeoutMs, out nint result);
+    /// <summary>Operations longer than this are named in the Perf line (VNLIBRARY_DEBUG_PERF_MS lowers it for profiling).</summary>
+    private static readonly double PerfSlowMs = double.TryParse(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_PERF_MS"), out var v) && v > 0 ? v : 30;
 
     /// <summary>
     /// Frame timing of a transition (logged): frames drawn during it, the longest gap between two frames, the first frame's

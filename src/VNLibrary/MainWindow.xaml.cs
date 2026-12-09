@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -165,6 +165,8 @@ public partial class MainWindow : Window
         Activated += (_, _) => _vm.Selected?.RefreshPersonal();
         InitCapture();
         InitPad();
+        InitFocus(); // v1.38
+        InitIdle();  // v1.38
         InitTv();
         InitStick(); // v1.21 right-stick scrolling
         InitV121();  // v1.21 TV status sheet, TV Settings, Want to read
@@ -1888,6 +1890,10 @@ public partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (IdleActivity($"key {e.Key}")) { e.Handled = true; return; } // v1.38 the key that wakes the idle screen does nothing else
+        // v1.38: keys get the same hold as the controller while a launched game is opening, closing or drawn over the launcher
+        // (a second Enter while the game starts, the Esc/Enter that just closed the game). System keys (Alt+Tab, Alt+F4) pass.
+        if (_arbiter is not null && e.Key != Key.System && !IsModifierOnly(e) && PadHeld() is { } held) { NotePadHeld($"Key {e.Key}", held); e.Handled = true; return; }
         BeginCueKey(e); // v1.28 TV interface sounds: this key is one input
         if (OskKeyDown(e)) return; // v1.25
         if (_tv && WelcomeKey(e)) return; // v1.26

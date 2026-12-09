@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -97,6 +97,19 @@ public partial class MainWindow
             _refInit = true;
             TvRefSearch.TextChanged += (_, _) => { TvRefSearchHint.Visibility = TvRefSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; _discover?.SearchTagNames(TvRefSearch.Text); };
             TvRefCardsScroll.SizeChanged += (_, _) => SizeRefCards();
+            // v1.38: when the viewport or the content changes height under a scrolled grid (a row above or below grows, cards
+            // are rebuilt after a tag is added), the focused card and its whole ring are brought back into view; without
+            // focus in the grid, a grid that was at its end stays at its end (the last row never ends up under the row below).
+            TvRefCardsScroll.ScrollChanged += (_, e) =>
+            {
+                if (e.ViewportHeightChange == 0 && e.ExtentHeightChange == 0) return;
+                bool wasAtEnd = e.VerticalOffset - e.VerticalChange >= (e.ExtentHeight - e.ExtentHeightChange) - (e.ViewportHeight - e.ViewportHeightChange) - 1;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (PadNavigator.FocusOf(this) is Button fb && TvRefCards.IsAncestorOf(fb)) fb.BringIntoView(new Rect(-40, -24, fb.ActualWidth + 80, fb.ActualHeight + 54));
+                    else if (wasAtEnd) TvRefCardsScroll.ScrollToVerticalOffset(TvRefCardsScroll.ScrollableHeight);
+                }, DispatcherPriority.Loaded);
+            };
         }
         _refSnapshot = d.GetState();
         _refFrom = from ?? PadNavigator.FocusOf(this) as FrameworkElement;
@@ -335,6 +348,19 @@ public partial class MainWindow
         foreach (var e in g.Children.OfType<FrameworkElement>()) if (e.Tag is "check" or "selline") e.Opacity = on ? 1 : 0;
         System.Windows.Automation.AutomationProperties.SetName(b, $"Tag {t.Name}{(on ? ", selected" : "")}");
         System.Windows.Automation.AutomationProperties.SetItemStatus(b, on ? "selected" : "");
+    }
+
+    /// <summary>v1.38 verification: where the tag cards' last row and the focus ring sit in the scroll viewport (layout px).</summary>
+    private void LogRefBounds()
+    {
+        var sv = TvRefCardsScroll;
+        if (_refCards.Count == 0) { Log.Info("Refine bounds: no cards"); return; }
+        Rect R(FrameworkElement e) { try { return e.TransformToAncestor(sv).TransformBounds(new Rect(0, 0, e.ActualWidth, e.ActualHeight)); } catch (InvalidOperationException) { return Rect.Empty; } }
+        var last = R(_refCards[^1]);
+        var focused = PadNavigator.FocusOf(this) as FrameworkElement;
+        var f = focused is not null && TvRefCards.IsAncestorOf(focused) ? R(focused) : Rect.Empty;
+        double ring = 9; // the focus ring's outer edge beyond the card
+        Log.Info($"Refine bounds: viewport {sv.ViewportWidth:0}x{sv.ViewportHeight:0}, offset {sv.VerticalOffset:0.#} of {sv.ScrollableHeight:0.#}, extent {sv.ExtentHeight:0.#}; {_refCards.Count} cards; last card bottom {last.Bottom:0.#} (ring {last.Bottom + ring:0.#}) → {(last.Bottom + ring <= sv.ViewportHeight + 0.5 ? "inside" : $"CLIPPED by {last.Bottom + ring - sv.ViewportHeight:0.#}")}; focused {(f.IsEmpty ? "-" : $"{f.Top:0.#}..{f.Bottom:0.#}, ring {f.Top - ring:0.#}..{f.Bottom + ring:0.#}")}");
     }
 
     /// <summary>v1.32 one size for every card: four across at Default UI (three at Large), a fixed height; never changed by selection.</summary>

@@ -58,6 +58,12 @@ public sealed class AppSettings
     /// same page, scroll position, selected game and focus (unless you're using another app).
     /// </summary>
     public bool ReturnToLauncherOnExit { get; set; } = true;
+    /// <summary>
+    /// v1.38 "Keep game windows in order": while a game started here runs, a game window that is drawn over VN Library (when
+    /// VN Library is the active window) or stays always-on-top over the app you switched to is placed behind it. The game is
+    /// never closed, resized or minimized. Off = VN Library never touches a game's window (preview sidecar only).
+    /// </summary>
+    public bool KeepGameWindowsInOrder { get; set; } = true;
     /// <summary>v1.24 TV Mode size of menus, panels and buttons: Compact, Default (the size TV Mode always had) or Large.</summary>
     public string TvUiSize { get; set; } = "Default";
     /// <summary>v1.24 TV Mode: A on a Library cover opens a small launch menu (Play, Newest save, Controller settings); off = A plays at once.</summary>
@@ -74,6 +80,23 @@ public sealed class AppSettings
     /// <summary>v1.26 what fills TV Mode's background: Artwork (the selected game's, default), Image (<see cref="TvBackgroundImage"/>) or Theme.</summary>
     public string TvBackground { get; set; } = TvAppearance.BackgroundArtwork;
     public string? TvBackgroundImage { get; set; }
+    /// <summary>
+    /// v1.38 TV Mode "OLED Black": a true #000000 base with no wallpaper or full-screen gradient, white titles and focus
+    /// outlines, neutral grey metadata; posters and screenshots keep their colours. Takes the place of <see cref="TvBackground"/>
+    /// while on (that choice is kept for when it is switched off). Preview sidecar only.
+    /// </summary>
+    public bool TvOledBlack { get; set; }
+    /// <summary>
+    /// v1.38 TV Mode "Cinematic Lighting": a soft glow in the colours of the focused poster (carousels, Series) or of the large
+    /// screenshot (Details, gallery), close to the picture and fading into the background. Preview sidecar only.
+    /// </summary>
+    public bool TvCinematicLighting { get; set; }
+    /// <summary>v1.38 TV Mode idle screen (see <see cref="IdleScreen"/>): off by default. Preview sidecar only.</summary>
+    public bool TvIdleScreen { get; set; }
+    /// <summary>v1.38 minutes without input before the idle screen comes up (1 when first switched on).</summary>
+    public double TvIdleMinutes { get; set; } = IdleScreen.DefaultMinutes;
+    /// <summary>v1.38 show the last opened title as a quiet line under the idle screen's clock.</summary>
+    public bool TvIdleShowTitle { get; set; } = true;
     /// <summary>v1.26 optional welcome screen when TV Mode starts; A / Start goes to <see cref="TvWelcomeStart"/>.</summary>
     public bool TvWelcome { get; set; }
     public string? TvWelcomeImage { get; set; }

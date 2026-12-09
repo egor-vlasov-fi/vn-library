@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 
 namespace VNLibrary.Core.Models;
 
@@ -37,6 +37,31 @@ public static class TvAppearance
     /// <summary>What actually fills the background: a fixed image that no longer exists falls back to the theme background.</summary>
     public static string EffectiveBackground(string? mode, string? image, Func<string, bool> exists) =>
         Background(mode) == BackgroundImage && (string.IsNullOrWhiteSpace(image) || !exists(image!)) ? BackgroundTheme : Background(mode);
+
+    // ---- v1.38 OLED Black ----
+
+    /// <summary>The accent OLED Black uses while the TV accent follows the theme: near-white, so focus and primary actions are white.</summary>
+    public const string OledAccentHex = "#F2F2F2";
+
+    /// <summary>
+    /// A theme colour as OLED Black shows it: no hue at all. Page and panel backgrounds go to true black (the darkest surfaces
+    /// exactly #000000, raised surfaces a few steps above so cards and buttons still read), titles to pure white, secondary
+    /// text (metadata, tags, synopsis) to a neutral grey that keeps at least 7:1 on black. Alpha is kept, so scrims and
+    /// outlines stay what they were. Pictures are never passed through this.
+    /// </summary>
+    public static (byte A, byte R, byte G, byte B) OledMap(byte a, byte r, byte g, byte b)
+    {
+        double y = 0.299 * r + 0.587 * g + 0.114 * b; // perceived lightness, 0..255
+        double v = y switch
+        {
+            < 90 => Math.Max(0, y - 18) * 0.75,          // surfaces: page backgrounds (#0B0809, #150F11) → 0, #1A1416 → 3, #2A1D21 → 11
+            < 200 => 64 + (y - 90) * (168 - 64) / 110.0, // muted text and outlines
+            < 236 => 168 + (y - 200) * (196 - 168) / 36.0, // secondary text: neutral grey
+            _ => 255,                                    // titles: white
+        };
+        byte k = (byte)Math.Round(Math.Clamp(v, 0, 255));
+        return (a, k, k, k);
+    }
 
     // ---- Welcome screen ----
 

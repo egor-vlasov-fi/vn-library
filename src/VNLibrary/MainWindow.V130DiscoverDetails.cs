@@ -70,6 +70,7 @@ public partial class MainWindow
         _ddWant = true;
         OpenDdPage();
         Log.Info($"TV Want to read: Details for {c.VnId} '{c.Title}' ({how}); {_ddList.Count} saved; UI work {sw.ElapsedMilliseconds} ms (rows {rows} ms)");
+        MeasureOpen($"Want to read Details ({_ddList.Count} saved, {(DdSingle ? "Single title" : "title rail")})", sw); // v1.38
     }
 
     /// <summary>A saved title as a Details row (its poster — the user's own when set — and what was saved; nothing fetched).</summary>
@@ -107,6 +108,14 @@ public partial class MainWindow
         TvDdPage.Visibility = Visibility.Collapsed;
         TvDdRail.Children.Clear(); TvDdShots.Children.Clear(); TvDdPreview.Source = null; _ddGalVer++;
         Cue(UiCue.Back, "Discover details closed");
+        if (_ddStandalone)
+        {
+            // v1.38 Details of a series part opened over the library's Details: back to the Series shelf on that part
+            _ddStandalone = false;
+            _ddArtVer++; TvDdSingleImg.Source = TvDdSingleSoft.Source = null;
+            if (!ReturnToSeries(how)) Dispatcher.BeginInvoke(EnsureTvFocus, DispatcherPriority.Loaded);
+            return;
+        }
         if (_ddWant)
         {
             // v1.31 back on the shelf, on the title that was shown (v1.35: removed meanwhile → the one now in its place, else the last)
@@ -248,6 +257,7 @@ public partial class MainWindow
     /// </summary>
     private void ShowDdSaved(Views.DiscoverRow r, WantToReadItem i, int version)
     {
+        ShowDdSeriesLink(i.VnId, i.Title, version); // v1.38
         var facts = new List<string>();
         if (i.Developers.Count > 0) facts.Add(string.Join(", ", i.Developers.Take(2)));
         if (i.LengthCategory is int lc) facts.Add(VndbDiscovery.LengthName(lc));
@@ -865,7 +875,7 @@ public partial class MainWindow
             QueueTvHints();
             return;
         }
-        if (tag == "ddlink" && f is Button lb)
+        if (tag is "ddlink" or "ddseries" && f is Button lb) // v1.38 the Series button is first in this row
         {
             var links = TvDdLinks.Children.OfType<Button>().ToList();
             int li = links.IndexOf(lb);

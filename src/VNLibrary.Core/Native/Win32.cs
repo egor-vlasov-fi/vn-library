@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Text;
 
 namespace VNLibrary.Core.Native;
@@ -57,8 +57,15 @@ internal static class Win32
     public const int SM_XVIRTUALSCREEN = 76, SM_YVIRTUALSCREEN = 77, SM_CXVIRTUALSCREEN = 78, SM_CYVIRTUALSCREEN = 79;
 
     // ---- Windows / processes ----
-    [DllImport("user32.dll")]
-    public static extern nint GetForegroundWindow();
+    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+    public static extern nint GetForegroundWindowRaw();
+
+    /// <summary>
+    /// The foreground window as the launcher's own focus logic sees it. v1.38 verification launches may stand in a window
+    /// (<see cref="Launch.ForegroundDebug"/>), because a test desktop never has a real foreground. Input injection never uses
+    /// this (see <see cref="Launch.GameProcessTracker.IsForeground"/>).
+    /// </summary>
+    public static nint GetForegroundWindow() => Launch.ForegroundDebug.Override is { } f ? f() : GetForegroundWindowRaw();
 
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
@@ -179,6 +186,60 @@ internal static class Win32
 
     [DllImport("user32.dll")]
     public static extern bool EnumWindows(EnumWindowsProc cb, nint lParam);
+
+    public const long WS_EX_TOPMOST = 0x8;
+    public const uint GW_HWNDNEXT = 2;
+    public const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOACTIVATE = 0x0010, SWP_NOOWNERZORDER = 0x0200, SWP_ASYNCWINDOWPOS = 0x4000;
+
+    [DllImport("user32.dll")] public static extern bool IsIconic(nint hWnd);
+    [DllImport("user32.dll")] public static extern bool IsWindow(nint hWnd);
+    [DllImport("user32.dll")] public static extern bool IsHungAppWindow(nint hWnd);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetWindowPos(nint hWnd, nint insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    public static bool IsTopmost(nint hwnd) => (GetWindowLongPtr(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+
+    /// <summary>A game's main window right now: the largest visible, unowned, non-tool one that isn't minimized; failing that a
+    /// minimized one (<paramref name="minimized"/>). 0 when the processes show no window at all.</summary>
+    public static nint FindGameWindow(IReadOnlyCollection<uint> pids, out bool minimized)
+    {
+        nint best = 0, iconic = 0; long bestArea = 0;
+        if (pids.Count > 0)
+            EnumWindows((h, _) =>
+            {
+                GetWindowThreadProcessId(h, out var pid);
+                if (!pids.Contains(pid) || !IsWindowVisible(h) || GetWindow(h, GW_OWNER) != 0 || IsToolWindow(h)) return true;
+                if (IsIconic(h)) { if (iconic == 0) iconic = h; return true; }
+                if (!GetWindowRect(h, out var r)) return true;
+                long w = r.Right - r.Left, ht = r.Bottom - r.Top;
+                if (w >= 64 && ht >= 64 && w * ht > bestArea) { bestArea = w * ht; best = h; }
+                return true;
+            }, 0);
+        minimized = best == 0 && iconic != 0;
+        return best != 0 ? best : iconic;
+    }
+
+    /// <summary>Whether <paramref name="a"/> is above <paramref name="b"/> in the Z order (both top-level, same desktop).</summary>
+    public static bool IsAbove(nint a, nint b)
+    {
+        bool? result = null;
+        EnumWindows((h, _) =>
+        {
+            if (h == a) { result = true; return false; }
+            if (h == b) { result = false; return false; }
+            return true;
+        }, 0);
+        return result ?? false;
+    }
+
+    /// <summary>The share of <paramref name="of"/>'s area that <paramref name="by"/> overlaps (0..1).</summary>
+    public static double Overlap(nint by, nint of)
+    {
+        if (!GetWindowRect(by, out var a) || !GetWindowRect(of, out var b)) return 0;
+        long w = Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left), h = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Top, b.Top);
+        long area = (long)(b.Right - b.Left) * (b.Bottom - b.Top);
+        return w <= 0 || h <= 0 || area <= 0 ? 0 : (double)(w * h) / area;
+    }
 
     public static bool IsToolWindow(nint hwnd) => (GetWindowLongPtr(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0;
 

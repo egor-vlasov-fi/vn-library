@@ -32,6 +32,15 @@ public interface IPadHost
     /// nothing in front): then a fresh tilt is one frame and focus stays; otherwise the stick moves focus as before.
     /// </summary>
     bool StickBrowsesFrames();
+
+    /// <summary>
+    /// v1.38 why the window isn't taking controller presses right now (a game it started is opening, closing, or drawn over
+    /// it), or null when it is. Asked for every command.
+    /// </summary>
+    string? PadHeld();
+
+    /// <summary>v1.38 a press was dropped because of <see cref="PadHeld"/>.</summary>
+    void NotePadHeld(string what, string why);
 }
 
 /// <summary>v1.20: a dialog with its own controller rules (Back to a predictable control, sidebar ↔ page). False = generic.</summary>
@@ -266,6 +275,7 @@ public sealed class PadNavigator
     private void StickFrame()
     {
         double v = CurrentStickVelocity();
+        if (v != 0 && _host.PadHeld() is not null) v = 0; // v1.38: nothing scrolls while a game is opening, closing or in the way
         double now = _stickClock.Elapsed.TotalSeconds;
         double dt = _stickLast == 0 ? 1 / 60.0 : now - _stickLast;
         _stickLast = now;
@@ -335,6 +345,14 @@ public sealed class PadNavigator
     public void Handle(NavCommand cmd, string source)
     {
         if (!_enabled && source == "pad") return;
+        if (source is "pad" or "padsim")
+        {
+            // v1.38: the launcher navigates only while one of its windows is the foreground window at the moment the command
+            // is handled (it was queued from the input thread), and never while a game it started is opening, closing or
+            // drawn over it. "padsim" is the verification stand-in for a real controller and takes the same checks.
+            if (!WindowActivation.OwnsForeground()) { _disarm = true; _host.NotePadHeld($"Pad {cmd}", "VN Library is not the foreground window"); return; }
+            if (_host.PadHeld() is { } held) { _disarm = true; _host.NotePadHeld($"Pad {cmd}", held); return; }
+        }
         if (cmd.IsStickMark() || cmd is NavCommand.FramePrev or NavCommand.FrameNext)
         {
             // v1.35 the left stick's horizontal marks: a frame step where screenshots are browsed (repeats dropped: the stick returns

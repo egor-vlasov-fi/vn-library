@@ -158,6 +158,9 @@
                     <CheckBox x:Name="ReturnCheck" Content="Return to launcher when the game closes" Margin="0,14,0,0" Checked="Controller_Changed" Unchecked="Controller_Changed"
                               AutomationProperties.Name="Return to launcher when the game closes" />
                     <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Back on the same page and game. Stays behind if you're using another app." />
+                    <CheckBox x:Name="WindowOrderCheck" Content="Keep game windows in order" Margin="0,14,0,0" Checked="Controller_Changed" Unchecked="Controller_Changed"
+                              AutomationProperties.Name="Keep game windows in order" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="A game window left drawn over VN Library, or always-on-top over the app you switched to, is placed behind it. The game is never closed or resized." />
 
                     <TextBlock Text="PER-GAME BINDINGS · INSIDE A GAME" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
                     <TextBlock x:Name="GameProfileText" Style="{StaticResource Hint}" Margin="0,0,0,8" TextWrapping="Wrap"

@@ -63,6 +63,7 @@ public partial class MainWindow
         TvLibraryList.ItemsSource = _tvLibrary;
         PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot)) && !TvControllerHost.IsAncestorOf(fe) && !TvDiscoverHost.IsAncestorOf(fe); // v1.24 (Pick something is outside TvRoot and uses the shared halo): the desktop form on the controller page uses the shared halo
         InitTvPolish();
+        InitLighting(); // v1.38
         InitTvPointer();
         InitSounds(); // v1.28 interface sounds
         _vm.RecentChanged += () => { if (_tv) RefreshTvLists("Continue changed"); };
@@ -74,6 +75,7 @@ public partial class MainWindow
         // Back in front (a game closed, or the user switched back by hand while it may still run): focus ready for the controller.
         Activated += (_, _) => { if (_tv && !_tvTransition) Dispatcher.BeginInvoke(EnsureTvFocus, DispatcherPriority.Loaded); };
         SourceInitialized += (_, _) => (PresentationSource.FromVisual(this) as HwndSource)?.AddHook(TvHook);
+        StateChanged += (_, _) => { if (_tv && _tvFitPending && WindowState == WindowState.Normal) FitTvToMonitor("restored from minimized", fromWindow: true); }; // v1.38
         if (StartInTv)
             Loaded += (_, _) => Dispatcher.BeginInvoke(() => EnterTvMode("--tv shortcut"), DispatcherPriority.Loaded);
     }
@@ -81,7 +83,7 @@ public partial class MainWindow
     private nint TvHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
         // A game may change the display mode (or the user its scaling): keep filling the same display.
-        if (msg == WM_DISPLAYCHANGE && _tv) Dispatcher.BeginInvoke(() => FitTvToMonitor("display changed"), DispatcherPriority.Background);
+        if (msg == WM_DISPLAYCHANGE) OnDisplayChanged(); // v1.38: also in Desktop Mode (focus after a monitor goes away)
         return 0;
     }
 
@@ -134,6 +136,7 @@ public partial class MainWindow
         TvClock.Text = DateTime.Now.ToString("t");
         _tvClockTimer.Start();
         ApplyTvAccent(); // v1.26
+        ApplyTvOled();   // v1.38
         UpdateTvArt();
         UpdateTvScale();
         Log.Info($"TV Mode on ({origin}) on {info.szDevice} {info.rcMonitor.Right - info.rcMonitor.Left}x{info.rcMonitor.Bottom - info.rcMonitor.Top} at {info.rcMonitor.Left},{info.rcMonitor.Top}, scale {VisualTreeHelperDpi():0.##}; desktop window {_tvDesktop.Value.Bounds} {_tvDesktop.Value.State}; motion {TvMotion} (setting {S.Settings.TvMotion}, Windows animations {(SystemParameters.ClientAreaAnimation ? "on" : "off")})");
@@ -170,6 +173,7 @@ public partial class MainWindow
         Fade(TvRoot, 1, 0, 160, zoom: true, done: () =>
         {
             _tv = false;
+            ApplyTvOled(); // v1.38 OLED Black belongs to TV Mode only
             _tvClockTimer?.Stop();
             TvRoot.Visibility = Visibility.Collapsed;
             TopBar.Visibility = Visibility.Visible;
@@ -233,11 +237,17 @@ public partial class MainWindow
     }
 
     /// <summary>Cover the whole display TV Mode was opened on (over the taskbar), in physical pixels.</summary>
-    private void FitTvToMonitor(string? why)
+    /// <param name="fromWindow">v1.38 after a display change: fill the display the window is on now. Windows has already moved
+    /// it off a monitor that went away (and moves it back when that monitor returns); the remembered point would fight that.</param>
+    private void FitTvToMonitor(string? why, bool fromWindow = false)
     {
         if (!_tv) return;
         var hwnd = new WindowInteropHelper(this).Handle;
-        var mon = MonitorFromPoint(_tvMonitorPoint, MONITOR_DEFAULTTONEAREST);
+        // v1.38: a minimized launcher stays minimized. Restoring it here (a display change while a game is played) activated
+        // it over the game; it is fitted when the user restores it (StateChanged).
+        if (WindowState == WindowState.Minimized) { if (why is not null) Log.Info($"TV Mode: not re-fitted while minimized ({why})"); _tvFitPending = true; return; }
+        _tvFitPending = false;
+        var mon = fromWindow && hwnd != 0 ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(_tvMonitorPoint, MONITOR_DEFAULTTONEAREST);
         var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
         if (hwnd == 0 || !GetMonitorInfo(mon, ref info)) return;
         var r = info.rcMonitor;
@@ -254,6 +264,8 @@ public partial class MainWindow
         _tvMonitorPoint = new POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
         if (why is not null) Log.Info($"TV Mode: re-fitted to {info.szDevice} {r.Right - r.Left}x{r.Bottom - r.Top} ({why})");
     }
+
+    private bool _tvFitPending;
 
     /// <summary>The layout is designed at 1920×1080 and scaled to the window (so 1080p and 4K look the same, only sharper).</summary>
     private void UpdateTvScale()
@@ -427,7 +439,7 @@ public partial class MainWindow
 
     private bool OverlayOpen => NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible
         || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
-        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
+        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || SeriesOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
         || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
     private (Guid? Id, string Part)? TvFocusKey()
@@ -650,6 +662,7 @@ public partial class MainWindow
         if (TvSettingsOpen) { HandleTvSettingsPad(cmd); return true; }     // v1.29 Settings page
         if (TvRefineOpen) { HandleTvRefinePad(cmd); return true; }         // v1.30 Discover Refine
         if (TvSheetOpen) { HandleTvSheetPad(cmd); return true; } // v1.21 status sheet
+        if (SeriesOpen) { HandleSeriesPad(cmd); return true; }           // v1.38 Series shelf
         if (TvDdOpen) { HandleTvDdPad(cmd); return true; }               // v1.30 Discover details
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inHeader = f is not null && TvHeader.IsAncestorOf(f) && f.IsVisible; // v1.27: the header is the same on every tab
@@ -795,6 +808,7 @@ public partial class MainWindow
         if (TvCollectionsOpen && key is Key.Escape or Key.Back) { HandleTvPad(NavCommand.Back); return true; } // v1.24: Esc goes back, never leaves TV Mode here
         if (TvSettingsOpen && TvSettingsKey(e)) return true; // v1.29
         if (TvRefineOpen && TvRefineKey(e)) return true;     // v1.30
+        if (SeriesOpen && !TvSheetOpen && SeriesKey(e)) return true; // v1.38
         if (TvDdOpen && !TvSheetOpen && TvDdKey(e)) return true; // v1.30
         if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { FocusTvSearch(); return true; }
         if (!TvDetailsOpen && QueueKey(e)) return true; // v1.18 Ctrl+Up / Ctrl+Down / Delete on a Play Next row
@@ -826,7 +840,7 @@ public partial class MainWindow
     {
         if (_tvHintsQueued || !_tv) return;
         _tvHintsQueued = true;
-        Dispatcher.BeginInvoke(() => { _tvHintsQueued = false; UpdateTvHints(); }, DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(() => { _tvHintsQueued = false; UpdateTvHints(); UpdateFocusGlow(PadNavigator.FocusOf(this) as FrameworkElement); QueueShotGlow(); }, DispatcherPriority.Loaded); // v1.38 lighting follows focus
     }
 
     // ---------- Artwork ----------

@@ -52,6 +52,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         PadNavCheck.IsChecked = App.Services.Settings.ControllerNavigation;
         _navWasOn = App.Services.Settings.ControllerNavigation;
         ReturnCheck.IsChecked = App.Services.Settings.ReturnToLauncherOnExit;
+        WindowOrderCheck.IsChecked = App.Services.Settings.KeepGameWindowsInOrder;
         (App.Services.Settings.TvUiSize switch { "Compact" => TvSizeCompact, "Large" => TvSizeLarge, _ => TvSizeDefault }).IsChecked = true;
         (Core.Models.Motion.Parse(App.Services.Settings.TvMotion) switch { Core.Models.MotionLevel.Off => TvMotionOff, Core.Models.MotionLevel.Full => TvMotionFull, _ => TvMotionSubtle }).IsChecked = true;
         if (!SystemParameters.ClientAreaAnimation) TvMotionHint.Text = "Windows animation effects are off (Settings → Accessibility → Visual effects), so TV Mode doesn't animate whatever is chosen here.";
@@ -346,6 +347,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         if (!_ready) return;
         App.Services.Settings.ControllerNavigation = PadNavCheck.IsChecked == true;
         App.Services.Settings.ReturnToLauncherOnExit = ReturnCheck.IsChecked == true;
+        App.Services.Settings.KeepGameWindowsInOrder = WindowOrderCheck.IsChecked == true;
         // v1.21: the controller keeps working here until Settings closes; say so, with a one-press way back.
         PadNavWarning.Visibility = _navWasOn && PadNavCheck.IsChecked != true ? Visibility.Visible : Visibility.Collapsed;
         Log.Info($"Settings: controller navigation {(PadNavCheck.IsChecked == true ? "on" : "off (applies when Settings closes)")}, return to launcher {(ReturnCheck.IsChecked == true ? "on" : "off")}");
