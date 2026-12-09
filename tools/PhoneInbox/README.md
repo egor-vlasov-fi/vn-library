@@ -88,8 +88,9 @@ settings, backups or logs. From then on VN Library syncs at every start (and **S
 
 ## Using it
 
-* `/start` opens the menu: **Open VN Library** (the Mini App, when the service has an HTTPS address), **Search VNDB** and
-  **Queue**. After that it's buttons and ordinary text.
+* `/start` answers with one button, **Open VN Library** (v1.42: Search, Want to read and Queue are all inside the Mini App).
+  Typing a title answers with **Search in VN Library**, which opens the Mini App with that search. Without an HTTPS address
+  (a local test) the chat menu below is used instead: **Search VNDB** and **Queue**.
 * **Search VNDB**, then type a title (any text that isn't a link or a command also searches). Results show the official English
   title when VNDB has one, the year and developer, so originals, remakes and side stories are told apart ("Fata Morgana" →
   *The House in Fata Morgana (2012)* and *… A Requiem for Innocence (2015)* are separate choices).
@@ -100,8 +101,8 @@ settings, backups or logs. From then on VN Library syncs at every start (and **S
   work's link, never queues it twice.
 * **Queue** (or `/queue`, `/status`): what is waiting, what needs attention in VN Library, and what was recently done.
 * You can still send `https://vndb.org/v12402` or `https://store.steampowered.com/app/…` straight into the chat (several links
-  in one message are fine). A repeated link is answered "Already waiting" or "Already added earlier"; a work reached through
-  both its VNDB and its Steam link is saved once.
+  in one message are fine). A repeated link is answered "Already waiting" or "Already in Want to read" (v1.42: from the synced
+  list, so a title removed since can be sent again); a work reached through both its VNDB and its Steam link is saved once.
 * A demo's Steam page saves the work it is a demo of (to read it); it never makes the full game count as owned.
 * Old buttons (from a menu the service no longer knows) answer "That button is out of date" and show the menu. Covers VNDB
   rates as explicit are hidden unless `show_explicit_covers` is true. VNDB errors and empty results say so, with Try again.
@@ -116,10 +117,14 @@ The chat's menu button **Open VN Library** opens a touch app inside Telegram, se
   the scroll position.
 * **Want to read**: the list VN Library last shared (including titles saved on the PC), with "Last synced". It stays
   browsable while the PC is off. Until a 1.41+ launcher has synced once it says so.
-* **Queue**: Queued, Needs attention, Imported, Already saved (and Dismissed). Adding works while the PC is off.
+* **Queue**: Needs attention, Waiting for PC (adds and removals, with Undo), Recently removed (with Restore) and History.
+  Changes are accepted while the PC is off.
 
 Adding is the same queue as the chat: one item per VNDB work, whichever way it was sent. The button reads **Queued #N** when
-the service has it and **Saved in Want to read** once VN Library confirmed it (or the shared list has it). Covers and
+the service has it (v1.42: **Waiting for PC**) and **Saved in Want to read** once VN Library confirmed it (or the shared list has it).
+Screenshots: VNDB's thumbnails are only 136 px wide, so on a sharp phone screen a strip cell loads the original when the
+thumbnail would be stretched (only cells near the view; the thumbnail shows until it arrives), at the frame's own shape. The
+viewer shows the original (the largest VNDB has), whole, never enlarged past its own size. Covers and
 screenshots VNDB rates as explicit follow `VNL_SHOW_EXPLICIT_COVERS` (hidden by default; the page says how many).
 
 Every API call carries Telegram's signed `initData`; the service checks the signature with the bot token, its age (24 h) and
@@ -132,6 +137,45 @@ list on the next start). Without an HTTPS address the bot works as before, witho
 
 Local preview without Telegram: `_work/v1.41/dev.py` in the VN folder, not deployed (fake Telegram, real VNDB) prints a URL with test `initData` signed
 with its fake bot token.
+
+## Removing from the phone (v1.42)
+
+A saved title's page has **Remove from Want to read** (membership only: play time, library entries and files on the PC are not
+touched). The phone shows the result at once; VN Library applies it at its next sync and the service records the outcome.
+
+* **Removals** are kept in their own table and listed at `GET /v1/changes`, never in `/v1/items`, so VN Library 1.41 and older
+  keep importing adds and can never take a removal for an add (it simply waits for a 1.42+ launcher; the page says so).
+* **Undo** (toast, details page, Queue) and **Restore** (Queue › Recently removed) are adds: before the PC took the removal it is
+  cancelled; after, a normal add is queued and VN Library 1.42 puts back the entry it kept (cover, artwork, notes, links, date
+  added) instead of a fresh copy. Kept entries expire after 30 days.
+* **Membership** (what the phone shows as saved) = the last Want to read snapshot from the PC, overridden by any import or
+  removal the PC confirmed after that snapshot arrived, then by the pending operation. Old Imported items are history only.
+  Every recorded change takes the next number of one sequence, which orders results against snapshots and lets the open Mini
+  App ask "anything new?" (`/app/api/pulse`) cheaply.
+* **Retries**: every phone operation carries an `opId`; a repeated request gets the first answer back and is never applied
+  again. Repeated taps are harmless (one pending operation per work at most).
+
+How conflicts resolve:
+
+| Situation | Result |
+|---|---|
+| Undo before the PC synced | the removal is cancelled; nothing happens on the PC |
+| Undo reaches the service after the PC removed it, but before its acknowledgement (a race) | the acknowledgement is answered with a restore; VN Library imports it in the same sync from the kept entry |
+| Remove on the phone while the add is still waiting | the add is cancelled. If VN Library had already taken it: a 1.42 launcher gets a removal queued (the phone's later intent wins); a 1.41 launcher's import stands (the PC is the truth) |
+| Removed on the PC and on the phone | the phone's removal is acknowledged "absent"; nothing else happens |
+| Saved again on the PC while a removal's acknowledgement was lost | the removal is only acknowledged again, never applied twice, so the PC's save stays |
+| Phone removal vs. a PC edit of the same title before the next sync | the phone's operation is applied at that sync (it is the later intent); the snapshot that follows is the new truth |
+| A snapshot generated before the stored one arrives late | ignored |
+
+Launcher API additions (bearer token): `GET /v1/changes` → `{"changes": [{id, action: "remove", vnId, title, createdUtc}]}`;
+`POST /v1/changes/<id>/ack {"result": "applied"|"absent"}` → `{"ok", "changed", "restoreQueued"}`; `/v1/health` adds
+`"changes"`. VN Library 1.42 sends `X-VNL-Removals: 1`, checks `/v1/health` every 45 s while running and syncs when something
+waits, and shares Want to read again a few seconds after it changes on the PC.
+
+Mini App live updates: while the app is on screen and something waits for the PC it calls `/app/api/pulse` (every 4 s for three
+minutes after a change, then every 12 s; never while hidden or when nothing waits). When the number moved, only the visible
+parts are redrawn in place: the details action area, the Queue list and badge, the shelf. An open card or gallery is not
+replaced and scroll positions stay. Returning to the app, switching tabs and every tap check at once.
 
 ## Run it on this PC (local test)
 

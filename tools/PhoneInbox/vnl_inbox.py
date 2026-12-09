@@ -58,12 +58,16 @@ API (all JSON; every call needs the bearer token)
   POST /v1/items/<id>/note  {"note": "..."}            (stays open; shown in Queue)
   PUT  /v1/want             {"generatedUtc", "items": [{vnId, title, released, imageUrl, imageSexual, imageViolence, addedUtc}]}
                             v1.41: the launcher's read-only copy of Want to read after each sync (other fields are dropped)
+  GET  /v1/changes                        v1.42 {"changes": [pending removals from the phone, oldest first]}
+  POST /v1/changes/<id>/ack {"result": "applied"|"absent"}   v1.42 -> {"ok", "changed", "restoreQueued"}
 
 Mini App (v1.41; Telegram's signed initData of the allowed account in the X-Telegram-Init-Data header, checked here)
   GET  /app/                the page (index.html, app.js, app.css: public, no data)
   GET  /app/api/search?q=   VNDB search with each work's queue / saved state
   GET  /app/api/vn/<vid>    one work: cover, metadata, short description, screenshots (explicit ones left out by policy)
-  POST /app/api/add         {"vnId"}: queued once per work (the same queue and dedup as the chat)
+  POST /app/api/add         {"vnId", "opId"?}: queued once per work (the same queue and dedup as the chat); also Undo / Restore
+  POST /app/api/remove      {"vnId", "opId"?}  v1.42: Remove from Want to read (a pending removal for the PC)
+  GET  /app/api/pulse?ids=  v1.42: the change sequence, what waits, and the states of the given works
   GET  /app/api/queue       queued, needs attention, imported, already saved, dismissed
   GET  /app/api/want        the last Want to read snapshot and when it arrived
 """
@@ -125,6 +129,10 @@ def parse_links(text: str) -> list[tuple[str, str, str]]:
 def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+
+def _utc_days_ago(days: float) -> str:
+    return datetime.fromtimestamp(time.time() - days * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 # ---------------------------------------------------------------- store
 
 
@@ -157,8 +165,26 @@ class Store:
                 generated_utc TEXT, received_utc TEXT NOT NULL);
         """)
         # v1.41 bot menu: the title known when an item was queued from a search card (v1.40 databases are upgraded in place)
-        if "label" not in {r[1] for r in self.db.execute("PRAGMA table_info(items)")}:
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(items)")}
+        if "label" not in cols:
             self.db.execute("ALTER TABLE items ADD COLUMN label TEXT")
+        # v1.42: when an item was finished (on the change sequence, see _bump), where it came from, and what the phone showed of it
+        for col in ("done_seq INTEGER", "origin TEXT", "info TEXT"):
+            if col.split()[0] not in cols:
+                self.db.execute(f"ALTER TABLE items ADD COLUMN {col}")
+        if "seq" not in {r[1] for r in self.db.execute("PRAGMA table_info(want_snapshot)")}:
+            self.db.execute("ALTER TABLE want_snapshot ADD COLUMN seq INTEGER")
+        # v1.42 removals from the phone. Kept apart from items: VN Library 1.41 and older read /v1/items only, so they can never
+        # take a removal for an add. state: pending | cancelled (undone before the PC took it) | applied | absent (not on the PC)
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS changes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, vn_id TEXT NOT NULL, title TEXT, info TEXT,
+                state TEXT NOT NULL DEFAULT 'pending', note TEXT, created_utc TEXT NOT NULL, done_utc TEXT, done_seq INTEGER,
+                restore_item INTEGER);
+            CREATE INDEX IF NOT EXISTS changes_vn ON changes(vn_id);
+            CREATE INDEX IF NOT EXISTS changes_state ON changes(state);
+            CREATE TABLE IF NOT EXISTS requests (op_id TEXT PRIMARY KEY, response TEXT NOT NULL, created_utc TEXT NOT NULL);
+        """)
         # a new queue may start numbering above 1 (a moved queue: VN Library keys what it remembers by item number)
         if first_item_id > 1 and not self.db.execute("SELECT 1 FROM sqlite_sequence WHERE name='items'").fetchone()                 and not self.db.execute("SELECT 1 FROM items LIMIT 1").fetchone():
             self.db.execute("INSERT INTO sqlite_sequence(name, seq) VALUES('items', ?)", (first_item_id - 1,))
@@ -178,14 +204,26 @@ class Store:
                     self.db.execute("ROLLBACK")
                     return []
                 for kind, key, url in links:
-                    prev = self.db.execute("SELECT id, state, title, label FROM items WHERE key=? AND state!='dismissed' ORDER BY id DESC LIMIT 1", (key,)).fetchone()
-                    if prev:
-                        results.append({"id": prev[0], "url": url, "dup": True, "state": prev[1], "title": prev[3] or prev[2]})
-                        continue
                     label = (labels or {}).get(key)
-                    cur = self.db.execute("INSERT INTO items(kind,key,url,received_utc,update_id,chat_id,label) VALUES(?,?,?,?,?,?,?)",
+                    if kind == "vndb":
+                        r = self._add_intent(key[5:], label, None, chat_id, update_id, url)
+                        results.append({"id": r["id"], "url": url, "dup": r["result"] != "queued", "state": r["itemState"], "title": r["title"] or label,
+                                        "result": r["result"]})
+                        continue
+                    # a Steam link: one open item per link; an earlier import of it counts only while its work is still saved
+                    prev = self.db.execute("SELECT id, title, label FROM items WHERE key=? AND state='open' ORDER BY id DESC LIMIT 1", (key,)).fetchone()
+                    if prev:
+                        results.append({"id": prev[0], "url": url, "dup": True, "state": "open", "title": prev[2] or prev[1], "result": "waiting"})
+                        continue
+                    done = self.db.execute("SELECT id, vn_id, title, label FROM items WHERE key=? AND state IN ('imported','present') AND vn_id IS NOT NULL "
+                                           "ORDER BY id DESC LIMIT 1", (key,)).fetchone()
+                    if done and self._membership(done[1])["status"] == "saved":
+                        results.append({"id": done[0], "url": url, "dup": True, "state": "present", "title": done[3] or done[2], "result": "saved"})
+                        continue
+                    cur = self.db.execute("INSERT INTO items(kind,key,url,received_utc,update_id,chat_id,label,origin) VALUES(?,?,?,?,?,?,?,'chat')",
                                           (kind, key, url, now_utc(), update_id, chat_id, label))
-                    results.append({"id": cur.lastrowid, "url": url, "dup": False, "state": "open", "title": label})
+                    self._bump()
+                    results.append({"id": cur.lastrowid, "url": url, "dup": False, "state": "open", "title": label, "result": "queued"})
                 self.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('last_update_id',?)", (str(update_id),))
                 self.db.execute("COMMIT")
             except Exception:
@@ -202,25 +240,54 @@ class Store:
         return [{"id": r[0], "kind": r[1], "key": r[2], "url": r[3], "receivedUtc": r[4], "note": r[5], "attempts": r[6]} for r in rows]
 
     def get(self, item_id: int) -> dict | None:
-        r = self.db.execute("SELECT id,kind,key,url,state,note,vn_id,title,chat_id,label FROM items WHERE id=?", (item_id,)).fetchone()
-        return None if not r else dict(zip(["id", "kind", "key", "url", "state", "note", "vnId", "title", "chatId", "label"], r))
+        r = self.db.execute("SELECT id,kind,key,url,state,note,vn_id,title,chat_id,label,origin FROM items WHERE id=?", (item_id,)).fetchone()
+        return None if not r else dict(zip(["id", "kind", "key", "url", "state", "note", "vnId", "title", "chatId", "label", "origin"], r))
 
     def find_key(self, key: str) -> dict | None:
-        """The live (not dismissed) item for a link key, if any."""
-        r = self.db.execute("SELECT id,state,title,label FROM items WHERE key=? AND state!='dismissed' ORDER BY id DESC LIMIT 1", (key,)).fetchone()
-        return None if not r else {"id": r[0], "state": r[1], "title": r[3] or r[2]}
-
-    def ack(self, item_id: int, result: str, vn_id: str | None, title: str | None, note: str | None) -> tuple[bool, bool]:
-        """(found, changed). Acknowledging again is harmless (idempotent)."""
+        """What the chat's cards show for a link key: its open item ("open"), or "present" while its work is saved, else None.
+        v1.42: an old Imported item no longer counts once the title was removed (membership comes from the synced list)."""
         with self._lock:
-            r = self.db.execute("SELECT state FROM items WHERE id=?", (item_id,)).fetchone()
-            if not r:
-                return False, False
-            if r[0] != "open":
+            if key.startswith("vndb:"):
+                m = self._membership(key[5:])
+                if m["status"] in ("adding", "attention"):
+                    return {"id": m["item"]["id"], "state": "open", "title": m["item"]["title"]}
+                if m["status"] == "saved":
+                    it = m["item"] or {}
+                    return {"id": it.get("id"), "state": it.get("state") if it.get("state") in ("imported", "present") else "present", "title": it.get("title")}
+                return None
+            r = self.db.execute("SELECT id,title,label FROM items WHERE key=? AND state='open' ORDER BY id DESC LIMIT 1", (key,)).fetchone()
+            return None if not r else {"id": r[0], "state": "open", "title": r[2] or r[1]}
+
+    def ack(self, item_id: int, result: str, vn_id: str | None, title: str | None, note: str | None,
+            removals_supported: bool = False) -> tuple[bool, bool]:
+        """(found, changed). Acknowledging again is harmless (idempotent).
+        v1.42: an item the phone cancelled while VN Library was already importing it is recorded as the PC reports it (the PC is
+        the truth). When that launcher can apply removals, the phone's later intent wins: a removal is queued for it."""
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                r = self.db.execute("SELECT state, key FROM items WHERE id=?", (item_id,)).fetchone()
+                if not r:
+                    self.db.execute("ROLLBACK")
+                    return False, False
+                if r[0] == "open":
+                    self.db.execute("UPDATE items SET state=?, vn_id=?, title=?, note=COALESCE(?, note), done_utc=?, done_seq=? WHERE id=?",
+                                    (result, vn_id, title, note, now_utc(), self._bump(), item_id))
+                    self.db.execute("COMMIT")
+                    return True, True
+                if r[0] == "cancelled" and result in ("imported", "present"):
+                    self.db.execute("UPDATE items SET state=?, vn_id=?, title=COALESCE(?, title), note=?, done_utc=?, done_seq=? WHERE id=?",
+                                    (result, vn_id, title, "Saved on the PC before the cancel arrived", now_utc(), self._bump(), item_id))
+                    vid = (vn_id or (r[1][5:] if r[1].startswith("vndb:") else "")).lower()
+                    if result == "imported" and removals_supported and _VID.fullmatch(vid) and not self._pending_change(vid):
+                        self._insert_change(vid, title, None, "Cancelled on the phone while the PC was importing it")
+                    self.db.execute("COMMIT")
+                    return True, False
+                self.db.execute("ROLLBACK")
                 return True, False
-            self.db.execute("UPDATE items SET state=?, vn_id=?, title=?, note=COALESCE(?, note), done_utc=? WHERE id=?",
-                            (result, vn_id, title, note, now_utc(), item_id))
-            return True, True
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
 
     def note(self, item_id: int, note: str) -> tuple[bool, bool]:
         with self._lock:
@@ -229,7 +296,190 @@ class Store:
                 return False, False
             changed = r[0] == "open" and r[1] != note
             self.db.execute("UPDATE items SET note=?, attempts=attempts+1 WHERE id=? AND state='open'", (note, item_id))
+            if changed:
+                self._bump()
             return True, changed
+
+    # -- v1.42 change sequence, membership and phone operations
+
+    def _bump(self) -> int:
+        """The change sequence: every state change the phone can see takes the next number, so the Mini App can ask "anything
+        new?" cheaply, and a queue result can be ordered against the Want to read snapshot it came before or after."""
+        n = int(self.meta("seq", "0") or 0) + 1
+        self.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('seq',?)", (str(n),))
+        return n
+
+    def seq(self) -> int:
+        return int(self.meta("seq", "0") or 0)
+
+    def _snapshot(self) -> tuple[int, dict[str, dict]]:
+        r = self.db.execute("SELECT items, COALESCE(seq, 0) FROM want_snapshot WHERE id=1").fetchone()
+        if not r:
+            return -1, {}
+        return r[1], {i["vnId"]: i for i in json.loads(r[0])}
+
+    def _pending_change(self, vid: str):
+        return self.db.execute("SELECT id, title, created_utc, info FROM changes WHERE vn_id=? AND state='pending' ORDER BY id DESC LIMIT 1", (vid,)).fetchone()
+
+    def _insert_change(self, vid: str, title: str | None, info: dict | None, note: str | None = None) -> int:
+        cur = self.db.execute("INSERT INTO changes(action,vn_id,title,info,state,note,created_utc) VALUES('remove',?,?,?,'pending',?,?)",
+                              (vid, title, json.dumps(info, ensure_ascii=False) if info else None, note, now_utc()))
+        self._bump()
+        return cur.lastrowid
+
+    def memberships(self, only: set[str] | None = None) -> dict[str, dict]:
+        """VNDB id → where the work stands, for every work the phone knows about (or just `only`).
+
+        Membership = the last Want to read snapshot, overridden by any queue result the service recorded after that snapshot
+        arrived (an import or a removal the PC confirmed), then by the pending operation (at most one per work).
+        status: saved | adding (queued, waiting for the PC) | attention | removing (removal waiting for the PC) | none."""
+        with self._lock:
+            snap_seq, snap = self._snapshot()
+            vids = set(snap) if only is None else set(only)
+            if only is None:
+                vids |= {r[0] for r in self.db.execute("SELECT DISTINCT vn_id FROM changes")}
+                vids |= {r[0][5:] for r in self.db.execute("SELECT DISTINCT key FROM items WHERE key LIKE 'vndb:%'")}
+            return {v: self._membership(v, snap_seq, snap) for v in vids if v}
+
+    def _membership(self, vid: str, snap_seq: int | None = None, snap: dict | None = None) -> dict:
+        if snap is None:
+            snap_seq, snap = self._snapshot()
+        key = "vndb:" + vid
+        saved = vid in snap
+        last_item = self.db.execute("SELECT id, state, COALESCE(label,title), done_seq FROM items WHERE key=? AND state IN ('imported','present') "
+                                    "ORDER BY COALESCE(done_seq,0) DESC, id DESC LIMIT 1", (key,)).fetchone()
+        last_change = self.db.execute("SELECT id, done_seq FROM changes WHERE vn_id=? AND state IN ('applied','absent') ORDER BY COALESCE(done_seq,0) DESC LIMIT 1",
+                                      (vid,)).fetchone()
+        newest = max([(last_item[3] or 0, True) if last_item else (-1, saved), (last_change[1] or 0, False) if last_change else (-1, saved)])
+        if newest[0] > snap_seq:
+            saved = newest[1]
+        open_ = self.db.execute("SELECT id, note, COALESCE(label,title), received_utc FROM items WHERE key=? AND state='open' ORDER BY id DESC LIMIT 1", (key,)).fetchone()
+        pend = self._pending_change(vid)
+        item = ({"id": open_[0], "state": "open", "note": open_[1], "title": open_[2], "receivedUtc": open_[3]} if open_ else
+                {"id": last_item[0], "state": last_item[1], "note": None, "title": last_item[2]} if last_item else None)
+        change = {"id": pend[0], "state": "pending", "createdUtc": pend[2]} if pend else None
+        if pend:
+            status = "removing"
+        elif open_ and not saved:
+            status = "attention" if open_[1] else "adding"
+        else:
+            status = "saved" if saved else "none"
+        return {"status": status, "item": item, "change": change, "inSnapshot": vid in snap}
+
+    def _add_intent(self, vid: str, title: str | None, info: dict | None, chat_id: int | None, update_id: int | None, url: str | None = None,
+                    origin: str = "phone") -> dict:
+        """Inside a transaction: the user wants `vid` in Want to read. A pending removal is cancelled (Undo); a saved or already
+        queued work is left as it is; otherwise one item is queued (a restore when the work was removed before)."""
+        m = self._membership(vid)
+        if m["change"]:
+            self.db.execute("UPDATE changes SET state='cancelled', done_utc=?, done_seq=? WHERE id=? AND state='pending'",
+                            (now_utc(), self._bump(), m["change"]["id"]))
+            m = self._membership(vid)
+            if m["status"] == "saved":
+                return {"result": "undone", "id": (m["item"] or {}).get("id"), "itemState": "present", "title": title or (m["item"] or {}).get("title")}
+        if m["status"] in ("adding", "attention"):
+            return {"result": "waiting", "id": m["item"]["id"], "itemState": "open", "title": m["item"]["title"]}
+        if m["status"] == "saved":
+            it = m["item"] or {}
+            return {"result": "saved", "id": it.get("id"), "itemState": it.get("state") if it.get("state") in ("imported", "present") else "present",
+                    "title": it.get("title") or title}
+        removed_before = self.db.execute("SELECT 1 FROM changes WHERE vn_id=? AND state IN ('applied','absent') LIMIT 1", (vid,)).fetchone()
+        cur = self.db.execute("INSERT INTO items(kind,key,url,received_utc,update_id,chat_id,label,origin,info) VALUES('vndb',?,?,?,?,?,?,?,?)",
+                              ("vndb:" + vid, url or f"https://vndb.org/{vid}", now_utc(), update_id, chat_id, title,
+                               "restore" if removed_before else origin, json.dumps(info, ensure_ascii=False) if info else None))
+        self._bump()
+        return {"result": "queued", "id": cur.lastrowid, "itemState": "open", "title": title}
+
+    def _remove_intent(self, vid: str, title: str | None, info: dict | None) -> dict:
+        """Inside a transaction: the user wants `vid` out of Want to read. A queued add that the PC hasn't taken yet is cancelled;
+        a saved work gets one pending removal for the next sync."""
+        m = self._membership(vid)
+        if m["change"]:
+            return {"result": "removing", "changeId": m["change"]["id"]}
+        out = {"result": "none"}
+        if m["item"] and m["item"]["state"] == "open":
+            self.db.execute("UPDATE items SET state='cancelled', note='Cancelled on the phone', done_utc=?, done_seq=? WHERE id=? AND state='open'",
+                            (now_utc(), self._bump(), m["item"]["id"]))
+            out = {"result": "cancelled", "itemId": m["item"]["id"]}
+        if m["status"] == "saved":
+            _, snap = self._snapshot()
+            s = snap.get(vid) or {}
+            keep = {k: s.get(k) for k in ("released", "imageUrl", "imageSexual", "imageViolence", "addedUtc") if s.get(k) is not None}
+            cid = self._insert_change(vid, s.get("title") or title, {**(info or {}), **keep} or None)
+            out = {"result": "removing", "changeId": cid}
+        return out
+
+    def want_op(self, op: str, vid: str, title: str | None, info: dict | None, chat_id: int | None, op_id: str | None) -> dict:
+        """The phone's add / remove (Undo and Restore are adds). One transaction; a repeated opId gets the first answer back, so
+        retries and double taps never apply an older intent twice."""
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                if op_id:
+                    r = self.db.execute("SELECT response FROM requests WHERE op_id=?", (op_id,)).fetchone()
+                    if r:
+                        self.db.execute("ROLLBACK")
+                        return {**json.loads(r[0]), "repeat": True}
+                out = self._add_intent(vid, title, info, chat_id, None) if op == "add" else self._remove_intent(vid, title, info)
+                out = {k: v for k, v in out.items() if k != "itemState"}
+                if op_id:
+                    self.db.execute("INSERT INTO requests(op_id,response,created_utc) VALUES(?,?,?)", (op_id, json.dumps(out), now_utc()))
+                    self.db.execute("DELETE FROM requests WHERE created_utc < ?", (_utc_days_ago(14),))
+                self.db.execute("COMMIT")
+                return out
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+
+    def pending_changes(self) -> list[dict]:
+        rows = self.db.execute("SELECT id, action, vn_id, title, created_utc FROM changes WHERE state='pending' ORDER BY id").fetchall()
+        return [{"id": r[0], "action": r[1], "vnId": r[2], "title": r[3], "createdUtc": r[4]} for r in rows]
+
+    def ack_change(self, change_id: int, result: str) -> tuple[bool, bool, bool]:
+        """(found, changed, restore queued). VN Library applied a removal ("applied") or the work wasn't in its list ("absent").
+        Idempotent. When Undo reached the service first but the PC had already removed the work, an add is queued so the next
+        sync puts it back (from VN Library's own copy of the entry)."""
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                r = self.db.execute("SELECT state, vn_id, title FROM changes WHERE id=?", (change_id,)).fetchone()
+                if not r:
+                    self.db.execute("ROLLBACK")
+                    return False, False, False
+                state, vid, title = r
+                restore = False
+                if state == "pending":
+                    self.db.execute("UPDATE changes SET state=?, done_utc=?, done_seq=? WHERE id=?", (result, now_utc(), self._bump(), change_id))
+                    changed = True
+                elif state == "cancelled":
+                    note = "Removed on the PC before Undo arrived; restoring it" if result == "applied" else "Not in Want to read on the PC"
+                    self.db.execute("UPDATE changes SET state=?, note=?, done_utc=?, done_seq=? WHERE id=?", (result, note, now_utc(), self._bump(), change_id))
+                    if result == "applied":
+                        a = self._add_intent(vid, title, None, None, None, origin="restore")
+                        restore = a["result"] == "queued"
+                        if restore:
+                            self.db.execute("UPDATE changes SET restore_item=? WHERE id=?", (a["id"], change_id))
+                    changed = True
+                else:
+                    changed = False
+                self.db.execute("COMMIT")
+                return True, changed, restore
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+
+    def history(self, days: int = 45, limit: int = 60) -> list[dict]:
+        """Pending removals and the recently finished ones (newest first) for the phone's Queue: waiting, Recently removed, history."""
+        rows = self.db.execute("SELECT id, vn_id, title, info, state, note, created_utc, done_utc FROM changes WHERE state='pending' OR created_utc >= ? "
+                               "ORDER BY COALESCE(done_utc, created_utc) DESC, id DESC LIMIT ?", (_utc_days_ago(days), limit)).fetchall()
+        return [{"id": r[0], "vnId": r[1], "title": r[2], "info": json.loads(r[3]) if r[3] else {}, "state": r[4], "note": r[5],
+                 "createdUtc": r[6], "doneUtc": r[7]} for r in rows]
+
+    def pending_counts(self) -> dict:
+        with self._lock:
+            o = self.db.execute("SELECT COUNT(*), SUM(CASE WHEN note IS NOT NULL AND note!='' THEN 1 ELSE 0 END) FROM items WHERE state='open'").fetchone()
+            c = self.db.execute("SELECT COUNT(*) FROM changes WHERE state='pending'").fetchone()[0]
+        return {"open": o[0] or 0, "attention": o[1] or 0, "removals": c or 0}
 
     def counts(self) -> dict:
         return {s: n for s, n in self.db.execute("SELECT state, COUNT(*) FROM items GROUP BY state")}
@@ -261,45 +511,35 @@ class Store:
 
     # -- v1.41 Mini App
 
-    def enqueue(self, chat_id: int, kind: str, key: str, url: str, label: str | None) -> dict:
-        """Queues one link from the Mini App (no Telegram update behind it, so the update offset is left alone).
-        The same live key is never queued twice: {"id", "dup", "state", "title"}."""
-        with self._lock:
-            self.db.execute("BEGIN IMMEDIATE")
-            try:
-                prev = self.db.execute("SELECT id, state, title, label FROM items WHERE key=? AND state!='dismissed' ORDER BY id DESC LIMIT 1", (key,)).fetchone()
-                if prev:
-                    out = {"id": prev[0], "dup": True, "state": prev[1], "title": prev[3] or prev[2]}
-                else:
-                    cur = self.db.execute("INSERT INTO items(kind,key,url,received_utc,update_id,chat_id,label) VALUES(?,?,?,?,NULL,?,?)",
-                                          (kind, key, url, now_utc(), chat_id, label))
-                    out = {"id": cur.lastrowid, "dup": False, "state": "open", "title": label}
-                self.db.execute("COMMIT")
-                return out
-            except Exception:
-                self.db.execute("ROLLBACK")
-                raise
-
     def all_items(self, done: int = 60) -> list[dict]:
         """Open items (oldest first) and the most recent finished ones, with what the Mini App shows of each."""
-        cols = ["id", "state", "key", "url", "title", "note", "receivedUtc", "doneUtc"]
-        sql = "SELECT id,state,key,url,COALESCE(label,title),note,received_utc,done_utc FROM items "
+        cols = ["id", "state", "key", "url", "title", "note", "receivedUtc", "doneUtc", "origin", "info"]
+        sql = "SELECT id,state,key,url,COALESCE(label,title),note,received_utc,done_utc,origin,info FROM items "
         with self._lock:
             o = [dict(zip(cols, r)) for r in self.db.execute(sql + "WHERE state='open' ORDER BY id")]
             d = [dict(zip(cols, r)) for r in self.db.execute(sql + "WHERE state!='open' ORDER BY COALESCE(done_utc,'') DESC, id DESC LIMIT ?", (done,))]
+        for i in o + d:
+            i["info"] = json.loads(i["info"]) if i["info"] else {}
         return o + d
 
-    def vn_states(self) -> dict[str, dict]:
-        """vndb id → its live queue item ({"id", "state", "note"}), newest item per work."""
+    def put_want(self, items: list[dict], generated_utc: str | None) -> bool:
+        """The launcher's read-only copy of Want to read (replaces the previous one). v1.42: it takes the next change-sequence
+        number, so queue results recorded before it give way to it and later ones override it. A snapshot generated before the
+        one already stored (a slow, out-of-order upload) is ignored: False."""
         with self._lock:
-            rows = self.db.execute("SELECT key,id,state,note FROM items WHERE state!='dismissed' AND key LIKE 'vndb:%' ORDER BY id").fetchall()
-        return {k[5:]: {"id": i, "state": s, "note": n} for k, i, s, n in rows}
-
-    def put_want(self, items: list[dict], generated_utc: str | None) -> None:
-        """The launcher's read-only copy of Want to read (replaces the previous one)."""
-        with self._lock:
-            self.db.execute("INSERT OR REPLACE INTO want_snapshot(id,items,count,generated_utc,received_utc) VALUES(1,?,?,?,?)",
-                            (json.dumps(items, ensure_ascii=False), len(items), generated_utc, now_utc()))
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self.db.execute("SELECT generated_utc FROM want_snapshot WHERE id=1").fetchone()
+                if cur and cur[0] and generated_utc and generated_utc < cur[0]:
+                    self.db.execute("ROLLBACK")
+                    return False
+                self.db.execute("INSERT OR REPLACE INTO want_snapshot(id,items,count,generated_utc,received_utc,seq) VALUES(1,?,?,?,?,?)",
+                                (json.dumps(items, ensure_ascii=False), len(items), generated_utc, now_utc(), self._bump()))
+                self.db.execute("COMMIT")
+                return True
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
 
     def get_want(self) -> dict | None:
         with self._lock:
@@ -512,7 +752,7 @@ class Screen:
 HELP = ("Send me a VNDB or Steam link (vndb.org/v… or store.steampowered.com/app/…), or type a title to search VNDB. "
         "VN Library adds it to Want to read the next time it starts online.")
 
-STATE_WORDS = {"open": "Queued", "imported": "Imported", "present": "Already saved", "dismissed": "Dismissed"}
+STATE_WORDS = {"open": "Queued", "imported": "Imported", "present": "Already saved", "dismissed": "Dismissed", "cancelled": "Cancelled"}
 
 
 def length_text(vn: dict) -> str | None:
@@ -588,6 +828,10 @@ class Bot:
         if cmd or not text.strip():
             self.show(chat_id, None, self.menu_screen())
             return
+        if self.app_url:  # v1.42 searching lives in the Mini App: one button that opens it with the title already typed
+            q = " ".join(text.split())[:100]
+            self.tg.send(chat_id, f"Search VNDB for “{esc(q)}” in VN Library:", [[self.app_button("Search in VN Library", q)]], html_mode=True)
+            return
         self.search(chat_id, None, text)
 
     def _links(self, uid: int, chat_id: int, links) -> None:
@@ -596,14 +840,18 @@ class Bot:
             return  # already processed (a repeated update after a restart)
         replies = []
         for s in stored:
+            r = s.get("result")
             if not s["dup"]:
                 replies.append(f"Queued #{s['id']}: {s['url']}\nIt will be added to Want to read the next time VN Library starts online.")
             elif s["state"] == "open":
                 replies.append(f"Already waiting as #{s['id']}: {s['url']}")
+            elif r == "undone":
+                replies.append(f"Kept in Want to read (the removal waiting for your PC was cancelled): {s['title'] or s['url']}")
             else:
-                replies.append(f"Already added earlier (#{s['id']}): {s['title'] or s['url']}")
+                replies.append(f"Already in Want to read: {s['title'] or s['url']}")
         log.info("update %s: %d link(s), %d new", uid, len(stored), sum(1 for s in stored if not s["dup"]))
-        self.tg.send(chat_id, "\n\n".join(replies), [[btn("Queue", "q"), btn("Search VNDB", "s")]])
+        kb = [[self.app_button()]] if self.app_url else [[btn("Queue", "q"), btn("Search VNDB", "s")]]
+        self.tg.send(chat_id, "\n\n".join(replies), kb)
 
     def _callback(self, uid: int, cq: dict) -> None:
         msg = cq.get("message") or {}
@@ -616,6 +864,8 @@ class Bot:
         if parts[0] == "a" and len(parts) == 3:
             return self._add(uid, cq, chat_id, src, parts[1], parts[2])  # commits the update offset with the item
         self.store.skip_update(uid)
+        if data == "s" and self.app_url:  # an older menu's Search VNDB: searching is in the Mini App now
+            data = "m"
         if data in ("m", "s", "q"):
             self.tg.answer(cq["id"])
             return self.show(chat_id, src, {"m": self.menu_screen, "s": self.prompt_screen, "q": self.queue_screen}[data]())
@@ -657,13 +907,14 @@ class Bot:
         log.info("update %s: add %s -> #%s%s", uid, vid, s["id"], " (already queued)" if s["dup"] else "")
         toast = (f"Queued #{s['id']}" if not s["dup"] else
                  f"Already queued as #{s['id']}" if s["state"] == "open" else
-                 f"{STATE_WORDS.get(s['state'], s['state'])} earlier (#{s['id']})")
+                 "Kept in Want to read" if s.get("result") == "undone" else
+                 f"{STATE_WORDS.get(s['state'], s['state'])} earlier (#{s['id']})" if s["id"] else "Already in Want to read")
         self.tg.answer(cq["id"], toast)
         if vn:
             self.show(chat_id, src, Screen(**{**self.card_screen(search["id"], vn).__dict__, "refresh": True}))
         else:  # an old card whose search page is gone: the item is queued all the same
             what = s["title"] or f"https://vndb.org/{vid}"
-            self.tg.send(chat_id, f"{toast}: {what}", [[btn("Queue", "q"), btn("Menu", "m")]])
+            self.tg.send(chat_id, f"{toast}: {what}", [[self.app_button()]] if self.app_url else [[btn("Queue", "q"), btn("Menu", "m")]])
 
     # -- search
 
@@ -684,7 +935,18 @@ class Bot:
 
     # -- screens
 
+    def app_button(self, text: str = "Open VN Library", q: str | None = None) -> dict:
+        """v1.42 an inline button that opens the Mini App (with a search already typed when q is given)."""
+        url = self.app_url + ("?" + urllib.parse.urlencode({"q": q}) if q else "")
+        return {"text": text, "web_app": {"url": url}}
+
     def menu_screen(self, note: str | None = None) -> Screen:
+        if self.app_url:  # v1.42: one action; Search, Want to read and Queue are inside the Mini App
+            lines = ([f"<i>{esc(note)}</i>", ""] if note else []) + [
+                "<b>VN Library</b>",
+                "Search VNDB, add to Want to read and check what's waiting for your PC in the app.",
+                "You can also paste a VNDB or Steam link here."]
+            return Screen("\n".join(lines), [[self.app_button()]])
         o, _ = self.store.queue(done=0)
         waiting = sum(1 for i in o if not i["note"])
         attention = len(o) - waiting
@@ -747,7 +1009,7 @@ class Bot:
             st = item["state"]
             tail = {"open": f"⏳ Queued #{item['id']}: VN Library adds it to Want to read the next time it starts online.",
                     "imported": f"✅ Imported to Want to read (#{item['id']}).",
-                    "present": f"✅ Already saved in Want to read (#{item['id']})."}[st]
+                    "present": f"✅ Already saved in Want to read (#{item['id']})." if item["id"] else "✅ In Want to read."}[st]
         else:
             tail = ""
         # a photo caption holds 1024 characters: the description gets what's left
@@ -755,7 +1017,7 @@ class Bot:
         desc = clean_description(vn.get("desc"), max(0, min(450, 1024 - fixed))) or "No description on VNDB."
         text = "\n".join(head) + "\n\n" + esc(desc) + (f"\n\n{tail}" if tail else "")
         add = (btn("Add to Want to read", f"a:{sid}:{vid}") if not item else
-               btn(f"✓ {STATE_WORDS[item['state']]} #{item['id']}", f"a:{sid}:{vid}"))
+               btn(f"✓ {STATE_WORDS[item['state']]} #{item['id']}" if item["id"] else "✓ In Want to read", f"a:{sid}:{vid}"))
         kb = [[add], [btn("Open on VNDB", url=f"https://vndb.org/{vid}"), btn("Back", f"b:{sid}")]]
         return Screen(text, kb, photo)
 
@@ -776,7 +1038,8 @@ class Bot:
         if d:
             lines.append("\nRecently done")
             lines += [f"#{i['id']} {STATE_WORDS.get(i['state'], i['state'])}: {name(i)}" for i in d]
-        return Screen("\n".join(lines)[:4000], [[btn("Refresh", "q"), btn("Search VNDB", "s")], [btn("Menu", "m")]])
+        kb = [[self.app_button()], [btn("Refresh", "q")]] if self.app_url else [[btn("Refresh", "q"), btn("Search VNDB", "s")], [btn("Menu", "m")]]
+        return Screen("\n".join(lines)[:4000], kb)
 
     # -- rendering
 
@@ -884,9 +1147,40 @@ class MiniApp:
         return w, ({i["vnId"]: i for i in w["items"]} if w else {})
 
     @staticmethod
-    def _state(vid: str, states: dict, saved: dict) -> dict:
-        q = states.get(vid)
-        return {"queue": q, "saved": vid in saved or bool(q and q["state"] in ("imported", "present"))}
+    def _state(m: dict | None) -> dict:
+        """What the phone shows for one work (v1.42): status saved | adding | attention | removing | none, the queue item behind
+        it ({id, state, note}: the waiting add, or the import that confirmed it) and the pending removal ({id})."""
+        m = m or {"status": "none", "item": None, "change": None}
+        it = m.get("item")
+        return {"status": m["status"], "saved": m["status"] == "saved",
+                "item": {"id": it["id"], "state": it["state"], "note": it.get("note")} if it else None, "change": m.get("change")}
+
+    def _states(self, vids) -> dict[str, dict]:
+        mem = self.store.memberships(set(vids))
+        return {v: self._state(mem.get(v)) for v in vids}
+
+    def _info(self, vid: str, title: str | None = None) -> dict:
+        """What the phone may need later to show a work it can't look up (its cover, year): from the VNDB cache."""
+        vn = (self._cached(vid) or {}).get("vn") or self._cached(vid + ":basic") or {}
+        out = {k: v for k, v in {"cover": vn.get("cover"), "thumb": vn.get("thumb"), "explicit": bool(vn.get("explicit")), "year": vn.get("year")}.items() if v}
+        return out
+
+    def _cover_of(self, vid: str | None, info: dict | None, saved: dict) -> tuple[str | None, bool]:
+        """(cover url, hidden by policy) for a queue or shelf row: the VNDB cache, what was kept with the row, or the last sync."""
+        if not vid:
+            return None, False
+        vn = (self._cached(vid) or {}).get("vn") or self._cached(vid + ":basic") or {}
+        if vn.get("cover") or vn.get("thumb"):
+            return self._art(vn.get("thumb") or vn.get("cover"), vn.get("explicit", False))
+        info = info or {}
+        if info.get("cover") or info.get("thumb"):
+            return self._art(info.get("thumb") or info.get("cover"), bool(info.get("explicit")))
+        if info.get("imageUrl"):
+            return self._art(info["imageUrl"], is_explicit({"sexual": info.get("imageSexual"), "violence": info.get("imageViolence")}))
+        if vid in saved:
+            sv = saved[vid]
+            return self._art(sv.get("imageUrl"), is_explicit({"sexual": sv.get("imageSexual"), "violence": sv.get("imageViolence")}))
+        return None, False
 
     def _remember(self, vid: str, d: dict) -> None:
         with self._cache_lock:
@@ -900,10 +1194,10 @@ class MiniApp:
             hit = self._cache.get(vid)
         return hit[1] if hit and time.time() - hit[0] < self.CACHE_SECONDS else None
 
-    def _card(self, v: dict, states: dict, saved: dict) -> dict:
+    def _card(self, v: dict, states: dict) -> dict:
         cover, hidden = self._art(v.get("thumb") or v.get("cover"), v.get("explicit", False))
         return {"id": v["id"], "title": v["title"], "original": v.get("original") or (v.get("romaji") if v.get("romaji") != v["title"] else None),
-                "year": v.get("year"), "devs": v.get("devs") or [], "cover": cover, "coverHidden": hidden, **self._state(v["id"], states, saved)}
+                "year": v.get("year"), "devs": v.get("devs") or [], "cover": cover, "coverHidden": hidden, **states[v["id"]]}
 
     # -- calls (each returns (HTTP status, JSON object))
 
@@ -921,8 +1215,8 @@ class MiniApp:
         for v in res:  # a result's basics are enough for the top of its details page while the full entry loads
             if not self._cached(v["id"]):
                 self._remember(v["id"] + ":basic", v)
-        states, (_, saved) = self.store.vn_states(), self._want()
-        return 200, {"query": q, "results": [self._card(v, states, saved) for v in res], "more": more}
+        states = self._states([v["id"] for v in res])
+        return 200, {"query": q, "results": [self._card(v, states) for v in res], "more": more}
 
     def details(self, vid: str) -> tuple[int, dict]:
         vid = (vid or "").lower()
@@ -971,50 +1265,95 @@ class MiniApp:
             "description": vn.get("desc") or None, "cover": cover, "coverHidden": hidden,
             "screenshots": None if d["shots"] is None else shots, "hiddenScreenshots": hidden_shots,
             "partial": d["shots"] is None, "vndbUrl": f"https://vndb.org/{vid}",
-            **self._state(vid, self.store.vn_states(), saved)}
+            **self._states([vid])[vid]}
 
     def add(self, body: dict) -> tuple[int, dict]:
+        """Add to Want to read; also Undo of a removal and Restore (v1.42). {"result": queued | waiting | saved | undone, ...state}."""
+        return self._op("add", body)
+
+    def remove(self, body: dict) -> tuple[int, dict]:
+        """v1.42 Remove from Want to read (membership only). {"result": removing | cancelled | none, ...state}."""
+        return self._op("remove", body)
+
+    def _op(self, op: str, body: dict) -> tuple[int, dict]:
         vid = str(body.get("vnId") or "").lower()
         if not _VID.fullmatch(vid):
             return 400, {"error": "Not a VNDB id."}
+        op_id = str(body.get("opId") or "")[:64] or None
+        if op_id and not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", op_id):
+            return 400, {"error": "bad opId"}
         known = self._cached(vid) or {}
         title = (known.get("vn") or {}).get("title") or (self._cached(vid + ":basic") or {}).get("title") or str(body.get("title") or "")[:200] or None
-        key = f"vndb:{vid}"
-        s = self.store.enqueue(self.chat_id, "vndb", key, f"https://vndb.org/{vid}", title)
-        log.info("Mini App: add %s -> #%s%s", vid, s["id"], " (already queued)" if s["dup"] else "")
-        _, saved = self._want()
-        return 200, {"id": s["id"], "dup": s["dup"], **self._state(vid, self.store.vn_states(), saved)}
+        r = self.store.want_op(op, vid, title, self._info(vid), self.chat_id, op_id)
+        log.info("Mini App: %s %s -> %s%s", op, vid, r.get("result"), " (repeat)" if r.get("repeat") else "")
+        st = self._states([vid])[vid]
+        out = {**r, **st, "seq": self.store.seq()}
+        if op == "add" and st["item"]:  # v1.41 clients read these
+            out.update(id=st["item"]["id"], dup=r.get("result") != "queued")
+        return 200, out
 
     def queue(self) -> tuple[int, dict]:
         _, saved = self._want()
+        mem = self.store.memberships()
         out = []
         for i in self.store.all_items():
             vid = i["key"][5:] if i["key"].startswith("vndb:") else None
             st = ("attention" if i["note"] else "open") if i["state"] == "open" else i["state"]
-            cover = None
-            if vid:
-                c = self._cached(vid)
-                vn = (c or {}).get("vn") or self._cached(vid + ":basic") or {}
-                if vn:
-                    cover = self._art(vn.get("thumb") or vn.get("cover"), vn.get("explicit", False))[0]
-                elif vid in saved:
-                    sv = saved[vid]
-                    cover = self._art(sv.get("imageUrl"), is_explicit({"sexual": sv.get("imageSexual"), "violence": sv.get("imageViolence")}))[0]
-            out.append({"id": i["id"], "state": st, "vnId": vid, "title": i["title"] or i["url"].replace("https://", "").rstrip("/"),
-                        "url": i["url"], "note": i["note"], "receivedUtc": i["receivedUtc"], "doneUtc": i["doneUtc"], "cover": cover})
-        return 200, {"items": out}
+            cover, _ = self._cover_of(vid, i["info"], saved)
+            out.append({"id": i["id"], "kind": "add", "state": st, "vnId": vid, "title": i["title"] or i["url"].replace("https://", "").rstrip("/"),
+                        "url": i["url"], "note": i["note"], "receivedUtc": i["receivedUtc"], "doneUtc": i["doneUtc"], "cover": cover,
+                        "restore": i["origin"] == "restore"})
+        removals, recently, seen = [], [], set()
+        for c in self.store.history():
+            cover, _ = self._cover_of(c["vnId"], c["info"], saved)
+            row = {"id": c["id"], "kind": "remove", "state": c["state"], "vnId": c["vnId"], "title": c["title"] or c["vnId"], "note": c["note"],
+                   "createdUtc": c["createdUtc"], "doneUtc": c["doneUtc"], "cover": cover,
+                   "year": (c["info"].get("year") or (c["info"].get("released") or "")[:4] or None)}
+            removals.append(row)
+            # Recently removed: the newest removal of each work that is gone now (not saved again, not queued again)
+            if c["state"] in ("applied", "absent") and c["vnId"] not in seen and (mem.get(c["vnId"]) or {}).get("status", "none") == "none":
+                recently.append(row)
+            seen.add(c["vnId"])
+        return 200, {"items": out, "removals": removals, "recentlyRemoved": recently[:30], "seq": self.store.seq(),
+                     "removalsSupported": bool(self.store.meta("changes_client_utc"))}
 
     def want(self) -> tuple[int, dict]:
-        w, _ = self._want()
-        if not w:
-            return 200, {"synced": False, "items": []}
-        states = self.store.vn_states()
-        items = []
-        for i in w["items"]:
+        """The shelf: the last synced list with what happened since (confirmed imports and removals, removals waiting for the PC
+        left out) plus the adds waiting for the PC, marked as such."""
+        w, saved = self._want()
+        mem = self.store.memberships()
+        items, removing = [], 0
+        for i in (w or {}).get("items", []):
+            m = mem.get(i["vnId"]) or {"status": "saved"}
+            if m["status"] == "removing":
+                removing += 1
+            if m["status"] in ("removing", "none"):
+                continue
             cover, hidden = self._art(i.get("imageUrl"), is_explicit({"sexual": i.get("imageSexual"), "violence": i.get("imageViolence")}))
             items.append({"id": i["vnId"], "title": i["title"], "year": (i.get("released") or "")[:4] or None, "cover": cover,
-                          "coverHidden": hidden, "addedUtc": i.get("addedUtc"), "queue": states.get(i["vnId"]), "saved": True})
-        return 200, {"synced": True, "receivedUtc": w["receivedUtc"], "generatedUtc": w["generatedUtc"], "items": items}
+                          "coverHidden": hidden, "addedUtc": i.get("addedUtc"), **self._state(m)})
+        extra = {r["key"][5:]: r for r in self.store.all_items(done=200) if r["key"].startswith("vndb:")}
+        for vid, m in mem.items():
+            if vid in saved or m["status"] not in ("saved", "adding", "attention"):
+                continue
+            row = extra.get(vid) or {}
+            vn = (self._cached(vid) or {}).get("vn") or self._cached(vid + ":basic") or {}
+            cover, hidden = self._cover_of(vid, row.get("info"), saved)
+            title = (m.get("item") or {}).get("title") or vn.get("title") or vid
+            items.append({"id": vid, "title": title, "year": vn.get("year") or (row.get("info") or {}).get("year"), "cover": cover, "coverHidden": hidden,
+                          "addedUtc": row.get("receivedUtc"), **self._state(m)})
+        if not w and not items:
+            return 200, {"synced": False, "items": [], "seq": self.store.seq()}
+        return 200, {"synced": bool(w), "receivedUtc": (w or {}).get("receivedUtc"), "generatedUtc": (w or {}).get("generatedUtc"),
+                     "items": items, "removing": removing, "seq": self.store.seq()}
+
+    def pulse(self, ids: str | None) -> tuple[int, dict]:
+        """v1.42 the cheap "anything new?" call the open Mini App makes while something waits for the PC: the change sequence,
+        what's waiting (for the badge) and the states of the works on screen (at most 40)."""
+        vids = [v for v in dict.fromkeys((ids or "").lower().split(",")) if _VID.fullmatch(v)][:40]
+        c = self.store.pending_counts()
+        return 200, {"seq": self.store.seq(), "waiting": c["open"] - c["attention"] + c["removals"], "attention": c["attention"],
+                     "states": self._states(vids) if vids else {}}
 
 
 WANT_FIELDS = ("vnId", "title", "released", "imageUrl", "imageSexual", "imageViolence", "addedUtc")
@@ -1142,6 +1481,8 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return self._send(*app.queue())
             if path == "/app/api/want":
                 return self._send(*app.want())
+            if path == "/app/api/pulse":
+                return self._send(*app.pulse((query.get("ids") or [""])[0]))
             self._send(404, {"error": "not found"})
 
         def do_GET(self):
@@ -1161,10 +1502,14 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return self._static(path[5:] or "index.html")
             if not self._auth():
                 return
-            if path == "/v1/health":
-                return self._send(200, {"ok": True, "version": VERSION, "open": len(store.open_items())})
+            if path == "/v1/health":  # v1.42: "changes" = removals waiting (VN Library 1.42 checks this between syncs)
+                return self._send(200, {"ok": True, "version": VERSION, "open": len(store.open_items()), "changes": store.pending_counts()["removals"]})
             if path == "/v1/items":
                 return self._send(200, {"items": store.open_items()})
+            if path == "/v1/changes":  # v1.42: removals from the phone (never listed in /v1/items, so older launchers can't take them for adds)
+                with store._lock:
+                    store.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('changes_client_utc',?)", (now_utc(),))
+                return self._send(200, {"changes": store.pending_changes()})
             self._send(404, {"error": "not found"})
 
         def do_PUT(self):
@@ -1176,39 +1521,51 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 items, gen = clean_want_snapshot(self._body(8 * 1024 * 1024))
             except (ValueError, json.JSONDecodeError) as e:
                 return self._send(400, {"error": f"bad body: {e}"})
-            store.put_want(items, gen)
-            log.info("Want to read snapshot: %d title(s)", len(items))
-            self._send(200, {"ok": True, "count": len(items)})
+            stored = store.put_want(items, gen)
+            log.info("Want to read snapshot: %d title(s)%s", len(items), "" if stored else " (older than the stored one: ignored)")
+            self._send(200, {"ok": True, "count": len(items), "stale": not stored})
 
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path
-            if path == "/app/api/add":
+            if path in ("/app/api/add", "/app/api/remove"):
                 if not self._app_user():
                     return
                 try:
                     body = self._body(4096)
                 except (ValueError, json.JSONDecodeError):
                     return self._send(400, {"error": "bad body"})
-                return self._send(*app.add(body))
+                return self._send(*(app.add(body) if path.endswith("/add") else app.remove(body)))
             if not self._auth():
                 return
-            m = re.fullmatch(r"/v1/items/(\d+)/(ack|note)", urllib.parse.urlparse(self.path).path)
-            if not m:
-                return self._send(404, {"error": "not found"})
             try:
                 body = self._body()
             except (ValueError, json.JSONDecodeError):
                 return self._send(400, {"error": "bad body"})
+            if (c := re.fullmatch(r"/v1/changes/(\d+)/ack", path)):
+                result = body.get("result")
+                if result not in ("applied", "absent"):
+                    return self._send(400, {"error": "result must be applied or absent"})
+                found, changed, restore = store.ack_change(int(c.group(1)), result)
+                if not found:
+                    return self._send(404, {"error": "no such change"})
+                log.info("change %s acknowledged (%s)%s", c.group(1), result, "; Undo came first, restore queued" if restore else "")
+                return self._send(200, {"ok": True, "changed": changed, "restoreQueued": restore})
+            m = re.fullmatch(r"/v1/items/(\d+)/(ack|note)", path)
+            if not m:
+                return self._send(404, {"error": "not found"})
             item_id, op = int(m.group(1)), m.group(2)
             if op == "ack":
                 result = body.get("result")
                 if result not in ("imported", "present", "dismissed"):
                     return self._send(400, {"error": "result must be imported, present or dismissed"})
-                found, changed = store.ack(item_id, result, body.get("vnId"), body.get("title"), body.get("note"))
+                # v1.42 launchers say they apply removals (an import that raced a cancel on the phone is then removed again)
+                found, changed = store.ack(item_id, result, body.get("vnId"), body.get("title"), body.get("note"),
+                                           removals_supported=self.headers.get("X-VNL-Removals") == "1")
                 if not found:
                     return self._send(404, {"error": "no such item"})
                 if changed and notify and tg and (it := store.get(item_id)) and it.get("chatId"):
-                    what = {"imported": "Imported to Want to read", "present": "Already saved in Want to read", "dismissed": "Dismissed in VN Library"}[result]
+                    what = {"imported": "Restored to Want to read" if it.get("origin") == "restore" else "Imported to Want to read",
+                            "present": "Already saved in Want to read", "dismissed": "Dismissed in VN Library"}[result]
                     tg.send(it["chatId"], f"{what}: {it.get('label') or body.get('title') or it['url']} (#{item_id})")
                 return self._send(200, {"ok": True, "changed": changed})
             note = str(body.get("note", ""))[:500]
@@ -1449,7 +1806,8 @@ def serve(cfg: dict, tls_cert: str | None = None, tls_key: str | None = None) ->
         app_url = cfg.get("miniapp_url") if cfg.get("miniapp_menu", True) else None
         app = MiniApp(store, vndb, int(cfg["allowed_user_id"]), show_explicit)
         bot = Bot(store, tg, int(cfg["allowed_user_id"]), vndb, show_explicit, app_url)
-        tg._try("setMyCommands", {"commands": [{"command": "start", "description": "Menu: Search VNDB, Queue"},
+        tg._try("setMyCommands", {"commands": [{"command": "start", "description": "Open VN Library"} if app_url else
+                                               {"command": "start", "description": "Menu: Search VNDB, Queue"},
                                                {"command": "queue", "description": "What is waiting and what was imported"}]})
         set_menu_button(store, tg, int(cfg["allowed_user_id"]), app_url)
         threading.Thread(target=poll_forever, args=(store, tg, bot, stop), daemon=True, name="telegram").start()

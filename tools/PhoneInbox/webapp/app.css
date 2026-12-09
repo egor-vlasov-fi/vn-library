@@ -17,8 +17,10 @@
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", Georgia, serif;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --tabbar-h: 64px;
-  --safe-b: env(safe-area-inset-bottom, 0px);
-  --safe-t: var(--tg-content-safe-area-inset-top, 0px);
+  /* Telegram's own insets (Bot API 8.0: set by telegram-web-app.js). In full-screen mode the top needs the device inset (status bar)
+     plus Telegram's content inset (its close / menu buttons); in the usual expanded sheet both are 0. */
+  --safe-b: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
+  --safe-t: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
   --radius: 14px;
 }
 
@@ -37,7 +39,9 @@ img { display: block; }
 
 .ico { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
-#app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+/* the stable viewport height: while the sheet is being dragged the web view can be taller than what is on screen, which would push
+   the tab bar below the visible area */
+#app { position: fixed; top: 0; left: 0; right: 0; height: min(100%, var(--tg-viewport-stable-height, 100%)); display: flex; flex-direction: column; }
 #views { position: relative; flex: 1; min-height: 0; }
 .view { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
 .scroll {
@@ -157,6 +161,14 @@ img { display: block; }
 .tile .t { margin-top: 7px; font: 600 14.5px/1.25 var(--serif); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .tile .m { color: var(--faint); font-size: 12.5px; margin-top: 2px; }
 .tile:active .poster { transform: scale(.98); }
+.flag {
+  position: absolute; left: 6px; right: 6px; bottom: 6px; display: flex; align-items: center; justify-content: center; gap: 4px;
+  padding: 4px 6px; border-radius: 8px; font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden;
+  background: rgba(14, 14, 21, .82); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.flag .ico { width: 14px; height: 14px; }
+.flag.wait { color: var(--accent-ink); }
+.flag.warn { color: var(--warn); }
 
 /* ---------- details ---------- */
 .details .scroll { padding-bottom: 32px; }
@@ -199,6 +211,14 @@ img { display: block; }
 .status .grow { flex: 1; min-width: 0; }
 .status.attention .ico { color: var(--warn); }
 .status.saved .ico { color: var(--ok); }
+.status .btn { flex: none; min-height: 40px; padding: 0 14px; font-size: 15px; gap: 6px; }
+.status .btn .ico { width: 18px; height: 18px; color: inherit; }
+.actions.minor { margin-top: 10px; }
+.btn.quiet { width: 100%; min-height: 48px; background: transparent; border-color: var(--line); color: var(--muted); font-size: 16px; }
+.btn.quiet:active { background: var(--bg-2); }
+.btn.quiet .ico { width: 20px; height: 20px; }
+.btn.small { min-height: 38px; padding: 0 12px; font-size: 14.5px; gap: 6px; border-radius: 10px; flex: none; }
+.btn.small .ico { width: 17px; height: 17px; }
 
 .block { margin: 28px 0 0; }
 .block h2 { margin: 0 20px 10px; font: 600 22px/1.2 var(--serif); display: flex; align-items: baseline; gap: 10px; }
@@ -208,9 +228,11 @@ img { display: block; }
   -webkit-overflow-scrolling: touch; scrollbar-width: none; overscroll-behavior-x: contain;
 }
 .strip::-webkit-scrollbar { display: none; }
+/* each cell has the screenshot's own aspect ratio (set inline), so the whole frame shows; the small VNDB thumbnail is the cell's
+   background until the sharper image arrives */
 .shot {
-  flex: none; width: 58%; max-width: 240px; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; position: relative;
-  background: linear-gradient(160deg, #221f31, #17161f); scroll-snap-align: start; scroll-margin-left: 16px;
+  flex: none; width: 176px; height: 132px; border-radius: 10px; overflow: hidden; position: relative;
+  background: #1b1a26 center / cover no-repeat; scroll-snap-align: start; scroll-margin-left: 16px;
 }
 .shot img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s; }
 .shot img.ok { opacity: 1; }
@@ -225,9 +247,13 @@ img { display: block; }
 .linkrow { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 15px 16px; color: var(--accent-ink); font-weight: 600; }
 
 /* ---------- queue ---------- */
-.qrow { min-height: 78px; }
+.qrow { min-height: 78px; padding: 0 16px 0 0; gap: 8px; }
+.qrow:active { background: none; }
+.qrow .rowmain { flex: 1; min-width: 0; display: flex; gap: 14px; align-items: center; text-align: left; padding: 10px 0 10px 16px; min-height: 78px; }
+.qrow button.rowmain:active { background: var(--bg-2); }
 .qrow .thumb { width: 46px; height: 64px; }
 .qrow .note { color: var(--warn); font-size: 13.5px; margin-top: 4px; }
+.qrow .note.muted { color: var(--faint); }
 .foot { margin: 18px 22px 0; color: var(--faint); font-size: 13.5px; text-align: center; }
 
 /* ---------- tab bar ---------- */
@@ -247,8 +273,9 @@ img { display: block; }
 #viewer.closing { opacity: 0; transition: opacity .18s; }
 .v-track { position: absolute; inset: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior: contain; }
 .v-track::-webkit-scrollbar { display: none; }
-.v-slide { flex: none; width: 100%; height: 100%; scroll-snap-align: center; scroll-snap-stop: always; display: grid; place-items: center; position: relative; }
-.v-slide img { max-width: 100%; max-height: 100%; object-fit: contain; opacity: 0; transition: opacity .25s; }
+.v-slide { flex: none; width: 100%; height: 100%; scroll-snap-align: center; scroll-snap-stop: always; display: flex; align-items: center; justify-content: center; position: relative; }
+/* the whole frame, scaled down to fit when it is bigger than the screen, never enlarged past its own size, never cropped */
+.v-slide img { width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; opacity: 0; transition: opacity .25s; }
 .v-slide img.ok { opacity: 1; }
 .v-slide .ph { position: absolute; color: #9b97a8; font-size: 15px; text-align: center; padding: 20px; }
 .v-chrome {
@@ -268,6 +295,10 @@ img { display: block; }
   max-width: calc(100% - 32px); padding: 12px 18px; border-radius: 12px; background: #2a2838; border: 1px solid #3a3750;
   color: var(--text); font-size: 15px; box-shadow: 0 12px 30px rgba(0,0,0,.5);
 }
+#toast.has-act { display: flex; align-items: center; gap: 14px; padding: 6px 6px 6px 18px; width: max-content; }
+#toast.has-act[hidden] { display: none; }
+#toast span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast-act { flex: none; min-height: 40px; padding: 0 14px; border-radius: 9px; color: var(--accent-ink); font-weight: 700; background: rgba(125, 92, 255, .16); }
 #gate { position: fixed; inset: 0; z-index: 80; background: var(--bg); display: grid; place-items: center; padding: 28px; text-align: center; }
 #gate h1 { font: 600 28px/1.15 var(--serif); margin: 0 0 10px; }
 #gate p { color: var(--muted); margin: 0; }
