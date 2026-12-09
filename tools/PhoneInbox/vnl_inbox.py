@@ -2,10 +2,12 @@
 """
 VN Library phone inbox: a private Telegram bot and a durable link queue that runs on an always-on host.
 
-On your phone you search VNDB from the bot's button menu (or paste a VNDB / Steam link); the bot stores the chosen work in a
-SQLite queue and replies "Queued #N". The next time VN Library starts online it fetches the open items, saves each title to
-Want to read locally, and only then acknowledges the item here (the bot then says "Imported" or "Already saved"). Your
-library, saves and Want to read list never leave the PC: this service only knows the links you queued and their import state.
+On your phone you search VNDB from the bot's button menu or its Mini App (or paste a VNDB / Steam link); the bot stores the
+chosen work in a SQLite queue and replies "Queued #N". The next time VN Library starts online it fetches the open items, saves
+each title to Want to read locally, and only then acknowledges the item here (the bot then says "Imported" or "Already saved").
+From v1.41 the launcher also sends a read-only copy of Want to read (VNDB id, title, release date, VNDB cover address and its
+content rating, date saved) after each sync, so the Mini App can show the list while the PC is off. Your library, play time,
+saves, local files and settings never leave the PC.
 
 Standard library only (Python 3.10+). One file. Telegram is read with long polling (outbound HTTPS only, no webhook or public
 Telegram endpoint needed). The launcher talks to the small HTTP API below with a bearer token; put it behind HTTPS (Caddy,
@@ -32,6 +34,9 @@ Hosted mode (serve) environment
   VNL_FIRST_ITEM_ID         the first item number of a new queue (default 1001, so a moved queue's numbers never meet
                             the ones VN Library remembers from an earlier queue)
   VNL_NOTIFY_ON_IMPORT, VNL_SHOW_EXPLICIT_COVERS   true/false;  TELEGRAM_API_BASE, VNDB_API_BASE   for tests
+  VNL_PUBLIC_URL            the service's HTTPS address for the Mini App (default: https://$RAILWAY_PUBLIC_DOMAIN)
+  VNL_MINIAPP_MENU          true (default): the chat's menu button and the /start menu open the Mini App; false: no
+                            Mini App button (a menu button this service set earlier goes back to the command list)
   VNL_LISTEN_HOST (default 0.0.0.0), VNL_ALLOW_EPHEMERAL=1 (start on Railway without a volume)   for tests
 
 Config (JSON, keep it private: chmod 600):
@@ -51,12 +56,23 @@ API (all JSON; every call needs the bearer token)
   GET  /v1/items                          {"items": [open items, oldest first]}
   POST /v1/items/<id>/ack   {"result": "imported"|"present"|"dismissed", "vnId"?, "title"?, "note"?}
   POST /v1/items/<id>/note  {"note": "..."}            (stays open; shown in Queue)
+  PUT  /v1/want             {"generatedUtc", "items": [{vnId, title, released, imageUrl, imageSexual, imageViolence, addedUtc}]}
+                            v1.41: the launcher's read-only copy of Want to read after each sync (other fields are dropped)
+
+Mini App (v1.41; Telegram's signed initData of the allowed account in the X-Telegram-Init-Data header, checked here)
+  GET  /app/                the page (index.html, app.js, app.css: public, no data)
+  GET  /app/api/search?q=   VNDB search with each work's queue / saved state
+  GET  /app/api/vn/<vid>    one work: cover, metadata, short description, screenshots (explicit ones left out by policy)
+  POST /app/api/add         {"vnId"}: queued once per work (the same queue and dedup as the chat)
+  GET  /app/api/queue       queued, needs attention, imported, already saved, dismissed
+  GET  /app/api/want        the last Want to read snapshot and when it arrived
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import getpass
+import hashlib
 import hmac
 import html
 import json
@@ -119,7 +135,7 @@ class Store:
 
     def __init__(self, path: str, first_item_id: int = 1):
         self.path = path
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
@@ -136,6 +152,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS searches (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, query TEXT NOT NULL,
                 results TEXT, more INTEGER NOT NULL DEFAULT 0, error TEXT, created_utc TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS want_snapshot (
+                id INTEGER PRIMARY KEY CHECK (id = 1), items TEXT NOT NULL, count INTEGER NOT NULL,
+                generated_utc TEXT, received_utc TEXT NOT NULL);
         """)
         # v1.41 bot menu: the title known when an item was queued from a search card (v1.40 databases are upgraded in place)
         if "label" not in {r[1] for r in self.db.execute("PRAGMA table_info(items)")}:
@@ -240,10 +259,59 @@ class Store:
             return None
         return {"id": r[0], "chatId": r[1], "query": r[2], "results": None if r[3] is None else json.loads(r[3]), "more": bool(r[4]), "error": r[5]}
 
+    # -- v1.41 Mini App
+
+    def enqueue(self, chat_id: int, kind: str, key: str, url: str, label: str | None) -> dict:
+        """Queues one link from the Mini App (no Telegram update behind it, so the update offset is left alone).
+        The same live key is never queued twice: {"id", "dup", "state", "title"}."""
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                prev = self.db.execute("SELECT id, state, title, label FROM items WHERE key=? AND state!='dismissed' ORDER BY id DESC LIMIT 1", (key,)).fetchone()
+                if prev:
+                    out = {"id": prev[0], "dup": True, "state": prev[1], "title": prev[3] or prev[2]}
+                else:
+                    cur = self.db.execute("INSERT INTO items(kind,key,url,received_utc,update_id,chat_id,label) VALUES(?,?,?,?,NULL,?,?)",
+                                          (kind, key, url, now_utc(), chat_id, label))
+                    out = {"id": cur.lastrowid, "dup": False, "state": "open", "title": label}
+                self.db.execute("COMMIT")
+                return out
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+
+    def all_items(self, done: int = 60) -> list[dict]:
+        """Open items (oldest first) and the most recent finished ones, with what the Mini App shows of each."""
+        cols = ["id", "state", "key", "url", "title", "note", "receivedUtc", "doneUtc"]
+        sql = "SELECT id,state,key,url,COALESCE(label,title),note,received_utc,done_utc FROM items "
+        with self._lock:
+            o = [dict(zip(cols, r)) for r in self.db.execute(sql + "WHERE state='open' ORDER BY id")]
+            d = [dict(zip(cols, r)) for r in self.db.execute(sql + "WHERE state!='open' ORDER BY COALESCE(done_utc,'') DESC, id DESC LIMIT ?", (done,))]
+        return o + d
+
+    def vn_states(self) -> dict[str, dict]:
+        """vndb id → its live queue item ({"id", "state", "note"}), newest item per work."""
+        with self._lock:
+            rows = self.db.execute("SELECT key,id,state,note FROM items WHERE state!='dismissed' AND key LIKE 'vndb:%' ORDER BY id").fetchall()
+        return {k[5:]: {"id": i, "state": s, "note": n} for k, i, s, n in rows}
+
+    def put_want(self, items: list[dict], generated_utc: str | None) -> None:
+        """The launcher's read-only copy of Want to read (replaces the previous one)."""
+        with self._lock:
+            self.db.execute("INSERT OR REPLACE INTO want_snapshot(id,items,count,generated_utc,received_utc) VALUES(1,?,?,?,?)",
+                            (json.dumps(items, ensure_ascii=False), len(items), generated_utc, now_utc()))
+
+    def get_want(self) -> dict | None:
+        with self._lock:
+            r = self.db.execute("SELECT items,generated_utc,received_utc FROM want_snapshot WHERE id=1").fetchone()
+        return None if not r else {"items": json.loads(r[0]), "generatedUtc": r[1], "receivedUtc": r[2]}
+
 # ---------------------------------------------------------------- VNDB
 
 VNDB_FIELDS = ("title,alttitle,titles.title,titles.lang,titles.official,olang,released,description,languages,length,"
-               "length_minutes,length_votes,image.url,image.sexual,image.violence,developers.name,rating,votecount")
+               "length_minutes,length_votes,image.url,image.thumbnail,image.sexual,image.violence,developers.name,rating,votecount")
+# v1.41 Mini App details: the work's screenshots (each with its own content rating)
+VNDB_DETAIL_FIELDS = VNDB_FIELDS + ",screenshots.url,screenshots.thumbnail,screenshots.dims,screenshots.thumbnail_dims,screenshots.sexual,screenshots.violence"
 
 LANGS = {"en": "English", "ja": "Japanese", "zh-Hans": "Chinese (Simplified)", "zh-Hant": "Chinese (Traditional)", "zh": "Chinese",
          "ko": "Korean", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian", "ru": "Russian", "pt-br": "Portuguese (Brazil)",
@@ -282,6 +350,12 @@ def _display_title(r: dict) -> str:
     return r.get("title") or r.get("id") or "?"
 
 
+def is_explicit(img: dict | None) -> bool:
+    """The bot's artwork policy: VNDB's average sexual or violence rating of 1.5 or more (0 safe, 1 suggestive, 2 explicit)."""
+    img = img or {}
+    return (img.get("sexual") or 0) >= 1.5 or (img.get("violence") or 0) >= 1.5
+
+
 def compact_vn(r: dict) -> dict:
     """What the bot keeps of one VNDB result (stored with the search, so Back and the card need no second request)."""
     img = r.get("image") or {}
@@ -299,7 +373,8 @@ def compact_vn(r: dict) -> dict:
         "minutes": r.get("length_minutes"),
         "lvotes": r.get("length_votes") or 0,
         "cover": img.get("url"),
-        "explicit": (img.get("sexual") or 0) >= 1.5 or (img.get("violence") or 0) >= 1.5,
+        "thumb": img.get("thumbnail"),
+        "explicit": is_explicit(img),
         "rating": r.get("rating"),
         "votes": r.get("votecount") or 0,
         "desc": clean_description(r.get("description"), 700),
@@ -314,7 +389,16 @@ class Vndb:
         self._timeout = timeout
 
     def search(self, query: str, n: int = 8) -> tuple[list[dict], bool]:
-        body = {"filters": ["search", "=", query], "fields": VNDB_FIELDS, "sort": "searchrank", "results": n}
+        data = self._post({"filters": ["search", "=", query], "fields": VNDB_FIELDS, "sort": "searchrank", "results": n})
+        return [compact_vn(x) for x in data.get("results") or [] if x.get("id")], bool(data.get("more"))
+
+    def get(self, vid: str) -> tuple[dict, list[dict]] | None:
+        """One work by its VNDB id with its screenshots (raw, each with sexual/violence), or None when VNDB has no such work."""
+        data = self._post({"filters": ["id", "=", vid], "fields": VNDB_DETAIL_FIELDS, "results": 1})
+        r = next((x for x in data.get("results") or [] if x.get("id") == vid), None)
+        return None if r is None else (compact_vn(r), list(r.get("screenshots") or []))
+
+    def _post(self, body: dict) -> dict:
         req = urllib.request.Request(self._url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "User-Agent": USER_AGENT})
         try:
             with urllib.request.urlopen(req, timeout=self._timeout) as r:
@@ -325,7 +409,7 @@ class Vndb:
             raise VndbError("VNDB couldn't be reached") from None
         except ValueError:
             raise VndbError("VNDB sent an unreadable answer") from None
-        return [compact_vn(x) for x in data.get("results") or [] if x.get("id")], bool(data.get("more"))
+        return data if isinstance(data, dict) else {}
 
 # ---------------------------------------------------------------- telegram
 
@@ -452,8 +536,9 @@ def langs_text(vn: dict, n: int = 6) -> str | None:
 class Bot:
     """The button menu: Search VNDB → results → card → Add to Want to read; Queue; pasted links. Stateless apart from the store."""
 
-    def __init__(self, store: Store, tg, allowed_user: int, vndb: Vndb | None = None, show_explicit: bool = False):
+    def __init__(self, store: Store, tg, allowed_user: int, vndb: Vndb | None = None, show_explicit: bool = False, app_url: str | None = None):
         self.store, self.tg, self.allowed, self.vndb, self.show_explicit = store, tg, int(allowed_user), vndb, show_explicit
+        self.app_url = app_url  # v1.41 the Mini App (an "Open VN Library" button on the menu)
 
     # -- updates
 
@@ -608,7 +693,10 @@ class Bot:
             "Search VNDB and add a title to Want to read, or paste a VNDB or Steam link here.",
             "VN Library imports queued titles the next time it starts online."]
         q = "Queue" + (f" ({waiting} waiting)" if waiting else "") + (f" · {attention} need attention" if attention else "")
-        return Screen("\n".join(lines), [[btn("Search VNDB", "s")], [btn(q, "q")]])
+        kb = [[btn("Search VNDB", "s")], [btn(q, "q")]]
+        if self.app_url:
+            kb.insert(0, [{"text": "Open VN Library", "web_app": {"url": self.app_url}}])
+        return Screen("\n".join(lines), kb)
 
     @staticmethod
     def prompt_screen() -> Screen:
@@ -724,12 +812,255 @@ def poll_forever(store: Store, tg: Telegram, bot: Bot, stop: threading.Event) ->
             stop.wait(backoff)
             backoff = min(backoff * 2, 60)
 
+# ---------------------------------------------------------------- Mini App (v1.41)
+
+INIT_DATA_MAX_AGE = 24 * 3600  # Telegram signs initData once when the Mini App opens; a day covers a long session
+
+
+def check_init_data(init_data: str, bot_token: str, max_age: int = INIT_DATA_MAX_AGE, now: float | None = None) -> dict | None:
+    """Telegram's Mini App initData check: HMAC-SHA256 over the sorted "key=value" lines (all fields but hash) with the key
+    HMAC-SHA256("WebAppData", bot token). Returns the user object when the signature is valid and fresh, else None."""
+    if not init_data or not bot_token or len(init_data) > 8192:
+        return None
+    try:
+        pairs = urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return None
+    fields: dict[str, str] = {}
+    for k, val in pairs:
+        if k in fields:
+            return None  # a repeated field is never sent by Telegram
+        fields[k] = val
+    got = fields.pop("hash", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", got):
+        return None
+    check = "\n".join(f"{k}={fields[k]}" for k in sorted(fields))
+    secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
+    if not hmac.compare_digest(hmac.new(secret, check.encode(), hashlib.sha256).hexdigest(), got):
+        return None
+    try:
+        auth = int(fields.get("auth_date", "0"))
+        user = json.loads(fields.get("user", "null"))
+    except ValueError:
+        return None
+    t = time.time() if now is None else now
+    if not isinstance(user, dict) or not isinstance(user.get("id"), int) or auth <= 0 or t - auth > max_age or auth - t > 300:
+        return None
+    return user
+
+
+def short_length(vn: dict) -> str | None:
+    """"~32 h" (VNDB's vote average) or the length category's span."""
+    m, n = vn.get("minutes"), vn.get("lvotes") or 0
+    if m and n:
+        return f"~{round(m / 60)} h" if m >= 90 else f"~{m} min"
+    return {1: "< 2 h", 2: "2–10 h", 3: "10–30 h", 4: "30–50 h", 5: "50+ h"}.get(vn.get("length"))
+
+
+class MiniApp:
+    """The Mini App's API (search, details with screenshots, add, queue, Want to read), apart from HTTP so it can be tested.
+    Every call has already been authorized as the one allowed Telegram account."""
+
+    CACHE_SECONDS = 3600
+    CACHE_MAX = 300
+
+    def __init__(self, store: Store, vndb: Vndb | None, chat_id: int, show_explicit: bool = False):
+        self.store, self.vndb, self.chat_id, self.show_explicit = store, vndb, int(chat_id), show_explicit
+        self._cache: dict[str, tuple[float, dict]] = {}
+        self._cache_lock = threading.Lock()
+
+    # -- helpers
+
+    def _art(self, url: str | None, explicit: bool) -> tuple[str | None, bool]:
+        """(url to show, hidden by the explicit-artwork policy)."""
+        if not url:
+            return None, False
+        if explicit and not self.show_explicit:
+            return None, True
+        return url, False
+
+    def _want(self) -> tuple[dict | None, dict[str, dict]]:
+        w = self.store.get_want()
+        return w, ({i["vnId"]: i for i in w["items"]} if w else {})
+
+    @staticmethod
+    def _state(vid: str, states: dict, saved: dict) -> dict:
+        q = states.get(vid)
+        return {"queue": q, "saved": vid in saved or bool(q and q["state"] in ("imported", "present"))}
+
+    def _remember(self, vid: str, d: dict) -> None:
+        with self._cache_lock:
+            self._cache[vid] = (time.time(), d)
+            if len(self._cache) > self.CACHE_MAX:
+                for k, _ in sorted(self._cache.items(), key=lambda kv: kv[1][0])[: len(self._cache) - self.CACHE_MAX]:
+                    del self._cache[k]
+
+    def _cached(self, vid: str) -> dict | None:
+        with self._cache_lock:
+            hit = self._cache.get(vid)
+        return hit[1] if hit and time.time() - hit[0] < self.CACHE_SECONDS else None
+
+    def _card(self, v: dict, states: dict, saved: dict) -> dict:
+        cover, hidden = self._art(v.get("thumb") or v.get("cover"), v.get("explicit", False))
+        return {"id": v["id"], "title": v["title"], "original": v.get("original") or (v.get("romaji") if v.get("romaji") != v["title"] else None),
+                "year": v.get("year"), "devs": v.get("devs") or [], "cover": cover, "coverHidden": hidden, **self._state(v["id"], states, saved)}
+
+    # -- calls (each returns (HTTP status, JSON object))
+
+    def search(self, q: str) -> tuple[int, dict]:
+        q = " ".join((q or "").split())[:100]
+        if len(q) < 2:
+            return 400, {"error": "Type at least two letters of a title."}
+        if self.vndb is None:
+            return 503, {"error": "Search isn't available on this inbox."}
+        try:
+            res, more = self.vndb.search(q, 20)
+        except VndbError as e:
+            log.warning("Mini App search failed: %s", e)
+            return 502, {"error": f"{e}. Try again in a moment."}
+        for v in res:  # a result's basics are enough for the top of its details page while the full entry loads
+            if not self._cached(v["id"]):
+                self._remember(v["id"] + ":basic", v)
+        states, (_, saved) = self.store.vn_states(), self._want()
+        return 200, {"query": q, "results": [self._card(v, states, saved) for v in res], "more": more}
+
+    def details(self, vid: str) -> tuple[int, dict]:
+        vid = (vid or "").lower()
+        if not _VID.fullmatch(vid):
+            return 400, {"error": "Not a VNDB id."}
+        w, saved = self._want()
+        d, err = self._cached(vid), None
+        if d is None and self.vndb is not None:
+            try:
+                got = self.vndb.get(vid)
+                if got is None:
+                    return 404, {"error": f"{vid} isn't on VNDB."}
+                vn, shots = got
+                d = {"vn": vn, "shots": shots}
+                self._remember(vid, d)
+            except VndbError as e:
+                log.warning("Mini App details of %s failed: %s", vid, e)
+                err = str(e)
+        if d is None:  # VNDB unreachable: what the search or the last Want to read sync knew
+            basic = self._cached(vid + ":basic")
+            snap = saved.get(vid)
+            if not basic and not snap:
+                return 502, {"error": f"{err or 'VNDB is not available'}. Try again in a moment."}
+            vn = basic or {"id": vid, "title": snap["title"], "year": (snap.get("released") or "")[:4] or None, "cover": snap.get("imageUrl"),
+                           "explicit": is_explicit({"sexual": snap.get("imageSexual"), "violence": snap.get("imageViolence")})}
+            d = {"vn": vn, "shots": None}
+        vn = d["vn"]
+        cover, hidden = self._art(vn.get("cover"), vn.get("explicit", False))
+        shots, hidden_shots = [], 0
+        for s in d["shots"] or []:
+            if not s.get("url"):
+                continue
+            if is_explicit(s) and not self.show_explicit:
+                hidden_shots += 1
+                continue
+            dims, tdims = s.get("dims") or [0, 0], s.get("thumbnail_dims") or [0, 0]
+            shots.append({"url": s["url"], "thumb": s.get("thumbnail") or s["url"], "w": dims[0], "h": dims[1], "tw": tdims[0], "th": tdims[1]})
+        langs = list(vn.get("langs") or [])
+        o = vn.get("olang")
+        langs.sort(key=lambda c: (c != "en", c != o, LANGS.get(c, c)))
+        return 200, {
+            "id": vid, "title": vn.get("title"), "romaji": vn.get("romaji") if vn.get("romaji") != vn.get("title") else None,
+            "original": vn.get("original"), "year": vn.get("year"), "devs": vn.get("devs") or [],
+            "languages": [LANGS.get(c, c) for c in langs], "length": short_length(vn), "lengthText": length_text(vn),
+            "rating": round(vn["rating"] / 10, 1) if vn.get("rating") and vn.get("votes") else None, "votes": vn.get("votes") or 0,
+            "description": vn.get("desc") or None, "cover": cover, "coverHidden": hidden,
+            "screenshots": None if d["shots"] is None else shots, "hiddenScreenshots": hidden_shots,
+            "partial": d["shots"] is None, "vndbUrl": f"https://vndb.org/{vid}",
+            **self._state(vid, self.store.vn_states(), saved)}
+
+    def add(self, body: dict) -> tuple[int, dict]:
+        vid = str(body.get("vnId") or "").lower()
+        if not _VID.fullmatch(vid):
+            return 400, {"error": "Not a VNDB id."}
+        known = self._cached(vid) or {}
+        title = (known.get("vn") or {}).get("title") or (self._cached(vid + ":basic") or {}).get("title") or str(body.get("title") or "")[:200] or None
+        key = f"vndb:{vid}"
+        s = self.store.enqueue(self.chat_id, "vndb", key, f"https://vndb.org/{vid}", title)
+        log.info("Mini App: add %s -> #%s%s", vid, s["id"], " (already queued)" if s["dup"] else "")
+        _, saved = self._want()
+        return 200, {"id": s["id"], "dup": s["dup"], **self._state(vid, self.store.vn_states(), saved)}
+
+    def queue(self) -> tuple[int, dict]:
+        _, saved = self._want()
+        out = []
+        for i in self.store.all_items():
+            vid = i["key"][5:] if i["key"].startswith("vndb:") else None
+            st = ("attention" if i["note"] else "open") if i["state"] == "open" else i["state"]
+            cover = None
+            if vid:
+                c = self._cached(vid)
+                vn = (c or {}).get("vn") or self._cached(vid + ":basic") or {}
+                if vn:
+                    cover = self._art(vn.get("thumb") or vn.get("cover"), vn.get("explicit", False))[0]
+                elif vid in saved:
+                    sv = saved[vid]
+                    cover = self._art(sv.get("imageUrl"), is_explicit({"sexual": sv.get("imageSexual"), "violence": sv.get("imageViolence")}))[0]
+            out.append({"id": i["id"], "state": st, "vnId": vid, "title": i["title"] or i["url"].replace("https://", "").rstrip("/"),
+                        "url": i["url"], "note": i["note"], "receivedUtc": i["receivedUtc"], "doneUtc": i["doneUtc"], "cover": cover})
+        return 200, {"items": out}
+
+    def want(self) -> tuple[int, dict]:
+        w, _ = self._want()
+        if not w:
+            return 200, {"synced": False, "items": []}
+        states = self.store.vn_states()
+        items = []
+        for i in w["items"]:
+            cover, hidden = self._art(i.get("imageUrl"), is_explicit({"sexual": i.get("imageSexual"), "violence": i.get("imageViolence")}))
+            items.append({"id": i["vnId"], "title": i["title"], "year": (i.get("released") or "")[:4] or None, "cover": cover,
+                          "coverHidden": hidden, "addedUtc": i.get("addedUtc"), "queue": states.get(i["vnId"]), "saved": True})
+        return 200, {"synced": True, "receivedUtc": w["receivedUtc"], "generatedUtc": w["generatedUtc"], "items": items}
+
+
+WANT_FIELDS = ("vnId", "title", "released", "imageUrl", "imageSexual", "imageViolence", "addedUtc")
+
+
+def clean_want_snapshot(body: dict) -> tuple[list[dict], str | None]:
+    """The launcher's Want to read snapshot, keeping only the fields needed to browse it (anything else is dropped)."""
+    raw = body.get("items")
+    if not isinstance(raw, list) or len(raw) > 10000:
+        raise ValueError("items must be a list (at most 10000)")
+    out, seen = [], set()
+    for x in raw:
+        if not isinstance(x, dict):
+            raise ValueError("every item must be an object")
+        vid = str(x.get("vnId") or "").lower()
+        if not _VID.fullmatch(vid) or vid in seen:
+            continue
+        seen.add(vid)
+        img = x.get("imageUrl")
+        img = img if isinstance(img, str) and img.startswith("https://") and len(img) < 500 else None
+
+        def num(k):
+            try:
+                return max(0.0, min(2.0, float(x.get(k) or 0)))
+            except (TypeError, ValueError):
+                return 0.0
+        out.append({"vnId": vid, "title": str(x.get("title") or vid)[:300], "released": str(x.get("released") or "")[:10] or None,
+                    "imageUrl": img, "imageSexual": num("imageSexual"), "imageViolence": num("imageViolence"),
+                    "addedUtc": str(x.get("addedUtc") or "")[:40] or None})
+    gen = body.get("generatedUtc")
+    return out, (str(gen)[:40] if gen else None)
+
+
+WEBAPP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp")
+WEBAPP_FILES = {"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8"}
+WEBAPP_CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' https://t.vndb.org data:; "
+              "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
+
 # ---------------------------------------------------------------- API
 
 
-def make_handler(store: Store, tg: Telegram | None, cfg: dict):
+def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | None = None):
     token = cfg["api_token"].encode()
     notify = bool(cfg.get("notify_on_import", True))
+    bot_token = str(cfg.get("telegram_token") or "")
+    allowed = int(cfg.get("allowed_user_id") or 0)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "vnl-inbox"
@@ -746,24 +1077,88 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict):
             return ok
 
         def _send(self, code: int, obj: dict) -> None:
-            b = json.dumps(obj).encode()
+            b = json.dumps(obj, ensure_ascii=False).encode()
             self.send_response(code)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(b)
 
-        def _body(self) -> dict:
+        def _body(self, limit: int = 65536) -> dict:
             n = int(self.headers.get("Content-Length", "0") or 0)
-            if n > 65536:
+            if n > limit:
                 raise ValueError("body too large")
-            return json.loads(self.rfile.read(n).decode() or "{}") if n else {}
+            b = json.loads(self.rfile.read(n).decode() or "{}") if n else {}
+            if not isinstance(b, dict):
+                raise ValueError("body must be an object")
+            return b
+
+        # -- v1.41 Mini App: static page (public, holds no data) and its API (Telegram initData of the allowed account)
+
+        def _static(self, name: str) -> None:
+            ctype, b = WEBAPP_FILES.get(name), None  # a fixed list of files: no path from the request reaches the disk
+            if ctype:
+                try:
+                    with open(os.path.join(WEBAPP_DIR, name), "rb") as f:
+                        b = f.read()
+                except OSError:
+                    pass
+            if b is None:
+                return self._send(404, {"error": "not found"})
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", WEBAPP_CSP)
+            self.end_headers()
+            self.wfile.write(b)
+
+        def _app_user(self) -> bool:
+            if app is None or not bot_token or allowed <= 0:
+                self._send(503, {"error": "The Mini App needs the Telegram bot settings on this service."})
+                return False
+            user = check_init_data(self.headers.get("X-Telegram-Init-Data", ""), bot_token)
+            if user is None:
+                self._send(401, {"error": "Open VN Library from the bot in Telegram (the session is missing or expired)."})
+                return False
+            if user["id"] != allowed:
+                log.info("Mini App call from an unauthorized account refused")
+                self._send(403, {"error": "This VN Library belongs to another Telegram account."})
+                return False
+            return True
+
+        def _app_get(self, path: str, query: dict) -> None:
+            if not self._app_user():
+                return
+            if path == "/app/api/search":
+                return self._send(*app.search((query.get("q") or [""])[0]))
+            if (m := re.fullmatch(r"/app/api/vn/(v\d+)", path)):
+                return self._send(*app.details(m.group(1)))
+            if path == "/app/api/queue":
+                return self._send(*app.queue())
+            if path == "/app/api/want":
+                return self._send(*app.want())
+            self._send(404, {"error": "not found"})
 
         def do_GET(self):
-            path = urllib.parse.urlparse(self.path).path
+            u = urllib.parse.urlparse(self.path)
+            path = u.path
             if path == "/healthz":  # liveness only: no token needed, nothing about the queue
                 return self._send(200, {"ok": True})
+            if path == "/app":
+                self.send_response(301)
+                self.send_header("Location", "/app/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if path.startswith("/app/api/"):
+                return self._app_get(path, urllib.parse.parse_qs(u.query))
+            if path.startswith("/app/"):
+                return self._static(path[5:] or "index.html")
             if not self._auth():
                 return
             if path == "/v1/health":
@@ -772,7 +1167,29 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict):
                 return self._send(200, {"items": store.open_items()})
             self._send(404, {"error": "not found"})
 
+        def do_PUT(self):
+            if urllib.parse.urlparse(self.path).path != "/v1/want":
+                return self._send(404, {"error": "not found"})
+            if not self._auth():
+                return
+            try:  # v1.41: the launcher's read-only copy of Want to read, after a successful sync
+                items, gen = clean_want_snapshot(self._body(8 * 1024 * 1024))
+            except (ValueError, json.JSONDecodeError) as e:
+                return self._send(400, {"error": f"bad body: {e}"})
+            store.put_want(items, gen)
+            log.info("Want to read snapshot: %d title(s)", len(items))
+            self._send(200, {"ok": True, "count": len(items)})
+
         def do_POST(self):
+            path = urllib.parse.urlparse(self.path).path
+            if path == "/app/api/add":
+                if not self._app_user():
+                    return
+                try:
+                    body = self._body(4096)
+                except (ValueError, json.JSONDecodeError):
+                    return self._send(400, {"error": "bad body"})
+                return self._send(*app.add(body))
             if not self._auth():
                 return
             m = re.fullmatch(r"/v1/items/(\d+)/(ack|note)", urllib.parse.urlparse(self.path).path)
@@ -920,6 +1337,13 @@ def env_config(env=None) -> dict:
     cfg["vndb_api_base"] = get("VNDB_API_BASE") or "https://api.vndb.org/kana"
     cfg["notify_on_import"] = _flag(env.get("VNL_NOTIFY_ON_IMPORT"), True)
     cfg["show_explicit_covers"] = _flag(env.get("VNL_SHOW_EXPLICIT_COVERS"), False)
+    # v1.41 the Mini App's address (Telegram opens only HTTPS): VNL_PUBLIC_URL, else the Railway domain
+    pub = get("VNL_PUBLIC_URL") or (f"https://{get('RAILWAY_PUBLIC_DOMAIN')}" if get("RAILWAY_PUBLIC_DOMAIN") else "")
+    if pub:
+        if not pub.startswith("https://"):
+            raise ConfigError("VNL_PUBLIC_URL must start with https:// (Telegram opens Mini Apps over HTTPS only)")
+        cfg["miniapp_url"] = pub.rstrip("/") + "/app/"
+    cfg["miniapp_menu"] = _flag(env.get("VNL_MINIAPP_MENU"), True)
     return cfg
 
 
@@ -998,21 +1422,42 @@ def _stop_on_sigterm() -> None:
         pass
 
 
+def set_menu_button(store: Store, tg, chat_id: int, app_url: str | None) -> None:
+    """v1.41: the chat's menu button opens the Mini App (only the allowed account's chat). Without an address, a button this
+    service set earlier goes back to Telegram's default (the command list), so turning the Mini App off leaves no dead button."""
+    if app_url:
+        if tg._try("setChatMenuButton", {"chat_id": chat_id, "menu_button": {"type": "web_app", "text": "Open VN Library", "web_app": {"url": app_url}}}):
+            with store._lock:
+                store.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('menu_button',?)", (app_url,))
+            log.info("Menu button opens the Mini App at %s", app_url)
+    elif store.meta("menu_button"):
+        if tg._try("setChatMenuButton", {"chat_id": chat_id, "menu_button": {"type": "default"}}):
+            with store._lock:
+                store.db.execute("DELETE FROM meta WHERE k='menu_button'")
+            log.info("Menu button reset to the command list")
+
+
 def serve(cfg: dict, tls_cert: str | None = None, tls_key: str | None = None) -> int:
     store = Store(cfg["db_path"], int(cfg.get("first_item_id") or 1))
     tg = None
+    app = None
     stop = threading.Event()
     if cfg.get("telegram_token") and not str(cfg["telegram_token"]).startswith("PASTE") and int(cfg.get("allowed_user_id") or 0) > 0:
         tg = Telegram(cfg["telegram_token"], cfg["telegram_api_base"])
-        bot = Bot(store, tg, int(cfg["allowed_user_id"]), Vndb(cfg["vndb_api_base"]), bool(cfg.get("show_explicit_covers", False)))
+        vndb = Vndb(cfg["vndb_api_base"])
+        show_explicit = bool(cfg.get("show_explicit_covers", False))
+        app_url = cfg.get("miniapp_url") if cfg.get("miniapp_menu", True) else None
+        app = MiniApp(store, vndb, int(cfg["allowed_user_id"]), show_explicit)
+        bot = Bot(store, tg, int(cfg["allowed_user_id"]), vndb, show_explicit, app_url)
         tg._try("setMyCommands", {"commands": [{"command": "start", "description": "Menu: Search VNDB, Queue"},
                                                {"command": "queue", "description": "What is waiting and what was imported"}]})
+        set_menu_button(store, tg, int(cfg["allowed_user_id"]), app_url)
         threading.Thread(target=poll_forever, args=(store, tg, bot, stop), daemon=True, name="telegram").start()
         log.info("Telegram polling started for one authorized account")
     else:
         log.warning("Telegram not configured: API only")
     host, port = cfg["listen"].rsplit(":", 1)
-    httpd = ThreadingHTTPServer((host, int(port)), make_handler(store, tg, cfg))
+    httpd = ThreadingHTTPServer((host, int(port)), make_handler(store, tg, cfg, app))
     if tls_cert:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(tls_cert, tls_key)

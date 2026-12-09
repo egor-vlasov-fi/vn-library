@@ -7,6 +7,8 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 COPY vnl_inbox.py /app/vnl_inbox.py
+# v1.41 the Telegram Mini App (static page served by the same process at /app/)
+COPY webapp/ /app/webapp/
 
 # Runs as root so it can write the Railway volume (mounted root-owned at /data); the image holds no secrets.
 CMD ["python3", "-I", "/app/vnl_inbox.py", "serve"]
