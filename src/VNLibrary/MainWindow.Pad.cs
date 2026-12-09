@@ -179,6 +179,7 @@ public partial class MainWindow : IPadHost
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
 #if DEBUG
         if (verb == "fx") { DebugFx(name); return; } // v1.38.2 measurement only: render tier, effects off by kind
+        if (verb == "hide" && FindName(name) is UIElement hu) { hu.Visibility = Visibility.Hidden; Log.Info($"Debug hide: {name}"); return; } // v1.38.3 measurement only
 #endif
         FrameworkElement? found = null;
         bool Match(string an) => name.EndsWith('*') ? an.StartsWith(name[..^1], StringComparison.Ordinal) : an == name;

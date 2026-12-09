@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using VNLibrary.Core;
 using VNLibrary.Core.Models;
@@ -96,13 +97,174 @@ public partial class MainWindow
 
         private static Image Make()
         {
-            var img = new Image { Stretch = Stretch.Fill, Opacity = 0, IsHitTestVisible = false, Effect = new BlurEffect { Radius = 90, RenderingBias = RenderingBias.Performance } };
+            var img = new Image { Stretch = Stretch.Fill, Opacity = 0, IsHitTestVisible = false };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.Linear);
-            // brightest right behind the picture, gone at the edge: it never reaches across the page
-            img.OpacityMask = new RadialGradientBrush(new GradientStopCollection { new(Colors.White, 0), new(Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF), 0.52), new(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF), 0.8), new(Colors.Transparent, 1) })
-            { RadiusX = 0.5, RadiusY = 0.5, Center = new Point(0.5, 0.5), GradientOrigin = new Point(0.5, 0.5) };
+            if (DebugNoFx("glowbake")) { img.Effect = new BlurEffect { Radius = 90, RenderingBias = RenderingBias.Performance }; img.OpacityMask = GlowMask; } // measurement only: the v1.38.2 live blur
             return img;
         }
+
+        /// <summary>Brightest right behind the picture, gone at the edge: it never reaches across the page.</summary>
+        private static readonly RadialGradientBrush GlowMask = Frozen(new RadialGradientBrush(new GradientStopCollection { new(Colors.White, 0), new(Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF), 0.52), new(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF), 0.8), new(Colors.Transparent, 1) })
+            { RadiusX = 0.5, RadiusY = 0.5, Center = new Point(0.5, 0.5), GradientOrigin = new Point(0.5, 0.5) });
+        private static T Frozen<T>(T f) where T : Freezable { f.Freeze(); return f; }
+
+        /// <summary>
+        /// v1.38.3 the glow as a finished picture. Until v1.38.2 each layer was the 14 px thumbnail stretched to the glow's size with a
+        /// live BlurEffect (radius 90) and a radial OpacityMask: WPF re-ran that blur and mask on every frame in which anything over
+        /// or under it moved, ~10–20 ms of render-thread work per frame at 4K. Details' open (a cached large screenshot lights up
+        /// during the slide), its Back, and Want to read's Previous / Next (two layers cross-fading under the moving page) then
+        /// presented at 30–55 fps. The same blur and mask are now drawn once, small (192 px wide, in the glow's proportions),
+        /// and the layers only scale and fade a plain bitmap. A soft gradient upscales without visible change.
+        /// </summary>
+        internal static BitmapSource Baked(BitmapSource soft, Rect glow)
+        {
+            const int bw = 192;
+            int bh = Math.Clamp((int)Math.Round(bw * glow.Height / Math.Max(1, glow.Width)), 24, 640);
+            double radius = Math.Clamp(90 * bw / Math.Max(1, glow.Width), 2, 60); // the old 90 (in the glow's own units) at this size
+            int rkey = (int)Math.Round(radius * 2);
+            var key = (bh << 8) | rkey;
+            lock (BakedCache)
+            {
+                var byShape = BakedCache.GetOrCreateValue(soft);
+                if (byShape.TryGetValue(key, out var hit)) return hit;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var done = DebugNoFx("glowrtb") ? BakeWithEffect(soft, bw, bh, rkey / 2.0) : BakePixels(soft, bw, bh, rkey / 2.0);
+                BakeMs += sw.Elapsed.TotalMilliseconds; Bakes++;
+#if DEBUG
+                if (DebugNoFx("glowcmp")) Compare(done, BakeWithEffect(soft, bw, bh, rkey / 2.0), $"{bw}x{bh} r{rkey / 2.0}");
+#endif
+                if (byShape.Count > 8) byShape.Clear(); // a handful of shapes per picture (rails, Details, the gallery)
+                byShape[key] = done;
+                return done;
+            }
+        }
+
+        /// <summary>
+        /// The glow in plain arithmetic (well under a millisecond): the thumbnail stretched with bilinear filtering (WPF's Linear),
+        /// a Gaussian blur (three box passes; transparent beyond the edges, as the old effect's spill was cut at the layer's box)
+        /// and the radial fade. Frozen, so it can be shown anywhere.
+        /// </summary>
+        private static BitmapSource BakePixels(BitmapSource soft, int bw, int bh, double radius)
+        {
+            int tw = soft.PixelWidth, th = soft.PixelHeight;
+            var sp = TinyPixels.GetValue(soft, s =>
+            {
+                // read once per picture: the thumbnail is a lazy scaler over the full picture (each read scales it again)
+                BitmapSource src = s.Format == PixelFormats.Pbgra32 ? s : new FormatConvertedBitmap(s, PixelFormats.Pbgra32, null, 0);
+                var px = new byte[s.PixelWidth * s.PixelHeight * 4];
+                src.CopyPixels(px, s.PixelWidth * 4, 0);
+                return px;
+            });
+            var a = new float[bw * bh * 4];
+            for (int y = 0; y < bh; y++)
+            {
+                double sy = Math.Clamp((y + 0.5) * th / bh - 0.5, 0, th - 1);
+                int y0 = (int)sy, y1 = Math.Min(th - 1, y0 + 1); float fy = (float)(sy - y0);
+                for (int x = 0; x < bw; x++)
+                {
+                    double sx = Math.Clamp((x + 0.5) * tw / bw - 0.5, 0, tw - 1);
+                    int x0 = (int)sx, x1 = Math.Min(tw - 1, x0 + 1); float fx = (float)(sx - x0);
+                    for (int c = 0; c < 4; c++)
+                    {
+                        float top = sp[(y0 * tw + x0) * 4 + c] * (1 - fx) + sp[(y0 * tw + x1) * 4 + c] * fx;
+                        float bot = sp[(y1 * tw + x0) * 4 + c] * (1 - fx) + sp[(y1 * tw + x1) * 4 + c] * fx;
+                        a[(y * bw + x) * 4 + c] = top * (1 - fy) + bot * fy;
+                    }
+                }
+            }
+            // Gaussian (sigma = radius / 3, as WPF's BlurEffect) as three box blurs
+            double sigma = radius / 3;
+            int n = 3;
+            double wIdeal = Math.Sqrt(12 * sigma * sigma / n + 1);
+            int wl = (int)Math.Floor(wIdeal); if (wl % 2 == 0) wl--;
+            int m = (int)Math.Round((12 * sigma * sigma - n * wl * wl - 4 * n * wl - 3 * n) / (-4.0 * wl - 4));
+            var b = new float[a.Length];
+            for (int i = 0; i < n; i++)
+            {
+                int r = ((i < m ? wl : wl + 2) - 1) / 2;
+                if (r <= 0) continue;
+                Box(a, b, bw, bh, r, horizontal: true);
+                Box(b, a, bw, bh, r, horizontal: false);
+            }
+            // the radial fade: brightest in the middle, gone at the box's edge (same stops as the old OpacityMask)
+            var outp = new byte[a.Length];
+            for (int y = 0; y < bh; y++)
+                for (int x = 0; x < bw; x++)
+                {
+                    double dx = ((x + 0.5) / bw - 0.5) / 0.5, dy = ((y + 0.5) / bh - 0.5) / 0.5;
+                    double k = MaskAt(Math.Sqrt(dx * dx + dy * dy));
+                    for (int c = 0; c < 4; c++) outp[(y * bw + x) * 4 + c] = (byte)Math.Clamp(Math.Round(a[(y * bw + x) * 4 + c] * k), 0, 255);
+                }
+            var bmp = BitmapSource.Create(bw, bh, 96, 96, PixelFormats.Pbgra32, null, outp, bw * 4);
+            bmp.Freeze();
+            return bmp;
+        }
+
+        private static double MaskAt(double d)
+        {
+            (double At, double A)[] stops = [(0, 1), (0.52, 0xD0 / 255.0), (0.8, 0x48 / 255.0), (1, 0)];
+            if (d >= 1) return 0;
+            for (int i = 1; i < stops.Length; i++)
+                if (d <= stops[i].At) { double t = (d - stops[i - 1].At) / (stops[i].At - stops[i - 1].At); return stops[i - 1].A + (stops[i].A - stops[i - 1].A) * t; }
+            return 0;
+        }
+
+        /// <summary>One box-blur pass (radius r) along rows or columns, four channels at once; outside the picture counts as transparent.</summary>
+        private static void Box(float[] from, float[] to, int w, int h, int r, bool horizontal)
+        {
+            int len = horizontal ? w : h, lines = horizontal ? h : w;
+            int step = horizontal ? 4 : w * 4; // distance between neighbours along the pass
+            float inv = 1f / (2 * r + 1);
+            for (int l = 0; l < lines; l++)
+            {
+                int start = horizontal ? l * w * 4 : l * 4;
+                float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+                for (int i = 0; i <= r && i < len; i++) { int k = start + i * step; s0 += from[k]; s1 += from[k + 1]; s2 += from[k + 2]; s3 += from[k + 3]; }
+                for (int i = 0; i < len; i++)
+                {
+                    int o = start + i * step;
+                    to[o] = s0 * inv; to[o + 1] = s1 * inv; to[o + 2] = s2 * inv; to[o + 3] = s3 * inv;
+                    int add = i + r + 1, sub = i - r;
+                    if (add < len) { int k = start + add * step; s0 += from[k]; s1 += from[k + 1]; s2 += from[k + 2]; s3 += from[k + 3]; }
+                    if (sub >= 0) { int k = start + sub * step; s0 -= from[k]; s1 -= from[k + 1]; s2 -= from[k + 2]; s3 -= from[k + 3]; }
+                }
+            }
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<BitmapSource, byte[]> TinyPixels = new();
+
+        /// <summary>The same picture through WPF's own BlurEffect and OpacityMask (software rendering, several ms): the reference.</summary>
+        private static BitmapSource BakeWithEffect(BitmapSource soft, int bw, int bh, double radius)
+        {
+            var blur = new DrawingVisual { Effect = new BlurEffect { Radius = radius, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Quality } };
+            RenderOptions.SetBitmapScalingMode(blur, BitmapScalingMode.Linear);
+            using (var dc = blur.RenderOpen()) dc.DrawImage(soft, new Rect(0, 0, bw, bh));
+            var blurred = new RenderTargetBitmap(bw, bh, 96, 96, PixelFormats.Pbgra32);
+            blurred.Render(blur);
+            blurred.Freeze();
+            var masked = new DrawingVisual();
+            using (var dc = masked.RenderOpen()) { dc.PushOpacityMask(GlowMask); dc.DrawImage(blurred, new Rect(0, 0, bw, bh)); dc.Pop(); }
+            var done = new RenderTargetBitmap(bw, bh, 96, 96, PixelFormats.Pbgra32);
+            done.Render(masked);
+            done.Freeze();
+            return done;
+        }
+
+#if DEBUG
+        /// <summary>v1.38.3 measurement only: how far the arithmetic glow is from WPF's effect-rendered one (0–255 per channel).</summary>
+        private static void Compare(BitmapSource mine, BitmapSource reference, string what)
+        {
+            int w = mine.PixelWidth, h = mine.PixelHeight;
+            var p = new byte[w * h * 4]; var q = new byte[w * h * 4];
+            mine.CopyPixels(p, w * 4, 0); reference.CopyPixels(q, w * 4, 0);
+            long sum = 0; int max = 0; long sa = 0, sb = 0;
+            for (int i = 0; i < p.Length; i++) { int d = Math.Abs(p[i] - q[i]); sum += d; max = Math.Max(max, d); if (i % 4 == 3) { sa += p[i]; sb += q[i]; } }
+            Log.Info($"Debug glow compare {what}: mean diff {(double)sum / p.Length:0.00}, max {max}, mean alpha {(double)sa / (w * h):0.0} vs {(double)sb / (w * h):0.0}");
+        }
+#endif
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<BitmapSource, Dictionary<int, BitmapSource>> BakedCache = new();
+        internal static double BakeMs; internal static int Bakes;
 
         /// <param name="picture">Bounds of the sharp picture in the layer's coordinates.</param>
         public void Show(ImageSource? source, Rect picture, double strength, int ms)
@@ -117,13 +279,17 @@ public partial class MainWindow
             if (ReferenceEquals(_shown, soft))
             {
                 // the same picture moved (a rail glided): follow it
-                if (r != _at) { Place(front, r); _at = r; }
+                if (r != _at)
+                {
+                    if (!DebugNoFx("glowbake") && (Math.Abs(r.Width - _at.Width) > 1 || Math.Abs(r.Height - _at.Height) > 1)) front.Source = Baked((BitmapSource)soft, r); // v1.38.3 its shape changed
+                    Place(front, r); _at = r;
+                }
                 return;
             }
             var next = _frontA ? _b : _a;
             _frontA = !_frontA;
             _shown = soft; _at = r;
-            next.Source = soft;
+            next.Source = DebugNoFx("glowbake") ? soft : Baked(soft, r);
             Place(next, r);
             Fade(next, strength, ms);
             Fade(front, 0, ms);
@@ -196,7 +362,7 @@ public partial class MainWindow
 
         void Update(ref ArtGlow? glow, Panel host, int index, Image img, bool open)
         {
-            if (!LightingOn || !open || img.Source is null) { glow?.Hide(GlowMs); return; }
+            if (!LightingOn || !open || img.Source is null || DebugNoFx("glow")) { glow?.Hide(GlowMs); return; }
             var g = GlowIn(ref glow, host, index);
             if (BoundsIn(img, g.Layer) is not { } cell) { g.Hide(GlowMs); return; }
             // Stretch=Uniform: the picture is centred in its cell

@@ -146,7 +146,7 @@ public partial class MainWindow
             if (afterEnter is not null) { _tvStarting = false; afterEnter(); }
             else OpenTvStart();
         }, DispatcherPriority.Loaded);
-        Fade(TvRoot, 0, 1, 220, zoom: true, done: null);
+        Fade(TvRoot, 0, 1, 220, zoom: true, done: null, after: () => CoverDeskUnderTv(true)); // v1.38.3
         // v1.20: once TV Mode has settled, prepare the Details panel so its first opening is as smooth as later ones.
         var warm = new DispatcherTimer(TimeSpan.FromMilliseconds(700), DispatcherPriority.ApplicationIdle, (s, _) => { ((DispatcherTimer)s!).Stop(); WarmTvDetails(); }, Dispatcher);
         warm.Start();
@@ -170,6 +170,7 @@ public partial class MainWindow
         SetSoundsHalted(true, "TV Mode off"); // v1.28 interface sounds stop with TV Mode
         ShowTvPointer("leaving TV Mode");
         ClosePicker("leaving TV Mode", refocus: false);
+        CoverDeskUnderTv(false); // v1.38.3 the desktop's backdrop shows through the fading TV screen again
         Fade(TvRoot, 1, 0, 160, zoom: true, done: () =>
         {
             _tv = false;
@@ -207,13 +208,29 @@ public partial class MainWindow
     }
 
     /// <summary>A short fade (and a slight zoom for the TV layer); instant when Windows animation effects are off.</summary>
-    private void Fade(UIElement el, double from, double to, int ms, bool zoom, Action? done)
+    /// <summary>
+    /// v1.38.3 the desktop window's backdrop (artwork, glass, gradients) under TV Mode. TV Mode's root is opaque, so once its
+    /// entrance has finished nothing of the desktop backdrop can be seen, but WPF still drew it under every TV frame that
+    /// changed (it doesn't skip what an opaque layer covers): several full-screen picture layers per frame at 4K during each
+    /// Details slide and title switch. It is hidden (kept in layout and up to date) while TV Mode fully covers it.
+    /// </summary>
+    private void CoverDeskUnderTv(bool covered)
+    {
+        if (covered && (!_tv || TvRoot.Visibility != Visibility.Visible || TvRoot.Opacity < 1)) return;
+        var want = covered ? Visibility.Hidden : Visibility.Visible;
+        if (BackdropHost.Visibility == want) return;
+        BackdropHost.Visibility = want;
+        Log.Info($"TV Mode: desktop backdrop {(covered ? "hidden under the TV screen" : "shown again")}");
+    }
+
+    private void Fade(UIElement el, double from, double to, int ms, bool zoom, Action? done, Action? after = null)
     {
         if (!Animate)
         {
             el.BeginAnimation(OpacityProperty, null);
             el.Opacity = to;
             done?.Invoke();
+            after?.Invoke();
             return;
         }
         _tvTransition = done is not null || _tvTransition;
@@ -225,6 +242,7 @@ public partial class MainWindow
             el.BeginAnimation(OpacityProperty, null);
             el.Opacity = to;
             if (done is not null) { _tvTransition = false; done(); }
+            after?.Invoke();
         };
         if (zoom)
         {

@@ -585,6 +585,7 @@ public partial class MainWindow
         int frames = 0;
         var gaps = new List<int>();
         int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+        int bakes0 = ArtGlow.Bakes; double bakeMs0 = ArtGlow.BakeMs; // v1.38.3
         TimeSpan lastStamp = TimeSpan.Zero;
         // Any UI-thread operation over 40 ms meanwhile is named in the log (what blocked the slide).
         var slow = new List<string>();
@@ -622,7 +623,7 @@ public partial class MainWindow
                 Dispatcher.Hooks.OperationStarted -= onStart;
                 Dispatcher.Hooks.OperationCompleted -= onDone;
                 LayoutUpdated -= onLayout;
-                Log.Info($"Timing: {what}{(LegacyDetails ? " [smoothing off]" : "")}: UI work {uiMs:0} ms, first frame after {firstFrame:0} ms, {frames} frames during the {durationMs} ms slide, longest frame gap {worst:0} ms, GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}; gaps {string.Join(" ", gaps)}{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}{(passes.Count > 0 ? $"; long passes: {string.Join(" ", passes)}" : "")}");
+                Log.Info($"Timing: {what}{(LegacyDetails ? " [smoothing off]" : "")}: UI work {uiMs:0} ms, first frame after {firstFrame:0} ms, {frames} frames during the {durationMs} ms slide, longest frame gap {worst:0} ms, GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}; gaps {string.Join(" ", gaps)}{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}{(passes.Count > 0 ? $"; long passes: {string.Join(" ", passes)}" : "")}{(ArtGlow.Bakes > bakes0 ? $"; glow pictures made {ArtGlow.Bakes - bakes0} ({ArtGlow.BakeMs - bakeMs0:0.0} ms)" : "")}");
                 return;
             }
             if (firstFrame < 0) firstFrame = now;

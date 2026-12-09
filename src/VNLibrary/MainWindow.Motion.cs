@@ -59,12 +59,16 @@ public partial class MainWindow
     }
 
     /// <summary>Panels, menus and sheets: a short fade with a small rise (from 0 opacity).</summary>
-    private void PanelEntrance(FrameworkElement el, int subtleMs = 160, double rise = 12)
+    /// <param name="cache">v1.38.3 composite the panel as one texture (at the TV scale) while it moves, then draw it live again:
+    /// for a large panel whose content stays put during the entrance (Want to read's Details on Previous / Next).</param>
+    private void PanelEntrance(FrameworkElement el, int subtleMs = 160, double rise = 12, bool cache = false)
     {
         var level = TvMotion;
         if (level == MotionLevel.Off) { StopMotion(el); return; }
         var dur = Ms(subtleMs);
-        el.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = MotionEase });
+        var fade = new DoubleAnimation(0, 1, dur) { EasingFunction = MotionEase };
+        if (cache) SlideCache(el, fade, inTvScale: true);
+        el.BeginAnimation(OpacityProperty, fade);
         var (tt, st) = MotionTransforms(el);
         tt.BeginAnimation(TranslateTransform.XProperty, null);
         tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, rise), 0, dur) { EasingFunction = MotionEase });
