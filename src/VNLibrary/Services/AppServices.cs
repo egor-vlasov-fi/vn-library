@@ -38,6 +38,7 @@ public sealed class AppServices
         Paths = paths;
         Store = new LibraryStore(paths);
         Settings = Store.LoadSettings();
+        Core.Vndb.ArtFilter.HideNsfw = Settings.HideNsfwArtwork; // v1.39 opt-in artwork filter
         Store.ClearDownloads();
     }
 

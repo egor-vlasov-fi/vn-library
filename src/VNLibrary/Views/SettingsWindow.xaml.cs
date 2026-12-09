@@ -28,6 +28,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         _openGameProfile = openGameProfile;
         TiltCheck.IsChecked = App.Services.Settings.TiltEnabled;
         GlassCheck.IsChecked = App.Services.Settings.GlassEnabled;
+        HideNsfwCheck.IsChecked = App.Services.Settings.HideNsfwArtwork; // v1.39
         TextSizeSlider.Value = Math.Round(TextScale.UserScale * 100);
         UpdateTextSizeUi();
         // v1.19: a compact categorized window; larger text sizes get a larger window, never beyond the screen (the section scrolls).
@@ -150,6 +151,19 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         App.Services.SaveSettings();
         Core.Log.Info($"Settings: frosted glass {(App.Services.Settings.GlassEnabled ? "on" : "off")}");
         (Owner as MainWindow)?.ApplyVisualSettings();
+    }
+
+    /// <summary>v1.39 Hide NSFW artwork: saved at once; pages showing covers and screenshots follow.</summary>
+    private void HideNsfw_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        bool on = HideNsfwCheck.IsChecked == true;
+        if (App.Services.Settings.HideNsfwArtwork == on) return;
+        App.Services.Settings.HideNsfwArtwork = on;
+        App.Services.SaveSettings();
+        Core.Vndb.ArtFilter.HideNsfw = on;
+        Core.Log.Info($"Settings: Hide NSFW artwork {(on ? "on" : "off")}");
+        (Owner as MainWindow ?? Application.Current?.MainWindow as MainWindow)?.OnArtFilterChanged();
     }
 
     /// <summary>Live: every VN Library window (this one included) resizes its text while the slider moves; saved shortly after.</summary>

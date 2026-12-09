@@ -88,6 +88,10 @@
                 <MenuItem Header="Technical details" Click="MenuDetails_Click" AutomationProperties.Name="Technical details">
                     <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE946;" FontSize="14" /></MenuItem.Icon>
                 </MenuItem>
+                <!-- v1.39 demo or full game: the user's correction when metadata is missing or wrong -->
+                <MenuItem Tag="demo" Header="Mark as demo" Click="MenuDemo_Click" AutomationProperties.Name="Mark as demo">
+                    <MenuItem.Icon><TextBlock Style="{StaticResource Icon}" Text="&#xE7C1;" FontSize="14" /></MenuItem.Icon>
+                </MenuItem>
             </MenuItem>
         </ContextMenu>
 
@@ -132,6 +136,8 @@
                                 <c:TiltPoster x:Name="Poster" Source="{Binding Cover}" CornerRadius="10" GlowBrush="{DynamicResource AccentBrush}"
                                               AutomationProperties.AutomationId="Poster"
                                               TiltEnabled="{Binding DataContext.TiltEnabled, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                <!-- v1.39 DEMO ribbon in the upper-left corner (badges stay top-right) -->
+                                <c:DemoRibbon Fraction="0.36" Size="84" Visibility="{Binding IsDemo, Converter={StaticResource BoolVis}}" />
                                 <!-- Small badges: pinned (v1.13), then favorite -->
                                 <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,7,0" Orientation="Horizontal" IsHitTestVisible="False">
                                     <Border Width="24" Height="24" CornerRadius="12" Background="{DynamicResource T_D9150F11}" Margin="0,0,5,0"
@@ -2474,6 +2480,8 @@
                                                 <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontSize="26" TextWrapping="Wrap"
                                                            TextAlignment="Center" VerticalAlignment="Center" Margin="18" Foreground="{DynamicResource MutedBrush}" />
                                                 <Image Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                <!-- v1.39 DEMO ribbon (upper-left; the favourite star stays top-right) -->
+                                                <c:DemoRibbon Size="92" Visibility="{Binding IsDemo, Converter={StaticResource BoolVis}}" />
                                                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" CornerRadius="8" Padding="10,2,12,3" Background="{DynamicResource T_D9150F11}"
                                                         Visibility="{Binding IsRunning, Converter={StaticResource BoolVis}}">
                                                     <StackPanel Orientation="Horizontal">
@@ -3223,7 +3231,7 @@
                                 <TextBlock x:Name="TvDdSynLabel" DockPanel.Dock="Top" Text="Synopsis" FontSize="24" FontWeight="SemiBold" Margin="4,16,0,0" Foreground="{DynamicResource AccentHoverBrush}" Visibility="Collapsed" />
                                 <!-- v1.32 verified VNDB links only: "Previous work" (VNDB prequel) and "Sequel" -->
                                 <WrapPanel x:Name="TvDdActions" DockPanel.Dock="Bottom" Margin="0,16,0,0" AutomationProperties.Name="Actions" />
-                                <WrapPanel x:Name="TvDdLinks" DockPanel.Dock="Bottom" Margin="0,14,0,0" Visibility="Collapsed" AutomationProperties.Name="Related works" />
+                                <WrapPanel x:Name="TvDdLinks" DockPanel.Dock="Bottom" Margin="0,14,0,-18" Visibility="Collapsed" AutomationProperties.Name="Related works" />
                                 <Grid x:Name="TvDdSynHost" Margin="4,14,0,0">
                                     <ScrollViewer x:Name="TvDdSynScroll" VerticalAlignment="Top" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                                         <Button x:Name="TvDdSynStop" Tag="ddsyn" Style="{StaticResource TvPlainTarget}" Focusable="False" AutomationProperties.Name="Synopsis (Discover details)">

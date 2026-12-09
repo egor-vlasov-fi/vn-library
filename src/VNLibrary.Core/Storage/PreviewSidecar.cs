@@ -27,6 +27,7 @@ public sealed class PreviewSidecar
     [
         "favorite", "pinned", "readingStatus", "readingNote", "lastSessionSeconds", "aliases", "importedTitle",
         "bannerOrigin", "captureWithVnLibrary", "playTimeSeconds", "vndbExtra",
+        "demo", // v1.39
     ];
 
     /// <summary>Settings fields (JSON names) the stable build does not know. Keep in sync with <see cref="Models.AppSettings"/>.</summary>
@@ -43,6 +44,7 @@ public sealed class PreviewSidecar
         "tvSounds", "tvSoundVolume", // v1.28
         "collectionSort", "pinnedCollections", // v1.29
         "keepGameWindowsInOrder", "tvOledBlack", "tvCinematicLighting", "tvIdleScreen", "tvIdleMinutes", "tvIdleShowTitle", // v1.38
+        "hideNsfwArtwork", // v1.39
     ];
 
     /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>

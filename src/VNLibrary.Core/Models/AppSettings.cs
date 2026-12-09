@@ -91,6 +91,11 @@ public sealed class AppSettings
     /// screenshot (Details, gallery), close to the picture and fading into the background. Preview sidecar only.
     /// </summary>
     public bool TvCinematicLighting { get; set; }
+    /// <summary>
+    /// v1.39 Settings → Appearance "Hide NSFW artwork": off by default (covers and screenshots VNDB flags are shown like any other
+    /// artwork); on, they are hidden everywhere (the pre-v1.39 rule). A saved choice is always kept. Preview sidecar only.
+    /// </summary>
+    public bool HideNsfwArtwork { get; set; }
     /// <summary>v1.38 TV Mode idle screen (see <see cref="IdleScreen"/>): off by default. Preview sidecar only.</summary>
     public bool TvIdleScreen { get; set; }
     /// <summary>v1.38 minutes without input before the idle screen comes up (1 when first switched on).</summary>

@@ -70,7 +70,7 @@ public partial class MainWindow
             DataContext = vm,
             Width = RailCarousel.Geometry.Width,
             Height = RailCarousel.Geometry.Height,
-            Content = img,
+            Content = new Grid { Children = { img, DemoRibbonFor() } }, // v1.39 DEMO ribbon
         };
         AutomationProperties.SetName(b, vm.Title);
         b.Click += TvRailCover_Click;

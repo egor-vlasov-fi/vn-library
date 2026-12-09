@@ -205,8 +205,17 @@ public sealed class EntryViewModel : ObservableObject
         });
     }
 
+    /// <summary>v1.39 the artwork filter changed: the permitted screenshots are chosen again.</summary>
+    public void ResetGallery()
+    {
+        _gallery = null; _shotThumbs = null; _shotsRequested = false; _galleryFrom = Model.Vndb;
+        Raise(nameof(Gallery)); Raise(nameof(HasScreenshots)); Raise(nameof(ShotThumbs));
+    }
+
     // ---- v1.5: favorites and reading status ----
     public bool IsFavorite => Model.Favorite;
+    /// <summary>v1.39 a demo edition (DEMO ribbon on its poster; never counts as owning the full work).</summary>
+    public bool IsDemo => Model.IsDemo;
 
     private string _personalTags = "";
     /// <summary>v1.26 the edition's personal tags ("comfy, rainy day"); set by the window from the tag list.</summary>
@@ -446,7 +455,7 @@ public sealed class EntryViewModel : ObservableObject
                                   nameof(LastPlayedUtc), nameof(LastPlayedSort), nameof(HasBeenPlayed), nameof(LastPlayedText), nameof(EditionSourceText), nameof(CardMeta), nameof(ControllerShort),
                                   nameof(EditionSubtitle), nameof(HasEditionSubtitle), nameof(PlayedText), nameof(HasPlayedText), nameof(LastPlayedLong), nameof(HasLastPlayed),
                                   nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(ContinueMeta), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix), nameof(WorkLanguagesLead), nameof(WorkLanguagesRest), nameof(HasWorkLanguages), nameof(WorkLanguagesPrefix), nameof(EditionLanguages), nameof(HasEditionLanguages),
-                                  nameof(IsFavorite), nameof(IsPinned), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip),
+                                  nameof(IsFavorite), nameof(IsDemo), nameof(IsPinned), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip),
                                   nameof(StatusLabel), nameof(ReadingNote), nameof(HasNote), nameof(NoteActionText), nameof(RecentMeta),
                                   nameof(PlatformText), nameof(EditionIsGeneric), nameof(DetailsEditionText), nameof(PlayInfoText), nameof(HasPlayInfo),
                                   nameof(CoverPlayText), nameof(HasCoverPlayText), nameof(PlaySourceText), nameof(PlayInfoTooltip), nameof(PlayFromSteam),

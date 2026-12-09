@@ -106,7 +106,7 @@ public partial class MainWindow
                 bool wasAtEnd = e.VerticalOffset - e.VerticalChange >= (e.ExtentHeight - e.ExtentHeightChange) - (e.ViewportHeight - e.ViewportHeightChange) - 1;
                 Dispatcher.BeginInvoke(() =>
                 {
-                    if (PadNavigator.FocusOf(this) is Button fb && TvRefCards.IsAncestorOf(fb)) fb.BringIntoView(new Rect(-40, -24, fb.ActualWidth + 80, fb.ActualHeight + 54));
+                    if (PadNavigator.FocusOf(this) is Button fb && TvRefCards.IsAncestorOf(fb)) RevealRefCard(fb, "viewport changed");
                     else if (wasAtEnd) TvRefCardsScroll.ScrollToVerticalOffset(TvRefCardsScroll.ScrollableHeight);
                 }, DispatcherPriority.Loaded);
             };
@@ -328,7 +328,7 @@ public partial class MainWindow
             face.Children.Add(check);
             var b = new Button { Style = (Style)FindResource("TvRefCard"), Content = face, DataContext = tag };
             b.Click += (_, _) => ToggleRefTag(tag);
-            b.GotFocus += (_, _) => { _refCard = _refCards.IndexOf(b); b.BringIntoView(new Rect(-40, -24, b.ActualWidth + 80, b.ActualHeight + 54)); QueueTvHints(); };
+            b.GotFocus += (_, _) => { _refCard = _refCards.IndexOf(b); RevealRefCard(b, "focus"); QueueTvHints(); };
             _refCards.Add(b);
             TvRefCards.Children.Add(b);
             UpdateRefCard(b);
@@ -363,13 +363,41 @@ public partial class MainWindow
         Log.Info($"Refine bounds: viewport {sv.ViewportWidth:0}x{sv.ViewportHeight:0}, offset {sv.VerticalOffset:0.#} of {sv.ScrollableHeight:0.#}, extent {sv.ExtentHeight:0.#}; {_refCards.Count} cards; last card bottom {last.Bottom:0.#} (ring {last.Bottom + ring:0.#}) → {(last.Bottom + ring <= sv.ViewportHeight + 0.5 ? "inside" : $"CLIPPED by {last.Bottom + ring - sv.ViewportHeight:0.#}")}; focused {(f.IsEmpty ? "-" : $"{f.Top:0.#}..{f.Bottom:0.#}, ring {f.Top - ring:0.#}..{f.Bottom + ring:0.#}")}");
     }
 
+    /// <summary>
+    /// v1.39 the focused tag card and its whole focus ring in view. The last row scrolls the grid to its very end (the strip's
+    /// bottom margin holds the ring), so the bottom edges of Nakige / Utsuge never sit under the fixed search row; any other row
+    /// gets the least scroll that shows the card from 26 px above to 26 px below (ring 12 px + its glow).
+    /// </summary>
+    private void RevealRefCard(Button b, string how)
+    {
+        void Place()
+        {
+            var sv = TvRefCardsScroll;
+            if (!b.IsVisible || sv.ViewportHeight <= 0 || !TvRefCards.IsAncestorOf(b)) return;
+            Rect r;
+            try { r = b.TransformToAncestor(TvRefCards).TransformBounds(new Rect(0, 0, b.ActualWidth, b.ActualHeight)); } catch (InvalidOperationException) { return; }
+            double top = r.Top + TvRefCards.Margin.Top - 26, bottom = r.Bottom + TvRefCards.Margin.Top + 26;
+            bool lastRow = _refCards.Count > 0 && _refCards.All(c => c.TransformToAncestor(TvRefCards).Transform(new Point()).Y <= r.Top + 1);
+            double at = sv.VerticalOffset, to = at;
+            if (lastRow) to = sv.ScrollableHeight;
+            else if (bottom > at + sv.ViewportHeight) to = bottom - sv.ViewportHeight;
+            if (top < to) to = Math.Max(0, top);
+            if (Math.Abs(to - at) > 0.5) sv.ScrollToVerticalOffset(to);
+            if (DebugHooks) Log.Info($"Refine reveal ({how}): card {r.Top:0}–{r.Bottom:0}{(lastRow ? " (last row)" : "")}, offset {at:0.#} → {to:0.#} of {sv.ScrollableHeight:0.#}, viewport {sv.ViewportHeight:0}");
+        }
+        if (b.IsLoaded && b.ActualHeight > 0) Place();
+        Dispatcher.BeginInvoke(Place, DispatcherPriority.Loaded); // again once a rebuilt grid has its final layout
+    }
+
     /// <summary>v1.32 one size for every card: four across at Default UI (three at Large), a fixed height; never changed by selection.</summary>
+    /// <remarks>v1.39 every card's own right margin (30) and the strip's left margin (22) are counted: before, four columns were
+    /// planned but only three fitted, which added a row to scroll past. Height 168 → 160 (two-line names still fit).</remarks>
     private void SizeRefCards()
     {
-        double avail = TvRefCardsScroll.ActualWidth - 44;
-        int across = avail >= 4 * 290 + 3 * 30 ? 4 : 3;
-        double w = Math.Max(300, (avail - (across - 1) * 30 - 2) / across);
-        double h = 168;
+        double avail = TvRefCardsScroll.ActualWidth - TvRefCards.Margin.Left - 4;
+        int across = avail >= 4 * (290 + 30) ? 4 : 3;
+        double w = Math.Max(280, Math.Floor(avail / across) - 30);
+        double h = 160;
         h = Math.Round(h); w = Math.Round(w);
         if (_refCards.Count > 0 && Math.Abs(_refCards[0].Height - h) < 1 && Math.Abs(_refCards[0].Width - w) < 1) return;
         foreach (var c in _refCards) { c.Height = h; c.Width = w; }

@@ -103,6 +103,9 @@
                     <CheckBox x:Name="GlassCheck" Content="Frosted glass" Checked="Glass_Changed" Unchecked="Glass_Changed" AutomationProperties.Name="Frosted glass" />
                     <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,12" Text="The selected novel's artwork, softly blurred, behind the library. Covers, screenshots and text stay sharp." />
                     <CheckBox x:Name="TiltCheck" Content="Tilt covers toward the cursor" Checked="Tilt_Changed" Unchecked="Tilt_Changed" AutomationProperties.Name="Tilt covers toward the cursor" />
+                    <!-- v1.39 the artwork filter is opt-in -->
+                    <CheckBox x:Name="HideNsfwCheck" Content="Hide NSFW artwork" Margin="0,10,0,0" Checked="HideNsfw_Changed" Unchecked="HideNsfw_Changed" AutomationProperties.Name="Hide NSFW artwork" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,4" Text="Covers and screenshots VNDB flags as suggestive, explicit or brutal are hidden (a title tile instead). Off: they are shown like any other artwork." />
                     <CheckBox x:Name="BackgroundCheck" Content="Artwork colours behind the Library" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed"
                               AutomationProperties.Name="Artwork colours behind the Library" />
                     <CheckBox x:Name="ContinueBannerCheck" Content="Show Continue in Library" Margin="0,10,0,0" Checked="ContinueBanner_Changed" Unchecked="ContinueBanner_Changed"

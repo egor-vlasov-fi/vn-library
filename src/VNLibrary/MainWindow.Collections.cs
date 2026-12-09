@@ -190,7 +190,7 @@ public partial class MainWindow
             .OrderBy(g => g.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
         // Explicit likes only: favorites (never play time).
         var favorites = _vm.Entries.Where(x => x.Model.Favorite && !string.IsNullOrWhiteSpace(x.Model.VndbId)).Select(x => x.Model.VndbId!).Distinct().ToList();
-        var owned = _vm.Entries.Select(x => x.Model.VndbId).Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var owned = _vm.Entries.Where(x => !x.Model.IsDemo).Select(x => x.Model.VndbId).Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToHashSet(StringComparer.OrdinalIgnoreCase); // v1.39 a demo doesn't make the work owned
         Log.Info($"Discover opened ({how}){(referenceVnId is null ? "" : $" for {referenceVnId}")}: {games.Count} linked games, {favorites.Count} favorites");
         ShowDiscoverPage(games, favorites, owned, referenceVnId, PadNavigator.FocusOf(this) as FrameworkElement); // v1.24: a page of this window
     }

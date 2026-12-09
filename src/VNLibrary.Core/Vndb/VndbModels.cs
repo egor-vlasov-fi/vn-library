@@ -5,11 +5,43 @@ namespace VNLibrary.Core.Vndb;
 
 public sealed record VndbLanguage(string Code, bool Mtl = false);
 
+/// <summary>
+/// v1.39 the artwork filter is opt-in: Settings → Appearance → "Hide NSFW artwork" (off unless the user turned it on). When on,
+/// covers and screenshots VNDB flags (<see cref="VndbImage.IsSensitive"/>) are hidden everywhere as before v1.39; when off, they
+/// are shown like any other artwork. Set once at start-up and whenever the setting changes.
+/// </summary>
+public static class ArtFilter
+{
+    private static volatile bool _hide;
+    [ThreadStatic] private static bool? _override;
+
+    public static bool HideNsfw { get => _override ?? _hide; set => _hide = value; }
+
+    /// <summary>Tests: this thread sees the given value until disposed (tests run in parallel; the app's value is untouched).</summary>
+    public static IDisposable Override(bool hide)
+    {
+        var before = _override;
+        _override = hide;
+        return new Restore(() => _override = before);
+    }
+
+    private sealed class Restore(Action undo) : IDisposable { public void Dispose() => undo(); }
+
+    /// <summary>A cover / screenshot with these VNDB ratings is hidden now.</summary>
+    public static bool Hides(double sexual, double violence) => HideNsfw && IsFlagged(sexual, violence);
+
+    /// <summary>VNDB flags average ≥ 1 sexual (suggestive or explicit) or ≥ 1.5 violence (brutal).</summary>
+    public static bool IsFlagged(double sexual, double violence) => sexual >= 1 || violence >= 1.5;
+}
+
 public sealed record VndbImage(string Url, int Width, int Height, double Sexual, double Violence, string? Thumbnail = null, string? ReleaseId = null)
 {
     /// <summary>VNDB flags average ≥ 1 sexual (suggestive or explicit) or ≥ 1.5 violence (brutal).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool IsSensitive => Sexual >= 1 || Violence >= 1.5;
+    public bool IsSensitive => ArtFilter.IsFlagged(Sexual, Violence);
+    /// <summary>v1.39 flagged and the user chose Hide NSFW artwork: not shown (and not downloaded for display).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsHidden => ArtFilter.HideNsfw && IsSensitive;
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsFullWindowSize => Width >= 1280 && Height >= 720;
 }
@@ -84,7 +116,16 @@ public sealed record VndbRelease(
     string Id, string Title, string? AltTitle, string? Released,
     IReadOnlyList<VndbLanguage> Languages, IReadOnlyList<string> Platforms,
     IReadOnlyList<int> SteamAppIds, IReadOnlyList<(string Id, string Title)> Vns,
-    bool Patch = false, bool Official = true, bool Freeware = false, int? MinAge = null);
+    bool Patch = false, bool Official = true, bool Freeware = false, int? MinAge = null,
+    IReadOnlyDictionary<string, string>? RTypes = null)
+{
+    /// <summary>v1.39 VNDB's release type for one of its works ("complete", "partial", "trial"); null when VNDB didn't say.</summary>
+    public string? RTypeFor(string? vnId) =>
+        RTypes is not null && vnId is { Length: > 0 } && RTypes.TryGetValue(vnId.Trim().ToLowerInvariant(), out var t) ? t : null;
+
+    /// <summary>v1.39 a trial (demo) release of that work.</summary>
+    public bool IsTrialOf(string? vnId) => RTypeFor(vnId) == "trial";
+}
 
 /// <summary>
 /// Metadata cached locally per edition, so details show offline. Never overwrites the user's own

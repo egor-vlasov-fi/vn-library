@@ -727,7 +727,7 @@ public partial class MainWindow
             if (card is not null)
             {
                 var (matches, importable) = WantLinks(card.Item);
-                var primary = WantPage.Primary(matches.Count, importable.Count, card.Item.SteamAppIds.Count);
+                var primary = WantPrimaryFor(card.Item, matches, importable); // v1.39 demos aside; the full game's store page
                 string ptext = primary switch { WantPrimary.OpenInLibrary => "Open in Library", WantPrimary.ImportFromSteam => "Import from Steam…", WantPrimary.ViewOnSteam => "View on Steam", _ => "Open on VNDB" };
                 Add("wprimary", ptext, ptext, true, () => { if (!ReferenceEquals(_want, card)) ShowWant(card, keepScroll: true); if (primary == WantPrimary.OpenInLibrary) CloseTvDiscoverDetails("Open in Library"); WantPrimary_Click(this, new RoutedEventArgs()); });
                 if (synopsis is { Length: > 0 } && _ddSynCut)
@@ -754,8 +754,10 @@ public partial class MainWindow
             System.Windows.Automation.AutomationProperties.SetHelpText(sb, saved ? "Remove from Want to read" : "Save to Want to read");
         if (synopsis is { Length: > 0 } && _ddSynCut)
             Add("more", "Read more", "Read more of the synopsis", false, () => SetDdSynopsis(true, "Read more"));
-        if (mine.FirstOrDefault() is { } play) // an edition in the library (Launch reports a missing game itself)
-            Add("play", "Play", $"Play {play.Title}", false, () => Launch(play, "Discover details (TV)"));
+        // an edition in the library (Launch reports a missing game itself); v1.39 a demo only: "Play demo", the full game isn't owned
+        var fullMine = mine.Where(e => !e.Model.IsDemo).ToList();
+        if ((fullMine.FirstOrDefault() ?? mine.FirstOrDefault()) is { } play)
+            Add("play", play.Model.IsDemo ? "Play demo" : "Play", $"{(play.Model.IsDemo ? "Play demo" : "Play")} {play.Title}", false, () => Launch(play, "Discover details (TV)"));
         if (mine.Count > 0)
         {
             var e = mine.FirstOrDefault(x => _queue.Contains(x.Id)) ?? mine[0];
@@ -765,7 +767,7 @@ public partial class MainWindow
         // v1.31 last, so it never moves the other actions
         if (_ddFailed) Add("retry", "Retry", "Retry loading from VNDB", false, () => { Log.Info("TV Discover details: Retry"); ShowDd(); Dispatcher.BeginInvoke(FocusDdActions, DispatcherPriority.Loaded); });
 
-        if (mine.FirstOrDefault(e => e.Model.SteamAppId is int) is { Model.SteamAppId: int app })
+        if (fullMine.FirstOrDefault(e => e.Model.SteamAppId is int) is { Model.SteamAppId: int app }) // v1.39 never a demo's page
             Add("steam", "View on Steam", "View on Steam in the browser", false, () =>
             {
                 Log.Info($"TV Discover details: opening the Steam store page of app {app}");

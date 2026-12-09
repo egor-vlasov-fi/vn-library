@@ -177,6 +177,9 @@ public partial class MainWindow : IPadHost
         string verb = text[..colon], name = text[(colon + 1)..];
         if (verb == "refbounds") { LogRefBounds(); return; } // v1.38
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
+        if (verb == "dd" && DebugHooks) { _ = DebugOpenDiscoverDetails(name); return; } // v1.39 verification: Discover Details of one VNDB work
+        if (verb == "steamimport" && DebugHooks && int.TryParse(name, out int importApp)) { var ids = ImportFromSteam(importApp, this); Log.Info($"Debug: Steam import of {importApp}: {ids.Count} edition(s)"); return; } // v1.39 verification: the import dialog with the AppID ticked
+        if (verb == "demo" && DebugHooks) { _ = ClassifyDemosAsync("debug hook", force: true); return; } // v1.39 verification: check every edition again
 #if DEBUG
         if (verb == "fx") { DebugFx(name); return; } // v1.38.2 measurement only: render tier, effects off by kind
         if (verb == "hide" && FindName(name) is UIElement hu) { hu.Visibility = Visibility.Hidden; Log.Info($"Debug hide: {name}"); return; } // v1.38.3 measurement only

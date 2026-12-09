@@ -158,7 +158,7 @@ public partial class MainWindow
             row.Children.Add(label);
             row.Children.Add(new TextBlock { Text = l.Title, FontSize = 21, MaxWidth = 560, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
             row.Children.Add(new TextBlock { Text = "→", FontSize = 20, Margin = new Thickness(12, -2, 0, 0), VerticalAlignment = VerticalAlignment.Center });
-            var b = new Button { Style = (Style)FindResource("TvQuietButton"), Tag = "ddlink", Content = row, Height = 52, Padding = new Thickness(18, 0, 18, 0), Margin = new Thickness(0, 0, 14, 0), DataContext = l };
+            var b = new Button { Style = (Style)FindResource("TvQuietButton"), Tag = "ddlink", Content = row, Height = 52, Padding = new Thickness(18, 0, 18, 0), Margin = new Thickness(0, 0, 14, DdLinkRowGap), DataContext = l }; // v1.39 a gap below, for a wrapped row
             System.Windows.Automation.AutomationProperties.SetName(b, $"{l.Label}: {l.Title}");
             System.Windows.Automation.AutomationProperties.SetHelpText(b, $"Open {l.Label.ToLowerInvariant()}");
             b.Click += (_, _) => OpenDdLink(l, b);
@@ -199,7 +199,7 @@ public partial class MainWindow
         {
             if (!t.IsCompletedSuccessfully || t.Result is not { } got) { Log.Info($"TV Discover details: {l.Id} cover: work not loaded (fallback kept)"); return; }
             if (got.Image is not { } img) { Log.Info($"TV Discover details: {l.Id} cover: none on VNDB (fallback kept)"); return; }
-            if (img.IsSensitive) { Log.Info($"TV Discover details: {l.Id} cover: hidden by the content filter (fallback kept)"); return; }
+            if (img.IsHidden) { Log.Info($"TV Discover details: {l.Id} cover: hidden by the content filter (fallback kept)"); return; }
             string? url = new[] { img.Url, img.Thumbnail }.FirstOrDefault(u => u is { Length: > 0 } && Uri.TryCreate(u, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host.EndsWith("vndb.org"));
             if (url is null) { Log.Info($"TV Discover details: {l.Id} cover: no usable address (fallback kept)"); return; }
             _ = RemoteImages.LoadAsync(url, 460).ContinueWith(c =>

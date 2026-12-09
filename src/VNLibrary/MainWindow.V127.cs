@@ -315,7 +315,8 @@ public partial class MainWindow
             if (item.Children[0] is not Button { DataContext: Views.DiscoverRow r, Content: Grid face } || face.Children.OfType<Border>().FirstOrDefault(x => x.Tag is "badge") is not Border badge) continue;
             var mine = LibraryEditionsOf(r.Result.Vn.Id);
             int q = mine.Select(m => _queue.IndexOf(m.Id)).Where(i => i >= 0).DefaultIfEmpty(-1).Min();
-            string? text = q >= 0 ? $"Play Next #{q + 1}" : saved.Contains(r.Result.Vn.Id) ? "Saved" : r.Owned || mine.Count > 0 ? "In your library" : null;
+            bool full = mine.Any(m => !m.Model.IsDemo); // v1.39 a demo isn't the work
+            string? text = q >= 0 ? $"Play Next #{q + 1}" : saved.Contains(r.Result.Vn.Id) ? "Saved" : full || (r.Owned && mine.Count == 0) ? "In your library" : mine.Count > 0 ? "Demo in library" : null;
             ((TextBlock)badge.Child).Text = text ?? "";
             badge.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -550,7 +551,7 @@ public partial class MainWindow
         }
         rows.Add(new(null, false, "Details", false, "Details: synopsis, screenshots and actions", () => Dispatcher.BeginInvoke(() => OpenTvDiscoverDetails(r, "actions menu"), DispatcherPriority.Loaded)) { Glyph = "\uE946", Key = "details" }); // v1.30
         rows.Add(new(null, false, "Open on VNDB", false, "Open on VNDB in the browser", () => { d.OpenOnVndb(r); Back(); }) { Glyph = "", Key = "vndb" });
-        string sub = r.Reason + (mine.Count > 0 ? " · In your library" : "");
+        string sub = r.Reason + (mine.Any(m => !m.Model.IsDemo) ? " · In your library" : mine.Count > 0 ? " · Demo in library" : "");
         Log.Info($"TV Discover: actions for {r.Result.Vn.Id} '{r.Title}' ({(saved ? "saved" : "not saved")}, {mine.Count} edition(s) owned)");
         OpenTvSheet(r.Title, sub, rows, anchor, "discover suggestion", focusKey: focusKey, onCancel: Back, width: TvMenuWidth);
     }

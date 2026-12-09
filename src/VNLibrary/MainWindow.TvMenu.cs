@@ -2,6 +2,7 @@
 using System.Windows.Threading;
 using VNLibrary.Core;
 using VNLibrary.Core.Models;
+using VNLibrary.Core.Saves;
 using VNLibrary.Services;
 using VNLibrary.ViewModels;
 using VNLibrary.Views;
@@ -40,36 +41,52 @@ public partial class MainWindow
         int queued = _queue.IndexOf(vm.Id);
         int inCollections = _vm.Collections.Of(vm.Id).Count();
         bool hasStatus = vm.HasStatus;
-        var rows = new List<SheetRow>
+        // v1.39 opened as the main game menu's More actions: Play, Details, Play Next and Controller settings are already there, so
+        // they aren't repeated; Game settings is here, directly. Opened on its own (X on a poster) it keeps them all.
+        bool asMore = _tvGameMenuParent is not null;
+        string detailsPart = part.StartsWith('d') ? "play" : part; // from inside Details: back to the game's poster
+        var rows = new List<SheetRow>();
+        if (!asMore)
         {
-            new(null, false, "Play", false, "Play", () => Launch(vm, "TV game menu")) { Glyph = "", Primary = true, Key = "play" },
-            new(null, false, "Details", false, "Details", () =>
+            rows.Add(new(null, false, "Play", false, "Play", () => Launch(vm, "TV game menu")) { Glyph = "", Primary = true, Key = "play" });
+            // v1.39 B in Details returns straight to the poster (the menu stays closed until it is opened again)
+            rows.Add(new(null, false, "Details", false, "Details", () => OpenTvDetails(vm, detailsPart, "game menu")) { Glyph = "", Shortcut = ("Y", "I"), Key = "details" });
+        }
+        rows.Add(new(null, false, "Game settings…", false, "Game settings", () => { EditEntry(vm, EditSection.Details); ReturnToTvMenu(() => OpenTvGameSheet(vm, anchor, part, rowId, "edit"), "Game settings"); }) { Glyph = "", Key = "edit" });
+        if (SaveDetection.LocationFor(vm.Model, SteamInstallDirCached, DebugSaveDir) is not null)
+        {
+            string note = _saves is { } known && known.Id == vm.Id && known.Summary.Newest is { } n ? SaveDetection.WhenText(n, DateTime.Now) : "Date, label, picture";
+            rows.Add(new(null, false, "Newest save", false, $"Newest save: {note}", () =>
             {
-                OpenTvDetails(vm, part is "cover" or "play" ? part : "play", "game menu");
-                _tvDetailsReturn = () => OpenTvGameSheet(vm, anchor, part, rowId, "details"); // v1.24: B in Details → this row
-            }) { Glyph = "", Shortcut = ("Y", "I"), Key = "details" },
-            new(vm.Status, true, "Reading status", false, hasStatus ? $"Reading status: {vm.StatusText}" : "Reading status: not set",
-                () => OpenTvStatusSheet(vm, anchor, back: () => OpenTvGameSheet(vm, anchor, part, rowId, "status"), restore: restore))
-                { Note = hasStatus ? vm.StatusText : "Not set", Opens = true, Key = "status" },
-            new(null, false, vm.HasNote ? "Edit note: where I left off" : "Add note: where I left off", false, vm.HasNote ? "Edit note" : "Add note",
-                () => OpenNoteEditor(vm, null)) { Glyph = "", Key = "note" },
-            new(null, false, "Controller settings", false, "Controller settings", () => OpenTvController(vm, () => OpenTvGameSheet(vm, anchor, part, rowId, "controller"))) { Glyph = "", Key = "controller" },
-            new(null, false, queued >= 0 ? $"Remove from Play Next (#{queued + 1})" : "Add to Play Next", false, queued >= 0 ? "Remove from Play Next" : "Add to Play Next",
-                () => { if (queued >= 0 && rowId is Guid q) RemoveFromPlayNext(q, "TV game menu", refocus: true, "qposter"); else TogglePlayNext(vm, "TV game menu"); }) { Glyph = queued >= 0 ? "" : "", Key = "playnext" },
-            new(null, false, "Collections", false, inCollections > 0 ? $"Collections: in {inCollections}" : "Collections",
-                () => OpenTvGameCollections(vm, anchor, part, rowId)) { Glyph = "", Note = inCollections > 0 ? $"In {inCollections}" : "", Opens = true, Key = "collections" },
-            new(null, false, "Bookmarks", false, vm.HasBookmarks ? $"Bookmarks: {vm.BookmarkSummary}" : "Bookmarks", // v1.26
-                () => OpenTvBookmarks(vm, anchor, part, rowId)) { Glyph = "\uE8A4", Note = _marks.Count(vm.Id) is int bn and > 0 ? $"{bn}" : "", Opens = true, Key = "bookmarks" },
-            new(null, false, "Tags", false, vm.HasPersonalTags ? $"Tags: {vm.PersonalTags}" : "Tags", // v1.26 personal tags
-                () => OpenTvGameTags(vm, anchor, part, rowId)) { Glyph = "", Note = vm.HasPersonalTags ? vm.PersonalTagsText : "", Opens = true, Key = "tags" },
-            new(null, false, "Artwork & more", false, "Artwork and more",
-                () => OpenTvGameMore(vm, anchor, part, rowId)) { Glyph = "", Note = "Artwork, settings, VNDB", Opens = true, Key = "more" },
-        };
+                _tvFocusSaveWhenReady = true;
+                OpenTvDetails(vm, detailsPart, "game menu: Newest save");
+                FocusTvSaveSection();
+            }) { Glyph = "", Note = note, Key = "save" });
+        }
+        rows.Add(new(vm.Status, true, "Reading status", false, hasStatus ? $"Reading status: {vm.StatusText}" : "Reading status: not set",
+            () => OpenTvStatusSheet(vm, anchor, back: () => OpenTvGameSheet(vm, anchor, part, rowId, "status"), restore: restore))
+            { Note = hasStatus ? vm.StatusText : "Not set", Opens = true, Key = "status" });
+        rows.Add(new(null, false, vm.HasNote ? "Edit note: where I left off" : "Add note: where I left off", false, vm.HasNote ? "Edit note" : "Add note",
+            () => OpenNoteEditor(vm, null)) { Glyph = "", Key = "note" });
+        if (!asMore)
+        {
+            rows.Add(new(null, false, "Controller settings", false, "Controller settings", () => OpenTvController(vm, () => OpenTvGameSheet(vm, anchor, part, rowId, "controller"))) { Glyph = "", Key = "controller" });
+            rows.Add(new(null, false, queued >= 0 ? $"Remove from Play Next (#{queued + 1})" : "Add to Play Next", false, queued >= 0 ? "Remove from Play Next" : "Add to Play Next",
+                () => { if (queued >= 0 && rowId is Guid q) RemoveFromPlayNext(q, "TV game menu", refocus: true, "qposter"); else TogglePlayNext(vm, "TV game menu"); }) { Glyph = queued >= 0 ? "" : "", Key = "playnext" });
+        }
+        rows.Add(new(null, false, "Collections", false, inCollections > 0 ? $"Collections: in {inCollections}" : "Collections",
+            () => OpenTvGameCollections(vm, anchor, part, rowId)) { Glyph = "", Note = inCollections > 0 ? $"In {inCollections}" : "", Opens = true, Key = "collections" });
+        rows.Add(new(null, false, "Bookmarks", false, vm.HasBookmarks ? $"Bookmarks: {vm.BookmarkSummary}" : "Bookmarks", // v1.26
+            () => OpenTvBookmarks(vm, anchor, part, rowId)) { Glyph = "", Note = _marks.Count(vm.Id) is int bn and > 0 ? $"{bn}" : "", Opens = true, Key = "bookmarks" });
+        rows.Add(new(null, false, "Tags", false, vm.HasPersonalTags ? $"Tags: {vm.PersonalTags}" : "Tags", // v1.26 personal tags
+            () => OpenTvGameTags(vm, anchor, part, rowId)) { Glyph = "", Note = vm.HasPersonalTags ? vm.PersonalTagsText : "", Opens = true, Key = "tags" });
+        rows.Add(new(null, false, "Artwork & more", false, "Artwork and more",
+            () => OpenTvGameMore(vm, anchor, part, rowId)) { Glyph = "", Note = "Artwork, demo, VNDB", Opens = true, Key = "more" });
         // v1.29: opened from a Play Next poster, its queue actions (Earlier / Later / Remove) come right after Play and Details
         if (rowId is Guid qid && TvQueueRows(qid, vm.Title).ToList() is { Count: > 0 } qrows)
         {
             rows.RemoveAll(r => r.Key == "playnext");
-            rows.InsertRange(2, qrows);
+            rows.InsertRange(asMore ? 1 : 2, qrows);
         }
         string sub = vm.Edition is { Length: > 0 } ed ? ed : "";
         OpenTvSheet(vm.Title, sub, rows, anchor, "game menu", back: _tvGameMenuParent, focusKey: focusKey, onCancel: restore, width: TvMenuWidth);
@@ -88,7 +105,8 @@ public partial class MainWindow
             new(null, false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", () => ToggleFavorite(vm))
                 { Glyph = vm.IsFavorite ? "" : "", Key = "fav" },
             new(null, false, "Game", false, "", () => { }) { Heading = true },
-            new(null, false, "Game settings…", false, "Game settings", () => { EditEntry(vm, EditSection.Details); ReturnToTvMenu(() => OpenTvGameMore(vm, anchor, part, rowId, "edit"), "Game settings"); }) { Glyph = "", Key = "edit" },
+            // v1.39 Game settings moved up to More actions; here: the demo / full-game correction (kept through restarts)
+            new(null, false, DemoMenuText(vm).Label, false, DemoMenuText(vm).Label, () => { ToggleDemo(vm, "TV menu"); OpenTvGameMore(vm, anchor, part, rowId, "demo"); }) { Glyph = "", Note = DemoMenuText(vm).Note, Key = "demo" },
             new(null, false, "VNDB", false, "", () => { }) { Heading = true },
             new(null, false, "More like this on VNDB…", false, "More like this on VNDB", () => OpenDiscover(vm.Model.VndbId, "More like this (TV)"))
                 { Glyph = "", Enabled = linked, Note = linked ? "" : "Link to VNDB first", Key = "morelike" },

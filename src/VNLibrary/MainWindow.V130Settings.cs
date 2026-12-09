@@ -194,7 +194,7 @@ public partial class MainWindow
                     Index = () => WantSingleLayout ? 1 : 0,
                     Choose = i => { S.Settings.TvWantDetailsLayout = i == 1 ? "Single" : "Rail"; S.SaveSettings(); Log.Info($"TV Settings: Want to read Details → {S.Settings.TvWantDetailsLayout}"); },
                     Help = () => "Details for saved titles. With title rail: your saved titles along the bottom. Single title: one title over its artwork, with Previous and Next in the saved order." },
-                Toggle("launchsheet", "Launch menu on A", d.TvLaunchSheetCheck, () => "A on a Library cover opens Play, Details, Favorites, Newest save, Controller and Game settings. Off: A starts the game at once. Play buttons always start it directly."),
+                Toggle("launchsheet", "Launch menu on A", d.TvLaunchSheetCheck, () => "A on a Library cover opens Play, Details, Favorites, Play Next, Controller settings and More actions. Off: A starts the game at once. Play buttons always start it directly."),
                 new SetRow { Key = "tvreset", Label = "Reset TV appearance", Kind = SetKind.Action, Verb = "Reset", Run = () => Click(d.TvLookReset),
                     Help = () => "Theme accent, the game's artwork behind TV Mode and no welcome screen. Size, motion and sounds stay." },
             ]),
@@ -213,6 +213,8 @@ public partial class MainWindow
                     Help = () => "Applies at once to every VN Library window. TV Mode keeps its own size (TV Mode › UI size)." },
                 Radio("theme", "Colours", theme, ["Warm sunset", "Follow artwork"], () => "A restrained palette from the selected novel's artwork for windows, menus and buttons. Text contrast and warning colours stay the same."),
                 Toggle("glass", "Frosted glass", d.GlassCheck, () => "The selected novel's artwork, softly blurred, behind the library. Covers, screenshots and text stay sharp."),
+                // v1.39 the artwork filter is opt-in (off: flagged covers and screenshots are shown)
+                Toggle("nsfw", "Hide NSFW artwork", d.HideNsfwCheck, () => "Covers and screenshots VNDB flags as suggestive, explicit or brutal are hidden everywhere, with a title tile instead. Off: they are shown like any other artwork."),
                 Toggle("tilt", "Tilt covers toward the cursor", d.TiltCheck, () => "Desktop Mode: covers lean a little toward the mouse pointer."),
                 Toggle("artbg", "Artwork colours behind the Library", d.BackgroundCheck, () => "Desktop Mode: the Library surface takes a tint from the selected artwork."),
                 Toggle("continuebanner", "Show Continue in Library", d.ContinueBannerCheck, () => "Desktop Mode: the Continue row at the top of the Library."),

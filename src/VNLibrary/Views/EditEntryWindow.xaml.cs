@@ -431,7 +431,7 @@ public partial class EditEntryWindow : Window
             var vn = await api.GetVnAsync(view.VndbId, ct) ?? throw new VndbException(VndbErrorKind.BadResponse, $"{view.VndbId} is no longer on VNDB. Your cached details were kept.");
             VndbRelease? rel = view.VndbReleaseId is null ? null : await api.GetReleaseAsync(view.VndbReleaseId, ct);
             string? cover = null;
-            if (vn.Image is { IsSensitive: false } img && (view.Vndb?.CoverFile is not null || _entry.CoverFile is null))
+            if (vn.Image is { IsHidden: false } img && (view.Vndb?.CoverFile is not null || _entry.CoverFile is null))
             {
                 cover = Path.Combine(App.Services.Store.DownloadsDir, $"vndbcover-{Guid.NewGuid():N}{Path.GetExtension(new Uri(img.Url).AbsolutePath)}");
                 await api.DownloadAsync(img.Url, cover, ct);

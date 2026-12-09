@@ -47,6 +47,15 @@ public partial class MainWindow
     private bool SeriesOpen => _seriesRoot is { Visibility: Visibility.Visible };
 
     private const double SeriesW = 232, SeriesH = 348, SeriesSmallW = 148, SeriesSmallH = 222, SeriesGap = 30;
+    /// <summary>
+    /// v1.39 the vertical gap under each Details link (Series, Previous work, Sequel): when they wrap onto a second line, the two
+    /// rows' focus outlines (drawn a few px outside each button) keep clear of each other. The panel's bottom margin takes the
+    /// last row's gap back, so a single row sits exactly where it did.
+    /// </summary>
+    private const double DdLinkRowGap = 18;
+
+    /// <summary>v1.39 extra room between two sections (columns) beyond the cards' own gap, so their headings and labels stay apart.</summary>
+    private const double SeriesColumnGap = 34;
 
     // ---------- What is known (cache) ----------
 
@@ -226,8 +235,10 @@ public partial class MainWindow
         _seriesNote.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
         head.Children.Add(_seriesTitle); head.Children.Add(_seriesNote);
         Grid.SetRow(head, 1); card.Children.Add(head);
-        var scroll = _seriesScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(-24, 0, -24, 0) };
-        _seriesRows = new StackPanel { Margin = new Thickness(24, 10, 24, 16) };
+        // v1.39 the sections are side-by-side columns (heading above its cards) on one horizontal strip; it scrolls sideways
+        // (and, only when a UI size leaves too little height, vertically) so the focused card is always whole in view.
+        var scroll = _seriesScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false, Margin = new Thickness(-24, 0, -24, 0) };
+        _seriesRows = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 14, 24, 16) };
         scroll.Content = _seriesRows;
         Grid.SetRow(scroll, 2); card.Children.Add(scroll);
         _seriesRoot.Children.Add(card);
@@ -243,13 +254,13 @@ public partial class MainWindow
         if (_seriesCards.TryGetValue(p.Id, out var have))
         {
             // made before the work's data arrived (only its name was known then): its cover is asked for now
-            if (have.Cover is null && SeriesKnown().GetValueOrDefault(p.Id) is { ImageSensitive: false, ImageUrl: { } late } && _seriesCoverAsked.Add(p.Id)) LoadSeriesCover(have, p.Id, late);
+            if (have.Cover is null && SeriesKnown().GetValueOrDefault(p.Id) is { ImageUrl: { } late } lateNode && !(lateNode.ImageSensitive && ArtFilter.HideNsfw) && _seriesCoverAsked.Add(p.Id)) LoadSeriesCover(have, p.Id, late);
             return have;
         }
         var node = SeriesKnown().GetValueOrDefault(p.Id);
         var saved = Wishlist.Get(p.Id);
         var owned = LibraryEditionsOf(p.Id);
-        bool hidden = node is { ImageSensitive: true } && saved is null && owned.Count == 0;
+        bool hidden = node is { ImageSensitive: true } && ArtFilter.HideNsfw && saved is null && owned.Count == 0; // v1.39 only with Hide NSFW artwork on
         var vn = new DiscoverVn(p.Id, p.Title) { Released = p.Released, ImageUrl = hidden ? null : node?.ImageUrl };
         var row = new Views.DiscoverRow { Result = new DiscoverResult(vn, 0, "", owned.Count > 0), IsSaved = saved is not null, CoverUrl = hidden ? null : node?.ImageUrl };
         // library edition's cover, then the saved title's poster, then VNDB's cover through the image cache
@@ -281,23 +292,27 @@ public partial class MainWindow
         _seriesNote!.Text = !shelf.Any
             ? source switch { "updating" or "saved on this PC" => "Looking up the series on VNDB…", "offline" => "VNDB couldn't be reached, and nothing about this series is saved on this PC yet.", _ => "VNDB lists no other parts or versions of this work." }
             : source switch { "offline" => "VNDB couldn't be reached. Showing what is saved on this PC.", "updating" => "Checking VNDB for more parts…", _ => shelf.Complete ? "In VNDB's order. Covers and titles only." : "In VNDB's order. Some parts couldn't be checked." };
-        foreach (var r in shelf.Rows)
+        for (int ri = 0; ri < shelf.Rows.Count; ri++)
         {
-            bool big = r.Kind is SeriesRowKind.Main && r.Parts.Count > 1; // v1.38.1 a lone "This work" card is the size of the other rows' cards, so it and the next row fit together
-            double w = big ? SeriesW : SeriesSmallW, h = big ? SeriesH : SeriesSmallH;
-            var label = new TextBlock { Text = r.Kind == SeriesRowKind.Main && r.Parts.Count > 1 ? "Series" : r.Label, FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, _seriesRows.Children.Count == 0 ? 0 : 20, 0, 10) };
+            var r = shelf.Rows[ri];
+            // v1.39 one card size for every section: they share one strip, and a lone card per section has plenty of room
+            double w = SeriesW, h = SeriesH;
+            var column = new StackPanel { Tag = "seriescol", Margin = new Thickness(0, 0, ri < shelf.Rows.Count - 1 ? SeriesColumnGap : 0, 0), VerticalAlignment = VerticalAlignment.Top };
+            var label = new TextBlock { Text = r.Kind == SeriesRowKind.Main && r.Parts.Count > 1 ? "Series" : r.Label, FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12), TextTrimming = TextTrimming.CharacterEllipsis };
             label.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
-            _seriesRows.Children.Add(label);
+            column.Children.Add(label);
             var line = new StackPanel { Orientation = Orientation.Horizontal, Tag = "seriesrow" };
             AutomationProperties.SetName(line, r.Label);
+            bool arrows = r.Kind is SeriesRowKind.Main && r.Parts.Count > 1;
             for (int i = 0; i < r.Parts.Count; i++)
             {
                 var p = r.Parts[i];
                 var row = SeriesCard(p);
                 var item = (StackPanel)BuildRailCard(row, "seriespart", w, h, SeriesGap);
+                if (i == r.Parts.Count - 1) item.Margin = new Thickness(0); // the column's own gap follows
                 var b = (Button)item.Children[0];
-                bool owned = LibraryEditionsOf(p.Id).Count > 0, saved = Wishlist.Contains(p.Id);
-                string state = string.Join(" · ", new[] { p.Current ? "Current" : null, owned ? "In your library" : null, saved ? "Want to read" : null }.Where(x => x is not null));
+                bool owned = OwnsFullEdition(p.Id), demoOnly = !owned && LibraryEditionsOf(p.Id).Count > 0, saved = Wishlist.Contains(p.Id);
+                string state = string.Join(" · ", new[] { p.Current ? "Current" : null, owned ? "In your library" : demoOnly ? "Demo in library" : null, saved ? "Want to read" : null }.Where(x => x is not null));
                 string year = SeriesYear(p.Released);
                 AutomationProperties.SetName(b, $"{r.Label} part {i + 1} of {r.Parts.Count}: {p.Title}{(year.Length > 0 ? $", {year}" : "")}{(state.Length > 0 ? $", {state}" : ", not in your library")}");
                 if (p.Current) b.SetResourceReference(Control.BorderBrushProperty, "AccentBrush");
@@ -305,18 +320,22 @@ public partial class MainWindow
                 var info = new TextBlock { Text = state.Length > 0 ? shortState : year, FontSize = 16, FontWeight = state.Length > 0 ? FontWeights.SemiBold : FontWeights.Normal, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
                 info.SetResourceReference(TextBlock.ForegroundProperty, p.Current ? "AccentHoverBrush" : "T_FFEADFD9");
                 item.Children.Add(info);
-                SetSeriesBadge(b, p.Current ? "Current" : owned ? "In library" : saved ? "Saved" : null);
+                SetSeriesBadge(b, p.Current ? "Current" : owned ? "In library" : demoOnly ? "Demo" : saved ? "Saved" : null);
                 b.Click += (_, _) => OpenSeriesPartSheet(p, b);
                 b.GotFocus += (_, _) => { _seriesFocusId = p.Id; RevealSeriesPart(b, label, item); SeriesGlow(row.Cover); QueueTvHints(); };
                 line.Children.Add(item);
-                if (big && i < r.Parts.Count - 1)
+                if (arrows && i < r.Parts.Count - 1)
                 {
                     var arrow = new TextBlock { Text = "→", FontSize = 30, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(-6, h / 2 - 22, SeriesGap - 6, 0), IsHitTestVisible = false };
                     arrow.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
                     line.Children.Add(arrow);
                 }
             }
-            _seriesRows.Children.Add(line);
+            column.Children.Add(line);
+            // the heading never makes a one-card column wider than its card (long labels trim)
+            label.MaxWidth = Math.Max(w, r.Parts.Count * (w + SeriesGap) - SeriesGap);
+            label.HorizontalAlignment = HorizontalAlignment.Left; // over the first card (a narrower MaxWidth would centre it)
+            _seriesRows.Children.Add(column);
         }
         Dispatcher.BeginInvoke(() => { if (SeriesOpen && !TvSheetOpen) FocusSeriesPart(keep); }, DispatcherPriority.Loaded);
     }
@@ -324,26 +343,35 @@ public partial class MainWindow
     private ScrollViewer? _seriesScroll;
 
     /// <summary>
-    /// v1.38.1 vertical scroll for a focused part: its row heading and the whole card (focus ring and caption) in view, with the
-    /// least movement; when everything from the top of the shelf down to that card fits, the shelf stays at the top, so the
-    /// "This work" heading and poster stay whole while moving to Alternative versions and back.
+    /// v1.39 scroll for a focused part on the column strip: the whole card (focus ring, its glow and caption) in view with the
+    /// least movement, sideways and — only when the UI size leaves too little height — vertically, never past the column's
+    /// heading. While everything up to that card fits, the strip stays at its start, so the first sections stay whole.
     /// </summary>
     private void RevealSeriesPart(Button b, FrameworkElement label, FrameworkElement item)
     {
         if (_seriesScroll is not { } sv || _seriesRows is null) return;
         void Place()
         {
-            if (!b.IsVisible || sv.ViewportHeight <= 0) return;
-            const double ring = 12; // focus ring + its glow outside the card
-            double margin = _seriesRows.Margin.Top;
-            double top = label.TranslatePoint(new Point(0, 0), _seriesRows).Y + margin - ring;
-            double bottom = item.TranslatePoint(new Point(0, item.ActualHeight), _seriesRows).Y + margin + ring;
-            double view = sv.ViewportHeight, at = sv.VerticalOffset, to = at;
-            if (bottom <= view) to = 0;                       // fits with the shelf at its top: show the top
-            else if (bottom > at + view) to = bottom - view;   // below: the least scroll that shows it whole
-            if (top < to) to = Math.Max(0, top);               // never past the row's own heading
-            if (Math.Abs(to - at) > 0.5) sv.ScrollToVerticalOffset(to);
-            if (DebugHooks) Log.Info($"Series: scroll {at:0} → {to:0} (view {view:0}, part {top:0}–{bottom:0}, extent {sv.ExtentHeight:0})");
+            if (!b.IsVisible || sv.ViewportHeight <= 0 || sv.ViewportWidth <= 0) return;
+            const double ring = 14; // focus ring + its glow outside the card
+            var m = _seriesRows.Margin;
+            // horizontal: the card itself (its caption may use part of the gap, so the ring margin covers it)
+            double left = b.TranslatePoint(new Point(0, 0), _seriesRows).X + m.Left - ring;
+            double right = b.TranslatePoint(new Point(b.ActualWidth, 0), _seriesRows).X + m.Left + ring;
+            double vw = sv.ViewportWidth, ax = sv.HorizontalOffset, tx = ax;
+            if (right <= vw) tx = 0;
+            else if (right > ax + vw) tx = right - vw;
+            if (left < tx) tx = Math.Max(0, left);
+            if (Math.Abs(tx - ax) > 0.5) sv.ScrollToHorizontalOffset(tx);
+            // vertical: the column heading down to the caption
+            double top = label.TranslatePoint(new Point(0, 0), _seriesRows).Y + m.Top - ring;
+            double bottom = item.TranslatePoint(new Point(0, item.ActualHeight), _seriesRows).Y + m.Top + ring;
+            double vh = sv.ViewportHeight, ay = sv.VerticalOffset, ty = ay;
+            if (bottom <= vh) ty = 0;
+            else if (bottom > ay + vh) ty = bottom - vh;
+            if (top < ty) ty = Math.Max(0, top);
+            if (Math.Abs(ty - ay) > 0.5) sv.ScrollToVerticalOffset(ty);
+            if (DebugHooks) Log.Info($"Series: scroll x {ax:0} → {tx:0} (view {vw:0}, card {left:0}–{right:0}, extent {sv.ExtentWidth:0}); y {ay:0} → {ty:0} (view {vh:0}, part {top:0}–{bottom:0}, extent {sv.ExtentHeight:0})");
         }
         if (b.IsLoaded && b.ActualHeight > 0) Place(); else Dispatcher.BeginInvoke(Place, DispatcherPriority.Loaded);
     }
@@ -355,8 +383,11 @@ public partial class MainWindow
             if (bd.Tag is "badge") { bd.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible; if (bd.Child is TextBlock t) t.Text = text ?? ""; }
     }
 
+    /// <summary>v1.39 every part's card in reading order: column by column, left to right within a column.</summary>
     private IEnumerable<Button> SeriesButtons() =>
-        _seriesRows?.Children.OfType<StackPanel>().Where(s => s.Tag is "seriesrow").SelectMany(s => s.Children.OfType<StackPanel>()).Select(i => i.Children[0]).OfType<Button>() ?? [];
+        _seriesRows?.Children.OfType<StackPanel>().Where(c => c.Tag is "seriescol")
+            .SelectMany(c => c.Children.OfType<StackPanel>().Where(s => s.Tag is "seriesrow"))
+            .SelectMany(s => s.Children.OfType<StackPanel>()).Select(i => i.Children[0]).OfType<Button>() ?? [];
 
     private void FocusSeriesPart(string? id)
     {
@@ -449,27 +480,28 @@ public partial class MainWindow
     private void OpenSeriesPartSheet(SeriesPart p, Button anchor)
     {
         var owned = LibraryEditionsOf(p.Id);
+        int fullOwned = owned.Count(e => !e.Model.IsDemo); // v1.39 demos are playable but don't make the part owned
         bool saved = Wishlist.Contains(p.Id);
         var rows = new List<SheetRow>
         {
             new(null, false, p.Current ? "Back to its Details" : "Details", false, $"Series: Details of {p.Title}", () => OpenSeriesPartDetails(p)) { Glyph = "", Primary = owned.Count == 0, Key = "details" },
         };
-        foreach (var e in owned)
-            rows.Insert(0, new(null, false, owned.Count > 1 ? $"Play  ·  {e.Edition}" : "Play", false, $"Series: Play {e.Title} ({e.Edition})", () => { CloseSeries("play", refocus: false); Launch(e, "Series shelf"); }) { Glyph = "", Primary = true, Key = "play" });
+        foreach (var e in owned.OrderBy(x => x.Model.IsDemo ? 0 : 1)) // inserted at the top: full editions end up first
+            rows.Insert(0, new(null, false, (e.Model.IsDemo ? "Play demo" : "Play") + (owned.Count > 1 ? $"  ·  {e.Edition}" : ""), false, $"Series: Play {e.Title} ({e.Edition})", () => { CloseSeries("play", refocus: false); Launch(e, "Series shelf"); }) { Glyph = "", Primary = true, Key = "play" });
         if (saved)
             rows.Add(new(null, false, "Remove from Want to read", false, $"Series: Remove {p.Title} from Want to read", () => SeriesToggleSaved(p, false)) { Glyph = "", Key = "save" });
         else
             rows.Add(new(null, false, "Save to Want to read", false, $"Series: Save {p.Title} to Want to read", () => SeriesToggleSaved(p, true)) { Glyph = "", Key = "save" });
-        if (owned.Count == 0)
+        if (fullOwned == 0)
             rows.Add(new(null, false, "Link a local copy…", false, $"Series: Link a local copy of {p.Title}", () => SeriesLinkLocal(p)) { Glyph = "", Key = "link", Note = "Choose its executable" });
-        string state = string.Join(" · ", new[] { p.Current ? "Current part" : null, owned.Count > 0 ? "In your library" : null, saved ? "In Want to read" : null, owned.Count == 0 && !saved ? "Not in your library" : null }.Where(x => x is not null));
+        string state = string.Join(" · ", new[] { p.Current ? "Current part" : null, fullOwned > 0 ? "In your library" : owned.Count > 0 ? "Demo in library" : null, saved ? "In Want to read" : null, fullOwned == 0 && !saved ? "Not in your library" : null }.Where(x => x is not null));
         OpenTvSheet(p.Title, state, rows, anchor, "series part");
     }
 
     private WantToReadItem SeriesItem(SeriesPart p)
     {
         var node = SeriesKnown().GetValueOrDefault(p.Id);
-        return WantToRead.FromDiscover(new DiscoverVn(p.Id, p.Title) { Released = p.Released, ImageUrl = node is { ImageSensitive: false } ? node.ImageUrl : null }, $"Part of the {_seriesWork} series");
+        return WantToRead.FromDiscover(new DiscoverVn(p.Id, p.Title) { Released = p.Released, ImageUrl = node is not null && !(node.ImageSensitive && ArtFilter.HideNsfw) ? node.ImageUrl : null }, $"Part of the {_seriesWork} series");
     }
 
     private void SeriesToggleSaved(SeriesPart p, bool save)
@@ -481,7 +513,7 @@ public partial class MainWindow
 
     private void SeriesLinkLocal(SeriesPart p)
     {
-        if (LibraryEditionsOf(p.Id).Count > 0) { _vm.SetStatus($"“{p.Title}” is already in your library."); return; }
+        if (OwnsFullEdition(p.Id)) { _vm.SetStatus($"“{p.Title}” is already in your library."); return; }
         var id = AddLocalEdition(SeriesItem(p), this);
         if (id is Guid g && Wishlist.Contains(p.Id)) Wishlist.Link(p.Id, g);
         _vm.SetStatus(id is null ? "No edition was added." : $"Added a local edition of “{p.Title}”.");
@@ -507,7 +539,7 @@ public partial class MainWindow
         _seriesRoot!.Visibility = Visibility.Collapsed; // kept as it is: B returns here
         Log.Info($"Series: Details of {p.Id} '{p.Title}' ({(TvDdOpen ? "from Details" : "from the library's Details")})");
         var node = SeriesKnown().GetValueOrDefault(p.Id); // v1.38.2 the cover URL too, so Save in this Details stores it (as the sheet's Save does)
-        var open = new Views.DiscoverRow { Result = new DiscoverResult(new DiscoverVn(p.Id, p.Title) { Released = p.Released, ImageUrl = node is { ImageSensitive: false } ? node.ImageUrl : null }, 0, $"Part of the {_seriesWork} series", LibraryEditionsOf(p.Id).Count > 0), IsSaved = Wishlist.Contains(p.Id), Cover = row.Cover };
+        var open = new Views.DiscoverRow { Result = new DiscoverResult(new DiscoverVn(p.Id, p.Title) { Released = p.Released, ImageUrl = node is not null && !(node.ImageSensitive && ArtFilter.HideNsfw) ? node.ImageUrl : null }, 0, $"Part of the {_seriesWork} series", LibraryEditionsOf(p.Id).Count > 0), IsSaved = Wishlist.Contains(p.Id), Cover = row.Cover };
         if (TvDdOpen && DdRow is { } cur)
         {
             _ddTrail.Push((_ddList, _ddIndex, _ddOrder, _ddWant, cur.Title, p.Id, "Series part"));
@@ -543,24 +575,19 @@ public partial class MainWindow
     private void HandleSeriesPad(NavCommand cmd)
     {
         var f = PadNavigator.FocusOf(this) as Button;
-        var rows = _seriesRows?.Children.OfType<StackPanel>().Where(s => s.Tag is "seriesrow").Select(s => s.Children.OfType<StackPanel>().Select(i => (Button)i.Children[0]).ToList()).Where(l => l.Count > 0).ToList() ?? [];
-        int r = rows.FindIndex(l => f is not null && l.Contains(f));
-        if (r < 0)
+        // v1.39 one strip of columns: Left / Right walk every card in order and cross from one section into the next
+        var all = SeriesButtons().ToList();
+        int c = f is null ? -1 : all.IndexOf(f);
+        if (c < 0)
         {
             if (cmd == NavCommand.Back) CloseSeries("B"); else FocusSeriesPart(_seriesFocusId);
             return;
         }
-        int c = rows[r].IndexOf(f!);
         switch (cmd)
         {
-            case NavCommand.Left: if (c > 0) PadNavigator.SetFocus(rows[r][c - 1]); break;
-            case NavCommand.Right: if (c < rows[r].Count - 1) PadNavigator.SetFocus(rows[r][c + 1]); break;
-            case NavCommand.Up or NavCommand.Down:
-                int to = r + (cmd == NavCommand.Down ? 1 : -1);
-                if (to < 0 || to >= rows.Count) break;
-                double x = f!.TranslatePoint(new Point(f.ActualWidth / 2, 0), _seriesRows).X;
-                PadNavigator.SetFocus(rows[to].OrderBy(b => Math.Abs(b.TranslatePoint(new Point(b.ActualWidth / 2, 0), _seriesRows).X - x)).First());
-                break;
+            case NavCommand.Left: if (c > 0) PadNavigator.SetFocus(all[c - 1]); break;
+            case NavCommand.Right: if (c < all.Count - 1) PadNavigator.SetFocus(all[c + 1]); break;
+            case NavCommand.Up or NavCommand.Down: break; // a single strip: nothing above or below
             case NavCommand.Accept or NavCommand.Menu: PadNavigator.Activate(f!); break;
             case NavCommand.Details: if (f!.DataContext is Views.DiscoverRow row && SeriesPartOf(row.Result.Vn.Id) is { } part) OpenSeriesPartDetails(part); break;
             case NavCommand.Back: CloseSeries("B"); break;
@@ -592,7 +619,7 @@ public partial class MainWindow
         row.Children.Add(new TextBlock { Style = (Style)FindResource("Icon"), Text = "", FontSize = 19, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 12, 0) });
         row.Children.Add(new TextBlock { Text = "Series", FontSize = 21, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(new TextBlock { Text = "→", FontSize = 20, Margin = new Thickness(12, -2, 0, 0), VerticalAlignment = VerticalAlignment.Center });
-        var b = new Button { Style = (Style)FindResource("TvQuietButton"), Tag = "ddseries", Content = row, Height = 52, Padding = new Thickness(18, 0, 18, 0), Margin = new Thickness(0, 0, 14, 0) };
+        var b = new Button { Style = (Style)FindResource("TvQuietButton"), Tag = "ddseries", Content = row, Height = 52, Padding = new Thickness(18, 0, 18, 0), Margin = new Thickness(0, 0, 14, DdLinkRowGap) };
         AutomationProperties.SetName(b, "Series");
         AutomationProperties.SetHelpText(b, "Open the series shelf");
         b.Click += (_, _) => OpenSeries(vnId, title, b, how);

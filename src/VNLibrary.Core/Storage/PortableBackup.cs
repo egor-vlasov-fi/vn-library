@@ -539,9 +539,10 @@ public static class PortableBackup
         foreach (var w in fake.ReadWantToRead())
         {
             var linked = w.LinkedEntries.Select(id => Map(map, id)).Where(live.Contains).ToList();
+            var unlinked = w.UnlinkedEntries.Select(id => Map(map, id)).Where(live.Contains).ToList(); // v1.39
             int at = want.FindIndex(x => string.Equals(x.VnId, w.VnId, StringComparison.OrdinalIgnoreCase));
-            if (at < 0) want.Add(w with { LinkedEntries = linked });
-            else if (prefer) want[at] = w with { LinkedEntries = linked.Union(want[at].LinkedEntries).ToList() };
+            if (at < 0) want.Add(w with { LinkedEntries = linked, UnlinkedEntries = unlinked });
+            else if (prefer) want[at] = w with { LinkedEntries = linked.Union(want[at].LinkedEntries).ToList(), UnlinkedEntries = unlinked.Union(want[at].UnlinkedEntries).Except(linked).ToList() };
         }
         store.SaveWantToRead(want);
 

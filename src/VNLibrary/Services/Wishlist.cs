@@ -47,9 +47,30 @@ public static class Wishlist
     /// <summary>Remember that a library edition is this work (after an explicit import or a confirmed link).</summary>
     public static void Link(string vnId, Guid entryId)
     {
-        if (Get(vnId) is not { } item || item.LinkedEntries.Contains(entryId)) return;
+        if (Get(vnId) is not { } item) return;
+        if (item.UnlinkedEntries.Contains(entryId)) { Relink(vnId, entryId); return; } // v1.39 an explicit link undoes an earlier unlink
+        if (item.LinkedEntries.Contains(entryId)) return;
         Save(item with { LinkedEntries = item.LinkedEntries.Append(entryId).ToList() });
         Log.Info($"Want to read: {vnId} linked to library edition {entryId}");
+    }
+
+    /// <summary>v1.39 Unlink from library: detach one library entry from the saved work (both stay, with artwork and play time).
+    /// Written directly (not through <see cref="Save"/>, which only ever adds links), so the unlink survives updates and restarts.</summary>
+    public static void Unlink(string vnId, Guid entryId)
+    {
+        if (Get(vnId) is null) return;
+        App.Services.Store.SaveWantToRead(WantToRead.Unlink(Items(), vnId, entryId));
+        Log.Info($"Want to read: {vnId} unlinked from library edition {entryId} (kept: the saved title, the edition, its artwork and play time)");
+        Changed?.Invoke();
+    }
+
+    /// <summary>v1.39 link an entry again that the user unlinked earlier.</summary>
+    public static void Relink(string vnId, Guid entryId)
+    {
+        if (Get(vnId) is null) return;
+        App.Services.Store.SaveWantToRead(WantToRead.Relink(Items(), vnId, entryId));
+        Log.Info($"Want to read: {vnId} relinked to library edition {entryId}");
+        Changed?.Invoke();
     }
 
     /// <summary>
