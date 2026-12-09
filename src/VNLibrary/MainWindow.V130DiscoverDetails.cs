@@ -44,6 +44,7 @@ public partial class MainWindow
     private List<Views.DiscoverRow> _ddList = [];
     /// <summary>v1.31 Details for saved titles (Want to read): cached data first, Manage saved title, back to the shelf.</summary>
     private bool _ddWant;
+    private DateTime _ddOpenedUtc;
     private Views.DiscoverRow? DdRow => _ddIndex >= 0 && _ddIndex < _ddList.Count ? _ddList[_ddIndex] : null;
 
     private void OpenTvDiscoverDetails(Views.DiscoverRow r, string how)
@@ -91,6 +92,7 @@ public partial class MainWindow
             TvDdShotsCol.SizeChanged += (_, _) => SizeDdGallery();
         }
         TvDdPage.Visibility = Visibility.Visible;
+        _ddOpenedUtc = DateTime.UtcNow; // v1.43
         ShowDd();
         Cue(UiCue.Confirm, "Discover details opened");
         if (Animate) PanelEntrance(TvDdCard, 170, 12);
@@ -729,8 +731,22 @@ public partial class MainWindow
             {
                 var (matches, importable) = WantLinks(card.Item);
                 var primary = WantPrimaryFor(card.Item, matches, importable); // v1.39 demos aside; the full game's store page
-                string ptext = primary switch { WantPrimary.OpenInLibrary => "Open in Library", WantPrimary.ImportFromSteam => "Import from Steam…", WantPrimary.ViewOnSteam => "View on Steam", _ => "Open on VNDB" };
-                Add("wprimary", ptext, ptext, true, () => { if (!ReferenceEquals(_want, card)) ShowWant(card, keepScroll: true); if (primary == WantPrimary.OpenInLibrary) CloseTvDiscoverDetails("Open in Library"); WantPrimary_Click(this, new RoutedEventArgs()); });
+                // v1.43 Play when a full edition in the library can start (installed, or Steam's own), Play demo when the library has
+                // only a demo that can start; otherwise the shelf's action (Open in Library, Import, View on Steam, VNDB) as before.
+                var linked = matches.Select(m => _vm.Entries.FirstOrDefault(x => x.Id == m.EntryId)).OfType<EntryViewModel>().ToList();
+                var playModel = WantPlay.Pick(linked.Select(x => x.Model), InstallCheck.Of);
+                var wplay = playModel is null ? null : linked.First(x => ReferenceEquals(x.Model, playModel));
+                if (wplay is not null)
+                {
+                    string pl = wplay.Model.IsDemo ? "Play demo" : "Play";
+                    Add("wplay", pl, $"{pl} {wplay.Title}", true, () => { Log.Info($"TV Want to read Details: {pl} {wplay.Title} ({id})"); Launch(wplay, "Want to read Details"); });
+                }
+                else
+                {
+                    string ptext = primary switch { WantPrimary.OpenInLibrary => "Open in Library", WantPrimary.ImportFromSteam => "Import from Steam…", WantPrimary.ViewOnSteam => "View on Steam", _ => "Open on VNDB" };
+                    Add("wprimary", ptext, ptext, true, () => { if (!ReferenceEquals(_want, card)) ShowWant(card, keepScroll: true); if (primary == WantPrimary.OpenInLibrary) CloseTvDiscoverDetails("Open in Library"); WantPrimary_Click(this, new RoutedEventArgs()); });
+                }
+                Log.Info($"TV Want to read Details: {id} primary {(wplay is not null ? (wplay.Model.IsDemo ? "Play demo" : "Play") + $" ({wplay.Title}, {InstallCheck.Of(wplay.Model)})" : primary.ToString())}; {matches.Count} linked edition(s) [{string.Join(", ", linked.Select(x => $"{x.Title}{(x.Model.IsDemo ? " demo" : "")}: {InstallCheck.Of(x.Model)}"))}]");
                 if (synopsis is { Length: > 0 } && _ddSynCut)
                     Add("more", "Read more", "Read more of the synopsis", false, () => SetDdSynopsis(true, "Read more"));
                 Add("manage", "Manage saved title", "Manage saved title", false, () => { if (TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "ddmanage") is { } mb) OpenDdWantMenu(mb); });
@@ -855,6 +871,8 @@ public partial class MainWindow
             return;
         }
         if (cmd == NavCommand.Details) { if (DdSynopsisAvailable) SetDdSynopsis(true, "Y"); return; } // v1.32 Y: the full Synopsis
+        // v1.43 a second A right after the press that opened Details (a double tap from habit) never runs the first action
+        if (cmd == NavCommand.Accept && DateTime.UtcNow - _ddOpenedUtc < TimeSpan.FromMilliseconds(450)) { Log.Info("TV Details: A right after opening ignored"); return; }
         // v1.34 LB / RB: My screenshots / VNDB when both have pictures (the TV tabs stay where they are)
         if (cmd is NavCommand.PrevTab or NavCommand.NextTab) { SetDdSource(cmd == NavCommand.PrevTab ? DdSource.Mine : DdSource.Vndb, cmd == NavCommand.PrevTab ? "LB" : "RB"); return; }
         if (HandleDdSinglePad(f, cmd)) return; // v1.35 Single title: Previous / Next and Down to them

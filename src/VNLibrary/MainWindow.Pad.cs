@@ -183,6 +183,7 @@ public partial class MainWindow : IPadHost
         if (verb == "steamimport" && DebugHooks && int.TryParse(name, out int importApp)) { var ids = ImportFromSteam(importApp, this); Log.Info($"Debug: Steam import of {importApp}: {ids.Count} edition(s)"); return; } // v1.39 verification: the import dialog with the AppID ticked
         if (verb == "inboxcode" && DebugHooks) { ConnectPhone(name, "debug hook"); return; } // v1.40 verification: connect without the clipboard
         if (verb == "inboxsync" && DebugHooks) { _ = SyncPhoneAsync("debug hook"); return; } // v1.40
+        if (verb == "key" && DebugHooks && Enum.TryParse<Key>(name, out var dk)) { DebugKey(dk); return; } // v1.43 verification: a key through WPF's keyboard input
         if (verb == "demo" && DebugHooks) { _ = ClassifyDemosAsync("debug hook", force: true); return; } // v1.39 verification: check every edition again
 #if DEBUG
         if (verb == "fx") { DebugFx(name); return; } // v1.38.2 measurement only: render tier, effects off by kind
@@ -205,6 +206,20 @@ public partial class MainWindow : IPadHost
         else if (verb == "click" && found is System.Windows.Controls.Primitives.ButtonBase bb) { PadNavigator.SetFocus(bb); bb.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, bb)); }
         else PadNavigator.SetFocus(found);
         Log.Info($"Debug {verb}: '{name}' → focus {PadNavigator.DescribeFocus(this)}");
+    }
+
+    /// <summary>
+    /// v1.43 verification hook: a key press (PreviewKeyDown, promoted to KeyDown when nobody handles it) processed by WPF's input
+    /// manager on the focused control, as a real keyboard press would be. Posted WM_KEYDOWN reaches nothing while the inactive
+    /// test window has no keyboard focus.
+    /// </summary>
+    private void DebugKey(Key key)
+    {
+        if (PresentationSource.FromVisual(this) is not { } src) return;
+        var target = Keyboard.FocusedElement ?? PadNavigator.FocusOf(this) as IInputElement ?? this;
+        var down = new KeyEventArgs(Keyboard.PrimaryDevice, src, Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent, Source = target };
+        InputManager.Current.ProcessInput(down);
+        Log.Info($"Debug key: {key} on {(target as FrameworkElement)?.GetType().Name} '{System.Windows.Automation.AutomationProperties.GetName(target as DependencyObject ?? this)}' → {(down.Handled ? "handled" : "not handled")}; focus {PadNavigator.DescribeFocus(this)}");
     }
 
 #if DEBUG

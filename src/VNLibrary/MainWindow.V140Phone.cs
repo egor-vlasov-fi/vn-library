@@ -17,6 +17,8 @@ public partial class MainWindow
 {
     private void InitPhoneInbox()
     {
+        PhoneInbox.ExpireKept(); // v1.43 Recently removed keeps entries 30 days, connected or not
+        UpdateProfileAvatar();   // v1.43 the header's My Profile avatar
         PhoneInbox.Changed += () => Dispatcher.BeginInvoke(UpdatePhoneButton);
         TvWantScroll.SizeChanged += (_, e) => { if (e.WidthChanged) FitWantToolbar(); };
         UpdatePhoneButton();
@@ -99,7 +101,7 @@ public partial class MainWindow
             }
         }
         // v1.42 titles removed from Want to read on the phone (Restore is on the phone; it brings back the same entry)
-        var removed = st.Removals.Where(x => x.Result == "applied").Take(8).ToList();
+        var removed = st.Removals.Where(x => x.Result == "applied" && !RecentlyRemoved.IsFromPc(x)).Take(8).ToList(); // v1.43 not the PC's own
         if (removed.Count > 0)
         {
             rows.Add(new SheetRow(null, false, "Removed from phone", false, "Removed from phone", () => { }) { Heading = true });

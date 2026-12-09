@@ -199,6 +199,11 @@ public partial class MainWindow
                     Index = () => WantSingleLayout ? 1 : 0,
                     Choose = i => { S.Settings.TvWantDetailsLayout = i == 1 ? "Single" : "Rail"; S.SaveSettings(); Log.Info($"TV Settings: Want to read Details → {S.Settings.TvWantDetailsLayout}"); },
                     Help = () => "Details for saved titles. With title rail: your saved titles along the bottom. Single title: one title over its artwork, with Previous and Next in the saved order." },
+                // v1.43 what A or a left click on a Want to read poster does
+                new SetRow { Key = "wantposter", Label = "Want to read poster action", Kind = SetKind.Choice, Options = () => ["Open Details", "Focus actions panel"],
+                    Index = () => WantPosterAction.OpensDetails(S.Settings.TvWantPosterAction) ? 0 : 1,
+                    Choose = i => { S.Settings.TvWantPosterAction = i == 1 ? WantPosterAction.Actions : WantPosterAction.Details; S.SaveSettings(); Log.Info($"TV Settings: Want to read poster action → {S.Settings.TvWantPosterAction}"); },
+                    Help = () => "What A or a left click on a Want to read poster does. Open Details: the title's Details page (B or Esc comes back to the same poster). Focus actions panel: the buttons beside the posters, as before. Y always opens Details and X Manage saved title." },
                 Toggle("launchsheet", "Launch menu on A", d.TvLaunchSheetCheck, () => "A on a Library cover opens Play, Details, Favorites, Play Next, Controller settings and More actions. Off: A starts the game at once. Play buttons always start it directly."),
                 new SetRow { Key = "tvreset", Label = "Reset TV appearance", Kind = SetKind.Action, Verb = "Reset", Run = () => Click(d.TvLookReset),
                     Help = () => "Theme accent, the game's artwork behind TV Mode and no welcome screen. Size, motion and sounds stay." },

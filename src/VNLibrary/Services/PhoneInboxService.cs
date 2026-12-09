@@ -139,6 +139,49 @@ public static class PhoneInbox
         return waiting is { Open: > 0 } or { Changes: > 0 } ? await SyncAsync("phone changes waiting") : null;
     }
 
+    // ---------- v1.43 Recently removed (one history for the phone and this PC) ----------
+
+    /// <summary>A title removed on this PC: kept in the v1.42 removal list beside the phone's removals (files stay on disk).</summary>
+    public static void RecordLocalRemoval(WantToReadItem item, string how)
+    {
+        var r = RecentlyRemoved.Local(State, item, DateTime.UtcNow);
+        Persist();
+        Log.Info($"Recently removed: {r.VnId} '{item.Title}' removed on this PC ({how}); kept for Restore until {(r.UpdatedUtc + InboxState.StashKeep).ToLocalTime():d MMM}");
+        Changed?.Invoke();
+    }
+
+    /// <summary>What can be restored now (newest first).</summary>
+    public static List<InboxRemoval> Restorable() => RecentlyRemoved.List(State, Wishlist.Contains, DateTime.UtcNow);
+
+    /// <summary>
+    /// Restore on this PC: the kept entry goes back to Want to read as it was. Removed from the phone or here, it is the same
+    /// history and the same entry the phone's Restore would bring back. Connected, a full sync follows: removals still waiting to be
+    /// acknowledged are told first, then the phone gets the new list (so the title shows as saved there, not removed).
+    /// Returns the title restored, or null when nothing was kept (already restored, expired) or the work is saved again.
+    /// </summary>
+    public static string? Restore(string vnId)
+    {
+        if (Wishlist.Contains(vnId)) { Log.Info($"Recently removed: {vnId} is saved again; nothing to restore"); return null; }
+        var kept = State.TakeStash(vnId);
+        if (kept is null) { Log.Info($"Recently removed: nothing kept for {vnId}"); return null; }
+        bool put = Wishlist.Restore(kept, "restored on this PC from Recently removed");
+        Persist();
+        Log.Info($"Recently removed: {vnId} '{kept.Title}' {(put ? "restored on this PC" : "was already saved")}");
+        Changed?.Invoke();
+        if (put && Connected) _ = SyncAsync("restore on this PC");
+        return put ? kept.Title : null;
+    }
+
+    /// <summary>At start-up (connected or not): kept entries older than 30 days are dropped and their files deleted.</summary>
+    public static void ExpireKept()
+    {
+        var gone = State.ExpireStashes(DateTime.UtcNow);
+        if (gone.Count == 0) return;
+        foreach (var g in gone) Wishlist.DeleteFiles(g);
+        Persist();
+        Log.Info($"Recently removed: {gone.Count} entr{(gone.Count == 1 ? "y" : "ies")} older than 30 days dropped");
+    }
+
     private static DateTime? _wantDirtyUtc;
     private static string? _sharedSignature;
 

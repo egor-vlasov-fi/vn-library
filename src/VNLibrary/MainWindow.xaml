@@ -366,6 +366,33 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- v1.43 the round My Profile avatar in the TV header: the same white ring and accent glow as every TV control, round -->
+        <Style x:Key="TvAvatarButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Ellipse x:Name="Glow" Margin="-11" StrokeThickness="9" Stroke="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False">
+                                <Ellipse.Effect><BlurEffect Radius="12" /></Ellipse.Effect>
+                            </Ellipse>
+                            <ContentPresenter />
+                            <Ellipse x:Name="Bd" StrokeThickness="1.5" Stroke="{DynamicResource T_40F4ECE7}" IsHitTestVisible="False" />
+                            <Ellipse x:Name="Ring" Margin="-7" StrokeThickness="4" Stroke="White" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Stroke" Value="{DynamicResource T_8CF4ECE7}" /></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.85" /></Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Ring" Property="Opacity" Value="1" />
+                                <Setter TargetName="Glow" Property="Opacity" Value="0.75" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <!-- v1.24 a block of text the controller can rest on (TV Details About): no fill or border of its own; focus draws the
              same white ring and accent glow as every TV control, a little outside the text -->
         <Style x:Key="TvReadTarget" TargetType="Button">
@@ -2152,6 +2179,16 @@
                     </StackPanel>
                     <StackPanel x:Name="TvHeaderRight" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock x:Name="TvClock" FontSize="26" Foreground="{DynamicResource T_FFEADFD9}" VerticalAlignment="Center" Margin="0,0,30,0" />
+                        <!-- v1.43 My Profile (local): the avatar, or the name's initial on the accent colour -->
+                        <Button x:Name="TvProfileButton" Tag="profile" Style="{StaticResource TvAvatarButton}" Click="TvProfile_Click" Width="56" Height="56" Margin="0,0,22,0"
+                                VerticalAlignment="Center" AutomationProperties.Name="My Profile" ToolTip="My Profile">
+                            <Grid>
+                                <Ellipse x:Name="TvAvatarFill" Fill="{DynamicResource AccentBrush}" />
+                                <TextBlock x:Name="TvAvatarInitial" Text="M" FontSize="25" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Margin="0,0,0,2" Foreground="{DynamicResource OnAccentBrush}" />
+                                <Ellipse x:Name="TvAvatarImage" Visibility="Collapsed" />
+                            </Grid>
+                        </Button>
                         <!-- v1.21: Settings without leaving TV Mode (also in the ≡ Window menu) -->
                         <Button x:Name="TvSettingsButton" Tag="settings" Style="{StaticResource TvButton}" Click="TvSettings_Click" Height="56" FontSize="20" Padding="20,0" Margin="0,0,16,0"
                                 AutomationProperties.Name="TV Settings" ToolTip="Settings">
@@ -2169,7 +2206,7 @@
                             </StackPanel>
                         </Button>
                         <Button x:Name="TvDesktopButton" Style="{StaticResource TvButton}" Click="TvDesktop_Click" Height="56" FontSize="20" Padding="20,0"
-                                AutomationProperties.Name="Desktop Mode" ToolTip="Leave TV Mode (Esc or F11)">
+                                AutomationProperties.Name="Desktop Mode" ToolTip="Leave TV Mode (F11)">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE73F;" FontSize="20" Margin="0,1,0,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                                 <TextBlock x:Name="TvDesktopText" Text="Desktop Mode" Margin="12,0,0,0" />

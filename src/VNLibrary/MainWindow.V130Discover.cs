@@ -161,6 +161,7 @@ public partial class MainWindow
     {
         TvRefinePage.Visibility = Visibility.Collapsed;
         _refPicker = null;
+        HideRefPreview(); // v1.43
         if (OskOpen) CloseOsk(keep: true, "Refine closed");
     }
 
@@ -171,6 +172,7 @@ public partial class MainWindow
         if (_discover is not { } d) return;
         _refSection = Math.Clamp(section, 0, 2);
         _refPicker = null;
+        HideRefPreview(); // v1.43
         TvRefTitle.Text = RefTitles[_refSection];
         TvRefTabRow.Children.Clear();
         for (int i = 0; i < 3; i++)
@@ -553,6 +555,7 @@ public partial class MainWindow
         }
         _refPicker = ("Starting game", from, items);
         TvRefTitle.Text = "Which game should they be like?";
+        OpenRefPreview(items); // v1.43 the focused title on the right
         Cue(UiCue.Confirm, "Refine game picker");
         Dispatcher.BeginInvoke(() =>
         {
@@ -566,6 +569,7 @@ public partial class MainWindow
     {
         if (_refPicker is not { } p) return;
         _refPicker = null;
+        HideRefPreview(); // v1.43
         TvRefTitle.Text = RefTitles[_refSection];
         if (why != "chosen") Cue(UiCue.Back, "Refine picker closed");
         if (p.From.Key == "srcgame")

@@ -52,14 +52,18 @@ public static class Wishlist
         catch (Exception ex) { Log.Warn($"Want to read: details of {vnId} not fetched after save ({ex.Message})"); }
     }
 
+    /// <summary>
+    /// Removes a saved title on this PC. v1.43: the entry is kept as it was (cover and artwork files stay on disk) in the same
+    /// Recently removed history as removals from the phone (<see cref="PhoneInbox.RecordLocalRemoval"/>), so My Profile — or the
+    /// phone, by saving it again — can put back that same entry for 30 days. The phone's list follows at the next share.
+    /// </summary>
     public static void Remove(string vnId, string how)
     {
         var item = Get(vnId);
         var list = WantToRead.Remove(Items(), vnId);
         App.Services.Store.SaveWantToRead(list);
-        // The cached cover and the user's artwork copies belong only to the list entry.
-        DeleteFiles(item);
-        Log.Info($"Want to read: removed {vnId} '{item?.Title}' ({how}); {list.Count} saved");
+        if (item is not null) PhoneInbox.RecordLocalRemoval(item, how);
+        Log.Info($"Want to read: removed {vnId} '{item?.Title}' ({how}; kept 30 days in Recently removed); {list.Count} saved");
         Changed?.Invoke();
     }
 

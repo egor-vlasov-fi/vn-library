@@ -46,6 +46,7 @@ public sealed class PreviewSidecar
         "keepGameWindowsInOrder", "tvOledBlack", "tvCinematicLighting", "tvIdleScreen", "tvIdleMinutes", "tvIdleShowTitle", // v1.38
         "hideNsfwArtwork", // v1.39
         "startupMode", // v1.40
+        "tvWantPosterAction", "profileName", "profileAvatar", // v1.43
     ];
 
     /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>

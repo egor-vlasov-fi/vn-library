@@ -120,6 +120,14 @@ public sealed class AppSettings
     /// <summary>v1.35 Want to read Details: "Rail" (default: the title rail along the bottom) or "Single" (one title, Previous / Next);
     /// independent of <see cref="TvDetailsLayout"/> (preview sidecar only).</summary>
     public string TvWantDetailsLayout { get; set; } = "Rail";
+    /// <summary>v1.43 what A / a left click on a Want to read poster does in TV Mode: "Details" (default: the title's Details page)
+    /// or "Actions" (focus the actions panel beside the posters, as before v1.43). Preview sidecar only.</summary>
+    public string TvWantPosterAction { get; set; } = WantPosterAction.Details;
+    /// <summary>v1.43 My Profile (local only): the display name in TV Mode; null = not set ("Me"). Preview sidecar only.</summary>
+    public string? ProfileName { get; set; }
+    /// <summary>v1.43 My Profile: the avatar picture, a copy kept in the profile folder (relative path, e.g. "profile\avatar-1a2b.png");
+    /// null = the initial on a coloured circle. Preview sidecar only.</summary>
+    public string? ProfileAvatar { get; set; }
     /// <summary>v1.36 TV Library sort (<see cref="TvSort.LibraryModes"/>); null = never chosen: the Library's own order (preview sidecar only).</summary>
     public string? TvLibrarySort { get; set; }
     /// <summary>v1.36 TV Want to read sort (<see cref="TvSort.WantModes"/>); null = Recently saved (preview sidecar only).</summary>

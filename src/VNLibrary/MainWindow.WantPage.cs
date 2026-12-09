@@ -493,7 +493,19 @@ public partial class MainWindow
     private void TvWantCover_Click(object sender, RoutedEventArgs e)
     {
         // A on a TV poster: to the work's main action (a second A runs it), so a press never opens a browser by itself.
-        if ((sender as FrameworkElement)?.DataContext is WantCard c) { ShowWant(c, keepScroll: true); PadNavigator.SetFocus(TvWantPrimary); TvReveal(TvWantPrimary); QueueTvHints(); }
+        // v1.43 Settings › TV Mode › Want to read poster action: "Open Details" (default) opens the title's Details page instead;
+        // "Focus actions panel" keeps the behaviour above. Both only show things: nothing launches or opens a browser on this press.
+        if ((sender as FrameworkElement)?.DataContext is not WantCard c) return;
+        string how = InputManager.Current.MostRecentInputDevice is MouseDevice ? "left click" : "A";
+        ShowWant(c, keepScroll: true);
+        if (WantPosterAction.OpensDetails(S.Settings.TvWantPosterAction) && _tv)
+        {
+            Log.Info($"TV Want to read: poster {c.VnId} '{c.Title}' ({how}) → Details (poster action: Open Details)");
+            OpenWantDetails(c, $"poster, {how}");
+            return;
+        }
+        Log.Info($"TV Want to read: poster {c.VnId} '{c.Title}' ({how}) → actions panel (poster action: Focus actions panel)");
+        PadNavigator.SetFocus(TvWantPrimary); TvReveal(TvWantPrimary); QueueTvHints();
     }
 
     // ---------- Actions ----------

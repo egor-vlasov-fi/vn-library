@@ -18,13 +18,13 @@ public partial class MainWindow
     {
         var row = new List<FrameworkElement>();
         foreach (var t in TvTabOrder) { var b = TvTabButton(t); if (b.IsVisible && b.IsEnabled) row.Add(b); }
-        foreach (var b in new FrameworkElement[] { TvSettingsButton, TvWindowButton, TvDesktopButton })
+        foreach (var b in new FrameworkElement[] { TvProfileButton, TvSettingsButton, TvWindowButton, TvDesktopButton }) // v1.43 avatar first
             if (b.IsVisible && b.IsEnabled) row.Add(b);
         return row;
     }
 
     /// <summary>Something covers the five pages (a sheet, a viewer, Settings, Details…): the header row isn't reachable.</summary>
-    private bool TvPageCovered => TvVsOpen || SeriesOpen || TvControllerOpen || TvSettingsOpen || TvRefineOpen || TvDdOpen || TvSheetOpen || TvDetailsOpen || ShuffleOpen
+    private bool TvPageCovered => TvVsOpen || SeriesOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvRefineOpen || TvDdOpen || TvSheetOpen || TvDetailsOpen || ShuffleOpen
         || NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible || DescriptionOverlay.Visibility == Visibility.Visible
         || ViewerOverlay.Visibility == Visibility.Visible || PickerOverlay.Visibility == Visibility.Visible || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
@@ -72,7 +72,7 @@ public partial class MainWindow
     /// <summary>Back from the header to the page, where it was.</summary>
     private void LeaveTvHeader(string how)
     {
-        RestoreTvFocus(_tvFocus is { Part: "settings" or "desktop" or "window" } ? null : _tvFocus);
+        RestoreTvFocus(_tvFocus is { Part: "settings" or "desktop" or "window" or "profile" } ? null : _tvFocus);
         if (PadNavigator.FocusOf(this) is FrameworkElement f && InTvHeader(f)) FocusTvGame(null, "cover");
         Log.Info($"TV header: {how} → {PadNavigator.DescribeFocus(this)}");
         QueueTvHints();

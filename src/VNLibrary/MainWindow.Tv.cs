@@ -172,6 +172,7 @@ public partial class MainWindow
         SetSoundsHalted(true, "TV Mode off"); // v1.28 interface sounds stop with TV Mode
         ShowTvPointer("leaving TV Mode");
         ClosePicker("leaving TV Mode", refocus: false);
+        CloseProfile("leaving TV Mode", refocus: false); // v1.43
         if (TvVsOpen) { if (OskOpen) CloseOsk(keep: true, "leaving TV Mode"); TvVsPage.Visibility = Visibility.Collapsed; } // v1.40
         ClearWantSearch("leaving TV Mode"); // v1.40 Desktop's Want to read page always shows every saved title
         CoverDeskUnderTv(false); // v1.38.3 the desktop's backdrop shows through the fading TV screen again
@@ -464,7 +465,7 @@ public partial class MainWindow
 
     private bool OverlayOpen => NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible
         || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
-        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || SeriesOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
+        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || SeriesOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
         || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
     private (Guid? Id, string Part)? TvFocusKey()
@@ -689,6 +690,7 @@ public partial class MainWindow
         if (TvRefineOpen) { HandleTvRefinePad(cmd); return true; }         // v1.30 Discover Refine
         if (TvSheetOpen) { HandleTvSheetPad(cmd); return true; } // v1.21 status sheet
         if (SeriesOpen) { HandleSeriesPad(cmd); return true; }           // v1.38 Series shelf
+        if (ProfileOpen) { HandleProfilePad(cmd); return true; }         // v1.43 My Profile
         if (TvDdOpen) { HandleTvDdPad(cmd); return true; }               // v1.30 Discover details
         if (TvVsOpen) { HandleTvVsPad(cmd); return true; }               // v1.40 Want to read › Search VNDB
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
@@ -796,7 +798,7 @@ public partial class MainWindow
         if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle") { FocusTvGame(null, _tvRecent.Count > 0 ? "rcover" : "qposter"); return; }
         if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort") { FocusTvGame(null, "cover"); return; }
         if (f.Tag is "wsort") { FocusWantCard(null); return; } // v1.36
-        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || IsTvTabButton(f))
+        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvProfileButton) || IsTvTabButton(f))
         {
             LeaveTvHeader("B"); // v1.30: never back onto a header button
             return;
@@ -840,6 +842,7 @@ public partial class MainWindow
         if (TvSettingsOpen && TvSettingsKey(e)) return true; // v1.29
         if (TvRefineOpen && TvRefineKey(e)) return true;     // v1.30
         if (SeriesOpen && !TvSheetOpen && SeriesKey(e)) return true; // v1.38
+        if (ProfileOpen && !TvSheetOpen && ProfileKey(e)) return true; // v1.43
         if (TvDdOpen && !TvSheetOpen && TvDdKey(e)) return true; // v1.30
         if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { FocusTvSearch(); return true; }
         if (!TvDetailsOpen && QueueKey(e)) return true; // v1.18 Ctrl+Up / Ctrl+Down / Delete on a Play Next row
@@ -849,7 +852,10 @@ public partial class MainWindow
         switch (key)
         {
             case Key.I when Keyboard.Modifiers == ModifierKeys.None: HandleTvPad(NavCommand.Details); return true;
-            case Key.F11 or Key.Escape: ExitTvMode(key == Key.F11 ? "F11" : "Esc"); return true;
+            case Key.F11: ExitTvMode("F11"); return true;
+            // v1.43 Esc = B everywhere in TV Mode: back one level, and at the top level it stays in TV Mode (B there only moves
+            // focus to Desktop Mode). Desktop Mode stays an explicit choice: its header button, the Window menu, or F11.
+            case Key.Escape: HandleTvPad(NavCommand.Back); return true;
             case Key.Up: HandleTvPad(NavCommand.Up); return true;
             case Key.Down: HandleTvPad(NavCommand.Down); return true;
             case Key.Left: HandleTvPad(NavCommand.Left); return true;

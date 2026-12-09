@@ -69,6 +69,9 @@ public sealed record InboxRemoval
     /// <summary>The entry as it was before the removal (null once restored, expired, or when it wasn't saved).</summary>
     public WantToReadItem? Stash { get; init; }
     public DateTime UpdatedUtc { get; init; }
+    /// <summary>v1.43 where it was removed: null = the phone (a service change id), "pc" = on this PC (a negative local id that is
+    /// never sent to the service; see <see cref="Models.RecentlyRemoved"/>).</summary>
+    public string? Origin { get; init; }
 }
 
 /// <summary>What a link points at: a VNDB work or a Steam app.</summary>
@@ -494,7 +497,7 @@ public sealed class InboxSync(IInboxApi api, IInboxResolver resolver, IWantSaver
         {
             persist?.Invoke();
             bool put = want.Restore(kept);
-            Log.Info($"Add from phone: #{item.Id} {bid} '{kept.Title}' {(put ? "restored to Want to read (the entry removed from the phone)" : "was already saved")}");
+            Log.Info($"Add from phone: #{item.Id} {bid} '{kept.Title}' {(put ? "restored to Want to read (the kept entry from Recently removed)" : "was already saved")}");
             return await Done(rec, put ? InboxStatus.Imported : InboxStatus.Present, bid, kept.Title, put ? "Restored" : rec.Note, ct);
         }
         InboxResolution res;

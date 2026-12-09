@@ -91,7 +91,7 @@ public partial class MainWindow
         bool onLibrary = _tvPage == LibraryPage.Library, onContinue = _tvPage == LibraryPage.Continue, onWant = _tvPage == LibraryPage.WantToRead;
         UpdateTvTabGlyphs(); // v1.27 five tabs: LB / RB on the neighbouring tabs
         UpdateTvShotTabGlyphs(); // v1.33 Gallery View: LB / RB on the screenshot sources
-        TvEscGlyph.Content = _tvPadPrompts ? null : KeyGlyph("Esc", 0.85);
+        TvEscGlyph.Content = _tvPadPrompts ? null : KeyGlyph("F11", 0.85); // v1.43 Esc is Back now; F11 still leaves TV Mode
         TvWindowGlyph.Content = _tvPadPrompts ? PadGlyph("≡", 0.8) : null;
         TvWantMoreGlyph.Content = _tvPadPrompts ? PadGlyph("X", 0.8) : null;
         _ = (onLibrary, onContinue, onWant);
@@ -231,6 +231,11 @@ public partial class MainWindow
             Add("Y", "I", "Details", Cmd(NavCommand.Details));
             Add("B", "Esc", "Back", Cmd(NavCommand.Back));
         }
+        else if (ProfileOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem))
+        {
+            // v1.43 My Profile
+            foreach (var (hp, hk, ht, hr) in ProfileHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
         else if (TvDdOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem))
         {
             // v1.30 Discover details
@@ -354,7 +359,7 @@ public partial class MainWindow
                 "libsort" or "wsort" => "Choose sort", // v1.36
                 "allgames" => "Show all games",
                 // v1.23 Want to read page
-                "wcover" => "Choose",
+                "wcover" => WantPosterAction.OpensDetails(S.Settings.TvWantPosterAction) ? "Details" : "Choose", // v1.43 poster action
                 "wprimary" => (f as Button) is not null ? TvWantPrimaryText.Text : null,
                 "wrefresh" => TvWantRefreshText.Text,
                 "wvndb" => "Open on VNDB",
@@ -367,6 +372,7 @@ public partial class MainWindow
                 "wphone" => "Added from phone",
                 _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
                 "window" => "Window menu",
+                "profile" => "My Profile", // v1.43
                 _ when IsTvTabButton(f) => TvTabOrder.First(t => ReferenceEquals(TvTabButton(t), f)) is var ft && ft == CurrentTvTab ? null : $"Open {TvTabName(ft)}", // v1.27
                 _ => null,
             };
@@ -375,7 +381,7 @@ public partial class MainWindow
             if (onGame && tag != "details") Add("Y", "I", "Details", Cmd(NavCommand.Details));
             if (onGame) Add("X", "Menu", tag == "qposter" ? "Move or remove" : "Game menu", Cmd(NavCommand.Menu));
             else if (tag == "qposter") Add("X", "Menu", "Move or remove", Cmd(NavCommand.Menu));
-            if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover") Add("Y", "I", "Details", Cmd(NavCommand.Details)); // v1.31
+            if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover" && !WantPosterAction.OpensDetails(S.Settings.TvWantPosterAction)) Add("Y", "I", "Details", Cmd(NavCommand.Details)); // v1.31 (v1.43 A says Details already)
             if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover" or "wprimary" or "wrefresh" or "wvndb" or "wshots") Add("X", "Menu", "Manage saved title", Cmd(NavCommand.Menu)); // v1.25: same sheet as the button
             if (!pad && CurrentTvTab != TvTab.Discover) Add("", "Ctrl+Tab", TvTabName(TvTabOrder[TvTabIndex(CurrentTvTab) + 1]), Cmd(NavCommand.NextTab)); // v1.27 the next tab
             // (Controller: the tabs show LB / RB on the tab each one goes to, so the footer doesn't repeat them.)
@@ -393,12 +399,12 @@ public partial class MainWindow
                 "wsort" or "wsearchclear" or "wvsearch" or "wphone" => "Back to posters", // v1.36
                 "wsearch" => WantFiltering ? "Clear search" : "Back to posters", // v1.40
                 "wcover" when WantFiltering => "Back to search",
-                _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || IsTvTabButton(f) => DiscoverOpen ? "Back to Discover" : TvCollectionsOpen ? "Back to collections" : "Back to games",
+                _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvProfileButton) || IsTvTabButton(f) => DiscoverOpen ? "Back to Discover" : TvCollectionsOpen ? "Back to collections" : "Back to games",
                 _ => "Exit TV Mode…",
             };
             if (pad) Add("B", "", back, Cmd(NavCommand.Back));
             else if (tag == "search") Add("", "Esc", "Back to games", () => TvBack(f, true));
-            else Add("", "Esc", "Desktop Mode", () => ExitTvMode("footer"));
+            else Add("", "Esc", back, () => TvBack(f, f is not null && TvRoot.IsAncestorOf(f) && f.IsVisible)); // v1.43 Esc = B (never leaves TV Mode)
             if (!pad && onGame && tag == "cover") Add("", "Ctrl+F", "Search", FocusTvSearch);
             // v1.20: minimize or exit with the controller alone (Menu ≡ opens the Window menu from anywhere).
             if (pad && tag != "window") Add("≡", "", "Minimize / Exit", () => OpenWindowMenu(null, "footer"));
