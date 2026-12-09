@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -46,7 +46,7 @@ public partial class MainWindow
 
     private bool SeriesOpen => _seriesRoot is { Visibility: Visibility.Visible };
 
-    private const double SeriesW = 232, SeriesH = 348, SeriesSmallW = 164, SeriesSmallH = 246, SeriesGap = 30;
+    private const double SeriesW = 232, SeriesH = 348, SeriesSmallW = 148, SeriesSmallH = 222, SeriesGap = 30;
 
     // ---------- What is known (cache) ----------
 
@@ -212,26 +212,29 @@ public partial class MainWindow
             _seriesRoot.Children.Add(g);
         }
         _seriesRoot.Children.Add(new Border { Tag = "seriesshade", IsHitTestVisible = false, Background = new LinearGradientBrush(Color.FromArgb(0xE6, 0x0B, 0x08, 0x09), Color.FromArgb(0xB8, 0x0B, 0x08, 0x09), 90) });
-        var card = new Grid { Margin = new Thickness(72, 34, 72, 110) };
+        var card = new Grid { Margin = new Thickness(72, 26, 72, 110) }; // v1.38.1 (was 34; small cards 164×246 → 148×222): two rows fit at Default
         card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         card.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var crumb = new TextBlock { Text = "DETAILS  /  SERIES", FontSize = 20, FontWeight = FontWeights.SemiBold };
         crumb.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
         card.Children.Add(crumb);
-        var head = new StackPanel { Margin = new Thickness(0, 6, 0, 14) };
+        var head = new StackPanel { Margin = new Thickness(0, 6, 0, 8) }; // v1.38.1 tighter (rows fit: see RevealSeriesPart)
         _seriesTitle = new TextBlock { FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 54, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         _seriesTitle.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
         _seriesNote = new TextBlock { FontSize = 23, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         _seriesNote.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
         head.Children.Add(_seriesTitle); head.Children.Add(_seriesNote);
         Grid.SetRow(head, 1); card.Children.Add(head);
-        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(-24, 0, -24, 0) };
-        _seriesRows = new StackPanel { Margin = new Thickness(24, 14, 24, 24) };
+        var scroll = _seriesScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(-24, 0, -24, 0) };
+        _seriesRows = new StackPanel { Margin = new Thickness(24, 10, 24, 16) };
         scroll.Content = _seriesRows;
         Grid.SetRow(scroll, 2); card.Children.Add(scroll);
         _seriesRoot.Children.Add(card);
-        host.Children.Add(_seriesRoot);
+        // v1.38.1 directly above the Details page and BELOW everything declared after it (the choice sheet, viewer, keyboard…):
+        // appended last, the shelf covered a part's choices sheet, which then took A/B unseen ("A Choose / B Close", no Details).
+        host.Children.Insert(host.Children.IndexOf(TvDdPage) + 1, _seriesRoot);
+        Panel.SetZIndex(_seriesRoot, Panel.GetZIndex(TvDdPage));
         ApplyTvOled(); // the new page's background and shade follow OLED Black (on or off)
     }
 
@@ -280,9 +283,9 @@ public partial class MainWindow
             : source switch { "offline" => "VNDB couldn't be reached. Showing what is saved on this PC.", "updating" => "Checking VNDB for more parts…", _ => shelf.Complete ? "In VNDB's order. Covers and titles only." : "In VNDB's order. Some parts couldn't be checked." };
         foreach (var r in shelf.Rows)
         {
-            bool big = r.Kind is SeriesRowKind.Main;
+            bool big = r.Kind is SeriesRowKind.Main && r.Parts.Count > 1; // v1.38.1 a lone "This work" card is the size of the other rows' cards, so it and the next row fit together
             double w = big ? SeriesW : SeriesSmallW, h = big ? SeriesH : SeriesSmallH;
-            var label = new TextBlock { Text = r.Kind == SeriesRowKind.Main && r.Parts.Count > 1 ? "Series" : r.Label, FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, _seriesRows.Children.Count == 0 ? 0 : 26, 0, 14) };
+            var label = new TextBlock { Text = r.Kind == SeriesRowKind.Main && r.Parts.Count > 1 ? "Series" : r.Label, FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, _seriesRows.Children.Count == 0 ? 0 : 20, 0, 10) };
             label.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
             _seriesRows.Children.Add(label);
             var line = new StackPanel { Orientation = Orientation.Horizontal, Tag = "seriesrow" };
@@ -298,12 +301,13 @@ public partial class MainWindow
                 string year = SeriesYear(p.Released);
                 AutomationProperties.SetName(b, $"{r.Label} part {i + 1} of {r.Parts.Count}: {p.Title}{(year.Length > 0 ? $", {year}" : "")}{(state.Length > 0 ? $", {state}" : ", not in your library")}");
                 if (p.Current) b.SetResourceReference(Control.BorderBrushProperty, "AccentBrush");
-                var info = new TextBlock { Text = state.Length > 0 ? state : year, FontSize = 16, FontWeight = state.Length > 0 ? FontWeights.SemiBold : FontWeights.Normal, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+                string shortState = state.Replace("In your library", "In library"); // v1.38.1 fits under a small card
+                var info = new TextBlock { Text = state.Length > 0 ? shortState : year, FontSize = 16, FontWeight = state.Length > 0 ? FontWeights.SemiBold : FontWeights.Normal, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
                 info.SetResourceReference(TextBlock.ForegroundProperty, p.Current ? "AccentHoverBrush" : "T_FFEADFD9");
                 item.Children.Add(info);
                 SetSeriesBadge(b, p.Current ? "Current" : owned ? "In library" : saved ? "Saved" : null);
                 b.Click += (_, _) => OpenSeriesPartSheet(p, b);
-                b.GotFocus += (_, _) => { _seriesFocusId = p.Id; b.BringIntoView(new Rect(-30, -60, b.ActualWidth + 60, b.ActualHeight + 150)); SeriesGlow(row.Cover); QueueTvHints(); };
+                b.GotFocus += (_, _) => { _seriesFocusId = p.Id; RevealSeriesPart(b, label, item); SeriesGlow(row.Cover); QueueTvHints(); };
                 line.Children.Add(item);
                 if (big && i < r.Parts.Count - 1)
                 {
@@ -315,6 +319,33 @@ public partial class MainWindow
             _seriesRows.Children.Add(line);
         }
         Dispatcher.BeginInvoke(() => { if (SeriesOpen && !TvSheetOpen) FocusSeriesPart(keep); }, DispatcherPriority.Loaded);
+    }
+
+    private ScrollViewer? _seriesScroll;
+
+    /// <summary>
+    /// v1.38.1 vertical scroll for a focused part: its row heading and the whole card (focus ring and caption) in view, with the
+    /// least movement; when everything from the top of the shelf down to that card fits, the shelf stays at the top, so the
+    /// "This work" heading and poster stay whole while moving to Alternative versions and back.
+    /// </summary>
+    private void RevealSeriesPart(Button b, FrameworkElement label, FrameworkElement item)
+    {
+        if (_seriesScroll is not { } sv || _seriesRows is null) return;
+        void Place()
+        {
+            if (!b.IsVisible || sv.ViewportHeight <= 0) return;
+            const double ring = 12; // focus ring + its glow outside the card
+            double margin = _seriesRows.Margin.Top;
+            double top = label.TranslatePoint(new Point(0, 0), _seriesRows).Y + margin - ring;
+            double bottom = item.TranslatePoint(new Point(0, item.ActualHeight), _seriesRows).Y + margin + ring;
+            double view = sv.ViewportHeight, at = sv.VerticalOffset, to = at;
+            if (bottom <= view) to = 0;                       // fits with the shelf at its top: show the top
+            else if (bottom > at + view) to = bottom - view;   // below: the least scroll that shows it whole
+            if (top < to) to = Math.Max(0, top);               // never past the row's own heading
+            if (Math.Abs(to - at) > 0.5) sv.ScrollToVerticalOffset(to);
+            if (DebugHooks) Log.Info($"Series: scroll {at:0} → {to:0} (view {view:0}, part {top:0}–{bottom:0}, extent {sv.ExtentHeight:0})");
+        }
+        if (b.IsLoaded && b.ActualHeight > 0) Place(); else Dispatcher.BeginInvoke(Place, DispatcherPriority.Loaded);
     }
 
     private static void SetSeriesBadge(Button b, string? text)
@@ -358,15 +389,20 @@ public partial class MainWindow
     /// <summary>The Series button among the library Details' secondary actions, for an edition linked to VNDB.</summary>
     private void UpdateTvDetailsSeries(EntryViewModel? vm)
     {
-        foreach (var old in TvDetailsActions.Children.OfType<Button>().Where(b => b.Tag is "ddseries").ToList()) TvDetailsActions.Children.Remove(old);
+        foreach (var old in TvDetailsActions.Children.OfType<Button>().Concat(TvDetailsInfo.Children.OfType<Button>()).Where(b => b.Tag is "ddseries").ToList())
+        {
+            if (old.IsKeyboardFocusWithin) PadNavigator.SetFocus(TvDetailsPlay);
+            ((Panel)old.Parent).Children.Remove(old);
+        }
         if (vm is null || WantToRead.NormalizeId(vm.Model.VndbId) is not { } id) return;
         if (!SeriesKnown().TryGetValue(id, out var n) || !n.Loaded) { _ = PrefetchSeriesWork(id, vm); return; }
         if (!SeriesBuilder.Build(id, SeriesKnown()).Any) return;
         var b = SeriesButton(id, vm.Title, "library Details");
-        // beside Play and Read more (the main action row is shown in every Details layout), the same size as Read more
-        b.Height = 72; b.Padding = new Thickness(26, 0, 26, 0); b.Margin = new Thickness(0, 0, 22, 14);
-        foreach (var t in ((StackPanel)b.Content).Children.OfType<TextBlock>()) t.FontSize = t.FontSize >= 21 ? 27 : 24;
-        TvDetailsActions.Children.Add(b);
+        // v1.38.1 in the info row under the title, after status and play time (was: after Play / Read more, where it was easy to
+        // miss). The title is capped at two lines and the synopsis has a fixed height, so it stays on screen; Up from the actions.
+        b.Height = 46; b.Padding = new Thickness(16, 0, 16, 0); b.Margin = new Thickness(28, -4, 0, 6); b.VerticalAlignment = VerticalAlignment.Center;
+        foreach (var t in ((StackPanel)b.Content).Children.OfType<TextBlock>()) t.FontSize = t.FontSize >= 21 ? 22 : 19;
+        TvDetailsInfo.Children.Add(b);
     }
 
     /// <summary>One small request for the work's relations, so its Details can offer the shelf; silent when VNDB can't be reached.</summary>

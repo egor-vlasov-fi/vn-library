@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -167,13 +167,7 @@ public partial class MainWindow
                 new SetRow { Key = "bgpic", Label = "Background picture", Kind = SetKind.Action, Verb = "Choose picture", Run = () => PickSetPicture(d, d.TvBgChoose, "Background picture"),
                     Value = () => string.IsNullOrWhiteSpace(S.Settings.TvBackgroundImage) ? "None" : System.IO.Path.GetFileName(S.Settings.TvBackgroundImage),
                     Help = () => HintOf(d.TvBgStatus), Visible = () => d.TvBgImage.IsChecked == true },
-                // v1.38 OLED Black and Cinematic Lighting (saved with the other TV settings; applied at once)
-                new SetRow { Key = "oled", Label = "OLED Black", Kind = SetKind.Toggle, Get = () => S.Settings.TvOledBlack,
-                    Set = v => { S.Settings.TvOledBlack = v; S.SaveSettings(); ApplyTvLook(); Log.Info($"TV Settings: OLED Black → {(v ? "on" : "off")}"); },
-                    Help = () => "A true black screen: no wallpaper or gradient, white titles and focus, grey details. Posters and screenshots keep their colours. Replaces Background while on." },
-                new SetRow { Key = "lighting", Label = "Cinematic Lighting", Kind = SetKind.Toggle, Get = () => S.Settings.TvCinematicLighting,
-                    Set = v => { S.Settings.TvCinematicLighting = v; S.SaveSettings(); ApplyTvLook(); Log.Info($"TV Settings: Cinematic Lighting → {(v ? "on" : "off")}"); },
-                    Help = () => "A soft glow in the colours of the focused poster, and of the large screenshot in Details. It stays close to the picture and fades into the background." },
+                // v1.38.1 OLED Black and Cinematic Lighting moved to Appearance (Theme + Cinematic Lighting); same saved settings
                 // v1.38 idle screen
                 new SetRow { Key = "idle", Label = "Idle screen", Kind = SetKind.Toggle, Get = () => S.Settings.TvIdleScreen,
                     Set = v => { S.Settings.TvIdleScreen = v; S.SaveSettings(); Log.Info($"TV Settings: Idle screen → {(v ? $"on, after {IdleScreen.Label(S.Settings.TvIdleMinutes)}" : "off")}"); },
@@ -206,6 +200,15 @@ public partial class MainWindow
             ]),
             new("appearance", "Appearance", () =>
             [
+                // v1.38.1 one Theme choice (Default / OLED Black) with Cinematic Lighting beside it, first in Appearance (moved from
+                // TV Mode; the saved values tvOledBlack / tvCinematicLighting are unchanged, so the active theme and lighting carry over)
+                new SetRow { Key = "oled", Label = "Theme", Kind = SetKind.Choice, Options = () => ["Default", "OLED Black"],
+                    Index = () => S.Settings.TvOledBlack ? 1 : 0,
+                    Choose = i => { bool v = i == 1; if (S.Settings.TvOledBlack == v) return; S.Settings.TvOledBlack = v; S.SaveSettings(); ApplyTvLook(); Log.Info($"TV Settings: Theme → {(v ? "OLED Black" : "Default")}"); },
+                    Help = () => "TV Mode. Default: the Background and Accent chosen in TV Mode. OLED Black: a true black screen, no wallpaper or gradient, white titles and focus, grey details; posters and screenshots keep their colours." },
+                new SetRow { Key = "lighting", Label = "Cinematic Lighting", Kind = SetKind.Toggle, Get = () => S.Settings.TvCinematicLighting,
+                    Set = v => { S.Settings.TvCinematicLighting = v; S.SaveSettings(); ApplyTvLook(); Log.Info($"TV Settings: Cinematic Lighting → {(v ? "on" : "off")}"); },
+                    Help = () => "TV Mode, with either theme. A soft glow in the colours of the focused poster, and of the large screenshot in Details. It stays close to the picture and fades into the background." },
                 new SetRow { Key = "textsize", Label = "Text size", Kind = SetKind.Slider, Range = d.TextSizeSlider,
                     Help = () => "Applies at once to every VN Library window. TV Mode keeps its own size (TV Mode › UI size)." },
                 Radio("theme", "Colours", theme, ["Warm sunset", "Follow artwork"], () => "A restrained palette from the selected novel's artwork for windows, menus and buttons. Text contrast and warning colours stay the same."),

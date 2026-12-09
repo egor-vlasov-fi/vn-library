@@ -456,6 +456,7 @@ public partial class MainWindow
         {
             _tvFocus = (vm.Id, part);
             if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm; // the background and the game menu follow the focus
+            QueueDetailsPrefetch(vm); // v1.38.1 its Details pictures decoded ahead (after a pause on it)
             if (part == "rcover" && _railPosters.IndexOf(f as Button ?? new Button()) is var ri and >= 0 && ri != _railIndex) SelectTvRail(ri, "focus"); // v1.29 (a click or a restore)
         }
         else if (f.DataContext is PlayNextRowViewModel row && f.Tag is string qpart && (TvPlayNextList.IsAncestorOf(f) || TvQueueBar.IsAncestorOf(f)))

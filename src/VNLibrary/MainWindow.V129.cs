@@ -116,6 +116,7 @@ public partial class MainWindow
         {
             _tvFocus = (vm.Id, "rcover");
             if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm;
+            QueueDetailsPrefetch(vm); // v1.38.1
         }
         if (moved) Log.Info($"Continue rail: cover {index + 1} of {n} ({how}; {TvMotion})");
         if (moved)
