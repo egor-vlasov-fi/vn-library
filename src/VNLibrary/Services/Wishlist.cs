@@ -58,11 +58,43 @@ public static class Wishlist
         var list = WantToRead.Remove(Items(), vnId);
         App.Services.Store.SaveWantToRead(list);
         // The cached cover and the user's artwork copies belong only to the list entry.
-        foreach (var rel in new[] { item?.CoverFile, item?.BackgroundArt?.File, item?.PosterArt?.File })
-            if (rel is not null)
-                try { var full = Path.Combine(App.Services.Paths.Root, rel); if (File.Exists(full)) File.Delete(full); } catch (Exception ex) { Log.Warn($"Want to read: file not deleted: {ex.Message}"); }
+        DeleteFiles(item);
         Log.Info($"Want to read: removed {vnId} '{item?.Title}' ({how}); {list.Count} saved");
         Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// v1.42 a removal from the phone: only the list membership changes. The entry is returned as it was and its cover and artwork
+    /// files stay on disk, so Restore on the phone can put back the same entry (Add from phone keeps it for 30 days). Null when the
+    /// work wasn't saved.
+    /// </summary>
+    public static WantToReadItem? RemoveKeepingFiles(string vnId, string how)
+    {
+        var item = Get(vnId);
+        if (item is null) return null;
+        var list = WantToRead.Remove(Items(), vnId);
+        App.Services.Store.SaveWantToRead(list);
+        Log.Info($"Want to read: removed {item.VnId} '{item.Title}' ({how}; files kept for a restore); {list.Count} saved");
+        Changed?.Invoke();
+        return item;
+    }
+
+    /// <summary>v1.42 puts back an entry removed from the phone, as it was (true when it was added; a saved work is left alone).</summary>
+    public static bool Restore(WantToReadItem item, string how)
+    {
+        if (Contains(item.VnId)) { Log.Info($"Want to read: {item.VnId} already saved; restore skipped ({how})"); return false; }
+        bool added = Save(item);
+        Log.Info($"Want to read: restored {item.VnId} '{item.Title}' ({how})");
+        return added;
+    }
+
+    /// <summary>The cover and artwork copies of an entry; nothing when the work is saved again (its files use the same names).</summary>
+    public static void DeleteFiles(WantToReadItem? item)
+    {
+        if (item is null || Contains(item.VnId)) return;
+        foreach (var rel in new[] { item.CoverFile, item.BackgroundArt?.File, item.PosterArt?.File })
+            if (rel is not null)
+                try { var full = Path.Combine(App.Services.Paths.Root, rel); if (File.Exists(full)) File.Delete(full); } catch (Exception ex) { Log.Warn($"Want to read: file not deleted: {ex.Message}"); }
     }
 
     /// <summary>Remember that a library edition is this work (after an explicit import or a confirmed link).</summary>

@@ -57,7 +57,7 @@ public static class PhoneInbox
         Changed?.Invoke();
     }
 
-    private static InboxSync Engine(IInboxApi api) => new(api, new Resolver(), new Saver(), State);
+    private static InboxSync Engine(IInboxApi api) => new(api, new Resolver(), new Saver(), State, Persist);
 
     /// <summary>Fetches the queue and imports what it can. Null when not connected or a sync is already running.</summary>
     public static async Task<InboxSyncResult?> SyncAsync(string how)
@@ -72,7 +72,11 @@ public static class PhoneInbox
             var r = await Engine(api).RunAsync(CancellationToken.None);
             LastResult = r;
             Log.Info($"{r.Summary} ({sw.ElapsedMilliseconds} ms)");
-            if (r.Error is null) await ShareWantAsync(api);
+            if (r.Error is null)
+            {
+                foreach (var gone in State.ExpireStashes(DateTime.UtcNow)) Wishlist.DeleteFiles(gone); // removed from the phone over 30 days ago
+                await ShareWantAsync(api, force: true);
+            }
             return r;
         }
         catch (Exception ex)
@@ -110,14 +114,51 @@ public static class PhoneInbox
         finally { Persist(); Changed?.Invoke(); }
     }
 
-    /// <summary>v1.41 after a successful sync: the read-only Want to read list for the phone's Mini App (quiet on failure).</summary>
-    private static async Task ShareWantAsync(IInboxApi api)
+    /// <summary>
+    /// v1.42 between syncs (every 45 s while VN Library runs): one small request asks whether adds or removals wait; only then a
+    /// full sync runs. A Want to read list changed on this PC is shared with the phone (once it has been quiet for a few seconds).
+    /// Returns the sync's result when one ran.
+    /// </summary>
+    public static async Task<InboxSyncResult?> CheckAsync()
+    {
+        if (Syncing || Connection is not { } c) return null;
+        (int Open, int Changes)? waiting;
+        Syncing = true;
+        try
+        {
+            using var api = new InboxHttpApi(c);
+            waiting = await api.WaitingAsync(CancellationToken.None);
+            if (waiting is not { Open: > 0 } and not { Changes: > 0 } && _wantDirtyUtc is { } d && DateTime.UtcNow - d > TimeSpan.FromSeconds(5))
+                await ShareWantAsync(api, force: false);
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            return null; // offline: the next check tries again (quietly)
+        }
+        finally { Syncing = false; }
+        return waiting is { Open: > 0 } or { Changes: > 0 } ? await SyncAsync("phone changes waiting") : null;
+    }
+
+    private static DateTime? _wantDirtyUtc;
+    private static string? _sharedSignature;
+
+    /// <summary>Want to read changed on this PC: the phone gets the new list at the next check.</summary>
+    public static void WantChanged() { if (Connected) _wantDirtyUtc = DateTime.UtcNow; }
+
+    /// <summary>v1.41 after a successful sync: the read-only Want to read list for the phone's Mini App (quiet on failure).
+    /// v1.42: also between syncs when the list changed here; the same list is not sent twice in a row unless forced.</summary>
+    private static async Task ShareWantAsync(IInboxApi api, bool force)
     {
         try
         {
             var items = Wishlist.Items();
-            if (await api.PutWantAsync(WantSnapshot.Build(items, DateTime.UtcNow), CancellationToken.None))
+            var snap = WantSnapshot.Build(items, DateTime.UtcNow);
+            var sig = snap["items"]!.ToJsonString();
+            _wantDirtyUtc = null;
+            if (!force && sig == _sharedSignature) return;
+            if (await api.PutWantAsync(snap, CancellationToken.None))
             {
+                _sharedSignature = sig;
                 State.WantSharedUtc = DateTime.UtcNow;
                 Log.Info($"Add from phone: Want to read shared with the phone ({items.Count} title(s))");
             }
@@ -139,6 +180,9 @@ public static class PhoneInbox
         public bool Contains(string vnId) => Wishlist.Contains(vnId);
         public string? TitleOf(string vnId) => Wishlist.Get(vnId)?.Title;
         public bool Save(DiscoverVn vn, string reason) => Wishlist.SaveFound(vn, reason);
+        public bool CanRemove => true;
+        public WantToReadItem? Remove(string vnId) => Wishlist.RemoveKeepingFiles(vnId, "removed from phone");
+        public bool Restore(WantToReadItem item) => Wishlist.Restore(item, "restored from phone");
     }
 
     /// <summary>The app's VNDB client and Steam matching.</summary>

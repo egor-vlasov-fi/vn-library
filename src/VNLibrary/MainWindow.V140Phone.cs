@@ -20,6 +20,12 @@ public partial class MainWindow
         PhoneInbox.Changed += () => Dispatcher.BeginInvoke(UpdatePhoneButton);
         TvWantScroll.SizeChanged += (_, e) => { if (e.WidthChanged) FitWantToolbar(); };
         UpdatePhoneButton();
+        // v1.42 while VN Library runs: a cheap check every 45 s (adds or removals waiting → sync; Want to read changed here → the
+        // phone gets the new list), so changes from the phone arrive without a restart
+        Wishlist.Changed += PhoneInbox.WantChanged;
+        var check = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(45) };
+        check.Tick += (_, _) => _ = CheckPhoneAsync();
+        check.Start();
         if (!PhoneInbox.Connected) return;
         // at start-up, quietly after the first screen is up (the network may still be connecting)
         var t = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(2.5) };
@@ -27,11 +33,22 @@ public partial class MainWindow
         t.Start();
     }
 
+    private async Task CheckPhoneAsync()
+    {
+        if (!PhoneInbox.Connected) return;
+        if (await PhoneInbox.CheckAsync() is { } r) ReportPhoneSync(r, quietWhenNothing: true);
+    }
+
     private async Task SyncPhoneAsync(string how, bool quietWhenNothing = false)
     {
         var r = await PhoneInbox.SyncAsync(how);
         if (r is null) return;
-        bool nothing = r.Error is null && r.Imported + r.Present + r.Attention + r.Waiting == 0;
+        ReportPhoneSync(r, quietWhenNothing);
+    }
+
+    private void ReportPhoneSync(InboxSyncResult r, bool quietWhenNothing)
+    {
+        bool nothing = r.Error is null && !r.Changed && r.Waiting == 0;
         if (!(nothing && quietWhenNothing)) _vm.SetStatus(r.Summary, error: r.Error is not null);
         if (r.Imported > 0 && _tv) Cue(UiCue.Confirm, "phone inbox imported");
     }
@@ -80,6 +97,15 @@ public partial class MainWindow
                     () => { if (id is not null) ShowSavedOnWant(id, "Added from phone"); })
                 { Glyph = r.Status == InboxStatus.Imported ? "" : "", Note = (r.Status == InboxStatus.Imported ? "Added " : "Already saved · ") + Ago(r.UpdatedUtc), Key = $"d{r.Id}" });
             }
+        }
+        // v1.42 titles removed from Want to read on the phone (Restore is on the phone; it brings back the same entry)
+        var removed = st.Removals.Where(x => x.Result == "applied").Take(8).ToList();
+        if (removed.Count > 0)
+        {
+            rows.Add(new SheetRow(null, false, "Removed from phone", false, "Removed from phone", () => { }) { Heading = true });
+            foreach (var r in removed)
+                rows.Add(new SheetRow(null, false, r.Title ?? r.VnId, false, $"{r.Title}: removed from Want to read on the phone", () => { })
+                { Glyph = "", Note = "Removed " + Ago(r.UpdatedUtc), Key = $"r{r.Id}" });
         }
         rows.Add(new SheetRow(null, false, PhoneInbox.Syncing ? "Syncing…" : "Sync now", false, "Sync now", () => _ = SyncPhoneAndReopen())
         { Glyph = "", Key = "sync", Stay = true, Note = st.LastSyncUtc is { } ls ? $"Last {Ago(ls)}" : null });
