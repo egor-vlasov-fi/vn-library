@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>VN Library</title>
+<link rel="stylesheet" href="app.css?v=3">
+<script src="https://telegram.org/js/telegram-web-app.js?59"></script>
+</head>
+<body>
+<div id="app">
+  <!-- v1.45 the two shelves: VN Library (visual novels) and Game Shelf (games) -->
+  <div class="shelfbar" role="tablist" aria-label="Shelf">
+    <button type="button" class="shelf" id="shelf-vn" role="tab" data-shelf="vn" aria-selected="true">VN Library</button>
+    <button type="button" class="shelf" id="shelf-games" role="tab" data-shelf="games" aria-selected="false">Game Shelf</button>
+  </div>
+  <main id="views">
+    <!-- Search -->
+    <section class="view" id="v-search" data-tab="search" aria-label="Search">
+      <form class="searchbar" id="search-form" role="search" autocomplete="off">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+        <input id="q" type="search" enterkeyhint="search" placeholder="Search visual novels…" aria-label="Search visual novels" maxlength="100" spellcheck="false" autocapitalize="off">
+        <button type="button" class="clear" id="q-clear" aria-label="Clear search" hidden>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </form>
+      <div class="scroll" id="search-scroll">
+        <div id="search-body"></div>
+      </div>
+    </section>
+
+    <!-- Want to read -->
+    <section class="view" id="v-want" data-tab="want" aria-label="Want to read" hidden>
+      <header class="pagehead">
+        <h1>Want to read</h1>
+        <p class="sub" id="want-sub"></p>
+      </header>
+      <div class="scroll" id="want-scroll">
+        <div id="want-body"></div>
+      </div>
+    </section>
+
+    <!-- Queue -->
+    <section class="view" id="v-queue" data-tab="queue" aria-label="Queue" hidden>
+      <header class="pagehead">
+        <h1>Queue</h1>
+        <p class="sub" id="queue-sub">Changes wait here until VN Library syncs on your PC.</p>
+      </header>
+      <div class="scroll" id="queue-scroll">
+        <div id="queue-body"></div>
+      </div>
+    </section>
+
+    <!-- v1.45 Game Shelf: Search, Want to play, Queue, Details -->
+    <section class="view" id="g-search" aria-label="Search games" hidden>
+      <form class="searchbar" id="g-search-form" role="search" autocomplete="off">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+        <input id="gq" type="search" enterkeyhint="search" placeholder="Search games…" aria-label="Search games" maxlength="100" spellcheck="false" autocapitalize="off">
+        <button type="button" class="clear" id="gq-clear" aria-label="Clear search" hidden>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </form>
+      <div class="scroll" id="g-search-scroll"><div id="g-search-body"></div></div>
+    </section>
+    <section class="view" id="g-want" aria-label="Want to play" hidden>
+      <header class="pagehead"><h1>Want to play</h1><p class="sub" id="g-want-sub"></p></header>
+      <div class="scroll" id="g-want-scroll"><div id="g-want-body"></div></div>
+    </section>
+    <section class="view" id="g-queue" aria-label="Game Shelf queue" hidden>
+      <header class="pagehead"><h1>Queue</h1><p class="sub" id="g-queue-sub">Game Shelf changes wait here until VN Library syncs on your PC.</p></header>
+      <div class="scroll" id="g-queue-scroll"><div id="g-queue-body"></div></div>
+    </section>
+    <section class="view details" id="g-details" aria-label="Game details" hidden>
+      <div class="scroll" id="g-details-scroll"><div id="g-details-body"></div></div>
+      <div class="detail-top">
+        <button type="button" class="back" id="g-details-back"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><span id="g-details-back-label">Search</span></button>
+      </div>
+    </section>
+
+    <!-- Details (over any tab) -->
+    <section class="view details" id="v-details" aria-label="Novel details" hidden>
+      <div class="scroll" id="details-scroll">
+        <div id="details-body"></div>
+      </div>
+      <div class="detail-top">
+        <button type="button" class="back" id="details-back"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><span id="details-back-label">Search</span></button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="Sections">
+    <button type="button" class="tab" data-go="search" aria-current="page">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+      <span>Search</span>
+    </button>
+    <button type="button" class="tab" data-go="want">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4.2-6 4.2z"/></svg>
+      <span id="tab-want-label">Want to read</span>
+    </button>
+    <button type="button" class="tab" data-go="queue">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r=".6"/><circle cx="4.5" cy="12" r=".6"/><circle cx="4.5" cy="18" r=".6"/></svg>
+      <span>Queue</span><b class="badge" id="queue-badge" hidden></b>
+    </button>
+  </nav>
+</div>
+
+<!-- Full-screen screenshot viewer -->
+<div id="viewer" role="dialog" aria-modal="true" aria-label="Screenshot viewer" hidden>
+  <div class="v-track" id="v-track"></div>
+  <div class="v-chrome">
+    <button type="button" class="v-close" id="v-close" aria-label="Close">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+    <span class="v-count" id="v-count"></span>
+  </div>
+</div>
+
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<div id="gate" hidden></div>
+<script src="app.js?v=3"></script>
+</body>
+</html>

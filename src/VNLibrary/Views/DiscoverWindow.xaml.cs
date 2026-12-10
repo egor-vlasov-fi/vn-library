@@ -449,11 +449,11 @@ public partial class DiscoverWindow : Window, IPadDialog
     }
     private int _planAt;
 
-    private static DiscoverRow MakeRow(DiscoverResult r)
+    internal static DiscoverRow MakeRow(DiscoverResult r)
     {
         var v = r.Vn;
-        // The app's image rule (VndbImage.IsSensitive): flagged covers are not shown.
-        bool hidden = v.ImageSexual >= 1 || v.ImageViolence >= 1.5;
+        // The app's image rule: a flagged cover is hidden only with Hide NSFW artwork on (v1.39, Settings → Appearance).
+        bool hidden = ArtFilter.Hides(v.ImageSexual, v.ImageViolence);
         string? url = (v.ImageUrl ?? v.ThumbnailUrl) is string u0 && Uri.TryCreate(u0, UriKind.Absolute, out var u) && u.Scheme == "https" && u.Host.EndsWith("vndb.org") ? u0 : null;
         string note = hidden ? "Cover hidden (content filter)" : url is null ? "No cover" : "";
         var row = new DiscoverRow { Result = r, CoverNote = note, CoverUrl = hidden ? null : url };

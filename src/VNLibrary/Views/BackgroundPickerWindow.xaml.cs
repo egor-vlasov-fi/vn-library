@@ -66,6 +66,7 @@ public partial class BackgroundPickerWindow : Window
             PreviewFrame.VerticalAlignment = VerticalAlignment.Top;
             PreviewFrame.SizeChanged += (_, e) => { if (e.WidthChanged) PreviewFrame.Height = Math.Max(120, e.NewSize.Width / Math.Clamp(bannerAspect, 1.2, 6)); };
         }
+        ShowSensitiveCheck.IsChecked = !ArtFilter.HideNsfw; // v1.39 flagged screenshots are listed unless Hide NSFW artwork is on
         Fill();
         Closed += (_, _) => _cts.Cancel();
     }

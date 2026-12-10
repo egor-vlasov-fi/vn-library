@@ -24,7 +24,7 @@ public sealed class VndbClient : IDisposable
     public const string DefaultEndpoint = "https://api.vndb.org/kana/";
     private const string VnFields = "id,title,alttitle,released,languages,description,image.url,image.dims,image.sexual,image.violence,screenshots.url,screenshots.dims,screenshots.sexual,screenshots.violence,screenshots.thumbnail,screenshots.release.id,length,length_minutes,length_votes,tags.name,tags.rating,tags.spoiler,tags.category,tags.lie," +
         "relations.id,relations.title,relations.released,relations.relation,relations.relation_official"; // v1.32 Previous work / Sequel links
-    private const string ReleaseFields = "id,title,alttitle,released,languages.lang,languages.mtl,platforms,extlinks.name,extlinks.id,vns.id,vns.title,patch,official,freeware,minage";
+    private const string ReleaseFields = "id,title,alttitle,released,languages.lang,languages.mtl,platforms,extlinks.name,extlinks.id,vns.id,vns.title,vns.rtype,patch,official,freeware,minage";
 
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -310,7 +310,10 @@ public sealed class VndbClient : IDisposable
         Patch: Bool(n["patch"]) ?? false,
         Official: Bool(n["official"]) ?? true,
         Freeware: Bool(n["freeware"]) ?? false,
-        MinAge: n["minage"] is JsonValue ma && ma.TryGetValue<int>(out var age) ? age : null);
+        MinAge: n["minage"] is JsonValue ma && ma.TryGetValue<int>(out var age) ? age : null,
+        // v1.39 VNDB's release type per work ("complete", "partial" or "trial"): a trial is a demo of that work
+        RTypes: (n["vns"] as JsonArray)?.OfType<JsonObject>().Where(v => Str(v["id"]) is { Length: > 0 } && Str(v["rtype"]) is { Length: > 0 })
+            .GroupBy(v => Str(v["id"])!.ToLowerInvariant()).ToDictionary(g => g.Key, g => Str(g.First()["rtype"])!.ToLowerInvariant()));
 
     private static bool? Bool(JsonNode? n) => n is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
 

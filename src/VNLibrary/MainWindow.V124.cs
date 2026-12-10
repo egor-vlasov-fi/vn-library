@@ -165,44 +165,29 @@ public partial class MainWindow
         // v1.29: back to where A was pressed (a rail cover, a Library cover or a Play Next poster)
         var restore = TvGameRestore(vm, cover.Tag as string is { Length: > 0 } ct ? ct : "cover", (cover.DataContext as PlayNextRowViewModel)?.Id);
         void Back(string key) => OpenTvLaunchSheet(vm, cover, key);
+        // v1.39 the main game menu, in this order: Play, Details, favorites, Play Next, Controller settings, More actions.
+        // Game settings and Newest save are in More actions. Details from here (or Y) returns straight to the poster on B; the
+        // menu stays closed until it is opened again.
+        string originPart = cover.Tag as string is { Length: > 0 } op ? op : "cover";
+        Guid? originRow = (cover.DataContext as PlayNextRowViewModel)?.Id;
         var rows = new List<SheetRow>
         {
             new(null, false, "Play", false, "Play", () => Launch(vm, "TV launch menu")) { Glyph = "", Primary = true, Key = "play" },
+            new(null, false, "Details", false, "Details", () => OpenTvDetails(vm, originPart, "launch menu")) { Glyph = "", Shortcut = ("Y", "I"), Key = "details" },
+            new(null, false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites",
+                () => { ToggleFavorite(vm); Back("fav"); }) { Glyph = vm.IsFavorite ? "" : "", Key = "fav", Stay = true },
         };
-        // v1.36 Play Next right below Play (the same queue and rules as the full game menu): the row says what it will do and redraws
-        // at once; focus stays on it
+        // v1.36 Play Next (the same queue and rules as the full game menu): the row says what it will do and redraws at once; focus stays on it
         int queued = _queue.IndexOf(vm.Id);
         rows.Add(new SheetRow(null, false, queued >= 0 ? "Remove from Play Next" : "Add to Play Next", false, queued >= 0 ? $"Remove from Play Next (#{queued + 1})" : "Add to Play Next",
             () => { TogglePlayNext(vm, "TV launch menu"); Back("queue"); }) { Glyph = queued >= 0 ? "" : "", Note = queued >= 0 ? $"#{queued + 1} of {_queue.Count}" : "", Key = "queue", Stay = true });
-        bool saves = SaveDetection.LocationFor(vm.Model, SteamInstallDirCached, DebugSaveDir) is not null;
-        if (saves)
-        {
-            string note = _saves is { } known && known.Id == vm.Id && known.Summary.Newest is { } n ? SaveDetection.WhenText(n, DateTime.Now) : "Date, label, picture";
-            rows.Add(new SheetRow(null, false, "Newest save", false, $"Newest save: {note}", () =>
-            {
-                _tvFocusSaveWhenReady = true;
-                OpenTvDetails(vm, "cover", "launch menu: Newest save");
-                _tvDetailsReturn = () => Back("save");
-                FocusTvSaveSection();
-            }) { Glyph = "", Note = note, Key = "save" });
-        }
-        // v1.25 the couch menu: Play first (focused), then what's used most: Details (Y), Favorites, Controller and Game settings;
-        // the full game menu is one row (or X) away.
-        rows.Add(new SheetRow(null, false, "Details", false, "Details", () =>
-        {
-            OpenTvDetails(vm, "cover", "launch menu");
-            _tvDetailsReturn = () => Back("details");
-        }) { Glyph = "", Shortcut = ("Y", "I"), Key = "details" });
-        rows.Add(new SheetRow(null, false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites",
-            () => { ToggleFavorite(vm); Back("fav"); }) { Glyph = vm.IsFavorite ? "" : "", Key = "fav", Stay = true });
         rows.Add(new SheetRow(null, false, "Controller settings", false, "Controller settings", () => OpenTvController(vm, () => Back("controller"))) { Glyph = "", Key = "controller" });
-        rows.Add(new SheetRow(null, false, "Game settings…", false, "Game settings", () => { EditEntry(vm, EditSection.Details); ReturnToTvMenu(() => Back("edit"), "Game settings"); }) { Glyph = "", Key = "edit" });
-        rows.Add(new SheetRow(null, false, "More actions", false, "More actions: the full game menu", () =>
+        rows.Add(new SheetRow(null, false, "More actions", false, "More actions: game settings, status, notes, collections and more", () =>
         {
-            _tvGameMenuParent = () => { _tvGameMenuParent = null; Back("more"); }; // B in the full menu: back to this row
-            OpenTvGameSheet(vm, cover, "cover", null);
+            _tvGameMenuParent = () => { _tvGameMenuParent = null; Back("more"); }; // B in More actions: back to this row
+            OpenTvGameSheet(vm, cover, originPart, originRow);
         }) { Glyph = "", Shortcut = ("X", "Menu"), Opens = true, Key = "more" });
-        OpenTvSheet(vm.Title, saves ? "Newest save only shows what's in it; it never loads or changes a save." : vm.Edition ?? "", rows, cover, "launch menu", focusKey: focusKey, onCancel: restore, width: TvMenuWidth);
+        OpenTvSheet(vm.Title, vm.Edition ?? "", rows, cover, "launch menu", focusKey: focusKey, onCancel: restore, width: TvMenuWidth);
     }
 
     /// <summary>Newest save chosen: focus Show thumbnail (or the section's place) once the saves are read, with the section in view.</summary>
@@ -533,7 +518,7 @@ public partial class MainWindow
     /// <summary>Chips for a saved work; "Time played" only when a library edition of it has play time (the largest one).</summary>
     private List<FactChip> WantChipsFor(WantToReadItem i, List<WantLibraryMatch> matches)
     {
-        long? played = matches.Select(m => _vm.Entries.FirstOrDefault(x => x.Id == m.EntryId)?.EffectivePlaySeconds).Where(x => x is > 0).DefaultIfEmpty(null).Max();
+        long? played = matches.Where(m => !m.Demo).Select(m => _vm.Entries.FirstOrDefault(x => x.Id == m.EntryId)?.EffectivePlaySeconds).Where(x => x is > 0).DefaultIfEmpty(null).Max(); // v1.39 a demo's play time isn't the work's
         return FactChips.For(i.Languages, i.Released, i.Releases.SelectMany(r => r.Platforms), i.LengthMinutes, i.LengthCategory, played, maxLanguages: _tv ? 3 : 4);
     }
 

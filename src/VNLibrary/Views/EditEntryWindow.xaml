@@ -22,7 +22,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel>
                         <TextBlock Text="Title" Style="{StaticResource FieldLabel}" />
-                        <TextBox x:Name="TitleBox" />
+                        <TextBox x:Name="TitleBox" TextWrapping="Wrap" MaxLines="3" AcceptsReturn="False" VerticalContentAlignment="Top" /><!-- v1.46 a long title wraps instead of scrolling out of sight -->
                     </StackPanel>
                     <StackPanel Grid.Column="2">
                         <TextBlock Text="Edition" Style="{StaticResource FieldLabel}" />
@@ -35,9 +35,15 @@
                 <TextBlock x:Name="AliasesHint" Style="{StaticResource Hint}"
                            Text="Search finds this edition by these names too, as well as its title, the title it was added with and VNDB's titles. Separate names with commas." />
 
+                <!-- v1.45 Game Shelf: the year (the catalog sets it; type your own when there is no match) -->
+                <StackPanel x:Name="GameYearSection" Visibility="Collapsed" Margin="0,12,0,0">
+                    <TextBlock Text="Year (optional)" Style="{StaticResource FieldLabel}" />
+                    <TextBox x:Name="GameYearBox" Width="160" HorizontalAlignment="Left" MaxLength="4" AutomationProperties.Name="Year" ToolTip="The year the game came out, e.g. 2003" />
+                </StackPanel>
+
                 <!-- VNDB -->
                 <TextBlock x:Name="VndbLabel" Text="VNDB" Style="{StaticResource SectionLabel}" Margin="0,22,0,6" />
-                <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="10" Padding="14,12">
+                <Border x:Name="VndbBox" Background="{DynamicResource SurfaceBrush}" CornerRadius="10" Padding="14,12">
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
@@ -61,9 +67,9 @@
                            Text="This text comes from VNDB. Edit it to use your own wording; your text is kept when refreshing. Clear it to follow VNDB again." />
 
                 <!-- Languages -->
-                <TextBlock Text="Text languages" Style="{StaticResource SectionLabel}" Margin="0,22,0,2" />
+                <TextBlock x:Name="LanguagesLabel" Text="Text languages" Style="{StaticResource SectionLabel}" Margin="0,22,0,2" />
                 <TextBlock x:Name="VndbLanguagesText" TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0" />
-                <Grid Margin="0,2,0,0">
+                <Grid x:Name="LanguagesGrid" Margin="0,2,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="16" />

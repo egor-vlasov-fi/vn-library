@@ -179,7 +179,7 @@ public partial class VndbWindow : Window
 
     private static ImageSource? Thumb(VndbImage? img, int width = 80)
     {
-        if (img is null || img.IsSensitive) return null;
+        if (img is null || img.IsHidden) return null;
         try
         {
             var bi = new BitmapImage();
@@ -279,9 +279,9 @@ public partial class VndbWindow : Window
         PreviewLangs.Text = langs.Count == 0 ? "VNDB lists no languages for this work." : string.Join("  ·  ", langs);
         var desc = VndbText.Clean(vn.Description);
         PreviewDesc.Text = desc.Length == 0 ? (loaded ? "VNDB has no description for this work." : "Loading…") : desc;
-        PreviewCoverHidden.Visibility = vn.Image?.IsSensitive == true ? Visibility.Visible : Visibility.Collapsed;
+        PreviewCoverHidden.Visibility = vn.Image?.IsHidden == true ? Visibility.Visible : Visibility.Collapsed;
         PreviewCover.Source = Thumb(vn.Image, 300);
-        if (vn.Image?.IsSensitive == true) UseCoverCheck.IsChecked = false;
+        if (vn.Image?.IsHidden == true) UseCoverCheck.IsChecked = false;
     }
 
     private async void Search_Click(object sender, RoutedEventArgs e) => await SearchAsync();
@@ -325,7 +325,7 @@ public partial class VndbWindow : Window
                 // and when the same work's cover is already cached.
                 // (Re-downloading is only needed when the cached cover must replace the user's own cover.)
                 bool cached = vn.Id == _entry.VndbId && _entry.Vndb?.CoverFile is not null && !(UseCoverCheck.IsChecked == true && _entry.CoverFile is not null);
-                if (vn.Image is { IsSensitive: false } img && !cached)
+                if (vn.Image is { IsHidden: false } img && !cached)
                 {
                     var dl = Path.Combine(App.Services.Store.DownloadsDir, $"vndbcover-{Guid.NewGuid():N}{Path.GetExtension(new Uri(img.Url).AbsolutePath)}");
                     await Api.DownloadAsync(img.Url, dl, ct);

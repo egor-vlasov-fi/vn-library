@@ -31,6 +31,23 @@ public static class JsonFile
             File.Move(tmp, path);
     }
 
+    /// <summary>v1.44 the same atomic write (temporary file flushed to disk, then replaced with a one-generation backup) for bytes
+    /// already serialized with <see cref="Options"/>.</summary>
+    public static void WriteBytes(string path, byte[] bytes)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var tmp = path + ".tmp";
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            fs.Write(bytes);
+            fs.Flush(flushToDisk: true);
+        }
+        if (File.Exists(path))
+            File.Replace(tmp, path, path + ".bak", ignoreMetadataErrors: true);
+        else
+            File.Move(tmp, path);
+    }
+
     /// <summary>Raw form of <see cref="Read{T}"/> (same backup fallback), for merging before deserializing.</summary>
     public static System.Text.Json.Nodes.JsonNode? ReadNode(string path)
     {

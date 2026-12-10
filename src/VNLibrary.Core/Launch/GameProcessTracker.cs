@@ -1,4 +1,4 @@
-using System.Collections.Frozen;
+﻿using System.Collections.Frozen;
 using VNLibrary.Core.Native;
 
 namespace VNLibrary.Core.Launch;
@@ -112,9 +112,11 @@ public sealed class GameProcessTracker : IDisposable
     public TimeSpan Lifetime => (_exited != 0 && _exitedUtc != default ? _exitedUtc : DateTime.UtcNow) - _started;
 
     /// <summary>Cheap check suitable for every input tick.</summary>
+    /// <remarks>v1.38: always the real foreground window, never a verification stand-in: controller input is injected on
+    /// this answer.</remarks>
     public bool IsForeground()
     {
-        var hwnd = Win32.GetForegroundWindow();
+        var hwnd = Win32.GetForegroundWindowRaw();
         if (hwnd == 0) return false;
         Win32.GetWindowThreadProcessId(hwnd, out var fg);
         if (fg == 0 || !_pids.Contains(fg)) return false;
@@ -123,6 +125,10 @@ public sealed class GameProcessTracker : IDisposable
         // game window counts (not a hidden helper or tool window that happens to hold focus).
         return _hasWindow && Win32.IsWindowVisible(hwnd) && !Win32.IsToolWindow(hwnd);
     }
+
+    /// <summary>v1.38 the game's main window right now (0 = none shown; <paramref name="minimized"/> when only a minimized one
+    /// exists). Enumerates top-level windows: for the focus watch (4 Hz) and single commands, not for every input tick.</summary>
+    public nint CurrentWindow(out bool minimized) => Win32.FindGameWindow(_pids, out minimized);
 
     public void Refresh()
     {

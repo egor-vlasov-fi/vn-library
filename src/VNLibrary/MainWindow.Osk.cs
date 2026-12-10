@@ -24,11 +24,14 @@ public partial class MainWindow
     private string _oskOriginal = "";
     private bool _oskShift;
     private readonly List<Button> _oskLetterKeys = new();
+    /// <summary>v1.46 the key the keyboard is on (input goes here), kept even if something else briefly takes keyboard focus.</summary>
+    private Button? _oskCursor;
     private bool OskOpen => _osk is { Visibility: Visibility.Visible };
     /// <summary>v1.26 naming (tags, collections, saved filters): a heading above the field, and who gets the result.</summary>
     private string? _oskTitle;
     private Action<bool, string>? _oskDone;
     private TextBlock? _oskHeading;
+    private TextBlock? _oskLegend;
 
     private static readonly string[] OskRows = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.-"];
 
@@ -43,6 +46,7 @@ public partial class MainWindow
         UpdateOskKeys();
         UpdateOskText();
         _oskHeading!.Text = _oskTitle ?? "";
+        if (_oskLegend is { } lg) lg.Text = $"A type   ·   X delete   ·   Y space   ·   B {(OskKeepsOnBack ? "close" : "cancel")}   ·   ≡ done   ·   a keyboard works too"; // v1.40
         _oskHeading.Visibility = _oskTitle is null ? Visibility.Collapsed : Visibility.Visible;
         double s = Math.Max(0.8, TvScale.ScaleX);
         _oskCard!.LayoutTransform = new ScaleTransform(s, s);
@@ -50,6 +54,7 @@ public partial class MainWindow
         _osk!.Visibility = Visibility.Visible;
         if (Animate) PanelEntrance(_oskCard, 150, 18);
         var first = _oskLetterKeys.FirstOrDefault(k => (string)k.Tag == "q") ?? _oskLetterKeys[0];
+        _oskCursor = first; // v1.46 every open (fresh or with a query) starts on q: one predictable place
         PadNavigator.SetFocus(first);
         QueueTvHints();
         Log.Info($"On-screen keyboard opened ({how}) for '{System.Windows.Automation.AutomationProperties.GetName(target)}'");
@@ -61,6 +66,7 @@ public partial class MainWindow
         if (!keep) t.Text = _oskOriginal;
         _osk!.Visibility = Visibility.Collapsed;
         _oskTarget = null;
+        _oskCursor = null;
         if (_oskDone is { } done)
         {
             // v1.26 naming: the caller decides where focus goes next (back to the sheet row it came from).
@@ -99,7 +105,7 @@ public partial class MainWindow
             CornerRadius = new CornerRadius(14), Padding = new Thickness(20, 10, 20, 10), Background = (Brush)FindResource("T_B30E0A0B"),
             BorderBrush = (Brush)FindResource("AccentBrush"), BorderThickness = new Thickness(2), Child = _oskText,
         };
-        var hint = new TextBlock
+        var hint = _oskLegend = new TextBlock
         {
             Text = "A type   ·   X delete   ·   Y space   ·   B cancel   ·   ≡ done   ·   a keyboard works too",
             FontSize = 18, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Foreground = (Brush)FindResource("T_FFEADFD9"),
@@ -117,7 +123,27 @@ public partial class MainWindow
         _osk.Children.Add(_oskCard);
         Panel.SetZIndex(_osk, 200);
         if (Content is Grid root) { Grid.SetRowSpan(_osk, Math.Max(1, root.RowDefinitions.Count)); root.Children.Add(_osk); }
+        // v1.46 while the keyboard is open, nothing behind it takes focus: results refreshing as you type, a page rebuilt by a search
+        // or a cover arriving used to move focus to a poster, and the next D-pad press then jumped back to "1".
+        PadNavigator.FocusGate = el =>
+        {
+            if (!OskOpen || _osk.IsAncestorOf(el) || !ReferenceEquals(Window.GetWindow(el), this)) return true;
+            Log.Info($"On-screen keyboard: kept focus on '{_oskCursor?.Tag}' (refused a move to {el.GetType().Name} '{el.Tag ?? System.Windows.Automation.AutomationProperties.GetName(el)}')");
+            return false;
+        };
+        PreviewGotKeyboardFocus += (_, e) =>
+        {
+            if (!OskOpen || e.NewFocus is not DependencyObject d) return;
+            if (_osk.IsAncestorOf(d)) { if (d is Button k) _oskCursor = k; return; }
+            if (PresentationSource.FromDependencyObject(d)?.RootVisual is DependencyObject r && !ReferenceEquals(r, this)) return; // another window
+            e.Handled = true;
+            Log.Info($"On-screen keyboard: kept focus on '{_oskCursor?.Tag}' (something behind it asked for focus: {d.GetType().Name})");
+        };
     }
+
+    /// <summary>The key input goes to: the focused key, else the last key the keyboard was on.</summary>
+    private Button OskCursor() =>
+        PadNavigator.FocusOf(this) is Button f && _osk!.IsAncestorOf(f) ? f : _oskCursor ?? _oskLetterKeys[0];
 
     private Button OskKey(string tag, string label, double width, Action press, bool accent = false)
     {
@@ -164,18 +190,24 @@ public partial class MainWindow
     {
         switch (cmd)
         {
-            case NavCommand.Back: CloseOsk(keep: false, "B"); return;
+            case NavCommand.Back: CloseOsk(keep: OskKeepsOnBack, "B"); return; // v1.40 the two Want to read searches keep what was typed
             case NavCommand.Window: CloseOsk(keep: true, "Menu"); return;
             case NavCommand.Menu: OskBackspace(); break;          // X
             case NavCommand.Details: OskType(" "); break;         // Y
             case NavCommand.Accept:
-                if (PadNavigator.FocusOf(this) is FrameworkElement f && _osk!.IsAncestorOf(f)) PadNavigator.Activate(f);
-                else PadNavigator.SetFocus(_oskLetterKeys[0]);
-                break;
+                {
+                    var key = OskCursor();
+                    if (!ReferenceEquals(PadNavigator.FocusOf(this), key)) PadNavigator.SetFocus(key);
+                    PadNavigator.Activate(key);
+                    break;
+                }
             case NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right:
-                if (PadNavigator.FocusOf(this) is not FrameworkElement cur || !_osk!.IsAncestorOf(cur)) { PadNavigator.SetFocus(_oskLetterKeys[0]); break; }
-                PadNavigator.Move(_oskCard!, cmd, null, (_, _) => { });
-                break;
+                {
+                    var key = OskCursor();
+                    if (!ReferenceEquals(PadNavigator.FocusOf(this), key)) PadNavigator.SetFocus(key); // put focus back on the same key, then move
+                    if (PadNavigator.Move(_oskCard!, cmd, null, (_, _) => { }) is Button moved) _oskCursor = moved;
+                    break;
+                }
         }
         QueueTvHints();
     }
@@ -187,7 +219,7 @@ public partial class MainWindow
         switch (e.Key)
         {
             case Key.Enter: CloseOsk(keep: true, "Enter"); break;
-            case Key.Escape: CloseOsk(keep: false, "Esc"); break;
+            case Key.Escape: CloseOsk(keep: OskKeepsOnBack, "Esc"); break;
             case Key.Back: OskBackspace(); break;
             case Key.Left or Key.Right or Key.Up or Key.Down: HandleOskPad(e.Key switch { Key.Left => NavCommand.Left, Key.Right => NavCommand.Right, Key.Up => NavCommand.Up, _ => NavCommand.Down }); break;
             case Key.Space: OskType(" "); break;

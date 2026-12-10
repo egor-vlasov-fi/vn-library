@@ -72,7 +72,7 @@ public partial class MainWindow
         string text = n == 0 ? "Want to read" : $"Want to read ({n})";
         WishlistButtonText.Text = text;
         TvWishlistButtonText.Text = text;
-        TvTabWishlistText.Text = text;   // v1.22 TV tab
+        TvTabWishlistText.Text = GamesActive ? GsWantTabText() : text;   // v1.22 TV tab (v1.45 Game Shelf: Want to play)
         FitTvHeader();                   // v1.27 a longer count can push the header
         NavWishlistText.Text = text;     // v1.22 Desktop top bar
     }
@@ -143,11 +143,15 @@ public partial class MainWindow
             {
                 var imports = SteamImportRules.WithoutDuplicates(_vm.Entries.Select(x => x.Model), dlg.Imported, out var skipped);
                 foreach (var d in skipped) Log.Info($"Steam import: AppID {d.SteamAppId} ('{d.Title}') is already in the library; skipped");
+                var added = new List<EntryViewModel>();
                 foreach (var entry in imports)
                 {
                     entry.ImportedTitle ??= entry.Title;
-                    _vm.Entries.Add(new EntryViewModel(entry));
+                    var vm = new EntryViewModel(entry);
+                    _vm.Entries.Add(vm);
+                    added.Add(vm);
                 }
+                _ = ClassifyDemosAsync("Steam import (Want to read)", added); // v1.39
                 if (imports.Count > 0 && SaveLibrary()) _vm.SetStatus($"Imported {imports.Count} Steam {(imports.Count == 1 ? "title" : "titles")} from Want to read.");
             }
         }

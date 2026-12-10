@@ -57,7 +57,7 @@ public sealed class GameSession : IDisposable
     /// <summary>The game's window to capture: the foreground window when it belongs to the game, else its largest visible window.</summary>
     public nint FindGameWindow()
     {
-        var fg = Win32.GetForegroundWindow();
+        var fg = Win32.GetForegroundWindowRaw();
         if (fg != 0)
         {
             Win32.GetWindowThreadProcessId(fg, out var pid);

@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -33,8 +33,10 @@ public partial class MainWindow
         string[] keys = ["AccentBrush", "AccentHoverBrush", "AccentPressedBrush", "OnAccentBrush", "AccentSoftBrush", "AccentFillColorDefaultBrush", "AccentFillColorSecondaryBrush", "AccentFillColorTertiaryBrush", .. AccentTintKeys];
         foreach (var k in keys) res.Remove(k);
         _osk?.Resources.Clear();
-        if (accent.Hex is null) { Log.Info("TV accent: follows the theme"); return; }
-        var c = TvAppearance.Parse(accent.Hex);
+        // v1.38 OLED Black: while the accent follows the theme it is near-white (white focus and primary actions)
+        string? hex = accent.Hex ?? (S.Settings.TvOledBlack && _tv ? TvAppearance.OledAccentHex : null);
+        if (hex is null) { Log.Info("TV accent: follows the theme"); return; }
+        var c = TvAppearance.Parse(hex);
         Color C((byte R, byte G, byte B) x, byte a = 0xFF) => Color.FromArgb(a, x.R, x.G, x.B);
         var on = TvAppearance.ReadableOnAccent(c);
         void Put(ResourceDictionary d)
@@ -51,7 +53,7 @@ public partial class MainWindow
         }
         Put(res);
         if (_osk is not null) Put(_osk.Resources);
-        Log.Info($"TV accent: {accent.Name} {accent.Hex} (text on it {(on.R < 128 ? "dark" : "white")}, contrast {TvAppearance.Contrast(c, on):0.0}:1)");
+        Log.Info($"TV accent: {accent.Name} {hex} (text on it {(on.R < 128 ? "dark" : "white")}, contrast {TvAppearance.Contrast(c, on):0.0}:1)");
     }
 
     // ---------- Background ----------
@@ -68,6 +70,16 @@ public partial class MainWindow
     /// </summary>
     private bool ApplyTvBackgroundOverride(int version)
     {
+        if (S.Settings.TvOledBlack)
+        {
+            // v1.38 OLED Black: true black, no artwork, no gradient, no scrim
+            TvArtGradient.Background = Brushes.Black;
+            TvArtA.Source = TvArtB.Source = null;
+            TvArtA.Opacity = TvArtB.Opacity = 0;
+            TvArtDim.Background = Brushes.Transparent;
+            TvArtFootScrim.Opacity = 0;
+            return true;
+        }
         string mode = TvBackgroundMode;
         if (mode != TvAppearance.BackgroundImage) TvArtDim.SetResourceReference(Border.BackgroundProperty, "T_8C150F11");
         if (mode == TvAppearance.BackgroundArtwork) return false;
@@ -135,6 +147,7 @@ public partial class MainWindow
     public void ApplyTvLook()
     {
         ApplyTvAccent();
+        ApplyTvOled(); // v1.38
         _tvFixedPath = null; _tvFixedBmp = null;
         if (_tv) UpdateTvArt();
     }
@@ -148,8 +161,9 @@ public partial class MainWindow
     {
         // v1.29: nothing is remembered while TV Mode is still starting (its default page would overwrite "Where I left off"
         // before the welcome screen had read it).
-        if (_tvStarting || S.Settings.TvLastPage == v) return;
-        S.Settings.TvLastPage = v;
+        if (_tvStarting || _shelfSwitching) return;
+        if (GamesActive) { if (S.Settings.GameTvLastPage == v) return; S.Settings.GameTvLastPage = v; } // v1.45 each shelf its own
+        else { if (S.Settings.TvLastPage == v) return; S.Settings.TvLastPage = v; }
         _tvPageSave ??= new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (s, _) => { ((DispatcherTimer)s!).Stop(); S.SaveSettings(); }, Dispatcher);
         _tvPageSave.Stop(); _tvPageSave.Start(); // saved shortly after, not on every quick tab change
     }

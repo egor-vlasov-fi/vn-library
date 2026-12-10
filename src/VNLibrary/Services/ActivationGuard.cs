@@ -64,7 +64,7 @@ public static class ActivationGuard
 
     private static void Sample()
     {
-        var fg = Win32.GetForegroundWindow();
+        var fg = Win32.GetForegroundWindowRaw();
         if (fg == 0) return;
         Win32.GetWindowThreadProcessId(fg, out var pid);
         if (pid != OwnPid) { _userForeground = fg; _lastStolen = 0; return; }
@@ -117,7 +117,7 @@ public static class ActivationGuard
         // Give it back right away (VN Library is in front now, so Windows allows the switch).
         w.Dispatcher.BeginInvoke(() =>
         {
-            Win32.GetWindowThreadProcessId(Win32.GetForegroundWindow(), out var pid);
+            Win32.GetWindowThreadProcessId(Win32.GetForegroundWindowRaw(), out var pid);
             if (pid != OwnPid) return;
             bool ok = SetForegroundWindow(back);
             Log.Info($"Activation guard: foreground {(ok ? "returned to" : "could not be returned to")} {WindowActivation.Describe(back)}");

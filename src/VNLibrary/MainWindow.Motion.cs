@@ -33,7 +33,9 @@ public partial class MainWindow
         if (!DebugNoFx("cache"))
         {
             // Composite a cached bitmap of the page while it fades, then drop the cache so live content stays crisp.
-            var cache = new BitmapCache { RenderAtScale = 1, SnapsToDevicePixels = true };
+            // v1.44.2 at the page's real pixel density: RenderAtScale 1 cached the 1920×1080 layout and stretched it 2× on a 4K TV
+            // (measured on the LG: the whole page went soft for the fade, then snapped sharp)
+            var cache = new BitmapCache { RenderAtScale = CacheScale(el, inTvScale: _tv), SnapsToDevicePixels = true };
             el.CacheMode = cache;
             fade.Completed += (_, _) => { if (ReferenceEquals(el.CacheMode, cache)) el.CacheMode = null; };
         }
@@ -59,15 +61,22 @@ public partial class MainWindow
     }
 
     /// <summary>Panels, menus and sheets: a short fade with a small rise (from 0 opacity).</summary>
-    private void PanelEntrance(FrameworkElement el, int subtleMs = 160, double rise = 12)
+    /// <param name="cache">v1.38.3 composite the panel as one texture (at the TV scale) while it moves, then draw it live again:
+    /// for a large panel whose content stays put during the entrance (Want to read's Details on Previous / Next).</param>
+    private void PanelEntrance(FrameworkElement el, int subtleMs = 160, double rise = 12, bool cache = false)
     {
         var level = TvMotion;
         if (level == MotionLevel.Off) { StopMotion(el); return; }
         var dur = Ms(subtleMs);
-        el.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = MotionEase });
+        var fade = new DoubleAnimation(0, 1, dur) { EasingFunction = MotionEase };
+        if (cache) SlideCache(el, fade, inTvScale: true);
+        el.BeginAnimation(OpacityProperty, fade);
         var (tt, st) = MotionTransforms(el);
         tt.BeginAnimation(TranslateTransform.XProperty, null);
-        tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, rise), 0, dur) { EasingFunction = MotionEase });
+        var rising = new DoubleAnimation(Motion.Offset(level, rise), 0, dur) { EasingFunction = MotionEase };
+        // v1.46 adorners (the controller halo) are placed by layout and don't follow a render transform: re-place them once the panel lands.
+        rising.Completed += (_, _) => System.Windows.Documents.AdornerLayer.GetAdornerLayer(el)?.Update();
+        tt.BeginAnimation(TranslateTransform.YProperty, rising);
         double s0 = Motion.EntranceScale(level);
         var sa = s0 >= 1 ? null : new DoubleAnimation(s0, 1, dur) { EasingFunction = MotionEase };
         st.BeginAnimation(ScaleTransform.ScaleXProperty, sa);

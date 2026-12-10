@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Interop;
@@ -75,6 +75,9 @@ public static class ThemeService
                 AccentColors.Add((d, key, ToArgb(c))); // Fluent controls read these with DynamicResource
         }
     }
+
+    /// <summary>v1.38 every themable brush key with the colour it was designed with (for a scoped re-colouring such as OLED Black).</summary>
+    public static IEnumerable<(string Name, byte A, byte R, byte G, byte B)> DesignColors() => Keys.Select(k => (k.Name, k.Original.A, k.Original.R, k.Original.G, k.Original.B));
 
     /// <summary>Give a VN Library window the theme dictionary (current colours) and keep its caption in step.</summary>
     public static void Attach(Window w)

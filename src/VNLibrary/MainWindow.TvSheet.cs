@@ -2,6 +2,7 @@
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using VNLibrary.Controls;
 using VNLibrary.Core;
@@ -41,7 +42,16 @@ public partial class MainWindow
         public string? Key { get; init; }
         /// <summary>v1.24: the shortcut for this row (a pad button: drawn as its Xbox glyph; keyboard: a key cap), never a bare letter.</summary>
         public (string Pad, string Key)? Shortcut { get; init; }
+        /// <summary>v1.44.1 a second, muted line under the label (the label itself is never cut short for it).</summary>
+        public string? Sub { get; init; }
+        /// <summary>v1.44.1 a picture instead of the icon: its file (found or downloaded off the UI thread), decoded small and cached.</summary>
+        public Func<Task<string?>>? Thumb { get; init; }
+        /// <summary>v1.44.1 an already decoded picture (a library cover in memory) instead of <see cref="Thumb"/>.</summary>
+        public ImageSource? ThumbImage { get; init; }
+        public SheetThumb ThumbShape { get; init; } = SheetThumb.Wide;
     }
+
+    private enum SheetThumb { Wide, Poster, Round }
 
     private bool TvSheetOpen => TvSheet.Visibility == Visibility.Visible;
     private FrameworkElement? _tvSheetAnchor;
@@ -51,24 +61,42 @@ public partial class MainWindow
     /// <summary>v1.22: run when the sheet closes without a choice (B / Esc / click outside) instead of refocusing the anchor.</summary>
     private Action? _tvSheetOnCancel;
 
-    private void OpenTvSheet(string title, string subtitle, IReadOnlyList<SheetRow> rows, FrameworkElement anchor, string name, Action? back = null, string? focusKey = null, Action? onCancel = null, double width = 660)
+    private void OpenTvSheet(string title, string subtitle, IReadOnlyList<SheetRow> rows, FrameworkElement anchor, string name, Action? back = null, string? focusKey = null, Action? onCancel = null, double width = 660,
+        FrameworkElement? preview = null, bool previewPage = false, bool quiet = false, bool hintColumn = false)
     {
-        Cue(UiCue.Confirm, $"sheet '{name}' opened"); // v1.28 (inside a B input this is dropped: B plays Back)
+        if (!quiet) Cue(UiCue.Confirm, $"sheet '{name}' opened"); // v1.28 (inside a B input this is dropped: B plays Back)
+        int sheetVer = ++_tvSheetVersion;
         TvSheetCard.Width = width;
+        // v1.44.1 a picture above the rows (the avatar's round crop), and the page preview: the card sits low over a light scrim so
+        // the page behind it (the background being tried, with its colours) is what you judge
+        TvSheetPreview.Content = preview;
+        TvSheetPreview.Visibility = preview is null ? Visibility.Collapsed : Visibility.Visible;
+        _tvSheetPreviewPage = previewPage;
+        TvSheetCard.VerticalAlignment = previewPage ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        TvSheetCard.Margin = previewPage ? new Thickness(0, 0, 0, 96) : new Thickness(0);
+        TvSheetScrim.Background = previewPage ? PreviewScrim : SheetScrim;
         TvSheetScroll.MaxHeight = Math.Clamp(TvOverlayRoom() - 170, 300, 760); // v1.24: the card stays on screen at every TV UI size (v1.25: FitTvSheet ends it on a whole row)
         TvSheetScrimGhost.BeginAnimation(OpacityProperty, null); TvSheetScrimGhost.Visibility = Visibility.Collapsed; // v1.24: back to a menu: no double dimming
+        _pad.LeftStickCaptured = false; // v1.44.2 only a framing sheet takes the left stick (it sets it again after opening)
         _tvSheetAnchor = anchor;
         _tvSheetName = name;
         _tvSheetBack = back;
         _tvSheetOnCancel = onCancel;
         TvSheetTitle.Text = title;
+        TvSheetTitle.ToolTip = title;
+        TvSheetFullName.Visibility = Visibility.Collapsed;
         TvSheetSubtitle.Text = subtitle;
         TvSheetSubtitle.Visibility = subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvSheetRows.Children.Clear();
         _tvSheetShortcuts.Clear();
+        _sheetLabels.Clear();
         TvSheetScroll.ScrollToTop();
         Button? focus = null, keyed = null;
         bool firstHeading = true;
+        // v1.48 hint column (Add to Game Shelf): icons, titles and hints in three aligned columns, rows spaced so the focus ring has
+        // room; when the card is too narrow for a title and its hint side by side, every hint goes under its title instead
+        var cols = hintColumn ? SheetHintLayout(rows, width) : (Stacked: false, TitleW: 0.0);
+        TvSheetRows.SetValue(Grid.IsSharedSizeScopeProperty, hintColumn);
         foreach (var r in rows)
         {
             if (r.Heading)
@@ -86,18 +114,56 @@ public partial class MainWindow
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            FrameworkElement icon = r.Glyph is { } g
+            if (hintColumn && !cols.Stacked)
+            {
+                grid.ColumnDefinitions[1].Width = new GridLength(cols.TitleW);
+                grid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
+            }
+            FrameworkElement icon = r.Thumb is not null || r.ThumbImage is not null ? SheetThumbBox(r.ThumbShape, r.Thumb, r.ThumbImage, sheetVer)
+                : r.Glyph is { } g
                 ? new TextBlock { Text = g, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 30, Width = 40, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
                     Foreground = (Brush)FindResource(r.Primary ? "AccentBrush" : "T_FFF8F1EC") }
                 : r.ShowIcon ? new StatusIcon { Status = r.Icon, Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center }
                 : new Border { Width = 40, Height = 40 };
             grid.Children.Add(icon);
+            // v1.46 a long name wraps to a second line (the row grows); past two lines it ends in … and the full name shows under the list
             var label = new TextBlock { Text = r.Label, FontSize = 28, FontWeight = r.Saved || r.Primary ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(22, 0, 12, 2),
-                VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC"), TextTrimming = TextTrimming.CharacterEllipsis };
-            Grid.SetColumn(label, 1);
-            grid.Children.Add(label);
+                VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC"), TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap, LineHeight = 35, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, MaxHeight = 72 };
+            string? sub = r.Sub;
+            if (hintColumn && cols.Stacked && r.Note is { Length: > 0 }) { sub = r.Note; label.TextWrapping = TextWrapping.NoWrap; } // v1.48 narrow: the hint under its title
+            if (hintColumn) row.Margin = new Thickness(0, 0, 0, 20); // v1.48 room for the ring (6 px) and its glow between rows
+            if (sub is { Length: > 0 } subText)
+            {
+                // v1.44.1 two lines: the label keeps its full width, the detail (an artwork's title, a date) goes under it
+                label.Margin = new Thickness(0);
+                var lines = new StackPanel { Margin = new Thickness(22, 0, 12, 2), VerticalAlignment = VerticalAlignment.Center };
+                lines.Children.Add(label);
+                lines.Children.Add(new TextBlock { Text = subText, FontSize = 21, Margin = new Thickness(0, 2, 0, 0), Foreground = (Brush)FindResource("T_FFEADFD9"), TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = hintColumn ? TextWrapping.Wrap : TextWrapping.NoWrap });
+                Grid.SetColumn(lines, 1);
+                grid.Children.Add(lines);
+                row.Height = double.NaN; row.MinHeight = 100; row.Padding = new Thickness(0, 10, 0, 10);
+            }
+            else
+            {
+                Grid.SetColumn(label, 1);
+                grid.Children.Add(label);
+            }
+            if (r.Thumb is not null || r.ThumbImage is not null) { row.Height = double.NaN; row.MinHeight = r.ThumbShape == SheetThumb.Wide ? 100 : 104; }
+            else if (sub is not { Length: > 0 }) { row.Height = double.NaN; row.MinHeight = 78; row.Padding = new Thickness(0, 8, 0, 8); } // v1.46 grows for a second line
+            if (hintColumn && !cols.Stacked) { label.TextWrapping = TextWrapping.NoWrap; row.MinHeight = 86; }
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            if (r.Note is { Length: > 0 } note)
+            if (hintColumn && r.Note is { Length: > 0 } hint && !cols.Stacked)
+            {
+                var ht = new TextBlock { Text = hint, FontSize = 22, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Right, HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 0, 1), Foreground = (Brush)FindResource("T_FFEADFD9") };
+                Grid.SetColumn(ht, 2);
+                grid.Children.Add(ht);
+                right.HorizontalAlignment = HorizontalAlignment.Right;
+            }
+            else if (hintColumn && cols.Stacked) { }
+            else if (r.Note is { Length: > 0 } note)
                 right.Children.Add(new TextBlock { Text = note, FontSize = 22, Margin = new Thickness(0, 0, r.Opens || r.Saved ? 14 : 0, 1), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFEADFD9") });
             if (r.Shortcut is { } sc)
                 right.Children.Add(_tvPadPrompts ? PadGlyph(sc.Pad, 0.8) : new Border
@@ -133,6 +199,11 @@ public partial class MainWindow
             row.Click += (_, _) => { if (opens) choose(); else CloseTvSheet("chosen", choose); };
             System.Windows.Automation.AutomationProperties.SetName(row, r.AutomationName + (r.Saved ? $" ({r.SavedText.ToLowerInvariant()})" : ""));
             row.GotKeyboardFocus += (_, _) => row.BringIntoView(new Rect(0, -26, row.ActualWidth, row.ActualHeight + 52)); // v1.24: with its glow
+            var fullLabel = r.Label;
+            _sheetLabels[row] = (label, fullLabel);
+            row.GotFocus += (_, _) => ShowSheetFullName(label, fullLabel); // logical focus too (an inactive window)
+            row.LostFocus += (_, _) => ShowSheetFullName(null, null);
+            row.MouseEnter += (_, _) => ShowSheetFullName(label, fullLabel);
             TvSheetRows.Children.Add(row);
             if (r.Shortcut is { } shortcut && r.Enabled) _tvSheetShortcuts[shortcut.Pad] = row; // v1.25: the badge's button really works
             if (r.Saved && r.Enabled) focus ??= row;
@@ -140,10 +211,32 @@ public partial class MainWindow
         }
         bool wasOpen = TvSheet.Visibility == Visibility.Visible;
         TvSheet.Visibility = Visibility.Visible;
-        if (Animate) PanelEntrance(TvSheetCard, wasOpen ? 120 : 150, wasOpen ? 6 : 14); // v1.25: same entrance as every TV panel (a sub-page: shorter)
+        if (Animate && !quiet) PanelEntrance(TvSheetCard, wasOpen ? 120 : 150, wasOpen ? 6 : 14); // v1.25: same entrance as every TV panel (a sub-page: shorter)
         var first = keyed ?? focus ?? TvSheetRows.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled);
-        Dispatcher.BeginInvoke(() => { FitTvSheet(); if (first is not null) PadNavigator.SetFocus(first); QueueTvHints(); }, DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(() => { FitTvSheet(); if (first is not null) PadNavigator.SetFocus(first); if (first is not null && _sheetLabels.TryGetValue(first, out var fl)) ShowSheetFullName(fl.Label, fl.Full); else ShowSheetFullName(null, null); QueueTvHints(); }, DispatcherPriority.Loaded);
         Log.Info($"TV sheet '{name}' opened: {rows.Count(x => !x.Heading)} rows, saved {rows.FirstOrDefault(r => r.Saved)?.Label ?? "none"}; focus on {(keyed is not null ? $"'{focusKey}'" : focus is null ? "the first row" : "the saved row")}");
+    }
+
+    /// <summary>
+    /// v1.46 the full name under the list when the focused row's label (or else the sheet's title) is cut short: the predictable
+    /// fallback for an exceptionally long title. Nothing shows while everything fits.
+    /// </summary>
+    private readonly Dictionary<Button, (TextBlock Label, string Full)> _sheetLabels = new();
+
+    private void ShowSheetFullName(TextBlock? label, string? full)
+    {
+        string? text = label is not null && full is not null && IsCut(label) ? full : IsCut(TvSheetTitle) ? TvSheetTitle.Text : null;
+        TvSheetFullName.Text = text ?? "";
+        TvSheetFullName.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+
+        static bool IsCut(TextBlock t)
+        {
+            if (t.ActualWidth <= 0 || string.IsNullOrEmpty(t.Text)) return false;
+            var probe = new TextBlock { Text = t.Text, FontSize = t.FontSize, FontWeight = t.FontWeight, FontFamily = t.FontFamily, TextWrapping = TextWrapping.Wrap,
+                LineHeight = t.LineHeight, LineStackingStrategy = t.LineStackingStrategy };
+            probe.Measure(new Size(t.ActualWidth, double.PositiveInfinity));
+            return probe.DesiredSize.Height > t.ActualHeight + 1;
+        }
     }
 
     /// <summary>
@@ -185,9 +278,12 @@ public partial class MainWindow
     private void CloseTvSheet(string how, Action? choose)
     {
         if (!TvSheetOpen) return;
+        _pad.LeftStickCaptured = false; // v1.44.2
         TvSheet.Visibility = Visibility.Collapsed;
         FadeTvSheetScrim();
         TvSheetRows.Children.Clear();
+        TvSheetPreview.Content = null; // v1.44.1
+        ++_tvSheetVersion;             // v1.44.1 thumbnails still loading are dropped
         Log.Info($"TV sheet '{_tvSheetName}' closed ({how})");
         var anchor = _tvSheetAnchor;
         // v1.22: "restore" puts focus back where the sheet was opened from (the game), also after a choice.
@@ -207,7 +303,10 @@ public partial class MainWindow
             if (choose is not null && PadNavigator.FocusOf(this) is FrameworkElement now && !ReferenceEquals(now, focusBefore) && now.IsVisible
                 && TvRoot.IsAncestorOf(now) && !TvSheet.IsAncestorOf(now)) { QueueTvHints(); return; }
             if (restore is not null) { restore(); QueueTvHints(); return; }
-            if (anchor is { IsVisible: true } && !OverlayOpen) { PadNavigator.SetFocus(anchor); if (TvDetails.IsAncestorOf(anchor)) TvDetailsReveal(anchor); }
+            // v1.45: a sheet opened from a Series poster goes back to that poster (the open shelf counts as an overlay, so before
+            // this focus fell to the window and the next D-pad press had to find the poster again).
+            bool anchorInSeries = SeriesOpen && anchor is not null && _seriesRoot!.IsAncestorOf(anchor);
+            if (anchor is { IsVisible: true } && (!OverlayOpen || anchorInSeries)) { PadNavigator.SetFocus(anchor); if (TvDetails.IsAncestorOf(anchor)) TvDetailsReveal(anchor); }
             else EnsureTvFocus();
             QueueTvHints();
         }, DispatcherPriority.Loaded);
@@ -219,11 +318,64 @@ public partial class MainWindow
     /// </summary>
     private void FadeTvSheetScrim()
     {
-        if (!Animate) return;
+        if (!Animate || _tvSheetPreviewPage) return; // v1.44.1 the preview's scrim is nearly clear: nothing to fade
         var a = new System.Windows.Media.Animation.DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(170)) { EasingFunction = new System.Windows.Media.Animation.QuadraticEase() };
         a.Completed += (_, _) => { TvSheetScrimGhost.BeginAnimation(OpacityProperty, null); TvSheetScrimGhost.Opacity = 0; TvSheetScrimGhost.Visibility = Visibility.Collapsed; };
         TvSheetScrimGhost.Visibility = Visibility.Visible;
         TvSheetScrimGhost.BeginAnimation(OpacityProperty, a);
+    }
+
+    // ---------- v1.44.1 thumbnails and the preview placement ----------
+
+    private int _tvSheetVersion;
+    private bool _tvSheetPreviewPage;
+    private static Brush SheetBrush(Brush b) { b.Freeze(); return b; }
+    private static readonly Brush SheetScrim = SheetBrush(new SolidColorBrush(Color.FromArgb(0xB3, 0x08, 0x05, 0x06)));
+    private static readonly Brush PreviewScrim = SheetBrush(new SolidColorBrush(Color.FromArgb(0x1A, 0x08, 0x05, 0x06)));
+
+    /// <summary>Decoded sheet thumbnails (path|width), most recent first; shared by every sheet so reopening a list is instant.</summary>
+    private readonly Dictionary<string, BitmapSource> _sheetThumbs = new();
+    private readonly LinkedList<string> _sheetThumbOrder = new();
+
+    private FrameworkElement SheetThumbBox(SheetThumb shape, Func<Task<string?>>? source, ImageSource? image, int sheetVer)
+    {
+        (double w, double h) = shape switch { SheetThumb.Poster => (58.0, 82.0), SheetThumb.Round => (76.0, 76.0), _ => (132.0, 74.0) };
+        var box = new Border
+        {
+            Width = w, Height = h, CornerRadius = new CornerRadius(shape == SheetThumb.Round ? h / 2 : 8), VerticalAlignment = VerticalAlignment.Center,
+            Background = (Brush)FindResource("T_40F4ECE7"), Margin = new Thickness(0, 0, shape == SheetThumb.Wide ? 2 : 0, 0),
+        };
+        if (shape == SheetThumb.Round) box.Clip = new EllipseGeometry(new Point(w / 2, h / 2), w / 2, h / 2);
+        if (image is not null || source is null)
+        {
+            if (image is not null) box.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill, AlignmentY = shape == SheetThumb.Wide ? AlignmentY.Center : AlignmentY.Top };
+            return box;
+        }
+        int decode = shape == SheetThumb.Wide ? 264 : 160;
+        Task.Run(async () =>
+        {
+            string? path = null;
+            try { path = await source(); } catch (Exception ex) { Log.Warn($"TV sheet thumbnail not found: {ex.Message}"); }
+            if (path is null || !System.IO.File.Exists(path)) return (Key: (string?)null, Bmp: (BitmapSource?)null);
+            string key = $"{path}|{decode}";
+            lock (_sheetThumbs) if (_sheetThumbs.TryGetValue(key, out var hit)) return (Key: key, Bmp: hit);
+            var bmp = Art.Load(path, decode);
+            if (bmp is { IsFrozen: false, CanFreeze: true }) bmp.Freeze();
+            return (Key: key, Bmp: bmp);
+        }).ContinueWith(t =>
+        {
+            if (!t.IsCompletedSuccessfully || t.Result.Bmp is not { } bmp || sheetVer != _tvSheetVersion) return;
+            lock (_sheetThumbs)
+            {
+                if (!_sheetThumbs.ContainsKey(t.Result.Key!)) { _sheetThumbs[t.Result.Key!] = bmp; _sheetThumbOrder.AddFirst(t.Result.Key!); }
+                while (_sheetThumbOrder.Count > 120) { _sheetThumbs.Remove(_sheetThumbOrder.Last!.Value); _sheetThumbOrder.RemoveLast(); }
+            }
+            // a tall poster shows its upper part (faces), as the avatar crop does; everything else is centred
+            var brush = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill, AlignmentY = shape == SheetThumb.Wide ? AlignmentY.Center : AlignmentY.Top };
+            brush.Freeze();
+            box.Background = brush;
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+        return box;
     }
 
     /// <summary>v1.25 rows that show a controller badge (Y Details, X More actions): that button runs the row.</summary>
@@ -231,6 +383,7 @@ public partial class MainWindow
 
     private void HandleTvSheetPad(NavCommand cmd)
     {
+        if (HandleFramerPad(cmd)) { QueueTvHints(); return; } // v1.44.2 framing a picture: D-pad nudges, never moves focus
         if ((cmd == NavCommand.Details && _tvSheetShortcuts.TryGetValue("Y", out var sb)) || (cmd == NavCommand.Menu && _tvSheetShortcuts.TryGetValue("X", out sb)))
         {
             Log.Info($"TV sheet '{_tvSheetName}': {(cmd == NavCommand.Details ? "Y" : "X")} → '{System.Windows.Automation.AutomationProperties.GetName(sb)}'");
@@ -270,6 +423,7 @@ public partial class MainWindow
     private bool TvSheetKey(KeyEventArgs e)
     {
         if (!TvSheetOpen) return false;
+        if (FramerKey(e.Key)) return true; // v1.44.2 arrows nudge, PgUp / PgDn zoom, F Fill / Fit, C Reset framing
         switch (e.Key)
         {
             case Key.Up: HandleTvSheetPad(NavCommand.Up); return true;

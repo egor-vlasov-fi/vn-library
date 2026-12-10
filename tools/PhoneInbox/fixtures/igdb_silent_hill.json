@@ -1,0 +1,860 @@
+{
+ "_about": "Real IGDB v4 answers recorded 2026-12-10 (POST /v4/games) for the v1.47 tests: search texts and three games' details. IGDB data, used under IGDB's terms for testing only.",
+ "search": {
+  "Silent Hill 2": [
+   {
+    "id": 222341,
+    "cover": {
+     "id": 507111,
+     "image_id": "coavaf"
+    },
+    "external_games": [
+     {
+      "id": 3022243,
+      "uid": "2051029707",
+      "external_game_source": 5
+     },
+     {
+      "id": 3094524,
+      "uid": "250649084",
+      "external_game_source": 14
+     },
+     {
+      "id": 3023660,
+      "uid": "bcb73a1b859148bca65ea315eb4e028c",
+      "external_game_source": 26
+     },
+     {
+      "id": 3023658,
+      "uid": "b7d5dbee1d8d4516a2184e24fc7722bb",
+      "external_game_source": 26
+     },
+     {
+      "id": 2919995,
+      "uid": "10005529",
+      "external_game_source": 36
+     },
+     {
+      "id": 2615213,
+      "uid": "2124490",
+      "external_game_source": 1
+     },
+     {
+      "id": 2859941,
+      "uid": "B0CMHTRBH9",
+      "external_game_source": 20
+     },
+     {
+      "id": 2859926,
+      "uid": "B0CMHHNV2H",
+      "external_game_source": 20
+     },
+     {
+      "id": 2862020,
+      "uid": "B0CMHR5PTL",
+      "external_game_source": 20
+     },
+     {
+      "id": 2861998,
+      "uid": "B0CMHKNK31",
+      "external_game_source": 20
+     },
+     {
+      "id": 2859994,
+      "uid": "B0CMC3C3Z9",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1728345600,
+    "name": "Silent Hill 2",
+    "platforms": [
+     {
+      "id": 169,
+      "abbreviation": "Series X|S",
+      "name": "Xbox Series X|S"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 167,
+      "abbreviation": "PS5",
+      "name": "PlayStation 5"
+     }
+    ],
+    "slug": "silent-hill-2--1",
+    "url": "https://www.igdb.com/games/silent-hill-2--1",
+    "game_type": 8
+   },
+   {
+    "id": 222485,
+    "cover": {
+     "id": 275499,
+     "image_id": "co5wkr"
+    },
+    "external_games": [
+     {
+      "id": 2614729,
+      "uid": "359204424",
+      "external_game_source": 14
+     }
+    ],
+    "first_release_date": 1332201600,
+    "name": "Silent Hill 2",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "silent-hill-2--2",
+    "url": "https://www.igdb.com/games/silent-hill-2--2",
+    "game_type": 9
+   },
+   {
+    "id": 22066,
+    "cover": {
+     "id": 181961,
+     "image_id": "co3weh"
+    },
+    "external_games": [
+     {
+      "id": 762679,
+      "uid": "568",
+      "external_game_source": 14
+     },
+     {
+      "id": 196508,
+      "uid": "614",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1008720000,
+    "name": "Silent Hill 2: Restless Dreams",
+    "platforms": [
+     {
+      "id": 11,
+      "abbreviation": "XBOX",
+      "name": "Xbox"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "silent-hill-2-restless-dreams--1",
+    "url": "https://www.igdb.com/games/silent-hill-2-restless-dreams--1",
+    "game_type": 10
+   },
+   {
+    "id": 134263,
+    "cover": {
+     "id": 134742,
+     "image_id": "co2vyu"
+    },
+    "external_games": [
+     {
+      "id": 1971550,
+      "uid": "1623765644",
+      "external_game_source": 14
+     }
+    ],
+    "first_release_date": 1220227200,
+    "name": "Silent Hill: Mobile 2",
+    "platforms": [
+     {
+      "id": 55,
+      "abbreviation": "Mobile",
+      "name": "Legacy Mobile Device"
+     }
+    ],
+    "slug": "silent-hill-mobile-2",
+    "url": "https://www.igdb.com/games/silent-hill-mobile-2",
+    "game_type": 0
+   },
+   {
+    "id": 234020,
+    "cover": {
+     "id": 283132,
+     "image_id": "co62gs"
+    },
+    "external_games": [
+     {
+      "id": 2656454,
+      "uid": "251386889",
+      "external_game_source": 14
+     }
+    ],
+    "first_release_date": 1451520000,
+    "name": "Silent Hill 2: Streets of Rage",
+    "platforms": [
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     }
+    ],
+    "slug": "silent-hill-2-streets-of-rage",
+    "url": "https://www.igdb.com/games/silent-hill-2-streets-of-rage",
+    "game_type": 0
+   },
+   {
+    "id": 481,
+    "cover": {
+     "id": 134728,
+     "image_id": "co2vyg"
+    },
+    "external_games": [
+     {
+      "id": 246201,
+      "uid": "9891",
+      "external_game_source": 14
+     },
+     {
+      "id": 147196,
+      "uid": "10780",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1001289600,
+    "name": "Silent Hill 2",
+    "platforms": [
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "silent-hill-2",
+    "url": "https://www.igdb.com/games/silent-hill-2",
+    "game_type": 0
+   },
+   {
+    "id": 222334,
+    "cover": {
+     "id": 428857,
+     "image_id": "co96wp"
+    },
+    "first_release_date": 1508371200,
+    "name": "Silent Hill 2: Enhanced Edition",
+    "platforms": [
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     }
+    ],
+    "slug": "silent-hill-2-enhanced-edition",
+    "url": "https://www.igdb.com/games/silent-hill-2-enhanced-edition",
+    "game_type": 5
+   },
+   {
+    "id": 427372,
+    "cover": {
+     "id": 621481,
+     "image_id": "codbjd"
+    },
+    "name": "Silent Hill 2 for Nintendo 3DS",
+    "slug": "silent-hill-2-for-nintendo-3ds",
+    "url": "https://www.igdb.com/games/silent-hill-2-for-nintendo-3ds",
+    "game_type": 5
+   },
+   {
+    "id": 286880,
+    "cover": {
+     "id": 421314,
+     "image_id": "co9136"
+    },
+    "external_games": [
+     {
+      "id": 2887594,
+      "uid": "85110198",
+      "external_game_source": 14
+     },
+     {
+      "id": 3011976,
+      "uid": "1949256",
+      "external_game_source": 30
+     }
+    ],
+    "first_release_date": 1677628800,
+    "name": "Silent Hill 2: 20th Anniversary Demake",
+    "platforms": [
+     {
+      "id": 22,
+      "abbreviation": "GBC",
+      "name": "Game Boy Color"
+     }
+    ],
+    "slug": "silent-hill-2-20th-anniversary-demake--1",
+    "url": "https://www.igdb.com/games/silent-hill-2-20th-anniversary-demake--1",
+    "game_type": 0
+   },
+   {
+    "id": 342983,
+    "cover": {
+     "id": 466725,
+     "image_id": "coa04l"
+    },
+    "first_release_date": 1717200000,
+    "name": "Silent Hill 2: Born From A Wish Demake",
+    "platforms": [
+     {
+      "id": 22,
+      "abbreviation": "GBC",
+      "name": "Game Boy Color"
+     }
+    ],
+    "slug": "silent-hill-2-born-from-a-wish-demake",
+    "url": "https://www.igdb.com/games/silent-hill-2-born-from-a-wish-demake",
+    "game_type": 5
+   },
+   {
+    "id": 397362,
+    "cover": {
+     "id": 554569,
+     "image_id": "cobvwp"
+    },
+    "external_games": [
+     {
+      "id": 3159328,
+      "uid": "4423570",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1774569600,
+    "name": "Fatal Frame II: Crimson Butterfly Remake - Silent Hill f Costume Set",
+    "platforms": [
+     {
+      "id": 169,
+      "abbreviation": "Series X|S",
+      "name": "Xbox Series X|S"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 167,
+      "abbreviation": "PS5",
+      "name": "PlayStation 5"
+     }
+    ],
+    "slug": "fatal-frame-ii-crimson-butterfly-remake-silent-hill-f-costume-set",
+    "url": "https://www.igdb.com/games/fatal-frame-ii-crimson-butterfly-remake-silent-hill-f-costume-set",
+    "game_type": 13
+   }
+  ],
+  "Silent Hill 3": [
+   {
+    "id": 222486,
+    "cover": {
+     "id": 275498,
+     "image_id": "co5wkq"
+    },
+    "external_games": [
+     {
+      "id": 2614728,
+      "uid": "1459558487",
+      "external_game_source": 14
+     }
+    ],
+    "first_release_date": 1332201600,
+    "name": "Silent Hill 3",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "silent-hill-3--1",
+    "url": "https://www.igdb.com/games/silent-hill-3--1",
+    "game_type": 9
+   },
+   {
+    "id": 482,
+    "cover": {
+     "id": 166773,
+     "image_id": "co3kol"
+    },
+    "external_games": [
+     {
+      "id": 246985,
+      "uid": "9522",
+      "external_game_source": 14
+     },
+     {
+      "id": 147566,
+      "uid": "10369",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1053648000,
+    "name": "Silent Hill 3",
+    "platforms": [
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "silent-hill-3",
+    "url": "https://www.igdb.com/games/silent-hill-3",
+    "game_type": 0
+   },
+   {
+    "id": 134265,
+    "cover": {
+     "id": 134743,
+     "image_id": "co2vyv"
+    },
+    "external_games": [
+     {
+      "id": 1949738,
+      "uid": "1976939015",
+      "external_game_source": 14
+     }
+    ],
+    "first_release_date": 1267747200,
+    "name": "Silent Hill: Mobile 3",
+    "platforms": [
+     {
+      "id": 55,
+      "abbreviation": "Mobile",
+      "name": "Legacy Mobile Device"
+     }
+    ],
+    "slug": "silent-hill-mobile-3",
+    "url": "https://www.igdb.com/games/silent-hill-mobile-3",
+    "game_type": 0
+   }
+  ],
+  "Silent Hill 2 Remake": [
+   {
+    "id": 397362,
+    "cover": {
+     "id": 554569,
+     "image_id": "cobvwp"
+    },
+    "external_games": [
+     {
+      "id": 3159328,
+      "uid": "4423570",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1774569600,
+    "name": "Fatal Frame II: Crimson Butterfly Remake - Silent Hill f Costume Set",
+    "platforms": [
+     {
+      "id": 169,
+      "abbreviation": "Series X|S",
+      "name": "Xbox Series X|S"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 167,
+      "abbreviation": "PS5",
+      "name": "PlayStation 5"
+     }
+    ],
+    "slug": "fatal-frame-ii-crimson-butterfly-remake-silent-hill-f-costume-set",
+    "url": "https://www.igdb.com/games/fatal-frame-ii-crimson-butterfly-remake-silent-hill-f-costume-set",
+    "game_type": 13
+   }
+  ]
+ },
+ "games": {
+  "481": {
+   "id": 481,
+   "cover": {
+    "id": 134728,
+    "image_id": "co2vyg"
+   },
+   "external_games": [
+    {
+     "id": 246201,
+     "uid": "9891",
+     "external_game_source": 14
+    },
+    {
+     "id": 147196,
+     "uid": "10780",
+     "external_game_source": 3
+    }
+   ],
+   "first_release_date": 1001289600,
+   "genres": [
+    {
+     "id": 9,
+     "name": "Puzzle"
+    },
+    {
+     "id": 31,
+     "name": "Adventure"
+    }
+   ],
+   "involved_companies": [
+    {
+     "id": 99380,
+     "company": {
+      "id": 10446,
+      "name": "Team Silent"
+     },
+     "developer": true
+    },
+    {
+     "id": 99381,
+     "company": {
+      "id": 129,
+      "name": "Konami"
+     },
+     "developer": false
+    }
+   ],
+   "name": "Silent Hill 2",
+   "platforms": [
+    {
+     "id": 8,
+     "abbreviation": "PS2",
+     "name": "PlayStation 2"
+    }
+   ],
+   "screenshots": [
+    {
+     "id": 384958,
+     "image_id": "sc891a"
+    },
+    {
+     "id": 384953,
+     "image_id": "sc8915"
+    },
+    {
+     "id": 384955,
+     "image_id": "sc8917"
+    },
+    {
+     "id": 384954,
+     "image_id": "sc8916"
+    },
+    {
+     "id": 384957,
+     "image_id": "sc8919"
+    },
+    {
+     "id": 384959,
+     "image_id": "sc891b"
+    }
+   ],
+   "slug": "silent-hill-2",
+   "storyline": "James Sunderland has arrived in the town of Silent Hill after receiving a letter from his wife Mary, telling him to meet her in their special place in Silent Hill. However his wife died three years ago, and has kept the secrets surrounding her death. James decides to honor the letter's request, wondering if this is a sick joke or if there is more to this. As he reaches the outskirts of the town, James finds that the road is blocked, and parks at an abandoned restroom. Little does he realize that this is the first step forward into the mystery of Silent Hill and his own past.",
+   "summary": "The second entry in the Silent Hill franchise, Silent Hill 2 is a narrative-focused third-person psychological survival horror game with emphasis on combat, exploration and puzzle-solving elements which follows James Sunderland, a man who receives a letter, seemingly sent by his three-years-deceased wife Mary, in which he is beckoned to the fog-ridden town of Silent Hill at the same time as numerous other people troubled by their past.",
+   "url": "https://www.igdb.com/games/silent-hill-2",
+   "game_type": 0
+  },
+  "482": {
+   "id": 482,
+   "cover": {
+    "id": 166773,
+    "image_id": "co3kol"
+   },
+   "external_games": [
+    {
+     "id": 246985,
+     "uid": "9522",
+     "external_game_source": 14
+    },
+    {
+     "id": 147566,
+     "uid": "10369",
+     "external_game_source": 3
+    }
+   ],
+   "first_release_date": 1053648000,
+   "genres": [
+    {
+     "id": 9,
+     "name": "Puzzle"
+    },
+    {
+     "id": 31,
+     "name": "Adventure"
+    }
+   ],
+   "involved_companies": [
+    {
+     "id": 3589,
+     "company": {
+      "id": 129,
+      "name": "Konami"
+     },
+     "developer": false
+    },
+    {
+     "id": 99387,
+     "company": {
+      "id": 10446,
+      "name": "Team Silent"
+     },
+     "developer": true
+    },
+    {
+     "id": 403034,
+     "company": {
+      "id": 159,
+      "name": "Konami Computer Entertainment Tokyo"
+     },
+     "developer": true
+    }
+   ],
+   "name": "Silent Hill 3",
+   "platforms": [
+    {
+     "id": 6,
+     "abbreviation": "PC",
+     "name": "PC (Microsoft Windows)"
+    },
+    {
+     "id": 8,
+     "abbreviation": "PS2",
+     "name": "PlayStation 2"
+    }
+   ],
+   "screenshots": [
+    {
+     "id": 384915,
+     "image_id": "sc8903"
+    },
+    {
+     "id": 384912,
+     "image_id": "sc8900"
+    },
+    {
+     "id": 384914,
+     "image_id": "sc8902"
+    },
+    {
+     "id": 384913,
+     "image_id": "sc8901"
+    },
+    {
+     "id": 384916,
+     "image_id": "sc8904"
+    },
+    {
+     "id": 384917,
+     "image_id": "sc8905"
+    }
+   ],
+   "slug": "silent-hill-3",
+   "storyline": "Seventeen years have passed since the events of the first game, and the baby whom the Incubator gave to Harry Mason at the end of the first game, Heather Mason, is now a teenage girl. Harry took Heather into his care to raise as his own daughter. One fine day, Heather goes shopping but is suddenly thrust into a strange alternate reality filled with demonic imagery and twisted monsters. She hears footsteps, disgusting, creepy monsters attack her, and she has to defend herself. Heather quickly comes to find that the events unfolding around her have something to do with her past. Exploring the eerie town of Silent Hill, she must find a way to escape.",
+   "summary": "Silent Hill 3 is the third installment in the Silent Hill series. Like the previous entries, Silent Hill 3 is a survival horror combining action-based combat and puzzle-solving, but is somewhat more combat-oriented than the preceding installments. The main character is able to side-step and block some attacks, but in general shares with the other protagonists of the series their relative ineptitude in combat.",
+   "url": "https://www.igdb.com/games/silent-hill-3",
+   "game_type": 0
+  },
+  "222341": {
+   "id": 222341,
+   "cover": {
+    "id": 507111,
+    "image_id": "coavaf"
+   },
+   "external_games": [
+    {
+     "id": 3022243,
+     "uid": "2051029707",
+     "external_game_source": 5
+    },
+    {
+     "id": 3094524,
+     "uid": "250649084",
+     "external_game_source": 14
+    },
+    {
+     "id": 3023660,
+     "uid": "bcb73a1b859148bca65ea315eb4e028c",
+     "external_game_source": 26
+    },
+    {
+     "id": 3023658,
+     "uid": "b7d5dbee1d8d4516a2184e24fc7722bb",
+     "external_game_source": 26
+    },
+    {
+     "id": 2919995,
+     "uid": "10005529",
+     "external_game_source": 36
+    },
+    {
+     "id": 2615213,
+     "uid": "2124490",
+     "external_game_source": 1
+    },
+    {
+     "id": 2859941,
+     "uid": "B0CMHTRBH9",
+     "external_game_source": 20
+    },
+    {
+     "id": 2859926,
+     "uid": "B0CMHHNV2H",
+     "external_game_source": 20
+    },
+    {
+     "id": 2862020,
+     "uid": "B0CMHR5PTL",
+     "external_game_source": 20
+    },
+    {
+     "id": 2861998,
+     "uid": "B0CMHKNK31",
+     "external_game_source": 20
+    },
+    {
+     "id": 2859994,
+     "uid": "B0CMC3C3Z9",
+     "external_game_source": 20
+    }
+   ],
+   "first_release_date": 1728345600,
+   "genres": [
+    {
+     "id": 9,
+     "name": "Puzzle"
+    },
+    {
+     "id": 31,
+     "name": "Adventure"
+    }
+   ],
+   "involved_companies": [
+    {
+     "id": 359566,
+     "company": {
+      "id": 129,
+      "name": "Konami"
+     },
+     "developer": false
+    },
+    {
+     "id": 359569,
+     "company": {
+      "id": 8444,
+      "name": "Anshar Studios"
+     },
+     "developer": false
+    },
+    {
+     "id": 359567,
+     "company": {
+      "id": 4598,
+      "name": "Bloober Team"
+     },
+     "developer": true
+    }
+   ],
+   "name": "Silent Hill 2",
+   "platforms": [
+    {
+     "id": 169,
+     "abbreviation": "Series X|S",
+     "name": "Xbox Series X|S"
+    },
+    {
+     "id": 6,
+     "abbreviation": "PC",
+     "name": "PC (Microsoft Windows)"
+    },
+    {
+     "id": 167,
+     "abbreviation": "PS5",
+     "name": "PlayStation 5"
+    }
+   ],
+   "screenshots": [
+    {
+     "id": 1405100,
+     "image_id": "scu46k"
+    },
+    {
+     "id": 1405101,
+     "image_id": "scu46l"
+    },
+    {
+     "id": 906710,
+     "image_id": "scjfme"
+    },
+    {
+     "id": 906707,
+     "image_id": "scjfmb"
+    },
+    {
+     "id": 906708,
+     "image_id": "scjfmc"
+    },
+    {
+     "id": 906706,
+     "image_id": "scjfma"
+    },
+    {
+     "id": 906709,
+     "image_id": "scjfmd"
+    },
+    {
+     "id": 906711,
+     "image_id": "scjfmf"
+    },
+    {
+     "id": 906713,
+     "image_id": "scjfmh"
+    },
+    {
+     "id": 906712,
+     "image_id": "scjfmg"
+    },
+    {
+     "id": 1884348,
+     "image_id": "sc14dz0"
+    },
+    {
+     "id": 1884349,
+     "image_id": "sc14dz1"
+    }
+   ],
+   "slug": "silent-hill-2--1",
+   "storyline": "Having received a letter from his deceased wife, James Sunderland heads to Silent Hill, where they shared so many memories, in the hope of seeing her one more time. There, by the lake, he finds a woman eerily similar to her… \"My name... is Maria,\" the woman smiles. Her face, her voice... She's just like her.",
+   "summary": "Silent Hill 2 Remake is a ground-up reimagining of the 2001 psychological horror game. It follows James Sunderland as he searches for his deceased wife in the fog-shrouded town of Silent Hill. The remake features entirely rebuilt visuals in Unreal Engine 5, over-the-shoulder gameplay, reworked combat, and new voice acting.",
+   "url": "https://www.igdb.com/games/silent-hill-2--1",
+   "game_type": 8
+  }
+ }
+}

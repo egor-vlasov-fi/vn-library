@@ -29,8 +29,31 @@ return args.FirstOrDefault() switch
     "quit-test" => await QuitTest(Opt(args, "--exe")!, Opt(args, "--mode") ?? "dpad", int.Parse(Opt(args, "--downs") ?? "6")),
     "discover-compare" => await DiscoverCompare(args.Skip(1).ToArray()),
     "dl" => await Dl(args[1]),
+    "games-search" => await GamesSearch(string.Join(' ', args.Skip(1))),
+    "games-fetch" => await GamesFetch(args[1], args.Length > 2 ? args[2] : null),
     _ => Usage(),
 };
+
+// v1.45 Game Shelf catalog, live
+static async Task<int> GamesSearch(string q)
+{
+    using var c = new VNLibrary.Core.Games.GameCatalog();
+    foreach (var h in await c.SearchAsync(q)) Console.WriteLine($"{h.Id,-22} {h.Label,-50} pc={h.OnPc} also=[{string.Join(",", h.AlsoIds)}] {h.Note}");
+    return 0;
+}
+
+static async Task<int> GamesFetch(string id, string? dir)
+{
+    using var c = new VNLibrary.Core.Games.GameCatalog();
+    var i = await c.FetchAsync(id);
+    if (i is null) { Console.WriteLine("no info"); return 1; }
+    Console.WriteLine($"{i.Id} | {i.Title} | {i.Year} | {i.Kind} | dev {i.Developer} | steam {i.SteamAppId} | wp {i.WikipediaTitle} | pc {i.OnPc}");
+    Console.WriteLine($"cover {i.CoverUrl}");
+    Console.WriteLine($"shots {i.Shots.Count}: {string.Join(" ", i.Shots.Take(3).Select(s => s.Url))}");
+    Console.WriteLine((i.Description ?? "").Length + " chars: " + (i.Description ?? "")[..Math.Min(220, (i.Description ?? "").Length)].Replace('\n', '/'));
+    if (dir is not null) { int n = await c.DownloadPicturesAsync(i, dir, Path.Combine(dir, VNLibrary.Core.Games.GameIds.Folder(i.Id))); Console.WriteLine($"downloaded {n}: cover {i.CoverFile}"); }
+    return 0;
+}
 
 static async Task<int> Dl(string url)
 {

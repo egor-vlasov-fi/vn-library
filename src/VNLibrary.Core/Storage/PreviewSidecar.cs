@@ -27,6 +27,7 @@ public sealed class PreviewSidecar
     [
         "favorite", "pinned", "readingStatus", "readingNote", "lastSessionSeconds", "aliases", "importedTitle",
         "bannerOrigin", "captureWithVnLibrary", "playTimeSeconds", "vndbExtra",
+        "demo", // v1.39
     ];
 
     /// <summary>Settings fields (JSON names) the stable build does not know. Keep in sync with <see cref="Models.AppSettings"/>.</summary>
@@ -42,6 +43,14 @@ public sealed class PreviewSidecar
         "tvLibrarySort", "tvWantSort", // v1.36
         "tvSounds", "tvSoundVolume", // v1.28
         "collectionSort", "pinnedCollections", // v1.29
+        "keepGameWindowsInOrder", "tvOledBlack", "tvCinematicLighting", "tvIdleScreen", "tvIdleMinutes", "tvIdleShowTitle", // v1.38
+        "hideNsfwArtwork", // v1.39
+        "startupMode", // v1.40
+        "tvWantPosterAction", "profileName", "profileAvatar", // v1.43
+        "profileFavorite", "profileBackground", "profileBackgroundLabel", // v1.44
+        "profileBackgroundFraming", "profileAvatarSource", "profileAvatarFraming", // v1.44.2
+        "activeShelf", "gameTvLastPage", "gameLastSelectedEntry", "profileFavoriteGame", // v1.45
+        "gameSteamView", // v1.48
     ];
 
     /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>
@@ -97,7 +106,69 @@ public sealed class PreviewSidecar
     /// <summary>An edition was deleted in this build: forget its preview fields.</summary>
     public void Forget(Guid id) => Section("entries").Remove(id.ToString());
 
-    public void Save() => JsonFile.WriteNode(_path, _root);
+    /// <summary>
+    /// v1.44 write-behind (the app turns it on; tests and tools keep the synchronous save). The file is ~500 KB (Want to read keeps
+    /// synopses, releases and screenshots), and every save — a setting, a status, a saved title — rewrote it with a flush to disk
+    /// on the UI thread: 10–30 ms, in the middle of navigation (a tab switch saves the start page 2 s later; a phone import or a
+    /// background refresh lands while the user moves). Now the caller only serializes (the store's lock is held, so the tree can't
+    /// change meanwhile) and one background writer writes the newest version atomically, as before. <see cref="FlushAll"/> waits
+    /// for it: at exit and before a backup reads the data folder.
+    /// </summary>
+    public static bool WriteBehind { get; set; }
+
+    private readonly object _writeLock = new();
+    private byte[]? _pending;
+    private bool _writing;
+    private static readonly List<PreviewSidecar> Writers = [];
+
+    public void Save()
+    {
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (!WriteBehind) JsonFile.WriteNode(_path, _root);
+        else
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(_root, JsonFile.Options);
+            lock (_writeLock)
+            {
+                _pending = bytes;
+                if (!_writing) { _writing = true; lock (Writers) Writers.Add(this); _ = Task.Run(WriteLoop); }
+            }
+        }
+        PerfCounters.Add(ref PerfCounters.SidecarSaves, ref PerfCounters.SidecarSaveTicks, t0);
+        double ms = PerfCounters.Ms(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+        if (ms >= 8) Log.Info($"Perf: {FileName} saved in {ms:0} ms ({(Thread.CurrentThread.IsThreadPoolThread ? "background" : $"thread {Environment.CurrentManagedThreadId}")})");
+    }
+
+    private void WriteLoop()
+    {
+        while (true)
+        {
+            byte[]? next;
+            lock (_writeLock)
+            {
+                next = _pending; _pending = null;
+                if (next is null) { _writing = false; lock (Writers) Writers.Remove(this); Monitor.PulseAll(_writeLock); return; }
+            }
+            try { JsonFile.WriteBytes(_path, next); }
+            catch (Exception ex) { Log.Error($"Could not save {FileName}", ex); }
+        }
+    }
+
+    /// <summary>Waits until this file's newest version is on disk (at most <paramref name="timeoutMs"/>).</summary>
+    public void Flush(int timeoutMs = 5000)
+    {
+        var until = Environment.TickCount64 + timeoutMs;
+        lock (_writeLock)
+            while (_writing && Environment.TickCount64 < until) Monitor.Wait(_writeLock, 100);
+    }
+
+    /// <summary>v1.44 every write-behind save still running, finished (exit, backup, import).</summary>
+    public static void FlushAll()
+    {
+        List<PreviewSidecar> list;
+        lock (Writers) list = [.. Writers];
+        foreach (var w in list) w.Flush();
+    }
 
     // ---- v1.18 Play Next queue: lives only here (library.json never had it), so no build's save of library.json can touch it ----
 
@@ -183,7 +254,14 @@ public sealed class PreviewSidecar
         if (_root[WantToReadSection]?["items"] is not JsonArray items) return list;
         foreach (var o in items.OfType<JsonObject>())
         {
-            if (TryReadWant(o) is { } i && Models.WantToRead.NormalizeId(i.VnId) is { } id) { if (!list.Any(x => x.VnId == id)) list.Add(i with { VnId = id }); }
+            if (TryReadWant(o) is { } i && Models.WantToRead.NormalizeId(i.VnId) is { } id)
+            {
+                _wantReadable.AddOrUpdate(o, i);
+                if (list.Any(x => x.VnId == id)) continue;
+                var item = i with { VnId = id };
+                if ((o["vnId"] as JsonValue)?.ToString() == id) _wantNodes.AddOrUpdate(item, o); // v1.44 unchanged, it is written back as read
+                list.Add(item);
+            }
             else Log.Warn($"Want to read: a saved item ({(o["vnId"] as JsonValue)?.ToString() ?? "no id"}) couldn't be read; it is kept in {FileName} unchanged");
         }
         return list;
@@ -196,23 +274,42 @@ public sealed class PreviewSidecar
     /// </summary>
     public void WriteWantToRead(IEnumerable<Models.WantToReadItem> items)
     {
-        var arr = new JsonArray();
+        var list = items.ToList();
         var ids = new HashSet<string>();
-        foreach (var i in items)
-        {
-            arr.Add(JsonSerializer.SerializeToNode(i, WantJson));
-            if (Models.WantToRead.NormalizeId(i.VnId) is { } id) ids.Add(id);
-        }
+        foreach (var i in list) if (Models.WantToRead.NormalizeId(i.VnId) is { } id) ids.Add(id);
+        // v1.37 items this build can't read are carried over. v1.44: nodes known to be readable (written or read here) aren't
+        // deserialized again to find that out (that was a full read of the list inside every save: ~25 ms on the UI thread).
+        var carry = new List<JsonNode>();
         if (_root[WantToReadSection]?["items"] is JsonArray old)
+        {
             foreach (var o in old.OfType<JsonObject>())
             {
-                if (TryReadWant(o) is { } r && Models.WantToRead.NormalizeId(r.VnId) is not null) continue; // readable: the caller's list decides
+                if (_wantReadable.TryGetValue(o, out _) || TryReadWant(o) is { } r && Models.WantToRead.NormalizeId(r.VnId) is not null) continue; // readable: the caller's list decides
                 var oid = Models.WantToRead.NormalizeId((o["vnId"] as JsonValue)?.ToString());
                 if (oid is not null && ids.Contains(oid)) continue; // saved again in a readable form
-                arr.Add(o.DeepClone());
+                carry.Add(o.DeepClone());
             }
+            old.Clear(); // its nodes are free to be placed in the new list
+        }
+        var arr = new JsonArray();
+        foreach (var i in list)
+        {
+            // v1.44 an unchanged item (the same record as last written) keeps its node: only new or changed items are serialized
+            if (!_wantNodes.TryGetValue(i, out var node) || node.Parent is not null)
+            {
+                node = JsonSerializer.SerializeToNode(i, WantJson)!.AsObject();
+                _wantNodes.AddOrUpdate(i, node);
+                _wantReadable.AddOrUpdate(node, i);
+            }
+            arr.Add(node);
+        }
+        foreach (var c in carry) arr.Add(c);
         _root[WantToReadSection] = new JsonObject { ["items"] = arr, ["savedUtc"] = DateTime.UtcNow };
     }
+
+    /// <summary>v1.44 the node each saved item was last written as, and the nodes known to be readable by this build.</summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Models.WantToReadItem, JsonObject> _wantNodes = new();
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonObject, Models.WantToReadItem> _wantReadable = new();
 
     // ---- v1.26 personal tags, saved filters, user smart collections: own sections, only here ----
 

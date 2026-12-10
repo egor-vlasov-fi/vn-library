@@ -32,6 +32,15 @@ public interface IPadHost
     /// nothing in front): then a fresh tilt is one frame and focus stays; otherwise the stick moves focus as before.
     /// </summary>
     bool StickBrowsesFrames();
+
+    /// <summary>
+    /// v1.38 why the window isn't taking controller presses right now (a game it started is opening, closing, or drawn over
+    /// it), or null when it is. Asked for every command.
+    /// </summary>
+    string? PadHeld();
+
+    /// <summary>v1.38 a press was dropped because of <see cref="PadHeld"/>.</summary>
+    void NotePadHeld(string what, string why);
 }
 
 /// <summary>v1.20: a dialog with its own controller rules (Back to a predictable control, sidebar ↔ page). False = generic.</summary>
@@ -193,7 +202,17 @@ public sealed class PadNavigator
         if (!WindowActivation.OwnsForeground()) { _disarm = true; return; } // a game or another app took over between UI checks
         if (_disarm) { _input.Disarm(); _disarm = false; _stickArmed = false; }
         _buffer.Clear();
-        _input.Update(snap, dt, _buffer);
+        // v1.44.2 while a picture is framed the left stick moves it smoothly (analog) and never moves focus
+        var navSnap = snap;
+        if (Volatile.Read(ref _lsCapture) != 0)
+        {
+            Volatile.Write(ref _lsX, snap.Connected ? snap.LeftX : 0);
+            Volatile.Write(ref _lsY, snap.Connected ? snap.LeftY : 0);
+            navSnap = snap with { LeftX = 0, LeftY = 0 };
+            if (snap.Connected && Math.Abs(snap.LeftX) + Math.Abs(snap.LeftY) > LsDeadZone && Interlocked.CompareExchange(ref _lsLoopQueued, 1, 0) == 0)
+                _main.Dispatcher.BeginInvoke(StartLsLoop, DispatcherPriority.Input);
+        }
+        _input.Update(navSnap, dt, _buffer);
         // v1.21 right stick: after a disarm (start, a game handed back) it must rest once before it scrolls, like the buttons.
         double v = snap.Connected ? StickScroll.Velocity(snap.RightX, snap.RightY) : 0;
         if (!_stickArmed) { if (v == 0 && _input.Armed) _stickArmed = true; v = 0; }
@@ -234,6 +253,66 @@ public sealed class PadNavigator
         t.Start();
     }
 
+    // ---------- v1.44.2 left stick as an analog control (framing a picture) ----------
+
+    private const double LsDeadZone = 0.2;
+    private int _lsCapture, _lsLoopQueued;
+    private float _lsX, _lsY;
+    private float _lsSimX, _lsSimY;
+    private long _lsSimUntil;
+    private DispatcherTimer? _lsTimer;
+    private readonly System.Diagnostics.Stopwatch _lsClock = new();
+    private double _lsLast;
+
+    /// <summary>While true the left stick is read as an analog control (<see cref="LeftStickMoved"/>), not as directions.</summary>
+    public bool LeftStickCaptured
+    {
+        get => Volatile.Read(ref _lsCapture) != 0;
+        set { Volatile.Write(ref _lsCapture, value ? 1 : 0); if (!value) { Volatile.Write(ref _lsX, 0); Volatile.Write(ref _lsY, 0); } }
+    }
+
+    /// <summary>The captured left stick, about every 12 ms while it is pushed: x, y (−1..1 after the dead zone, eased; SDL: +y is
+    /// down) and the seconds since the last call.</summary>
+    public event Action<double, double, double>? LeftStickMoved;
+
+    /// <summary>Verification hook: the captured left stick held at (x, y) for <paramref name="ms"/>.</summary>
+    public void SimulateLeftAnalog(float x, float y, int ms)
+    {
+        Volatile.Write(ref _lsSimX, x); Volatile.Write(ref _lsSimY, y);
+        Volatile.Write(ref _lsSimUntil, Environment.TickCount64 + ms);
+        Log.Info($"Left stick (debug): analog ({x:0.00}, {y:0.00}) for {ms} ms");
+        if (Interlocked.CompareExchange(ref _lsLoopQueued, 1, 0) == 0) StartLsLoop();
+    }
+
+    private void StartLsLoop()
+    {
+        _lsTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(12), DispatcherPriority.Input, (_, _) => LsFrame(), _main.Dispatcher);
+        if (_lsTimer.IsEnabled) return;
+        _lsClock.Restart();
+        _lsLast = 0;
+        _lsTimer.Start();
+        LsFrame();
+    }
+
+    private void LsFrame()
+    {
+        bool sim = Environment.TickCount64 < Volatile.Read(ref _lsSimUntil);
+        double x = sim ? Volatile.Read(ref _lsSimX) : Volatile.Read(ref _lsX), y = sim ? Volatile.Read(ref _lsSimY) : Volatile.Read(ref _lsY);
+        double now = _lsClock.Elapsed.TotalSeconds, dt = _lsLast == 0 ? 1 / 60.0 : Math.Clamp(now - _lsLast, 0, 0.05);
+        _lsLast = now;
+        double mag = Math.Sqrt(x * x + y * y);
+        if (!LeftStickCaptured || mag <= LsDeadZone || _host.PadHeld() is not null)
+        {
+            _lsTimer?.Stop();
+            Interlocked.Exchange(ref _lsLoopQueued, 0);
+            return;
+        }
+        // past the dead zone, eased (a light push moves slowly for fine placement, a full push quickly)
+        double t = Math.Clamp((mag - LsDeadZone) / (1 - LsDeadZone), 0, 1), k = Math.Pow(t, 1.6) / mag;
+        SetPadMode(true);
+        LeftStickMoved?.Invoke(x * k, y * k, dt);
+    }
+
     // ---------- v1.21 right-stick scrolling ----------
 
     /// <summary>Verification hook: act as if the right stick were held at <paramref name="velocity"/> (px/s) for <paramref name="ms"/>.</summary>
@@ -266,6 +345,7 @@ public sealed class PadNavigator
     private void StickFrame()
     {
         double v = CurrentStickVelocity();
+        if (v != 0 && _host.PadHeld() is not null) v = 0; // v1.38: nothing scrolls while a game is opening, closing or in the way
         double now = _stickClock.Elapsed.TotalSeconds;
         double dt = _stickLast == 0 ? 1 / 60.0 : now - _stickLast;
         _stickLast = now;
@@ -332,9 +412,21 @@ public sealed class PadNavigator
     // ---------- Dispatch ----------
 
     /// <summary>Handle one command on the UI thread. <paramref name="source"/> is "pad" or "debug" (verification hook).</summary>
+    /// <summary>v1.44 when the last controller (or posted) command was handled (Environment.TickCount64).</summary>
+    public static long LastCommandTick { get; private set; }
+
     public void Handle(NavCommand cmd, string source)
     {
         if (!_enabled && source == "pad") return;
+        if (source is "pad" or "padsim")
+        {
+            // v1.38: the launcher navigates only while one of its windows is the foreground window at the moment the command
+            // is handled (it was queued from the input thread), and never while a game it started is opening, closing or
+            // drawn over it. "padsim" is the verification stand-in for a real controller and takes the same checks.
+            if (!WindowActivation.OwnsForeground()) { _disarm = true; _host.NotePadHeld($"Pad {cmd}", "VN Library is not the foreground window"); return; }
+            if (_host.PadHeld() is { } held) { _disarm = true; _host.NotePadHeld($"Pad {cmd}", held); return; }
+        }
+        LastCommandTick = Environment.TickCount64; // v1.44 background refreshes wait until the controller rests
         if (cmd.IsStickMark() || cmd is NavCommand.FramePrev or NavCommand.FrameNext)
         {
             // v1.35 the left stick's horizontal marks: a frame step where screenshots are browsed (repeats dropped: the stick returns
@@ -392,8 +484,12 @@ public sealed class PadNavigator
     }
 
     /// <summary>Focus a control (logical focus when its window isn't active, so it gets keyboard focus on activation).</summary>
+    /// <summary>v1.46 may refuse a focus move (the on-screen keyboard keeps focus on its keys while it is open).</summary>
+    public static Func<FrameworkElement, bool>? FocusGate { get; set; }
+
     public static void SetFocus(FrameworkElement e)
     {
+        if (FocusGate?.Invoke(e) == false) return;
         var w = Window.GetWindow(e);
         if (w is null || w.IsActive) { if (e.Focus() || w is null) return; } // v1.20: fall through when keyboard focus can't move
         FocusManager.SetFocusedElement(FocusManager.GetFocusScope(e) ?? w, e);

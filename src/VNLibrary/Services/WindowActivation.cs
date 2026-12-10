@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Interop;
@@ -58,9 +58,9 @@ public static class WindowActivation
         // v1.19: unattended test launches never take the user's foreground, not even for the return from a game.
         if (ActivationGuard.Enabled) { Log.Info($"Activation guard: bringing \"{w.Title}\" to the front was skipped (test launch)"); return true; }
         if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-        if (SetForegroundWindow(h) && Win32.GetForegroundWindow() == h) return true;
+        if (SetForegroundWindow(h) && Win32.GetForegroundWindowRaw() == h) return true;
         // Windows limits background processes; joining the foreground thread's input queue for the call is the standard way.
-        var fg = Win32.GetForegroundWindow();
+        var fg = Win32.GetForegroundWindowRaw();
         uint fgThread = fg == 0 ? 0 : Win32.GetWindowThreadProcessId(fg, out _);
         uint me = GetCurrentThreadId();
         bool attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
@@ -70,17 +70,29 @@ public static class WindowActivation
             SetForegroundWindow(h);
         }
         finally { if (attached) AttachThreadInput(me, fgThread, false); }
-        bool ok = Win32.GetForegroundWindow() == h;
+        bool ok = Win32.GetForegroundWindowRaw() == h;
         if (!ok) Flash(w);
         return ok;
     }
 
     /// <summary>Bring another window of a game VN Library started to the front (VN Library is in front, so Windows allows it).</summary>
-    public static void BringForward(nint h)
+    public static bool BringForward(nint h)
     {
-        if (ActivationGuard.Enabled) { Log.Info("Activation guard: bringing a game window forward was skipped (test launch)"); return; }
+        // v1.38: a verification launch with a stand-in foreground "hands over" by moving the stand-in (nothing real is activated).
+        if (ActivationGuard.Enabled && ForegroundDebug.Override is not null) { ForegroundDebug.Override = () => h; Log.Info("Activation guard: foreground stand-in moved to the game window (test launch)"); return true; }
+        if (ActivationGuard.Enabled) { Log.Info("Activation guard: bringing a game window forward was skipped (test launch)"); return true; }
         if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-        SetForegroundWindow(h);
+        return SetForegroundWindow(h);
+    }
+
+    public static nint RootOf(nint h) => GetAncestor(h, 2 /* GA_ROOT */) is var r && r != 0 ? r : h;
+
+    /// <summary>v1.38 diagnostics: a window with its place and the styles that decide stacking.</summary>
+    public static string DescribeWindow(nint h)
+    {
+        if (h == 0 || !Win32.IsWindow(h)) return "(gone)";
+        Win32.GetWindowRect(h, out var r);
+        return $"{Describe(h)} {r.Right - r.Left}x{r.Bottom - r.Top} at {r.Left},{r.Top}{(Win32.IsTopmost(h) ? ", always-on-top" : "")}{(Win32.IsIconic(h) ? ", minimized" : "")}{(Win32.IsHungAppWindow(h) ? ", not responding" : "")}";
     }
 
     /// <summary>Flash the taskbar button until the window is activated (used instead of stealing the foreground).</summary>

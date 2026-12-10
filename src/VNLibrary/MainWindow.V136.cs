@@ -147,7 +147,9 @@ public partial class MainWindow
         TvWantSortText.Text = $"Sort: {want}";
         AutomationProperties.SetName(TvWantSortButton, $"Sort saved titles: {want}");
         AutomationProperties.SetHelpText(TvWantSortButton, "Choose sort");
-        TvWantSortCount.Text = _wantCards.Count == 1 ? "1 saved title" : $"{_wantCards.Count} saved titles";
+        TvWantSortCount.Text = WantFiltering ? $"{_wantCards.Count} of {Wishlist.Items().Count} saved" // v1.40 Search saved
+            : _wantCards.Count == 1 ? "1 saved title" : $"{_wantCards.Count} saved titles";
+        Dispatcher.BeginInvoke(FitWantToolbar, System.Windows.Threading.DispatcherPriority.Loaded); // v1.40
     }
 
     private void TvLibSort_Click(object sender, RoutedEventArgs e) => OpenTvSortSheet(library: true);
@@ -206,7 +208,11 @@ public partial class MainWindow
     }
 
     /// <summary>The saved titles in the chosen order (Desktop's Want to read page shows the same list).</summary>
-    private IReadOnlyList<WantToReadItem> SortedWishlist() => TvSort.Want(Wishlist.Items(), TvSort.WantMode(S.Settings.TvWantSort));
+    private IReadOnlyList<WantToReadItem> SortedWishlist()
+    {
+        var all = TvSort.Want(Wishlist.Items(), TvSort.WantMode(S.Settings.TvWantSort));
+        return WantFiltering ? WantSearch.Filter(all, _wantQuery, WantLinkedNames) : all; // v1.40 Search saved (TV)
+    }
 
     /// <summary>Pad moves for the Want to read Sort button: Down to the shown poster, Up to the tab row.</summary>
     private bool WantSortMove(FrameworkElement f, NavCommand cmd)

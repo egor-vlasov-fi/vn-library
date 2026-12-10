@@ -1,4 +1,4 @@
-namespace VNLibrary.Core.Models;
+﻿namespace VNLibrary.Core.Models;
 
 /// <summary>How an image fills its frame.</summary>
 public enum ArtFit
@@ -87,6 +87,20 @@ public static class ArtFramingMath
         double x = CoverOffset(tx - fx * w, frameW, w);
         double y = h <= frameH ? (frameH - h) / 2 : CoverOffset(frameH / 2 - f.FocusY * h, frameH, h);
         return (new FrameRect(x, y, w, h), false);
+    }
+
+    /// <summary>
+    /// v1.44.1 the part of a picture (0..1 of its width and height) a frame shows when it is cropped to fill: the frame's proportions
+    /// (nothing stretched), centred on the subject point (<paramref name="fx"/>, <paramref name="fy"/>) but never past the picture's edges.
+    /// </summary>
+    public static FrameRect CropBox(double imageW, double imageH, double frameW, double frameH, double fx, double fy)
+    {
+        if (!Valid(imageW, imageH, frameW, frameH)) return new FrameRect(0, 0, 1, 1);
+        fx = double.IsFinite(fx) ? fx : 0.5; fy = double.IsFinite(fy) ? fy : 0.5;
+        double ia = imageW / imageH, fa = frameW / frameH;
+        if (ia > fa) { double vw = fa / ia; return new FrameRect(Math.Clamp(fx - vw / 2, 0, 1 - vw), 0, vw, 1); }
+        double vh = ia / fa;
+        return new FrameRect(0, Math.Clamp(fy - vh / 2, 0, 1 - vh), 1, vh);
     }
 
     /// <summary>The horizontal subject point used for placement: the saved focus, or the automatic estimate while centred.</summary>

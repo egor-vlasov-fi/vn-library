@@ -1,0 +1,187 @@
+﻿using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using VNLibrary.Core;
+using VNLibrary.Core.Launch;
+using VNLibrary.Core.Models;
+using VNLibrary.Services;
+
+namespace VNLibrary;
+
+/// <summary>
+/// v1.38 the TV Mode idle screen (TV Settings › Appearance › Idle screen; off by default). See <see cref="IdleScreen"/> for the
+/// rules. Here: the black overlay with the clock, date and (optionally) the last opened title; the inputs that count as
+/// activity (keys, mouse buttons / wheel / real movement, every controller command and the right stick); swallowing the
+/// input that wakes it; and the display keep-awake request, which is held only while the fullscreen launcher is in front with
+/// no game running and is logged whenever it changes.
+/// </summary>
+public partial class MainWindow
+{
+    [DllImport("kernel32.dll")] private static extern uint SetThreadExecutionState(uint flags);
+    private const uint ES_CONTINUOUS = 0x80000000, ES_DISPLAY_REQUIRED = 0x00000002;
+
+    private IdleScreen? _idle;
+    private DispatcherTimer? _idleTimer;
+    private Grid? _idleRoot;
+    private StackPanel? _idleBlock;
+    private TextBlock? _idleTime, _idleDate, _idleTitle;
+    private bool _displayHeld;
+    private int _idleSeed;
+    private POINT _idleCursor;
+    private int _idleSwallowed;
+
+    private bool IdleShowing => _idle is { Showing: true };
+
+    /// <summary>Verification only (debug-window launches): VNLIBRARY_DEBUG_IDLE_SECONDS stands in for the delay.</summary>
+    private double IdleDelayMinutes => double.TryParse(DebugEnv("VNLIBRARY_DEBUG_IDLE_SECONDS"), out var s) && s > 0 ? s / 60 : S.Settings.TvIdleMinutes;
+
+    private void InitIdle()
+    {
+        _idle = new IdleScreen(NowSeconds);
+        _idleTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => IdleTick(), Dispatcher);
+        _idleTimer.Start();
+        // Activity: keys and mouse (a mouse move only when the pointer really moved: layout changes under a still pointer also
+        // raise moves). Controller commands arrive through PadHeld / CommandReceived, the right stick through StickScrolled.
+        // (keys: first thing in OnPreviewKeyDown, before anything acts on them)
+        PreviewMouseDown += (_, e) => { if (IdleActivity("mouse button")) e.Handled = true; };
+        PreviewMouseWheel += (_, e) => { if (IdleActivity("mouse wheel")) e.Handled = true; };
+        PreviewMouseMove += (_, _) =>
+        {
+            if (!GetCursorPos(out var p) || (Math.Abs(p.X - _idleCursor.X) <= 3 && Math.Abs(p.Y - _idleCursor.Y) <= 3)) return;
+            _idleCursor = p;
+            IdleActivity("mouse");
+        };
+        _pad.CommandReceived += (_, _) => _idle?.Input(NowSeconds); // a command that was let through: activity
+        _pad.StickScrolled += _ => _idle?.Input(NowSeconds);
+        Deactivated += (_, _) => IdleTick();
+        Activated += (_, _) => IdleTick();
+        Closing += (_, _) => HoldDisplay(false, "VN Library is closing");
+    }
+
+    /// <summary>Input happened. True when it only woke the idle screen (the caller must drop it).</summary>
+    private bool IdleActivity(string what)
+    {
+        if (_idle is null || !_idle.Input(NowSeconds)) return false;
+        _idleSwallowed++;
+        HideIdle($"woken by {what}; that input was not passed on");
+        return true;
+    }
+
+    /// <summary>A controller command is about to be handled: wakes the idle screen instead when it is up.</summary>
+    private bool IdleSwallowsPad() => IdleActivity("the controller");
+
+    private IdleContext IdleNow() => new(S.Settings.TvIdleScreen, _tv && !_tvTransition && WindowState != WindowState.Minimized, WindowActivation.OwnsForeground(), _arbiter is not null || _awaiting is not null);
+
+    private void IdleTick()
+    {
+        if (_idle is null) return;
+        var ctx = IdleNow();
+        var change = _idle.Tick(NowSeconds, ctx, IdleDelayMinutes);
+        HoldDisplay(_idle.KeepDisplayAwake, !ctx.Enabled ? "idle screen off" : !ctx.Fullscreen ? "not in TV Mode" : ctx.GameRunning ? "a game is running" : !ctx.Foreground ? "VN Library is not in front" : "fullscreen launcher in front");
+        switch (change)
+        {
+            case IdleChange.Show: ShowIdle(); break;
+            case IdleChange.Move: MoveIdle(animate: true); break;
+            case IdleChange.Hide: HideIdle("the launcher is no longer the fullscreen app in front"); break;
+        }
+        if (IdleShowing) UpdateIdleClock();
+    }
+
+    private void HoldDisplay(bool hold, string why)
+    {
+        if (hold == _displayHeld) return;
+        _displayHeld = hold;
+        // A verification launch with a stand-in foreground never touches the real display's power state.
+        bool real = ForegroundDebug.Override is null;
+        if (real) SetThreadExecutionState(hold ? ES_CONTINUOUS | ES_DISPLAY_REQUIRED : ES_CONTINUOUS);
+        Log.Info($"Idle screen: display keep-awake {(hold ? "requested" : "released")} ({why}){(real ? "" : " [test launch: not sent to Windows]")}");
+    }
+
+    private void EnsureIdle()
+    {
+        if (_idleRoot is not null) return;
+        _idleRoot = new Grid { Background = Brushes.Black, Visibility = Visibility.Collapsed, Opacity = 0, Cursor = Cursors.None };
+        Grid.SetRowSpan(_idleRoot, 9); Grid.SetColumnSpan(_idleRoot, 9);
+        Panel.SetZIndex(_idleRoot, 9000);
+        System.Windows.Automation.AutomationProperties.SetName(_idleRoot, "Idle screen");
+        var canvas = new Canvas();
+        _idleBlock = new StackPanel();
+        _idleTime = new TextBlock { FontSize = 132, FontWeight = FontWeights.Light, Foreground = new SolidColorBrush(Color.FromRgb(0xC8, 0xC8, 0xC8)) };
+        _idleDate = new TextBlock { FontSize = 38, Margin = new Thickness(6, 2, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(0x8C, 0x8C, 0x8C)) };
+        _idleTitle = new TextBlock { FontSize = 28, Margin = new Thickness(6, 22, 0, 0), MaxWidth = 900, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(Color.FromRgb(0x6E, 0x6E, 0x6E)) };
+        _idleBlock.Children.Add(_idleTime); _idleBlock.Children.Add(_idleDate); _idleBlock.Children.Add(_idleTitle);
+        canvas.Children.Add(_idleBlock);
+        _idleRoot.Children.Add(canvas);
+        RootGrid.Children.Add(_idleRoot);
+    }
+
+    private void UpdateIdleClock()
+    {
+        var now = DateTime.Now;
+        _idleTime!.Text = now.ToString("t");
+        _idleDate!.Text = now.ToString("dddd, d MMMM");
+    }
+
+    private void ShowIdle()
+    {
+        EnsureIdle();
+        _idleSeed = Environment.TickCount;
+        // the size follows TV Mode's scale, so it reads the same on a 1080p and a 4K screen
+        _idleBlock!.LayoutTransform = new ScaleTransform(TvScale.ScaleX, TvScale.ScaleY);
+        var last = S.Settings.TvIdleShowTitle ? _vm.Entries.Where(e => e.Model.LastPlayedUtc is not null).OrderByDescending(e => e.Model.LastPlayedUtc).FirstOrDefault() : null;
+        _idleTitle!.Text = last is null ? "" : $"Last opened  ·  {last.Title}";
+        _idleTitle.Visibility = last is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateIdleClock();
+        _idleRoot!.Visibility = Visibility.Visible;
+        GetCursorPos(out _idleCursor);
+        _idleRoot.UpdateLayout();
+        MoveIdle(animate: false);
+        int ms = Animate ? 900 : 0;
+        if (ms == 0) { _idleRoot.BeginAnimation(OpacityProperty, null); _idleRoot.Opacity = 1; }
+        else _idleRoot.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(ms)) { EasingFunction = MotionEase });
+        StopSounds("idle screen");
+        Log.Info($"Idle screen: shown after {IdleScreen.Label(IdleDelayMinutes)} without input (focus stays on {PadNavigator.DescribeFocus(this)}{(last is null ? "" : $"; last opened '{last.Title}'")})");
+    }
+
+    /// <summary>The whole block to another safe place (faded out, moved, faded in).</summary>
+    private void MoveIdle(bool animate)
+    {
+        if (_idleRoot is null || _idleBlock is null || _idle is null) return;
+        void Place()
+        {
+            _idleBlock.UpdateLayout();
+            double margin = 96 * TvScale.ScaleX;
+            var (x, y) = IdleScreen.Place(_idle.Moves, _idleSeed, _idleRoot.ActualWidth, _idleRoot.ActualHeight, _idleBlock.ActualWidth, _idleBlock.ActualHeight, margin);
+            Canvas.SetLeft(_idleBlock, x); Canvas.SetTop(_idleBlock, y);
+            Log.Info($"Idle screen: clock at {x:0},{y:0} (place {IdleScreen.Cell(_idle.Moves, _idleSeed) + 1} of 9, move {_idle.Moves})");
+        }
+        if (!animate || !Animate) { Place(); _idleBlock.BeginAnimation(OpacityProperty, null); _idleBlock.Opacity = 1; return; }
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(600));
+        fade.Completed += (_, _) =>
+        {
+            if (!IdleShowing) return;
+            Place();
+            _idleBlock.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(900)));
+        };
+        _idleBlock.BeginAnimation(OpacityProperty, fade);
+    }
+
+    private void HideIdle(string why)
+    {
+        if (_idleRoot is null || _idleRoot.Visibility != Visibility.Visible) return;
+        void Done() { _idleRoot.BeginAnimation(OpacityProperty, null); _idleRoot.Opacity = 0; _idleRoot.Visibility = Visibility.Collapsed; }
+        if (!Animate) Done();
+        else
+        {
+            var a = new DoubleAnimation(0, TimeSpan.FromMilliseconds(220));
+            a.Completed += (_, _) => { if (!IdleShowing) Done(); };
+            _idleRoot.BeginAnimation(OpacityProperty, a);
+        }
+        _pad.Disarm(); // a button still held from the wake press does nothing when released and pressed again counts afresh
+        Log.Info($"Idle screen: hidden ({why}); page and focus unchanged: {PadNavigator.DescribeFocus(this)}");
+    }
+}

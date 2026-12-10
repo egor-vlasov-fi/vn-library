@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -33,6 +33,16 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+#if DEBUG
+        // v1.38.2 measurement only: VNLIBRARY_DEBUG_SCALING=Linear|LowQuality replaces HighQuality image scaling as elements load
+        if (Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_SCALING") is { Length: > 0 } dsm && Enum.TryParse<BitmapScalingMode>(dsm, out var dmode))
+            EventManager.RegisterClassHandler(typeof(FrameworkElement), LoadedEvent, new RoutedEventHandler((s, _) =>
+            {
+                if (s is DependencyObject d && RenderOptions.GetBitmapScalingMode(d) is BitmapScalingMode.HighQuality) RenderOptions.SetBitmapScalingMode(d, dmode);
+                if (s is Visual v) for (int i = 0; i < VisualTreeHelper.GetChildrenCount(v); i++)
+                    if (VisualTreeHelper.GetChild(v, i) is DrawingVisual dv && RenderOptions.GetBitmapScalingMode(dv) is BitmapScalingMode.HighQuality) RenderOptions.SetBitmapScalingMode(dv, dmode);
+            }), true);
+#endif
         InitializeComponent();
         PlayedText.SizeChanged += (_, _) => UpdatePlayLineSeparator(_vm?.Selected, _playLineW); // v1.28
         LastPlayedText.SizeChanged += (_, _) => UpdatePlayLineSeparator(_vm?.Selected, _playLineW);
@@ -53,6 +63,7 @@ public partial class MainWindow : Window
         _vm.Sort = S.Settings.LibrarySort;
 
         foreach (var e in S.Store.Load()) _vm.Entries.Add(new EntryViewModel(e));
+        ScheduleDemoScan(); // v1.39 demo or full game (Steam's app cache, VNDB release type), for editions not checked yet
         // v1.13: the shelf shows only the games (filtered, sorted); adding is the top bar's + Add.
         Library.ItemsSource = _vm.View;
         // Columns beside the details follow the number of covers (a filter or a new edition changes it).
@@ -165,12 +176,16 @@ public partial class MainWindow : Window
         Activated += (_, _) => _vm.Selected?.RefreshPersonal();
         InitCapture();
         InitPad();
+        WatchSlowOperations(); // v1.44 verification only (VNLIBRARY_DEBUG_SLOWOPS=1 with the debug window)
+        InitFocus(); // v1.38
+        InitIdle();  // v1.38
         InitTv();
         InitStick(); // v1.21 right-stick scrolling
         InitV121();  // v1.21 TV status sheet, TV Settings, Want to read
         InitShotActions(); // v1.26 verification chord hook
         _vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.Page) && _vm.Page != LibraryPage.Library) CloseDeskCollectionsPage(refocus: false); }; // v1.25
         InitWantPage(); // v1.23 Want to read as a page of this window
+        InitPhoneInbox(); // v1.40 Add from phone (sync at start-up once connected)
         InitV127();     // v1.27 TV tabs, poster strips
         InitSaves();    // v1.23 Phase 5A read-only save detection
         InitPlayNext();
@@ -179,6 +194,7 @@ public partial class MainWindow : Window
         InitPersonal();   // v1.26 tags, saved filters, smart collections (before collections: the shown one may be a smart rule)
         InitBookmarks();  // v1.26
         InitCollections();
+        InitGameShelf(); // v1.45 Game Shelf (games.json; shown in TV Mode with the header switch)
         _vm.UpdateSharedTitles();
         // Text size changes apply live: re-fit the banner title, the About excerpt and the languages line.
         TextScale.Changed += OnTextScaleChanged;
@@ -316,6 +332,13 @@ public partial class MainWindow : Window
             {
                 ml.IsEnabled = !string.IsNullOrWhiteSpace(vm.Model.VndbId);
                 ml.ToolTip = ml.IsEnabled ? null : "Link this edition to VNDB first (Find on VNDB)";
+                if (item.Items.OfType<MenuItem>().FirstOrDefault(m => m.Tag is "demo") is { } dm) // v1.39
+                {
+                    var (label, note) = DemoMenuText(vm);
+                    dm.Header = label;
+                    dm.ToolTip = $"Now: {note}";
+                    System.Windows.Automation.AutomationProperties.SetName(dm, label);
+                }
             }
             else if (item.Tag is "pin")
             {
@@ -416,6 +439,9 @@ public partial class MainWindow : Window
     }
 
     private void MenuFavorite_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } target) ToggleFavorite(target); }
+
+    /// <summary>v1.39 Mark as demo / Mark as full game (kept through restarts and metadata checks).</summary>
+    private void MenuDemo_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } target && _vm.Entries.FirstOrDefault(x => x.Id == target.Id) is { } vm) ToggleDemo(vm, "Desktop menu"); }
 
     private void ToggleFavorite(EntryViewModel target)
     {
@@ -1829,6 +1855,7 @@ public partial class MainWindow : Window
         _vm.OnEntryChanged();
         if (ReferenceEquals(vm, _vm.Selected)) { _heroKey = null; UpdateHero(); UpdateHeroText(); vm.EnsureShotsLoaded(); }
         if (SaveLibrary()) _vm.SetStatus($"Linked \"{vm.Title}\" to VNDB: {VndbLink.Describe(updated)}.");
+        _ = ClassifyDemosAsync("VNDB link changed", [vm]); // v1.39 the linked release may be a trial
     }
 
     // ---------- Persistence ----------
@@ -1837,7 +1864,9 @@ public partial class MainWindow : Window
     {
         try
         {
-            S.Store.Save(_vm.Entries.Select(e => e.Model));
+            // v1.45 VN Library entries to library.json (whichever shelf is shown), Game Shelf's to games.json
+            S.Store.Save(VnModels);
+            if (_gameShelfLoaded && GamesActive) return SaveGameShelf("library");
             return true;
         }
         catch (Exception ex)
@@ -1850,7 +1879,8 @@ public partial class MainWindow : Window
 
     private void SaveWindowState()
     {
-        S.Settings.LastSelectedEntry = _vm.Selected?.Id;
+        S.Settings.LastSelectedEntry = GamesActive ? _shelfMem[Core.Games.Shelf.Vn].Selected : _vm.Selected?.Id; // v1.45
+        if (GamesActive) S.Settings.GameLastSelectedEntry = _vm.Selected?.Id;
         S.Settings.WindowMaximized = WindowState == WindowState.Maximized;
         S.Settings.PosterWidth = _vm.PosterWidth;
         S.Settings.ShowContinueBanner = _vm.ShowContinueBanner;
@@ -1888,6 +1918,11 @@ public partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (IdleActivity($"key {e.Key}")) { e.Handled = true; return; } // v1.38 the key that wakes the idle screen does nothing else
+        // v1.38: keys get the same hold as the controller while a launched game is opening, closing or drawn over the launcher
+        // (a second Enter while the game starts, the Esc/Enter that just closed the game). System keys (Alt+Tab, Alt+F4) pass.
+        if (_arbiter is not null && e.Key != Key.System && !IsModifierOnly(e) && PadHeld() is { } held) { NotePadHeld($"Key {e.Key}", held); e.Handled = true; return; }
+        if (!OskOpen && TextFieldOwnsKey(e)) return; // v1.48 a focused text field gets its letters (I, Space, Backspace…) before any shortcut
         BeginCueKey(e); // v1.28 TV interface sounds: this key is one input
         if (OskKeyDown(e)) return; // v1.25
         if (_tv && WelcomeKey(e)) return; // v1.26
@@ -2013,13 +2048,16 @@ public partial class MainWindow : Window
         foreach (var d in skipped) Log.Info($"Steam import: AppID {d.SteamAppId} ('{d.Title}') is already in the library; skipped");
         if (imports.Count == 0) { _vm.SetStatus("Those Steam titles are already in your library."); return; }
         EntryViewModel? first = null;
+        var added = new List<EntryViewModel>();
         foreach (var entry in imports)
         {
             entry.ImportedTitle ??= entry.Title; // the Steam name stays searchable after a rename
             var vm = new EntryViewModel(entry);
             _vm.Entries.Add(vm);
+            added.Add(vm);
             first ??= vm;
         }
+        _ = ClassifyDemosAsync("Steam import", added); // v1.39 a demo is marked at once (Steam's app type)
         if (first is not null) ShowInLibrary(first);
         if (SaveLibrary()) _vm.SetStatus($"Imported {imports.Count} Steam {(imports.Count == 1 ? "title" : "titles")}.{(skipped.Count > 0 ? $" {skipped.Count} already in your library were skipped." : "")}");
     }
@@ -2070,6 +2108,7 @@ public partial class MainWindow : Window
         _vm.OnEntryChanged();
         RevealInShelf(vm);
         if (SaveLibrary()) _vm.SetStatus(preset is null ? $"Saved \"{vm.Title}\"." : $"Banner set for \"{vm.Title}\" from {preset.Description.Split(" · ")[0]}.");
+        _ = ClassifyDemosAsync("edited", [vm]); // v1.39 only when its AppID or VNDB release changed
     }
 
     // ---------- Poster right-click menu ----------
@@ -2316,6 +2355,7 @@ public partial class MainWindow : Window
     /// <summary>Start one edition, resolved by id (two editions may share a title).</summary>
     private void Launch(EntryViewModel target, string origin)
     {
+        if (GamesActive && SteamViewGame(target.Id) is { Installed: false } sv) { InstallInSteam(sv.AppId, target.Title, origin); return; } // v1.48 owned, not installed
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == target.Id);
         if (vm is null) return;
         ClaimCue(); // v1.28: Play gives the launch cue (once the game is handed off) or nothing, never Confirm

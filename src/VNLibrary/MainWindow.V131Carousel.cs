@@ -79,7 +79,7 @@ public partial class MainWindow
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
             img.SetBinding(Image.SourceProperty, new Binding(nameof(EntryViewModel.Cover)));
             // v1.34 the Grid's favourite star in the cover's top-right corner (every cover, neighbours too; bound, so it follows edits)
-            var face = new Grid { Children = { img, CarouselFavoriteBadge() } };
+            var face = new Grid { Children = { img, DemoRibbonFor(), CarouselFavoriteBadge() } }; // v1.39 DEMO ribbon (top-left)
             var b = new Button { Style = (Style)FindResource("TvRailCover"), Tag = "cover", DataContext = vm, Width = LibCar.Geometry.Width, Height = LibCar.Geometry.Height, Content = face };
             AutomationProperties.SetName(b, vm.Title);
             b.Click += LibCarousel_Click;
@@ -91,6 +91,15 @@ public partial class MainWindow
         LibCar.Place(animate: false);
         UpdateLibCarouselInfo();
         Log.Info($"TV Library carousel: {LibCar.Items.Count} cover(s), selected {LibCar.Index + 1}");
+    }
+
+    /// <summary>v1.39 the DEMO ribbon in a poster's upper-left corner, bound to the edition (shown only for demos; every cover, neighbours too).</summary>
+    private FrameworkElement DemoRibbonFor(double fraction = 0.50, double max = 230)
+    {
+        // v1.40 larger and bolder in TV carousels (was 0.36 / 120): readable on a neighbouring poster at 0.7 scale
+        var r = new Controls.DemoRibbon { Fraction = fraction, Size = max, Bold = true };
+        r.SetBinding(VisibilityProperty, new Binding(nameof(EntryViewModel.IsDemo)) { Converter = (IValueConverter)FindResource("BoolVis") });
+        return r;
     }
 
     /// <summary>v1.34 the same badge as the TV Grid's favourite (a dark disc with a light outline and the accent star).</summary>

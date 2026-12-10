@@ -172,6 +172,7 @@ public class V121WantToReadTests
     [Fact]
     public void Flagged_covers_are_hidden_and_urls_are_safe()
     {
+        using var filter = VNLibrary.Core.Vndb.ArtFilter.Override(true); // v1.39 the rule with Hide NSFW artwork on
         Assert.True((Item("v1") with { ImageSexual = 1.2 }).CoverHidden);
         Assert.True((Item("v1") with { ImageViolence = 1.6 }).CoverHidden);
         Assert.False((Item("v1") with { ImageSexual = 0.4 }).CoverHidden);

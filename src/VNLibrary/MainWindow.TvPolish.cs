@@ -91,7 +91,7 @@ public partial class MainWindow
         bool onLibrary = _tvPage == LibraryPage.Library, onContinue = _tvPage == LibraryPage.Continue, onWant = _tvPage == LibraryPage.WantToRead;
         UpdateTvTabGlyphs(); // v1.27 five tabs: LB / RB on the neighbouring tabs
         UpdateTvShotTabGlyphs(); // v1.33 Gallery View: LB / RB on the screenshot sources
-        TvEscGlyph.Content = _tvPadPrompts ? null : KeyGlyph("Esc", 0.85);
+        TvEscGlyph.Content = _tvPadPrompts ? null : KeyGlyph("F11", 0.85); // v1.43 Esc is Back now; F11 still leaves TV Mode
         TvWindowGlyph.Content = _tvPadPrompts ? PadGlyph("≡", 0.8) : null;
         TvWantMoreGlyph.Content = _tvPadPrompts ? PadGlyph("X", 0.8) : null;
         _ = (onLibrary, onContinue, onWant);
@@ -210,7 +210,7 @@ public partial class MainWindow
             Add("X", "Backspace", "Delete", () => HandleOskPad(NavCommand.Menu));
             Add("Y", "Space", "Space", () => HandleOskPad(NavCommand.Details));
             Add("≡", "Enter", "Done", () => HandleOskPad(NavCommand.Window));
-            Add("B", "Esc", "Cancel", () => HandleOskPad(NavCommand.Back));
+            Add("B", "Esc", OskKeepsOnBack ? "Close keyboard" : "Cancel", () => HandleOskPad(NavCommand.Back));
         }
         else if (NoteOverlay.Visibility == Visibility.Visible)
         {
@@ -224,17 +224,41 @@ public partial class MainWindow
             Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
             Add("B", "Esc", "Close", () => CloseShuffle("footer"));
         }
+        else if (GsDetailsOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem)) // v1.45 Game Details
+        {
+            foreach (var (hp, hk, ht, hr) in GsDetailsHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
+        else if (GsPageShown && !TvSheetOpen && f is not null && _gsRoot!.IsAncestorOf(f)) // v1.45 Want to play / Discover games
+        {
+            foreach (var (hp, hk, ht, hr) in GsPageHints(f)) { if (!pad && hk.Length == 0) continue; if (ht.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
+        else if (SeriesOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem))
+        {
+            // v1.38 Series shelf
+            Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
+            Add("Y", "I", "Details", Cmd(NavCommand.Details));
+            Add("B", "Esc", "Back", Cmd(NavCommand.Back));
+        }
+        else if (ProfileOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem))
+        {
+            // v1.43 My Profile
+            foreach (var (hp, hk, ht, hr) in ProfileHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
         else if (TvDdOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem))
         {
             // v1.30 Discover details
             foreach (var (hp, hk, ht, hr) in TvDdHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
+        else if (TvVsOpen && !TvSheetOpen) // v1.40 Search VNDB
+        {
+            foreach (var (hp, hk, ht, hr) in TvVsHints(f)) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
         }
         else if (TvRefineOpen)
         {
             // v1.30 Discover Refine
             foreach (var (hp, hk, ht, hr) in TvRefineHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
         }
-        else if (DiscoverOpen && f is not ComboBoxItem && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
+        else if (DiscoverOpen && !TvDetailsOpen && f is not ComboBoxItem && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
         {
             // v1.24 Discover page (v1.27 a tab with a poster strip)
             foreach (var (hp, hk, ht, hr) in TvDiscoverBrowseHints(f)) Add(hp, hk, ht, hr); // v1.34 the browse screen
@@ -242,7 +266,7 @@ public partial class MainWindow
             if (pad) Add("B", "", top ? "Tabs" : "Back", Cmd(NavCommand.Back));
             else Add("", "Esc", top ? "Desktop Mode" : "Back", Cmd(NavCommand.Back));
         }
-        else if (TvCollectionsOpen && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
+        else if (TvCollectionsOpen && !TvDetailsOpen && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
         {
             // v1.24 My Collections
             Add("A", "Enter", f?.Tag switch
@@ -292,6 +316,10 @@ public partial class MainWindow
             if (a is not null) Add("A", "Enter", a, Cmd(NavCommand.Accept));
             if (row is not null && PickList.IsAncestorOf(f!) && tag != "pshow") Add("Y", "", "Details", () => HandlePickerPad(NavCommand.Details));
             Add("B", "Esc", "Close picker", () => ClosePicker("footer"));
+        }
+        else if (FramingActive) // v1.44.2 framing a profile picture
+        {
+            foreach (var (hp, hk, ht, hr) in FramerHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
         }
         else if (TvSheetOpen)
         {
@@ -343,16 +371,21 @@ public partial class MainWindow
                 "libsort" or "wsort" => "Choose sort", // v1.36
                 "allgames" => "Show all games",
                 // v1.23 Want to read page
-                "wcover" => "Choose",
+                "wcover" => WantPosterAction.OpensDetails(S.Settings.TvWantPosterAction) ? "Details" : "Choose", // v1.43 poster action
                 "wprimary" => (f as Button) is not null ? TvWantPrimaryText.Text : null,
                 "wrefresh" => TvWantRefreshText.Text,
                 "wvndb" => "Open on VNDB",
                 "wmore" => "Manage saved title",
                 "wshots" => TvWantShotsText.Text, // v1.25
                 "wdiscover" => "Discover on VNDB",
-                "search" => pad ? "Type (on-screen keyboard)" : null,
+                "search" or "wsearch" => pad ? "Type (on-screen keyboard)" : null,
+                "wsearchclear" => "Clear search", // v1.40
+                "wvsearch" => "Search VNDB",
+                "wphone" => "Added from phone",
                 _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
                 "window" => "Window menu",
+                "profile" => "My Profile", // v1.43
+                "phonesync" or "gssync" => _gsSyncRunning ? null : "Sync from phone", // v1.46
                 _ when IsTvTabButton(f) => TvTabOrder.First(t => ReferenceEquals(TvTabButton(t), f)) is var ft && ft == CurrentTvTab ? null : $"Open {TvTabName(ft)}", // v1.27
                 _ => null,
             };
@@ -361,12 +394,12 @@ public partial class MainWindow
             if (onGame && tag != "details") Add("Y", "I", "Details", Cmd(NavCommand.Details));
             if (onGame) Add("X", "Menu", tag == "qposter" ? "Move or remove" : "Game menu", Cmd(NavCommand.Menu));
             else if (tag == "qposter") Add("X", "Menu", "Move or remove", Cmd(NavCommand.Menu));
-            if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover") Add("Y", "I", "Details", Cmd(NavCommand.Details)); // v1.31
+            if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover" && !WantPosterAction.OpensDetails(S.Settings.TvWantPosterAction)) Add("Y", "I", "Details", Cmd(NavCommand.Details)); // v1.31 (v1.43 A says Details already)
             if (_tvPage == LibraryPage.WantToRead && _want is not null && tag is "wcover" or "wprimary" or "wrefresh" or "wvndb" or "wshots") Add("X", "Menu", "Manage saved title", Cmd(NavCommand.Menu)); // v1.25: same sheet as the button
             if (!pad && CurrentTvTab != TvTab.Discover) Add("", "Ctrl+Tab", TvTabName(TvTabOrder[TvTabIndex(CurrentTvTab) + 1]), Cmd(NavCommand.NextTab)); // v1.27 the next tab
             // (Controller: the tabs show LB / RB on the tab each one goes to, so the footer doesn't repeat them.)
             if (!pad && qrow is not null && tag != "qremove") Add("", "Del", "Remove", () => RemoveFromPlayNext(qrow.Id, "footer", refocus: true, tag));
-            string back = tag switch
+            string back = _profTrip is { } trip && ProfTripHere(trip) && ProfTripTop(trip, f) ? "My Profile" : tag switch // v1.44.2 opened from My Profile
             {
                 // v1.26: B in an opened collection goes back to its My Collections tile (TvBack), so say so.
                 "cover" or "allgames" or "noresultsclear" when _tvPage == LibraryPage.Library && (_vm.HasActiveCollection || _tvColSub) => "My Collections",
@@ -376,13 +409,15 @@ public partial class MainWindow
                 "pick" or "discover" or "wishlist" => "Back to games",
                 "wprimary" or "wrefresh" or "wvndb" or "wmore" => "Back to posters",
                 "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort" => "Back to games",
-                "wsort" => "Back to posters", // v1.36
-                _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || IsTvTabButton(f) => DiscoverOpen ? "Back to Discover" : TvCollectionsOpen ? "Back to collections" : "Back to games",
+                "wsort" or "wsearchclear" or "wvsearch" or "wphone" => "Back to posters", // v1.36
+                "wsearch" => WantFiltering ? "Clear search" : "Back to posters", // v1.40
+                "wcover" when WantFiltering => "Back to search",
+                _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvProfileButton) || IsTvTabButton(f) => DiscoverOpen ? "Back to Discover" : TvCollectionsOpen ? "Back to collections" : "Back to games",
                 _ => "Exit TV Mode…",
             };
             if (pad) Add("B", "", back, Cmd(NavCommand.Back));
             else if (tag == "search") Add("", "Esc", "Back to games", () => TvBack(f, true));
-            else Add("", "Esc", "Desktop Mode", () => ExitTvMode("footer"));
+            else Add("", "Esc", back, () => TvBack(f, f is not null && TvRoot.IsAncestorOf(f) && f.IsVisible)); // v1.43 Esc = B (never leaves TV Mode)
             if (!pad && onGame && tag == "cover") Add("", "Ctrl+F", "Search", FocusTvSearch);
             // v1.20: minimize or exit with the controller alone (Menu ≡ opens the Window menu from anywhere).
             if (pad && tag != "window") Add("≡", "", "Minimize / Exit", () => OpenWindowMenu(null, "footer"));
@@ -473,6 +508,27 @@ public partial class MainWindow
     /// <summary>Verification switch (VNLIBRARY_DEBUG_LEGACY_DETAILS=1): no pre-warm and no cached slide, for before/after timing.</summary>
     private static readonly bool LegacyDetails = Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_LEGACY_DETAILS") == "1";
 
+    private bool _ddWarm;
+
+    /// <summary>
+    /// v1.44 the same for the Want to read / Discover Details page (its templates, text and glow layers laid out once, invisibly, in
+    /// one dispatcher operation while TV Mode is idle): the first Details open from a poster no longer pays for it.
+    /// </summary>
+    private void WarmDdPage()
+    {
+        if (_ddWarm || !_tv || TvDdOpen || TvRoot.ActualWidth <= 0 || LegacyDetails) return;
+        _ddWarm = true;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        TvDdPage.Opacity = 0;
+        TvDdPage.Visibility = Visibility.Visible;
+        TvDdPage.UpdateLayout();
+        TvDdPage.Visibility = Visibility.Collapsed;
+        TvDdPage.Opacity = 1;
+        SeriesKnown(); // the saved series data (read on the first Details open otherwise: ~11 ms)
+        RefreshProfileBackdrop(show: false, "TV Mode start"); // My Profile's processed background, ready before its first open
+        Log.Info($"TV Mode: Want to read / Discover Details page prepared in {sw.Elapsed.TotalMilliseconds:0} ms");
+    }
+
     /// <summary>
     /// v1.20: build the Details panel's visuals once, invisibly, shortly after TV Mode opens (templates, text layout, the glow
     /// shaders of its buttons), so the first real open costs the same as later ones. Done inside one dispatcher operation, so
@@ -496,6 +552,128 @@ public partial class MainWindow
     }
 
     /// <summary>
+    /// v1.38 how long a page takes to open, from the action (<paramref name="sw"/> started there) to: the end of the
+    /// synchronous work; the first frame WPF renders with the page in it ("visible": layout and render done, handed to the
+    /// compositor); and the first moment the UI thread is free to take the next input after that frame ("ready"). Also the
+    /// longest stretch the UI thread didn't answer in the first 700 ms and any single operation over 30 ms, named. One log
+    /// line; no capture is involved.
+    /// </summary>
+    /// <summary>v1.44 named sections of one synchronous open (Want to read / Library Details): which part of the UI work took the time.
+    /// Started by the open, read once by its log line; a section under 1 ms is folded into the next.</summary>
+    internal static class PerfMarks
+    {
+        private static System.Diagnostics.Stopwatch? _sw;
+        private static List<string>? _marks;
+        private static double _last;
+        private static (long, long, long, long) _pc;
+        public static void Start() { _sw = System.Diagnostics.Stopwatch.StartNew(); _marks = []; _last = 0; _pc = VNLibrary.Core.Storage.PerfCounters.Snapshot(); }
+        public static void Mark(string name)
+        {
+            if (_sw is null) return;
+            double t = _sw.Elapsed.TotalMilliseconds;
+            if (t - _last >= 1) _marks!.Add($"{name} {t - _last:0}");
+            _last = t;
+        }
+        public static string Stop() { var r = (_marks is { Count: > 0 } m ? string.Join(", ", m) : "-") + PerfDelta(_pc); _sw = null; _marks = null; return r; }
+    }
+
+    /// <summary>v1.44 verification only: every UI-thread dispatcher operation that ran 25 ms or longer, logged with its method and
+    /// priority (VNLIBRARY_DEBUG_SLOWOPS=1 and a debug window). Layout / render passes show as RenderMessageHandler.</summary>
+    private void WatchSlowOperations()
+    {
+        if (!DebugHooks || Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_SLOWOPS") != "1") return;
+        var started = new Dictionary<DispatcherOperation, long>();
+        var method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Dispatcher.Hooks.OperationStarted += (_, e) => started[e.Operation] = System.Diagnostics.Stopwatch.GetTimestamp();
+        Dispatcher.Hooks.OperationCompleted += (_, e) =>
+        {
+            if (!started.Remove(e.Operation, out var t0)) return;
+            double ms = VNLibrary.Core.Storage.PerfCounters.Ms(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+            if (ms < 25) return;
+            var d = method?.GetValue(e.Operation) as Delegate;
+            Log.Info($"Slow UI operation: {d?.Method.DeclaringType?.Name}.{d?.Method.Name} @{e.Operation.Priority} {ms:0} ms");
+        };
+        Dispatcher.Hooks.OperationAborted += (_, e) => started.Remove(e.Operation);
+        Log.Info("Debug: slow UI operations are logged (25 ms or more)");
+    }
+
+    /// <summary>v1.44 Want to read reads and preview-data.json saves since <paramref name="from"/> (empty when there were none).</summary>
+    private static string PerfDelta((long WantReads, long WantTicks, long Saves, long SaveTicks) from)
+    {
+        var now = VNLibrary.Core.Storage.PerfCounters.Snapshot();
+        long reads = now.WantReads - from.WantReads, saves = now.Saves - from.Saves;
+        if (reads == 0 && saves == 0) return "";
+        return $"; Want to read read {reads}× ({VNLibrary.Core.Storage.PerfCounters.Ms(now.WantTicks - from.WantTicks):0} ms)" +
+               (saves > 0 ? $", preview data saved {saves}× ({VNLibrary.Core.Storage.PerfCounters.Ms(now.SaveTicks - from.SaveTicks):0} ms)" : "");
+    }
+
+    private void MeasureOpen(string what, System.Diagnostics.Stopwatch sw)
+    {
+        var pc0 = VNLibrary.Core.Storage.PerfCounters.Snapshot(); // v1.44 Want to read reads / preview-data saves during the open
+        double sync = sw.Elapsed.TotalMilliseconds, ready = -1, worstGap = sync; // the synchronous work is itself a wait
+        var slow = new List<string>();
+        var started = new Dictionary<DispatcherOperation, double>();
+        var method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        DispatcherHookEventHandler onStart = (_, e) => started[e.Operation] = sw.Elapsed.TotalMilliseconds;
+        DispatcherHookEventHandler onDone = (_, e) =>
+        {
+            if (!started.Remove(e.Operation, out var t0)) return;
+            double ms = sw.Elapsed.TotalMilliseconds - t0;
+            if (ms > PerfSlowMs) slow.Add($"{(method?.GetValue(e.Operation) as Delegate)?.Method.Name ?? "?"}@{e.Operation.Priority} {ms:0} ms at {t0:0}");
+        };
+        Dispatcher.Hooks.OperationStarted += onStart;
+        Dispatcher.Hooks.OperationCompleted += onDone;
+        // Responsiveness: a background thread asks the window to answer an empty message every 4 ms (answered whenever the UI
+        // thread pumps messages, as it must for a key or controller press). The longest wait is the longest time the thread
+        // could not have taken an input. The synchronous work before this point counts as the first such wait.
+        nint hwnd = MainHandle;
+        double worstAt = 0;
+        int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+        var pause0 = GC.GetTotalPauseDuration();
+        var probe = Task.Run(() =>
+        {
+            while (sw.Elapsed.TotalMilliseconds < 780)
+            {
+                double t0 = sw.Elapsed.TotalMilliseconds;
+                SendMessageTimeoutW(hwnd, 0 /* WM_NULL */, 0, 0, 0, 3000, out _);
+                double waited = sw.Elapsed.TotalMilliseconds - t0;
+                if (waited > worstGap) { worstGap = waited; worstAt = t0; }
+                Thread.Sleep(4);
+            }
+        });
+        // "Built": the first moment after WPF's layout + render pass for the page has run (an operation queued below Render
+        // priority runs right after it). It doesn't need a display, so it also works with the screens asleep or on a test
+        // desktop. "Presented" is the first frame the compositor asked for afterwards, when there is one.
+        double built = -1;
+        Dispatcher.BeginInvoke(() =>
+        {
+            built = sw.Elapsed.TotalMilliseconds;
+            Dispatcher.BeginInvoke(() => ready = sw.Elapsed.TotalMilliseconds, DispatcherPriority.Input);
+        }, DispatcherPriority.Loaded);
+        // Finished from a thread timer at Normal priority (a dispatcher timer below Render priority can be starved while WPF
+        // redraws continuously; no frame callback is used, because asking for one makes WPF render every frame).
+        System.Threading.Timer? done = null;
+        done = new System.Threading.Timer(_ => Dispatcher.BeginInvoke(() =>
+        {
+          try
+          {
+            done?.Dispose();
+            _perfTimers.Remove(done!);
+            Dispatcher.Hooks.OperationStarted -= onStart;
+            Dispatcher.Hooks.OperationCompleted -= onDone;
+            Log.Info($"Perf: {what}: synchronous work {sync:0} ms; page built at {built:0} ms; ready for input at {ready:0} ms; longest wait for the UI thread {worstGap:0} ms{(worstAt > 0 ? $" (from {worstAt:0} ms)" : " (the synchronous work)")}; GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}, paused {(GC.GetTotalPauseDuration() - pause0).TotalMilliseconds:0} ms{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}{PerfDelta(pc0)}");
+          }
+          catch (Exception ex) { Log.Error("Perf measurement failed", ex); }
+        }, DispatcherPriority.Normal), null, 800, System.Threading.Timeout.Infinite);
+        _perfTimers.Add(done); // rooted until it fires (a timer only its own callback refers to is collected)
+    }
+
+    private readonly HashSet<System.Threading.Timer> _perfTimers = new();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint SendMessageTimeoutW(nint h, uint msg, nint w, nint l, uint flags, uint timeoutMs, out nint result);
+    /// <summary>Operations longer than this are named in the Perf line (VNLIBRARY_DEBUG_PERF_MS lowers it for profiling).</summary>
+    private static readonly double PerfSlowMs = double.TryParse(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_PERF_MS"), out var v) && v > 0 ? v : 30;
+
+    /// <summary>
     /// Frame timing of a transition (logged): frames drawn during it, the longest gap between two frames, the first frame's
     /// delay, any UI-thread operation over 40 ms (named) and garbage collections meanwhile.
     /// </summary>
@@ -505,18 +683,29 @@ public partial class MainWindow
         double last = 0, worst = 0, firstFrame = -1;
         int frames = 0;
         var gaps = new List<int>();
-        int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+        int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2); var pcw = VNLibrary.Core.Storage.PerfCounters.Snapshot(); // v1.44
+        int bakes0 = ArtGlow.Bakes; double bakeMs0 = ArtGlow.BakeMs; // v1.38.3
         TimeSpan lastStamp = TimeSpan.Zero;
         // Any UI-thread operation over 40 ms meanwhile is named in the log (what blocked the slide).
         var slow = new List<string>();
         var started = new Dictionary<DispatcherOperation, double>();
         var method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
         DispatcherHookEventHandler onStart = (_, e) => started[e.Operation] = sw.Elapsed.TotalMilliseconds;
+        // v1.38.2 per render pass: animation tick → Rendering event, Rendering → end of layout, end of layout → end of the pass
+        // (drawing the changed visuals and handing them to the render thread). Passes over 25 ms are listed.
+        double tTick = -1, tLayout = -1;
+        var passes = new List<string>();
+        EventHandler onLayout = (_, _) => { if (tTick >= 0) tLayout = sw.Elapsed.TotalMilliseconds; };
+        LayoutUpdated += onLayout;
         DispatcherHookEventHandler onDone = (_, e) =>
         {
             if (!started.Remove(e.Operation, out var t0)) return;
-            double ms = sw.Elapsed.TotalMilliseconds - t0;
-            if (ms > 40) slow.Add($"{(method?.GetValue(e.Operation) as Delegate)?.Method.Name ?? "?"}@{e.Operation.Priority} {ms:0} ms at {t0:0}");
+            double end = sw.Elapsed.TotalMilliseconds, ms = end - t0;
+            string name = (method?.GetValue(e.Operation) as Delegate)?.Method.Name ?? "?";
+            if (ms > 40) slow.Add($"{name}@{e.Operation.Priority} {ms:0} ms at {t0:0}");
+            if (name.Contains("RenderMessageHandler") && ms > 25 && tTick >= t0)
+                passes.Add($"{t0:0}+{ms:0}(tick {tTick - t0:0}, layout {(tLayout >= tTick ? tLayout - tTick : 0):0}, draw/commit {end - (tLayout >= tTick ? tLayout : tTick):0})");
+            if (name.Contains("RenderMessageHandler")) tTick = tLayout = -1;
         };
         Dispatcher.Hooks.OperationStarted += onStart;
         Dispatcher.Hooks.OperationCompleted += onDone;
@@ -524,12 +713,16 @@ public partial class MainWindow
         {
             if (e is RenderingEventArgs r) { if (r.RenderingTime == lastStamp) return; lastStamp = r.RenderingTime; }
             double now = sw.Elapsed.TotalMilliseconds;
+            tTick = now;
             if (now > durationMs + 40)
             {
+                // v1.38.2 the wait for this last tick counts too: a stall to past the slide's end used to read as a short gap
+                if (firstFrame >= 0) { worst = Math.Max(worst, now - last); gaps.Add((int)Math.Round(now - last)); }
                 CompositionTarget.Rendering -= OnRendering;
                 Dispatcher.Hooks.OperationStarted -= onStart;
                 Dispatcher.Hooks.OperationCompleted -= onDone;
-                Log.Info($"Timing: {what}{(LegacyDetails ? " [smoothing off]" : "")}: UI work {uiMs:0} ms, first frame after {firstFrame:0} ms, {frames} frames during the {durationMs} ms slide, longest frame gap {worst:0} ms, GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}; gaps {string.Join(" ", gaps)}{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}");
+                LayoutUpdated -= onLayout;
+                Log.Info($"Timing: {what}{(LegacyDetails ? " [smoothing off]" : "")}: UI work {uiMs:0} ms, first frame after {firstFrame:0} ms, {frames} frames during the {durationMs} ms slide, longest frame gap {worst:0} ms, GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}; gaps {string.Join(" ", gaps)}{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}{(passes.Count > 0 ? $"; long passes: {string.Join(" ", passes)}" : "")}{(ArtGlow.Bakes > bakes0 ? $"; glow pictures made {ArtGlow.Bakes - bakes0} ({ArtGlow.BakeMs - bakeMs0:0.0} ms)" : "")}{PerfDelta(pcw)}");
                 return;
             }
             if (firstFrame < 0) firstFrame = now;
