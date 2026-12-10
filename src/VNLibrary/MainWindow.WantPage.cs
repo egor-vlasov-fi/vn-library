@@ -116,7 +116,40 @@ public partial class MainWindow
     {
         if (_wantReloading) return;
         _wantInstalled = null;
-        Dispatcher.BeginInvoke(() => { ReloadWant(_wantSelectedId, keepScroll: true); RefreshWantDetails(); });
+        // v1.44 off screen, nothing is rebuilt now: showing the page reloads it (a phone import or refresh used to rebuild every card
+        // and the shown title's panel under the page the user was on)
+        if (!WantPageShown) { Log.Info("Want to read changed while its page is hidden: rebuilt when it is shown"); return; }
+        void Reload() { ReloadWant(_wantSelectedId, keepScroll: true); RefreshWantDetails(); }
+        // v1.44 a change nobody pressed for (a background refresh finishing) rebuilds the page once the controller / keyboard has
+        // rested: it used to land 300–400 ms after a press, in the middle of the next move (a 50–60 ms hitch). The user's own
+        // changes still show at once.
+        if (Wishlist.BackgroundChange) WhenInputRests(Reload, "Want to read changed in the background");
+        else Dispatcher.BeginInvoke(Reload);
+    }
+
+    private DispatcherTimer? _restTimer;
+    private readonly List<(Action Run, string What)> _afterRest = [];
+
+    /// <summary>v1.44 run <paramref name="run"/> when no controller command or key / mouse input came for 450 ms (at most 3 s later).</summary>
+    private void WhenInputRests(Action run, string what)
+    {
+        _afterRest.Add((run, what));
+        long queued = Environment.TickCount64;
+        if (_restTimer is not null) return;
+        _restTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(60) };
+        _restTimer.Tick += (_, _) =>
+        {
+            long now = Environment.TickCount64;
+            long lastPad = Services.PadNavigator.LastCommandTick;
+            uint lastOs = Services.WindowActivation.LastInputTick();
+            long osAgo = unchecked((uint)Environment.TickCount - lastOs);
+            bool quiet = now - lastPad >= 450 && osAgo >= 450;
+            if (!quiet && now - queued < 3000) return;
+            _restTimer!.Stop(); _restTimer = null;
+            var todo = _afterRest.ToList(); _afterRest.Clear();
+            foreach (var (r, w) in todo.DistinctBy(x => x.What)) r();
+        };
+        _restTimer.Start();
     }
 
     /// <summary>v1.31 Details open on a saved title: the shown row follows the saved data (new poster or background, removed).</summary>

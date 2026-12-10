@@ -22,6 +22,35 @@ public static class Wishlist
 
     public static WantToReadItem? Get(string vnId) => Items().FirstOrDefault(i => i.VnId == WantToRead.NormalizeId(vnId));
 
+    /// <summary>v1.44 a background refresh's result: the read-change-write (and the ~500 KB file write) runs on a worker under the
+    /// store's lock; <see cref="Changed"/> is raised back on the caller's thread, as <see cref="Save"/> does.</summary>
+    private static async Task SaveRefreshedAsync(WantToReadItem item)
+    {
+        bool added = false;
+        var list = await Task.Run(() => App.Services.Store.UpdateWantToRead(l => WantToRead.Upsert(l, item, out added)));
+        Log.Info($"Want to read: {(added ? "saved" : "updated")} {item.VnId} '{item.Title}' ({list.Count} saved, written in the background)");
+        RaiseBackgroundChange();
+    }
+
+    /// <summary>v1.44 true while <see cref="Changed"/> reports a change nobody pressed for (a refresh or prefetch finishing): pages
+    /// may wait until the controller rests before rebuilding.</summary>
+    public static bool BackgroundChange { get; private set; }
+
+    /// <summary>v1.44 a change made by something the user didn't press right now (the phone inbox's sync): pages treat it as
+    /// <see cref="BackgroundChange"/>.</summary>
+    public static T AsBackground<T>(Func<T> change)
+    {
+        bool was = BackgroundChange;
+        BackgroundChange = true;
+        try { return change(); } finally { BackgroundChange = was; }
+    }
+
+    private static void RaiseBackgroundChange()
+    {
+        BackgroundChange = true;
+        try { Changed?.Invoke(); } finally { BackgroundChange = false; }
+    }
+
     public static bool Save(WantToReadItem item)
     {
         var list = WantToRead.Upsert(Items(), item, out bool added);
@@ -215,7 +244,7 @@ public static class Wishlist
                 Log.Info($"Want to read: details for {vnId} already up to date");
                 return (WantRefreshOutcome.AlreadyUpToDate, latest, null);
             }
-            Save(item);
+            await SaveRefreshedAsync(item); // v1.44 off the UI thread: this lands while the user is moving around
             Log.Info($"Want to read: details for {vnId}: synopsis {(string.IsNullOrEmpty(item.Description) ? "none" : $"{item.Description.Length} chars")}, {item.Releases.Count} releases, Steam AppIDs [{string.Join(",", item.SteamAppIds)}], cover {(item.CoverHidden ? "hidden (content filter)" : item.CoverFile is null ? "not cached" : "cached")}");
             return (WantRefreshOutcome.Updated, item, null);
         }
@@ -250,7 +279,7 @@ public static class Wishlist
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { Log.Warn($"Want to read: media for {item.VnId} not prefetched: {ex.Message}"); }
         finally { lock (Prefetching) Prefetching.Remove(item.VnId); }
-        if (got > 0) System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => Changed?.Invoke());
+        if (got > 0) System.Windows.Application.Current?.Dispatcher.BeginInvoke(RaiseBackgroundChange);
     }
 
     /// <summary>Verification only (debug-window launches): VNLIBRARY_DEBUG_VNDB_DELAY_MS slows every details request down,

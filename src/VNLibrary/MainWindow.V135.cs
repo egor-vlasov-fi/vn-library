@@ -108,6 +108,7 @@ public partial class MainWindow
     private void ApplyDdLayout()
     {
         bool single = DdSingle;
+        if (!single && !_ddReadMore) EnsureDdRail(); // v1.44 built only when shown
         TvDdRailBlock.Visibility = single || _ddReadMore ? Visibility.Collapsed : Visibility.Visible;
         TvDdSingleBar.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
         TvDdSingleArt.Visibility = single ? Visibility.Visible : Visibility.Collapsed;

@@ -393,6 +393,46 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- v1.44 My Profile's controls and tiles: the TV white ring and accent glow, plus a thin dark edge just outside the ring so the
+             one focus outline still reads over bright artwork; content stretches (rows, artwork tiles); the page sets its own colours -->
+        <Style x:Key="TvProfileTile" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Foreground" Value="{DynamicResource T_FFF8F1EC}" />
+            <Setter Property="Background" Value="{DynamicResource T_66150F11}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource T_40F4ECE7}" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="22" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="Glow" Margin="-12" CornerRadius="26" BorderThickness="9" BorderBrush="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False">
+                                <Border.Effect><BlurEffect Radius="12" /></Border.Effect>
+                            </Border>
+                            <Border x:Name="Bd" CornerRadius="16" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1.2"
+                                    Padding="{TemplateBinding Padding}" c:RoundClip.Radius="16">
+                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                            <Border x:Name="Edge" Margin="-9.5" CornerRadius="25" BorderThickness="1.5" BorderBrush="#A6000000" Opacity="0" IsHitTestVisible="False" />
+                            <Border x:Name="Ring" Margin="-8" CornerRadius="24" BorderThickness="4" BorderBrush="White" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource T_8CF4ECE7}" /></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.85" /></Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Ring" Property="Opacity" Value="1" />
+                                <Setter TargetName="Edge" Property="Opacity" Value="1" />
+                                <Setter TargetName="Glow" Property="Opacity" Value="0.7" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <!-- v1.24 a block of text the controller can rest on (TV Details About): no fill or border of its own; focus draws the
              same white ring and accent glow as every TV control, a little outside the text -->
         <Style x:Key="TvReadTarget" TargetType="Button">

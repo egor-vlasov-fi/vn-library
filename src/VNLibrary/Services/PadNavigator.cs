@@ -342,6 +342,9 @@ public sealed class PadNavigator
     // ---------- Dispatch ----------
 
     /// <summary>Handle one command on the UI thread. <paramref name="source"/> is "pad" or "debug" (verification hook).</summary>
+    /// <summary>v1.44 when the last controller (or posted) command was handled (Environment.TickCount64).</summary>
+    public static long LastCommandTick { get; private set; }
+
     public void Handle(NavCommand cmd, string source)
     {
         if (!_enabled && source == "pad") return;
@@ -353,6 +356,7 @@ public sealed class PadNavigator
             if (!WindowActivation.OwnsForeground()) { _disarm = true; _host.NotePadHeld($"Pad {cmd}", "VN Library is not the foreground window"); return; }
             if (_host.PadHeld() is { } held) { _disarm = true; _host.NotePadHeld($"Pad {cmd}", held); return; }
         }
+        LastCommandTick = Environment.TickCount64; // v1.44 background refreshes wait until the controller rests
         if (cmd.IsStickMark() || cmd is NavCommand.FramePrev or NavCommand.FrameNext)
         {
             // v1.35 the left stick's horizontal marks: a frame step where screenshots are browsed (repeats dropped: the stick returns

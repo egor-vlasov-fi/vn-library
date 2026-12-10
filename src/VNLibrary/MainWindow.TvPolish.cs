@@ -495,6 +495,27 @@ public partial class MainWindow
     /// <summary>Verification switch (VNLIBRARY_DEBUG_LEGACY_DETAILS=1): no pre-warm and no cached slide, for before/after timing.</summary>
     private static readonly bool LegacyDetails = Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_LEGACY_DETAILS") == "1";
 
+    private bool _ddWarm;
+
+    /// <summary>
+    /// v1.44 the same for the Want to read / Discover Details page (its templates, text and glow layers laid out once, invisibly, in
+    /// one dispatcher operation while TV Mode is idle): the first Details open from a poster no longer pays for it.
+    /// </summary>
+    private void WarmDdPage()
+    {
+        if (_ddWarm || !_tv || TvDdOpen || TvRoot.ActualWidth <= 0 || LegacyDetails) return;
+        _ddWarm = true;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        TvDdPage.Opacity = 0;
+        TvDdPage.Visibility = Visibility.Visible;
+        TvDdPage.UpdateLayout();
+        TvDdPage.Visibility = Visibility.Collapsed;
+        TvDdPage.Opacity = 1;
+        SeriesKnown(); // the saved series data (read on the first Details open otherwise: ~11 ms)
+        RefreshProfileBackdrop(show: false, "TV Mode start"); // My Profile's processed background, ready before its first open
+        Log.Info($"TV Mode: Want to read / Discover Details page prepared in {sw.Elapsed.TotalMilliseconds:0} ms");
+    }
+
     /// <summary>
     /// v1.20: build the Details panel's visuals once, invisibly, shortly after TV Mode opens (templates, text layout, the glow
     /// shaders of its buttons), so the first real open costs the same as later ones. Done inside one dispatcher operation, so
@@ -524,8 +545,58 @@ public partial class MainWindow
     /// longest stretch the UI thread didn't answer in the first 700 ms and any single operation over 30 ms, named. One log
     /// line; no capture is involved.
     /// </summary>
+    /// <summary>v1.44 named sections of one synchronous open (Want to read / Library Details): which part of the UI work took the time.
+    /// Started by the open, read once by its log line; a section under 1 ms is folded into the next.</summary>
+    internal static class PerfMarks
+    {
+        private static System.Diagnostics.Stopwatch? _sw;
+        private static List<string>? _marks;
+        private static double _last;
+        private static (long, long, long, long) _pc;
+        public static void Start() { _sw = System.Diagnostics.Stopwatch.StartNew(); _marks = []; _last = 0; _pc = VNLibrary.Core.Storage.PerfCounters.Snapshot(); }
+        public static void Mark(string name)
+        {
+            if (_sw is null) return;
+            double t = _sw.Elapsed.TotalMilliseconds;
+            if (t - _last >= 1) _marks!.Add($"{name} {t - _last:0}");
+            _last = t;
+        }
+        public static string Stop() { var r = (_marks is { Count: > 0 } m ? string.Join(", ", m) : "-") + PerfDelta(_pc); _sw = null; _marks = null; return r; }
+    }
+
+    /// <summary>v1.44 verification only: every UI-thread dispatcher operation that ran 25 ms or longer, logged with its method and
+    /// priority (VNLIBRARY_DEBUG_SLOWOPS=1 and a debug window). Layout / render passes show as RenderMessageHandler.</summary>
+    private void WatchSlowOperations()
+    {
+        if (!DebugHooks || Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_SLOWOPS") != "1") return;
+        var started = new Dictionary<DispatcherOperation, long>();
+        var method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Dispatcher.Hooks.OperationStarted += (_, e) => started[e.Operation] = System.Diagnostics.Stopwatch.GetTimestamp();
+        Dispatcher.Hooks.OperationCompleted += (_, e) =>
+        {
+            if (!started.Remove(e.Operation, out var t0)) return;
+            double ms = VNLibrary.Core.Storage.PerfCounters.Ms(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+            if (ms < 25) return;
+            var d = method?.GetValue(e.Operation) as Delegate;
+            Log.Info($"Slow UI operation: {d?.Method.DeclaringType?.Name}.{d?.Method.Name} @{e.Operation.Priority} {ms:0} ms");
+        };
+        Dispatcher.Hooks.OperationAborted += (_, e) => started.Remove(e.Operation);
+        Log.Info("Debug: slow UI operations are logged (25 ms or more)");
+    }
+
+    /// <summary>v1.44 Want to read reads and preview-data.json saves since <paramref name="from"/> (empty when there were none).</summary>
+    private static string PerfDelta((long WantReads, long WantTicks, long Saves, long SaveTicks) from)
+    {
+        var now = VNLibrary.Core.Storage.PerfCounters.Snapshot();
+        long reads = now.WantReads - from.WantReads, saves = now.Saves - from.Saves;
+        if (reads == 0 && saves == 0) return "";
+        return $"; Want to read read {reads}× ({VNLibrary.Core.Storage.PerfCounters.Ms(now.WantTicks - from.WantTicks):0} ms)" +
+               (saves > 0 ? $", preview data saved {saves}× ({VNLibrary.Core.Storage.PerfCounters.Ms(now.SaveTicks - from.SaveTicks):0} ms)" : "");
+    }
+
     private void MeasureOpen(string what, System.Diagnostics.Stopwatch sw)
     {
+        var pc0 = VNLibrary.Core.Storage.PerfCounters.Snapshot(); // v1.44 Want to read reads / preview-data saves during the open
         double sync = sw.Elapsed.TotalMilliseconds, ready = -1, worstGap = sync; // the synchronous work is itself a wait
         var slow = new List<string>();
         var started = new Dictionary<DispatcherOperation, double>();
@@ -577,7 +648,7 @@ public partial class MainWindow
             _perfTimers.Remove(done!);
             Dispatcher.Hooks.OperationStarted -= onStart;
             Dispatcher.Hooks.OperationCompleted -= onDone;
-            Log.Info($"Perf: {what}: synchronous work {sync:0} ms; page built at {built:0} ms; ready for input at {ready:0} ms; longest wait for the UI thread {worstGap:0} ms{(worstAt > 0 ? $" (from {worstAt:0} ms)" : " (the synchronous work)")}; GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}, paused {(GC.GetTotalPauseDuration() - pause0).TotalMilliseconds:0} ms{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}");
+            Log.Info($"Perf: {what}: synchronous work {sync:0} ms; page built at {built:0} ms; ready for input at {ready:0} ms; longest wait for the UI thread {worstGap:0} ms{(worstAt > 0 ? $" (from {worstAt:0} ms)" : " (the synchronous work)")}; GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}, paused {(GC.GetTotalPauseDuration() - pause0).TotalMilliseconds:0} ms{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}{PerfDelta(pc0)}");
           }
           catch (Exception ex) { Log.Error("Perf measurement failed", ex); }
         }, DispatcherPriority.Normal), null, 800, System.Threading.Timeout.Infinite);
@@ -599,7 +670,7 @@ public partial class MainWindow
         double last = 0, worst = 0, firstFrame = -1;
         int frames = 0;
         var gaps = new List<int>();
-        int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+        int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2); var pcw = VNLibrary.Core.Storage.PerfCounters.Snapshot(); // v1.44
         int bakes0 = ArtGlow.Bakes; double bakeMs0 = ArtGlow.BakeMs; // v1.38.3
         TimeSpan lastStamp = TimeSpan.Zero;
         // Any UI-thread operation over 40 ms meanwhile is named in the log (what blocked the slide).
@@ -638,7 +709,7 @@ public partial class MainWindow
                 Dispatcher.Hooks.OperationStarted -= onStart;
                 Dispatcher.Hooks.OperationCompleted -= onDone;
                 LayoutUpdated -= onLayout;
-                Log.Info($"Timing: {what}{(LegacyDetails ? " [smoothing off]" : "")}: UI work {uiMs:0} ms, first frame after {firstFrame:0} ms, {frames} frames during the {durationMs} ms slide, longest frame gap {worst:0} ms, GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}; gaps {string.Join(" ", gaps)}{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}{(passes.Count > 0 ? $"; long passes: {string.Join(" ", passes)}" : "")}{(ArtGlow.Bakes > bakes0 ? $"; glow pictures made {ArtGlow.Bakes - bakes0} ({ArtGlow.BakeMs - bakeMs0:0.0} ms)" : "")}");
+                Log.Info($"Timing: {what}{(LegacyDetails ? " [smoothing off]" : "")}: UI work {uiMs:0} ms, first frame after {firstFrame:0} ms, {frames} frames during the {durationMs} ms slide, longest frame gap {worst:0} ms, GCs {GC.CollectionCount(0) - g0}/{GC.CollectionCount(1) - g1}/{GC.CollectionCount(2) - g2}; gaps {string.Join(" ", gaps)}{(slow.Count > 0 ? $"; slow: {string.Join(", ", slow)}" : "")}{(passes.Count > 0 ? $"; long passes: {string.Join(" ", passes)}" : "")}{(ArtGlow.Bakes > bakes0 ? $"; glow pictures made {ArtGlow.Bakes - bakes0} ({ArtGlow.BakeMs - bakeMs0:0.0} ms)" : "")}{PerfDelta(pcw)}");
                 return;
             }
             if (firstFrame < 0) firstFrame = now;

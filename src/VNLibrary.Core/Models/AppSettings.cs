@@ -128,6 +128,12 @@ public sealed class AppSettings
     /// <summary>v1.43 My Profile: the avatar picture, a copy kept in the profile folder (relative path, e.g. "profile\avatar-1a2b.png");
     /// null = the initial on a coloured circle. Preview sidecar only.</summary>
     public string? ProfileAvatar { get; set; }
+    /// <summary>v1.44 My Profile's Favorite VN: a work key (VNDB id, or "entry:&lt;id&gt;" for an unlinked edition); null = none.</summary>
+    public string? ProfileFavorite { get; set; }
+    /// <summary>v1.44 My Profile's background: a picture copied into the profile folder (relative path); null = automatic (the
+    /// Favorite VN's artwork, or the built-in backdrop without one). <see cref="ProfileBackgroundLabel"/> says where it came from.</summary>
+    public string? ProfileBackground { get; set; }
+    public string? ProfileBackgroundLabel { get; set; }
     /// <summary>v1.36 TV Library sort (<see cref="TvSort.LibraryModes"/>); null = never chosen: the Library's own order (preview sidecar only).</summary>
     public string? TvLibrarySort { get; set; }
     /// <summary>v1.36 TV Want to read sort (<see cref="TvSort.WantModes"/>); null = Recently saved (preview sidecar only).</summary>

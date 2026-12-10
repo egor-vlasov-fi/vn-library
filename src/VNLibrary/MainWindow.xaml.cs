@@ -176,6 +176,7 @@ public partial class MainWindow : Window
         Activated += (_, _) => _vm.Selected?.RefreshPersonal();
         InitCapture();
         InitPad();
+        WatchSlowOperations(); // v1.44 verification only (VNLIBRARY_DEBUG_SLOWOPS=1 with the debug window)
         InitFocus(); // v1.38
         InitIdle();  // v1.38
         InitTv();

@@ -66,6 +66,18 @@ public sealed record ProfileStats(int Completed, int Reading, int WantToRead, lo
         return new ProfileStats(completed, reading, saved, play, works.Count - demoOnly, lib.Count, demoOnly);
     }
 
+    /// <summary>v1.44 one title's play time: its editions added, editions on one Steam AppID counted once (as in <see cref="Compute"/>).</summary>
+    public static long WorkPlaySeconds(IEnumerable<LibraryEntry> editions, Func<LibraryEntry, long?> playSeconds) =>
+        editions.GroupBy(e => e.Source == EntrySource.Steam && e.SteamAppId is int app ? $"steam:{app}" : $"entry:{e.Id}")
+            .Sum(g => g.Max(e => Math.Max(0, playSeconds(e) ?? 0)));
+
+    /// <summary>v1.44 My Profile's Favorite VN (a work key, <see cref="WorkKey"/>): the edition that stands for it (a full edition,
+    /// the most recently played first), or null when nothing in the library is that work any more.</summary>
+    public static LibraryEntry? FavoriteEdition(IEnumerable<LibraryEntry> library, string? workKey, Func<LibraryEntry, DateTime?> lastPlayed) =>
+        string.IsNullOrWhiteSpace(workKey) ? null
+            : library.Where(e => string.Equals(WorkKey(e), workKey, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(e => e.IsDemo).ThenByDescending(e => lastPlayed(e) ?? DateTime.MinValue).ThenBy(e => e.AddedUtc).FirstOrDefault();
+
     /// <summary>The work an edition belongs to: its VNDB id, or (not linked) the edition itself.</summary>
     public static string WorkKey(LibraryEntry e) => Models.WantToRead.NormalizeId(e.VndbId) ?? $"entry:{e.Id}";
 

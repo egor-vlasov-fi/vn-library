@@ -65,12 +65,14 @@ public partial class MainWindow
     {
         if (TvDdOpen || c is null || _wantCards.Count == 0) return;
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        PerfMarks.Start();
         _ddList = _wantCards.Select(w => WantDdRow(w.Item, w.DdCover)).ToList(); // v1.37 posters decoded once per card
         long rows = sw.ElapsedMilliseconds;
+        PerfMarks.Mark("rows");
         _ddIndex = Math.Max(0, _wantCards.IndexOf(c));
         _ddWant = true;
         OpenDdPage();
-        Log.Info($"TV Want to read: Details for {c.VnId} '{c.Title}' ({how}); {_ddList.Count} saved; UI work {sw.ElapsedMilliseconds} ms (rows {rows} ms)");
+        Log.Info($"TV Want to read: Details for {c.VnId} '{c.Title}' ({how}); {_ddList.Count} saved; UI work {sw.ElapsedMilliseconds} ms (rows {rows} ms); sections: {PerfMarks.Stop()}");
         MeasureOpen($"Want to read Details ({_ddList.Count} saved, {(DdSingle ? "Single title" : "title rail")})", sw); // v1.38
     }
 
@@ -84,6 +86,7 @@ public partial class MainWindow
     private void OpenDdPage()
     {
         BuildDdRail();
+        PerfMarks.Mark("rail");
         if (!_ddHooked)
         {
             _ddHooked = true;
@@ -93,9 +96,13 @@ public partial class MainWindow
         }
         TvDdPage.Visibility = Visibility.Visible;
         _ddOpenedUtc = DateTime.UtcNow; // v1.43
+        PerfMarks.Mark("visible");
         ShowDd();
+        PerfMarks.Mark("show");
         Cue(UiCue.Confirm, "Discover details opened");
+        PerfMarks.Mark("cue");
         if (Animate) PanelEntrance(TvDdCard, 170, 12);
+        PerfMarks.Mark("entrance");
         Dispatcher.BeginInvoke(() => { FocusDdRail(); QueueTvHints(); }, DispatcherPriority.Loaded);
     }
 
@@ -153,9 +160,30 @@ public partial class MainWindow
 
     // ---------- The lower rail ----------
 
+    /// <summary>v1.44 the rail's cards wait until the rail is shown: Single title (the user's Want to read layout) never shows it, and
+    /// building 25 poster cards there was most of the time a Details open took (254 ms on the first open, 58 ms on later ones).</summary>
+    private bool _ddRailStale;
+
     private void BuildDdRail()
     {
         TvDdRail.Children.Clear();
+        _ddRailStale = _ddWant && _ddTrail.Count == 0 && WantSingleLayout; // DdSingle once the page is open
+        if (_ddRailStale) return;
+        BuildDdRailCards();
+    }
+
+    /// <summary>v1.44 the rail is about to be shown or asked for (layout changed, Menu on a card): its cards, built now if they waited.</summary>
+    private void EnsureDdRail()
+    {
+        if (!_ddRailStale) return;
+        _ddRailStale = false;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        BuildDdRailCards();
+        Log.Info($"TV Details: rail cards built when first shown ({_ddList.Count} in {sw.ElapsedMilliseconds} ms)");
+    }
+
+    private void BuildDdRailCards()
+    {
         for (int i = 0; i < _ddList.Count; i++)
         {
             var r = _ddList[i];
@@ -169,7 +197,11 @@ public partial class MainWindow
         if (!_ddWant) SetRailBadges(TvDdRail); // v1.35 Saved (every Want to read title is saved: no badge there)
     }
 
-    private Button? DdRailButton(int i) => (TvDdRail.Children.Cast<UIElement>().ElementAtOrDefault(i) as StackPanel)?.Children[0] as Button;
+    private Button? DdRailButton(int i)
+    {
+        EnsureDdRail(); // v1.44
+        return (TvDdRail.Children.Cast<UIElement>().ElementAtOrDefault(i) as StackPanel)?.Children[0] as Button;
+    }
 
     private void FocusDdRail()
     {
@@ -203,9 +235,13 @@ public partial class MainWindow
         int version = ++_ddVersion;
         string id = r.Result.Vn.Id;
         ResetDdSynopsisView(); // v1.32 every title starts in its normal state: gallery, labels, scroll, focus hints and actions agree
+        PerfMarks.Mark("show:reset");
         ApplyDdLayout();       // v1.35 With title rail / Single title
+        PerfMarks.Mark("show:layout");
         UpdateDdSingleBar();
+        PerfMarks.Mark("show:bar");
         ShowDdSingleArt(r);
+        PerfMarks.Mark("show:art");
         ClearDdLinks();
         _ddSynFull = ""; _ddSynCut = false; _ddFailed = false;
         TvDdSynScroll.ScrollToTop();
@@ -219,9 +255,13 @@ public partial class MainWindow
         TvDdSynopsis.Text = "Getting the synopsis from VNDB…";
         TvDdSynScroll.MaxHeight = 160;
         _ddShots = [];
+        PerfMarks.Mark("show:text");
         ShowDdShotsLoading(id, version);
+        PerfMarks.Mark("show:shotsloading");
         BuildDdActions(r, null);
+        PerfMarks.Mark("show:actions");
         PlaceDdRail();
+        PerfMarks.Mark("show:placerail");
         if (_ddWant && Wishlist.Get(id) is { DetailsUtc: not null } saved) { ShowDdSaved(r, saved, version); QueueTvHints(); return; } // v1.31 offline first
         if (!_ddVn.TryGetValue(id, out var task) || task.IsFaulted) _ddVn[id] = task = FetchDdVn(id);
         task.ContinueWith(t =>
@@ -261,6 +301,7 @@ public partial class MainWindow
     private void ShowDdSaved(Views.DiscoverRow r, WantToReadItem i, int version)
     {
         ShowDdSeriesLink(i.VnId, i.Title, version); // v1.38
+        PerfMarks.Mark("saved:series");
         var facts = new List<string>();
         if (i.Developers.Count > 0) facts.Add(string.Join(", ", i.Developers.Take(2)));
         if (i.LengthCategory is int lc) facts.Add(VndbDiscovery.LengthName(lc));
@@ -268,11 +309,14 @@ public partial class MainWindow
         TvDdTags.Text = facts.Count > 0 ? string.Join("  ·  ", facts) : r.Reason;
         _ddSynFull = i.Description is { Length: > 0 } d ? d : "VNDB has no synopsis for this work.";
         TvDdSynopsis.Text = _ddSynFull;
+        PerfMarks.Mark("saved:text");
         BuildDdActions(r, i.Description);
+        PerfMarks.Mark("saved:actions");
         Dispatcher.BeginInvoke(() => { if (version != _ddVersion) return; FitDdSynopsis(); BuildDdActions(r, i.Description); }, DispatcherPriority.Loaded);
         // v1.34 its screenshots in the gallery (saved data; thumbnails and pictures from the cache, fetched as needed); the user's own
         // background art stays managed from Manage saved title › Artwork
         ShowDdShots(i.VnId, i.Screenshots, version);
+        PerfMarks.Mark("saved:shots");
         Log.Info($"TV Want to read details: {i.VnId} from the saved data ({i.Screenshots.Count} screenshot(s) known)");
     }
 

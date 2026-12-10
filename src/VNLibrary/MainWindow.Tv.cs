@@ -150,7 +150,7 @@ public partial class MainWindow
         }, DispatcherPriority.Loaded);
         Fade(TvRoot, 0, 1, 220, zoom: true, done: null, after: () => CoverDeskUnderTv(true)); // v1.38.3
         // v1.20: once TV Mode has settled, prepare the Details panel so its first opening is as smooth as later ones.
-        var warm = new DispatcherTimer(TimeSpan.FromMilliseconds(700), DispatcherPriority.ApplicationIdle, (s, _) => { ((DispatcherTimer)s!).Stop(); WarmTvDetails(); }, Dispatcher);
+        var warm = new DispatcherTimer(TimeSpan.FromMilliseconds(700), DispatcherPriority.ApplicationIdle, (s, _) => { ((DispatcherTimer)s!).Stop(); WarmTvDetails(); Dispatcher.BeginInvoke(WarmDdPage, DispatcherPriority.ApplicationIdle); }, Dispatcher); // v1.44 + Want to read / Discover Details
         warm.Start();
     }
 

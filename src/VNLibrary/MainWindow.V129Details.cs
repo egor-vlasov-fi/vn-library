@@ -203,6 +203,8 @@ public partial class MainWindow
     private void CloseTvDetails(string how, bool refocus = true, bool animate = true)
     {
         if (!TvDetailsOpen || _tvDetailsClosing) { if (_tvDetailsClosing && !animate) _tvDetailsFinishClose?.Invoke(); return; }
+        if (_detailsFromProfile && refocus) animate = false; // v1.44 back to My Profile: it fades in instead (the page under Details never shows)
+        _detailsFromProfile = false;
         var from = _tvDetailsFrom;
         _tvDetailsFrom = null;
         var menuReturn = _tvDetailsReturn; // v1.24: opened from the game menu → B goes back to its Details row

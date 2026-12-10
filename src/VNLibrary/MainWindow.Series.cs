@@ -82,6 +82,8 @@ public partial class MainWindow
     }
 
     private readonly Dictionary<string, DateTime> _seriesFetched = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _seriesSaveLock = new();
+    private int _seriesSaveTicket;
 
     private void SaveSeriesKnown()
     {
@@ -91,7 +93,18 @@ public partial class MainWindow
             var list = SeriesKnown().Values.Where(n => n.Loaded).Select(n => new CachedNode(n.Id, n.Title, n.Released,
                 n.Relations.Select(r => new CachedRelation(r.Id, r.Title, r.Relation, r.Official, r.Released)).ToList(), n.ImageUrl, n.ImageSensitive,
                 _seriesFetched.TryGetValue(n.Id, out var t) ? t : DateTime.UtcNow)).ToList();
-            System.IO.File.WriteAllText(SeriesCachePath, JsonSerializer.Serialize(list));
+            // v1.44 written off the UI thread (it happens while Details slides in); one write at a time, the newest list last
+            string json = JsonSerializer.Serialize(list), path = SeriesCachePath;
+            int ticket = Interlocked.Increment(ref _seriesSaveTicket);
+            _ = Task.Run(() =>
+            {
+                lock (_seriesSaveLock)
+                {
+                    if (ticket != Volatile.Read(ref _seriesSaveTicket)) return; // a newer list is on its way
+                    try { System.IO.File.WriteAllText(path, json); }
+                    catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { Log.Warn($"Series: couldn't save the series data ({ex.Message})"); }
+                }
+            });
         }
         catch (Exception ex) { Log.Warn($"Series: couldn't save the series data ({ex.Message})"); }
     }
@@ -459,15 +472,18 @@ public partial class MainWindow
         if (WantToRead.NormalizeId(vnId) is not { } id) return;
         void Add()
         {
-            if (version != _ddVersion || !TvDdOpen || !SeriesBuilder.Build(id, SeriesKnown()).Any) return;
+            if (version != _ddVersion || !TvDdOpen || !SeriesBuilder.Build(id, SeriesKnown()).Any) { PerfMarks.Mark("series:none"); return; }
+            PerfMarks.Mark("series:build");
             if (TvDdLinks.Children.OfType<Button>().Any(b => b.Tag is "ddseries")) return;
             TvDdLinks.Children.Insert(0, SeriesButton(id, title, "Details"));
+            PerfMarks.Mark("series:button");
             if (!_ddReadMore) TvDdLinks.Visibility = Visibility.Visible;
             QueueTvHints();
         }
-        if (SeriesKnown().TryGetValue(id, out var n) && n.Loaded) { Add(); return; }
+        if (SeriesKnown().TryGetValue(id, out var n) && n.Loaded) { PerfMarks.Mark("series:known"); Add(); return; }
+        PerfMarks.Mark("series:unknown");
         if (DebugEnv("VNLIBRARY_DEBUG_SERIES_FAIL") == "1") return;
-        _ = S.Vndb.GetVnsAsync([id]).ContinueWith(t =>
+        _ = Task.Run(() => S.Vndb.GetVnsAsync([id])).ContinueWith(t => // v1.44 the request is prepared off the UI thread (14 ms on a first open)
         {
             if (!t.IsCompletedSuccessfully) { Log.Info($"Series: relations of {id} not fetched ({t.Exception?.GetBaseException().Message}); no Series button for now"); return; }
             foreach (var v in t.Result) RememberSeriesWork(v);

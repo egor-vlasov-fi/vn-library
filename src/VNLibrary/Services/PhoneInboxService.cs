@@ -29,11 +29,19 @@ public static class PhoneInbox
         get
         {
             var path = Path.Combine(App.Services.Paths.Root, KeyFile);
-            if (!File.Exists(path)) return null;
-            try { return InboxConnection.FromCode(Encoding.UTF8.GetString(Dpapi.Unprotect(File.ReadAllBytes(path)))); }
-            catch (Exception ex) { Log.Warn($"Add from phone: connection not readable ({ex.GetType().Name}); connect again"); return null; }
+            var fi = new FileInfo(path);
+            if (!fi.Exists) { _conn = null; return null; }
+            // v1.44 decrypted once per version of the key file (it was read and DPAPI-decrypted on every check, on the UI thread)
+            if (_conn is { } k && k.Written == fi.LastWriteTimeUtc && k.Length == fi.Length) return k.Connection;
+            InboxConnection? c;
+            try { c = InboxConnection.FromCode(Encoding.UTF8.GetString(Dpapi.Unprotect(File.ReadAllBytes(path)))); }
+            catch (Exception ex) { Log.Warn($"Add from phone: connection not readable ({ex.GetType().Name}); connect again"); c = null; }
+            _conn = (fi.LastWriteTimeUtc, fi.Length, c);
+            return c;
         }
     }
+
+    private static (DateTime Written, long Length, InboxConnection? Connection)? _conn;
 
     public static bool Connected => Connection is not null;
 
@@ -222,10 +230,11 @@ public static class PhoneInbox
     {
         public bool Contains(string vnId) => Wishlist.Contains(vnId);
         public string? TitleOf(string vnId) => Wishlist.Get(vnId)?.Title;
-        public bool Save(DiscoverVn vn, string reason) => Wishlist.SaveFound(vn, reason);
+        // v1.44 the sync's changes are background changes (pages rebuild once the controller rests)
+        public bool Save(DiscoverVn vn, string reason) => Wishlist.AsBackground(() => Wishlist.SaveFound(vn, reason));
         public bool CanRemove => true;
-        public WantToReadItem? Remove(string vnId) => Wishlist.RemoveKeepingFiles(vnId, "removed from phone");
-        public bool Restore(WantToReadItem item) => Wishlist.Restore(item, "restored from phone");
+        public WantToReadItem? Remove(string vnId) => Wishlist.AsBackground(() => Wishlist.RemoveKeepingFiles(vnId, "removed from phone"));
+        public bool Restore(WantToReadItem item) => Wishlist.AsBackground(() => Wishlist.Restore(item, "restored from phone"));
     }
 
     /// <summary>The app's VNDB client and Steam matching.</summary>
