@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -37,6 +37,8 @@ public partial class MainWindow
     private Border? _profBgFallback;
     private Rectangle? _profVeil, _profLeftScrim, _profBottomScrim, _profLight;
     private ProfileLook _profLook = ProfileLook.Neutral;
+    /// <summary>v1.44.1 the look of the background in use (<see cref="_profLook"/> is what the page shows, a preview included).</summary>
+    private ProfileLook _profBgLook = ProfileLook.Neutral;
     private BitmapSource? _profBgBmp;
     private string? _profBgKey;
     private int _profBgVer;
@@ -235,9 +237,10 @@ public partial class MainWindow
 
         // Recently played | Collections
         var low = new Grid();
-        low.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.92, GridUnitType.Star) });
-        low.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
-        low.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.08, GridUnitType.Star) });
+        // v1.44.1 Recently played gets more of the width (long titles were cut early); the tiles keep their size class
+        low.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.04, GridUnitType.Star) });
+        low.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
+        low.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.96, GridUnitType.Star) });
         low.Children.Add(SkyRecent(m));
         var right = SkyCollections(m); Grid.SetColumn(right, 2); low.Children.Add(right);
         Grid.SetRow(low, 3); card.Children.Add(low);
@@ -306,33 +309,70 @@ public partial class MainWindow
         }
         else
         {
-            var sp = new StackPanel { Margin = new Thickness(14, 12, 14, 12) };
+            // v1.44.1 the list shows whole rows only: as many as fit in the room left (the room under the list counts too), and the
+            // focused row's whole outline and glow stay inside the view while the controller scrolls it one row at a time
+            const double glow = 24;
+            // the gap between rows is the glow's room, so the band above / below the visible rows never shows a sliver of the next one
+            // rows grow or shrink a little (between minH and maxH) so the room holds whole rows with no leftover band
+            double minH = _profDense ? 78 : 86, maxH = _profDense ? 96 : 116, rowH = maxH, gap = glow, pitch = rowH + gap;
+            var buttons = new List<Button>(); var thumbs = new List<Border>();
+            var sp = new StackPanel { Margin = new Thickness(glow) };
+            var sv = new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false,
+                Margin = new Thickness(-glow, -glow, -glow, 0), VerticalAlignment = VerticalAlignment.Top };
+            int shown = 1, first = 0, count = m.Recent.Count;
+            void Show(int index)
+            {
+                if (index < first) first = index; else if (index >= first + shown) first = index - shown + 1;
+                first = Math.Clamp(first, 0, Math.Max(0, count - shown));
+                sv.ScrollToVerticalOffset(first * pitch);
+            }
+            sp.RequestBringIntoView += (_, e) => e.Handled = true; // only Show scrolls (whole rows)
+            sv.PreviewMouseWheel += (_, e) => { e.Handled = true; first = Math.Clamp(first - Math.Sign(e.Delta), 0, Math.Max(0, count - shown)); sv.ScrollToVerticalOffset(first * pitch); };
+            var room = new Grid { ClipToBounds = false };
+            room.SizeChanged += (_, e) =>
+            {
+                // rows + the glow under the last one must fit in the room: as many whole rows as fit at the smallest height, then
+                // as tall as that many allow (never taller than maxH)
+                double avail = e.NewSize.Height - glow + gap;
+                shown = Math.Clamp((int)Math.Floor(avail / (minH + gap)), 1, Math.Max(1, count));
+                rowH = Math.Clamp(Math.Floor(avail / shown - gap), minH, maxH);
+                pitch = rowH + gap;
+                foreach (var bt in buttons) bt.Height = rowH;
+                foreach (var th in thumbs) { th.Height = rowH - 18; th.Width = Math.Round((rowH - 18) * 0.74); }
+                sv.Height = glow + shown * pitch - gap + glow;
+                Show(Math.Clamp(first, 0, count - 1));
+                Log.Info($"My Profile: Recently played shows {shown} of {count} row(s), {rowH:0} px each ({e.NewSize.Height:0} px)");
+            };
+            room.Children.Add(sv);
             int i = 0;
             foreach (var (vm, last) in m.Recent)
             {
-                var row = new Grid { Margin = _profDense ? new Thickness(18, 8, 20, 8) : new Thickness(20, 12, 22, 12) };
+                var row = new Grid { Margin = _profDense ? new Thickness(14, 0, 16, 0) : new Thickness(16, 0, 16, 0) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var thumb = new Border { Width = _profDense ? 56 : 74, Height = _profDense ? 76 : 100, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 24, 0) };
+                var thumb = new Border { Width = Math.Round((rowH - 18) * 0.74), Height = rowH - 18, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 18, 0) };
+                thumbs.Add(thumb);
                 if (!vm.CoverIsPlaceholder && vm.Cover is { } c) thumb.Background = new ImageBrush(c) { Stretch = Stretch.UniformToFill };
                 else thumb.SetResourceReference(Border.BackgroundProperty, "T_40F4ECE7");
                 row.Children.Add(thumb);
                 var tx = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                tx.Children.Add(ProfLine(vm.Title, 30, weight: FontWeights.SemiBold, display: true));
+                tx.Children.Add(ProfLine(vm.Title, _profDense ? 26 : 29, weight: FontWeights.SemiBold, display: true));
                 string sub = RelativeTime.FormatLong(last, DateTime.UtcNow);
                 if (vm.EffectivePlaySeconds is long sec && sec > 0) sub += $"  ·  {PlayTimeText.Duration(TimeSpan.FromSeconds(sec))} played";
                 if (vm.Model.IsDemo) sub += "  ·  Demo";
-                var subT = ProfLine(sub, 21, "T_FFEADFD9"); subT.Margin = new Thickness(0, 4, 0, 0);
+                var subT = ProfLine(sub, _profDense ? 19 : 21, "T_FFEADFD9"); subT.Margin = new Thickness(0, 4, 0, 0);
                 tx.Children.Add(subT);
                 Grid.SetColumn(tx, 1); row.Children.Add(tx);
-                var v = vm; string key = "played" + i;
+                var v = vm; string key = "played" + i; int at = i;
                 var b = ProfTile(key, row, $"Recently played: {vm.Title}, {sub}", "Details", () => OpenProfileEntry(v, key));
-                b.Margin = new Thickness(0, 0, 0, 16);
-                b.GotFocus += (_, _) => b.BringIntoView(new Rect(0, -26, b.ActualWidth, b.ActualHeight + 52));
+                b.Height = rowH;
+                buttons.Add(b);
+                b.Margin = new Thickness(0, 0, 0, i == count - 1 ? 0 : gap);
+                b.GotFocus += (_, _) => Show(at);
                 sp.Children.Add(b);
                 i++;
             }
-            body = new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(-14, -12, -14, 0) };
+            body = room;
         }
         Grid.SetRow(body, 1); col.Children.Add(body);
         return col;
@@ -372,15 +412,24 @@ public partial class MainWindow
     private Button SkyTile(string key, string label, int count, string help, Action run)
     {
         var g = new Grid();
-        var img = new Image { Stretch = Stretch.UniformToFill, Opacity = 0 };
+        // v1.44.1 the picture is a brush whose Viewbox keeps the subject in the frame (UniformToFill cropped the middle: the
+        // Favorites tile showed mostly hair); the Viewbox always has the frame's proportions, so nothing is stretched
+        var img = new Border { Opacity = 0 };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         var fill = new Border();
         fill.Background = new LinearGradientBrush(Color.FromArgb(0x66, _profLook.Glow.R, _profLook.Glow.G, _profLook.Glow.B), Color.FromArgb(0x33, _profLook.Surface.R, _profLook.Surface.G, _profLook.Surface.B), 60);
         g.Children.Add(fill);
         g.Children.Add(img);
+        // v1.44.1 the same band behind every label: a fixed-height gradient from the bottom (not a share of the picture's
+        // brightness), so the label reads the same on a bright sky and a dark scene
+        var ink = Color.FromRgb((byte)(_profLook.Surface.R * 0.45), (byte)(_profLook.Surface.G * 0.45), (byte)(_profLook.Surface.B * 0.45));
         var shade = new Border
         {
-            Background = new LinearGradientBrush(new GradientStopCollection { new(Color.FromArgb(0, 0, 0, 0), 0.35), new(Color.FromArgb(0xB8, (byte)(_profLook.Surface.R / 2), (byte)(_profLook.Surface.G / 2), (byte)(_profLook.Surface.B / 2)), 1) }, new Point(0, 0), new Point(0, 1)),
+            Height = 118, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
+            Background = new LinearGradientBrush(new GradientStopCollection
+            {
+                new(Color.FromArgb(0, ink.R, ink.G, ink.B), 0), new(Color.FromArgb(0x7A, ink.R, ink.G, ink.B), 0.45), new(Color.FromArgb(0xC4, ink.R, ink.G, ink.B), 1),
+            }, new Point(0, 0), new Point(0, 1)),
         };
         g.Children.Add(shade);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(22, 0, 16, 16) };
@@ -393,8 +442,10 @@ public partial class MainWindow
         return b;
     }
 
-    /// <summary>A tile's artwork (a library or saved title's wide art, else its cover), decoded small off the UI thread; it fades in.</summary>
-    private void LoadTileArt(string key, Image target)
+    /// <summary>A tile's artwork (a library or saved title's wide art, else its cover), decoded small off the UI thread; it fades in.
+    /// v1.44.1 framed on its subject: the artwork's saved framing, else the automatic subject estimate the banners use; a cover keeps
+    /// its upper part.</summary>
+    private void LoadTileArt(string key, Border target)
     {
         var paths = S.Paths; var shots = S.Screenshots;
         LibraryEntry? entry = key switch
@@ -407,23 +458,34 @@ public partial class MainWindow
         if (entry is null && want is null) return;
         Task.Run(() =>
         {
-            string? path = null;
+            string? path = null; ArtFraming? framing = null; bool cover = false;
             if (entry is not null)
             {
                 var choice = ResolveHeroArt(entry, paths, shots, allowDownload: false);
-                path = choice.Display == HeroDisplay.Wide ? choice.Path : null;
-                path ??= paths.ResolveArt(entry.EffectiveCoverFile);
+                if (choice.Display == HeroDisplay.Wide && choice.Path is not null) { path = choice.Path; framing = choice.Framing; }
+                if (path is null) { path = paths.ResolveArt(entry.EffectiveCoverFile); cover = true; }
             }
             else if (want is not null)
             {
                 path = WantPage.ArtCandidates(want).Select(a => shots.TryGet(a.Url)).FirstOrDefault(p => p is not null);
-                path ??= paths.ResolveArt(want.CoverFile);
+                if (path is null) { path = paths.ResolveArt(want.CoverFile); cover = true; }
             }
-            return path is not null && File.Exists(path) ? Art.Load(path, 520) : null;
+            if (path is null || !File.Exists(path) || Art.Load(path, 640) is not { } bmp) return ((BitmapSource Bmp, double Fx, double Fy, string Name)?)null;
+            double fx, fy;
+            if (framing is { IsCentered: false } f) { fx = f.FocusX; fy = f.FocusY; }
+            else if (cover || bmp.PixelHeight > bmp.PixelWidth) { fx = 0.5; fy = 0.18; }
+            else { fx = SubjectFor(path) ?? 0.5; fy = 0.4; }
+            return ((BitmapSource Bmp, double Fx, double Fy, string Name)?)(bmp, fx, fy, System.IO.Path.GetFileName(path));
         }).ContinueWith(t =>
         {
-            if (!t.IsCompletedSuccessfully || t.Result is not { } bmp) return;
-            target.Source = bmp;
+            if (!t.IsCompletedSuccessfully || t.Result is not { } r) return;
+            var bmp = r.Bmp;
+            var brush = new ImageBrush(bmp) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox };
+            void Frame() { if (target.ActualWidth > 0 && target.ActualHeight > 0) brush.Viewbox = TileViewbox(bmp.PixelWidth, bmp.PixelHeight, target.ActualWidth, target.ActualHeight, r.Fx, r.Fy); }
+            Frame();
+            target.SizeChanged += (_, _) => Frame();
+            target.Background = brush;
+            Log.Info($"My Profile: {key} tile art {r.Name} ({bmp.PixelWidth}x{bmp.PixelHeight}), subject {r.Fx:0.00},{r.Fy:0.00}");
             if (Animate) target.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(Motion.Duration(TvMotion, 220))));
             else target.Opacity = 1;
         }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -457,9 +519,8 @@ public partial class MainWindow
                 else if (paths.ResolveArt(fav.EffectiveCoverFile) is { } cp && File.Exists(cp)) { path = cp; portrait = true; }
             }
             if (path is null) return (Key: (string?)null, Bmp: (BitmapSource?)null, Look: ProfileLook.Neutral, Made: false);
-            var fi = new FileInfo(path);
-            string key = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes($"{path}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}|{portrait}|v1")))[..16].ToLowerInvariant();
-            if (key == _profBgKey && _profBgBmp is not null) return (Key: key, Bmp: _profBgBmp, Look: _profLook, Made: false);
+            string key = ProfileBgKey(path, portrait);
+            if (key == _profBgKey && _profBgBmp is not null) return (Key: key, Bmp: _profBgBmp, Look: _profBgLook, Made: false);
             var (bmp, look, made) = LoadOrMakeProfileBackdrop(path, dir, key, portrait);
             return (Key: bmp is null ? null : key, Bmp: bmp, Look: bmp is null ? ProfileLook.Neutral : look, Made: made);
         }).ContinueWith(t =>
@@ -468,8 +529,9 @@ public partial class MainWindow
             var (key, bmp, look, made) = t.Result;
             bool changed = key != _profBgKey || (key is null && _profBgBmp is not null);
             if (changed || made) Log.Info($"My Profile: background {(key is null ? "built-in (no artwork)" : $"{key} ({(made ? "processed now" : "from the cache")})")} in {sw.ElapsedMilliseconds} ms ({why}); look {look.Name}, panels {look.SurfaceAlpha:0.00}, scrim {look.ScrimAlpha:0.00}");
-            _profBgKey = key; _profBgBmp = bmp;
+            _profBgKey = key; _profBgBmp = bmp; _profBgLook = look;
             if (!show || _profRoot is null) { _profLook = look; return; }
+            if (_profPreview is not null) return; // v1.44.1 a preview is on the page: Cancel brings this one back
             ShowProfileBackdrop(bmp, look, fade: changed && Animate && ProfileOpen);
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
@@ -484,7 +546,14 @@ public partial class MainWindow
         if (bmp is null) { _profBgImg.Opacity = 0; }
         else if (fade) _profBgImg.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(Motion.Duration(TvMotion, 320))) { EasingFunction = MotionEase });
         else _profBgImg.Opacity = 1;
-        if (lookChanged && ProfileOpen) { var key = (PadNavigator.FocusOf(this) as FrameworkElement)?.Tag as string; BuildProfile(); if (key is not null) Dispatcher.BeginInvoke(() => FocusProfile(key[4..]), DispatcherPriority.Loaded); }
+        if (lookChanged && ProfileOpen)
+        {
+            // v1.44.1 only focus that was on the page comes back to its tile; focus in a sheet (a preview) stays there
+            var fe = PadNavigator.FocusOf(this) as FrameworkElement;
+            var key = fe is not null && _profCard!.IsAncestorOf(fe) ? fe.Tag as string : null;
+            BuildProfile();
+            if (key is { Length: > 4 } k && k.StartsWith("prof", StringComparison.Ordinal)) Dispatcher.BeginInvoke(() => FocusProfile(k[4..]), DispatcherPriority.Loaded);
+        }
     }
 
     /// <summary>Off the UI thread: the cached processed picture and its look, or made now (scaled to at most 1600 px, softened —
@@ -516,7 +585,7 @@ public partial class MainWindow
             enc.Frames.Add(BitmapFrame.Create(soft));
             using (var fs = File.Create(jpg)) enc.Save(fs);
             File.WriteAllText(lookFile, look.Serialize());
-            foreach (var old in new DirectoryInfo(dir).GetFiles("bg-*.jpg").OrderByDescending(f => f.LastWriteTimeUtc).Skip(6))
+            foreach (var old in new DirectoryInfo(dir).GetFiles("bg-*.jpg").OrderByDescending(f => f.LastWriteTimeUtc).Skip(12)) // v1.44.1 room for previews
             {
                 try { old.Delete(); File.Delete(System.IO.Path.ChangeExtension(old.FullName, ".look")); } catch (IOException) { }
             }
@@ -534,10 +603,26 @@ public partial class MainWindow
     /// <summary>The favorite's or a recently played title's Details (the Library's own page); B comes back to My Profile, on the same tile.</summary>
     private void OpenProfileEntry(EntryViewModel vm, string key)
     {
+        var from = _profFrom; // v1.44.1 closing My Profile later still goes back to what opened it
         CloseProfile("Details", refocus: false, quiet: true);
         _detailsFromProfile = true;
         OpenTvDetails(vm, "cover", "My Profile");
-        _tvDetailsReturn = () => OpenProfile(TvProfileButton, "back from Details", focusKey: key);
+        _tvDetailsReturn = () => OpenProfile(from ?? TvProfileButton, "back from Details", focusKey: key);
+    }
+
+    /// <summary>v1.44.1 the part of a picture (relative Viewbox) shown in a frame: the frame's proportions, around the subject point,
+    /// never past the picture's edges.</summary>
+    private static Rect TileViewbox(double iw, double ih, double fw, double fh, double fx, double fy)
+    {
+        var r = ArtFramingMath.CropBox(iw, ih, fw, fh, fx, fy);
+        return new Rect(r.X, r.Y, r.Width, r.Height);
+    }
+
+    /// <summary>v1.44.1 the cache key of a processed background (one place, so a previewed picture's copy is found again).</summary>
+    private static string ProfileBgKey(string path, bool portrait)
+    {
+        var fi = new FileInfo(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes($"{path}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}|{portrait}|v1")))[..16].ToLowerInvariant();
     }
 
     // ---------- Edit profile ----------
@@ -587,84 +672,6 @@ public partial class MainWindow
         BuildProfile();
         RefreshProfileBackdrop(show: true, "Favorite VN changed");
         Dispatcher.BeginInvoke(() => FocusProfile("fav"), DispatcherPriority.Loaded);
-    }
-
-    private void OpenBackgroundSheet(string? focusKey = null)
-    {
-        var m = BuildProfileModel();
-        bool custom = S.Settings.ProfileBackground is { Length: > 0 };
-        var rows = new List<SheetRow>
-        {
-            new(null, false, "Automatic", !custom, "Background: automatic", () => SetProfileBackground(null, null, "automatic"))
-                { SavedText = "Chosen", Note = m.Favorite is { } f ? $"Artwork of {f.Title}" : "Built-in until you choose a Favorite VN", Key = "auto" },
-            new(null, false, "A screenshot from my library…", false, "Background: a screenshot from my library", OpenBgShotSheet) { Glyph = "\uE722", Opens = true, Key = "shots" },
-            new(null, false, "A picture on this PC…", false, "Background: a picture on this PC", OpenBgPictureSheet) { Glyph = "\uEB9F", Opens = true, Key = "pics" },
-        };
-        if (custom) rows.Add(new SheetRow(null, false, "Reset to automatic", false, "Reset background", () => SetProfileBackground(null, null, "reset")) { Glyph = "\uE72C", Key = "reset" });
-        string sub = custom ? $"Now: {S.Settings.ProfileBackgroundLabel ?? "a picture you chose"}. The page's colours follow the background." : "The page's colours follow the background.";
-        OpenTvSheet("Background", sub, rows, (FrameworkElement?)ProfAnchor("edit") ?? _profCard!, "profile background", back: () => OpenEditProfileSheet("bg"), focusKey: focusKey, onCancel: () => FocusProfile("edit"), width: TvMenuWidth + 160);
-    }
-
-    private void OpenBgShotSheet()
-    {
-        var shots = _vm.Entries.SelectMany(e => PersonalScreenshots.List(S.Paths.ScreenshotsDir(e.Id), null).Select(s => (Shot: s, e.Title)))
-            .OrderByDescending(x => x.Shot.TakenUtc).Take(30).ToList();
-        var rows = shots.Select(x => new SheetRow(null, false, x.Title, false, $"Screenshot of {x.Title}, {x.Shot.TakenUtc.ToLocalTime():d MMM yyyy HH:mm}",
-            () => SetProfileBackground(x.Shot.Path, $"Screenshot of {x.Title}", "library screenshot")) { Glyph = "\uE722", Note = x.Shot.TakenUtc.ToLocalTime().ToString("d MMM yyyy, HH:mm"), Key = x.Shot.Path }).ToList();
-        if (rows.Count == 0) rows.Add(new SheetRow(null, false, "No screenshots yet", false, "No screenshots", () => { }) { Enabled = false, Note = "Take one while playing (the screenshot key)" });
-        OpenTvSheet("A screenshot from my library", "Screenshots VN Library took while you played, newest first.", rows, (FrameworkElement?)ProfAnchor("edit") ?? _profCard!, "profile background shots",
-            back: () => OpenBackgroundSheet("shots"), onCancel: () => FocusProfile("edit"), width: TvMenuWidth + 160);
-    }
-
-    private void OpenBgPictureSheet()
-    {
-        var rows = RecentPictures().Select(f => { var p = f.FullName; return new SheetRow(null, false, f.Name, false, $"Picture {f.Name}", () => SetProfileBackground(p, $"Picture: {System.IO.Path.GetFileNameWithoutExtension(p)}", "picture")) { Glyph = "\uEB9F", Note = f.LastWriteTime.ToString("d MMM yyyy"), Key = p }; }).ToList();
-        rows.Add(new SheetRow(null, false, "Browse for a picture…", false, "Browse for a picture", BrowseBackground) { Glyph = "\uE838", Key = "browse", Note = "Mouse or keyboard" });
-        OpenTvSheet("A picture on this PC", "From Pictures, Pictures › Screenshots and Pictures › VN Library. A copy is kept in this profile.", rows, (FrameworkElement?)ProfAnchor("edit") ?? _profCard!, "profile background pictures",
-            back: () => OpenBackgroundSheet("pics"), onCancel: () => FocusProfile("edit"), width: TvMenuWidth + 160);
-    }
-
-    private void BrowseBackground()
-    {
-        if (DebugEnv("VNLIBRARY_DEBUG_PICK_IMAGE") is { Length: > 0 } dbg) { SetProfileBackground(dbg, $"Picture: {System.IO.Path.GetFileNameWithoutExtension(dbg)}", "debug pick"); return; } // verification only
-        var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Choose a background", Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All files|*.*", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) };
-        if (dlg.ShowDialog(this) == true) SetProfileBackground(dlg.FileName, $"Picture: {System.IO.Path.GetFileNameWithoutExtension(dlg.FileName)}", "browsed");
-        else Dispatcher.BeginInvoke(() => { if (ProfileOpen) FocusProfile("edit"); }, DispatcherPriority.Loaded);
-    }
-
-    /// <summary>A custom background (a copy in the profile folder, so moving or deleting the original doesn't matter), or automatic
-    /// (null). The Favorite VN is not touched.</summary>
-    private void SetProfileBackground(string? source, string? label, string how)
-    {
-        var old = S.Settings.ProfileBackground;
-        string? rel = null;
-        if (source is not null)
-        {
-            try
-            {
-                if (Art.Load(source, 64) is null) throw new IOException("not a picture VN Library can read");
-                var dir = System.IO.Path.Combine(S.Paths.Root, "profile");
-                Directory.CreateDirectory(dir);
-                rel = System.IO.Path.Combine("profile", $"background-{DateTime.UtcNow:yyyyMMddHHmmss}{System.IO.Path.GetExtension(source).ToLowerInvariant()}");
-                File.Copy(source, System.IO.Path.Combine(S.Paths.Root, rel), overwrite: true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
-            {
-                Log.Warn($"My Profile: background from {how} not saved: {ex.Message}");
-                _vm.SetStatus($"That picture couldn't be used: {ex.Message}", error: true);
-                return;
-            }
-        }
-        S.Settings.ProfileBackground = rel;
-        S.Settings.ProfileBackgroundLabel = rel is null ? null : label;
-        S.SaveSettings();
-        if (old != rel) DeleteOldAvatar(old, rel); // the same "only our own copies in profile\" rule as the avatar
-        Log.Info($"My Profile: background → {(rel is null ? "automatic" : $"{rel} ({label})")} ({how})");
-        _vm.SetStatus(rel is null ? "Background: automatic." : "Background saved.");
-        if (!ProfileOpen) return;
-        RefreshProfileBackdrop(show: true, "background changed");
-        BuildProfile();
-        Dispatcher.BeginInvoke(() => FocusProfile("edit"), DispatcherPriority.Loaded);
     }
 
     // ---------- Recently removed (with Restore) ----------

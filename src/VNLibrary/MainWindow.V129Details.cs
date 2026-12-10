@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -47,6 +47,7 @@ public partial class MainWindow
         if (TvDetailsOpen) CloseTvDetails("replaced", refocus: false, animate: false);
         _tvDetailsReturn = null; // v1.24: set again by the game menu when it opened Details
         _tvDetailsFrom = (vm.Id, part, _tvPage);
+        _tvDetailsTabUnder = !_tv ? null : TvDiscoverPage.Visibility == Visibility.Visible ? TvDiscoverPage : TvCollectionsOpen ? TvCollectionsPage : null; // v1.44.1
         _tvDetailsLastAction = _tvDetailsLastMinor = null;
         _tvDetailsSettled = false;
         _tvReadMore = false;
@@ -165,12 +166,21 @@ public partial class MainWindow
     private static readonly int DetailsSlowMo = int.TryParse(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_DETAILS_SLOWMO"), out var sm) ? Math.Clamp(sm, 1, 20) : 1;
 
     /// <summary>The page under Details that moves down and out (and back): the Continue rail and queue, or the Library grid and its filters.</summary>
-    private FrameworkElement[] TvDetailsUnderlay(LibraryPage page) => page switch
+    private FrameworkElement[] TvDetailsUnderlay(LibraryPage page)
     {
-        LibraryPage.Library => [TvLibraryScroll, TvLibCarousel, TvFilterBar, TvCollectionHead, TvNoResults, TvLibraryEmpty], // v1.31 + carousel
-        LibraryPage.WantToRead => [TvWantPage],
-        _ => [TvContinueScroll, TvContinueEmpty],
-    };
+        FrameworkElement[] parts = page switch
+        {
+            LibraryPage.Library => [TvLibraryScroll, TvLibCarousel, TvFilterBar, TvCollectionHead, TvNoResults, TvLibraryEmpty], // v1.31 + carousel
+            LibraryPage.WantToRead => [TvWantPage],
+            _ => [TvContinueScroll, TvContinueEmpty],
+        };
+        // v1.44.1 Details opened from My Profile while Discover or My Collections was the tab: that page leaves with the rest (it
+        // drew under Details and took its input before)
+        return _tvDetailsTabUnder is { } tab ? [.. parts, tab] : parts;
+    }
+
+    /// <summary>v1.44.1 the tab page (Discover, My Collections) under Details while it is open; kept so closing brings back the same one.</summary>
+    private FrameworkElement? _tvDetailsTabUnder;
 
     private static TranslateTransform ShiftOf(UIElement u)
     {
@@ -230,6 +240,7 @@ public partial class MainWindow
                 var tt = ShiftOf(u); tt.BeginAnimation(TranslateTransform.YProperty, null); tt.Y = 0;
                 if (u.Visibility == Visibility.Hidden) u.Visibility = Visibility.Visible;
             }
+            _tvDetailsTabUnder = null; // v1.44.1 (shown again with the rest of the page above)
             TvDetails.Visibility = Visibility.Collapsed;
             TvDetailsBackdrop.Visibility = Visibility.Collapsed;
             TvDetailsBackdrop.Opacity = 0;
@@ -302,7 +313,7 @@ public partial class MainWindow
     {
         TvTabs.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         TvDetailsCrumb.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        TvDetailsCrumb.Text = $"{TvTabName(CurrentTvTab)}  /  Details";
+        TvDetailsCrumb.Text = _detailsFromProfile ? "My Profile  /  Details" : $"{TvTabName(CurrentTvTab)}  /  Details"; // v1.44.1
     }
 
     // ---------- Backdrop ----------

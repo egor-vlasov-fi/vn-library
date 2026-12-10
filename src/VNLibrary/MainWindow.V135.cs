@@ -39,7 +39,7 @@ public partial class MainWindow
         if (NoteOverlay.Visibility == Visibility.Visible || PickerOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
             || DescriptionOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible || OwnedWindows.OfType<Window>().Any(w => w.IsVisible)) return false;
         if (TvDdOpen) return !_ddReadMore && DdShotCount >= 2;
-        if (DiscoverOpen && TvDiscoverPage.IsVisible)
+        if (DiscoverOpen && TvDiscoverPage.IsVisible && !TvDetailsOpen) // v1.44.1 not under Details from My Profile
         {
             if (PadNavigator.FocusOf(this) is FrameworkElement f && TvHeader.IsAncestorOf(f)) return false; // the tab row keeps its Left / Right
             return _dpShots.Count >= 2 && TvDiscoverPager.Visibility == Visibility.Visible;

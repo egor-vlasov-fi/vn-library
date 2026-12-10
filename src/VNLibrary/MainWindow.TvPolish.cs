@@ -250,7 +250,7 @@ public partial class MainWindow
             // v1.30 Discover Refine
             foreach (var (hp, hk, ht, hr) in TvRefineHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
         }
-        else if (DiscoverOpen && f is not ComboBoxItem && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
+        else if (DiscoverOpen && !TvDetailsOpen && f is not ComboBoxItem && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
         {
             // v1.24 Discover page (v1.27 a tab with a poster strip)
             foreach (var (hp, hk, ht, hr) in TvDiscoverBrowseHints(f)) Add(hp, hk, ht, hr); // v1.34 the browse screen
@@ -258,7 +258,7 @@ public partial class MainWindow
             if (pad) Add("B", "", top ? "Tabs" : "Back", Cmd(NavCommand.Back));
             else Add("", "Esc", top ? "Desktop Mode" : "Back", Cmd(NavCommand.Back));
         }
-        else if (TvCollectionsOpen && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
+        else if (TvCollectionsOpen && !TvDetailsOpen && !TvSheetOpen && !(f is not null && TvHeader.IsAncestorOf(f)))
         {
             // v1.24 My Collections
             Add("A", "Enter", f?.Tag switch

@@ -2,6 +2,7 @@
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using VNLibrary.Controls;
 using VNLibrary.Core;
@@ -41,7 +42,16 @@ public partial class MainWindow
         public string? Key { get; init; }
         /// <summary>v1.24: the shortcut for this row (a pad button: drawn as its Xbox glyph; keyboard: a key cap), never a bare letter.</summary>
         public (string Pad, string Key)? Shortcut { get; init; }
+        /// <summary>v1.44.1 a second, muted line under the label (the label itself is never cut short for it).</summary>
+        public string? Sub { get; init; }
+        /// <summary>v1.44.1 a picture instead of the icon: its file (found or downloaded off the UI thread), decoded small and cached.</summary>
+        public Func<Task<string?>>? Thumb { get; init; }
+        /// <summary>v1.44.1 an already decoded picture (a library cover in memory) instead of <see cref="Thumb"/>.</summary>
+        public ImageSource? ThumbImage { get; init; }
+        public SheetThumb ThumbShape { get; init; } = SheetThumb.Wide;
     }
+
+    private enum SheetThumb { Wide, Poster, Round }
 
     private bool TvSheetOpen => TvSheet.Visibility == Visibility.Visible;
     private FrameworkElement? _tvSheetAnchor;
@@ -51,10 +61,20 @@ public partial class MainWindow
     /// <summary>v1.22: run when the sheet closes without a choice (B / Esc / click outside) instead of refocusing the anchor.</summary>
     private Action? _tvSheetOnCancel;
 
-    private void OpenTvSheet(string title, string subtitle, IReadOnlyList<SheetRow> rows, FrameworkElement anchor, string name, Action? back = null, string? focusKey = null, Action? onCancel = null, double width = 660)
+    private void OpenTvSheet(string title, string subtitle, IReadOnlyList<SheetRow> rows, FrameworkElement anchor, string name, Action? back = null, string? focusKey = null, Action? onCancel = null, double width = 660,
+        FrameworkElement? preview = null, bool previewPage = false, bool quiet = false)
     {
-        Cue(UiCue.Confirm, $"sheet '{name}' opened"); // v1.28 (inside a B input this is dropped: B plays Back)
+        if (!quiet) Cue(UiCue.Confirm, $"sheet '{name}' opened"); // v1.28 (inside a B input this is dropped: B plays Back)
+        int sheetVer = ++_tvSheetVersion;
         TvSheetCard.Width = width;
+        // v1.44.1 a picture above the rows (the avatar's round crop), and the page preview: the card sits low over a light scrim so
+        // the page behind it (the background being tried, with its colours) is what you judge
+        TvSheetPreview.Content = preview;
+        TvSheetPreview.Visibility = preview is null ? Visibility.Collapsed : Visibility.Visible;
+        _tvSheetPreviewPage = previewPage;
+        TvSheetCard.VerticalAlignment = previewPage ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        TvSheetCard.Margin = previewPage ? new Thickness(0, 0, 0, 96) : new Thickness(0);
+        TvSheetScrim.Background = previewPage ? PreviewScrim : SheetScrim;
         TvSheetScroll.MaxHeight = Math.Clamp(TvOverlayRoom() - 170, 300, 760); // v1.24: the card stays on screen at every TV UI size (v1.25: FitTvSheet ends it on a whole row)
         TvSheetScrimGhost.BeginAnimation(OpacityProperty, null); TvSheetScrimGhost.Visibility = Visibility.Collapsed; // v1.24: back to a menu: no double dimming
         _tvSheetAnchor = anchor;
@@ -86,7 +106,8 @@ public partial class MainWindow
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            FrameworkElement icon = r.Glyph is { } g
+            FrameworkElement icon = r.Thumb is not null || r.ThumbImage is not null ? SheetThumbBox(r.ThumbShape, r.Thumb, r.ThumbImage, sheetVer)
+                : r.Glyph is { } g
                 ? new TextBlock { Text = g, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 30, Width = 40, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
                     Foreground = (Brush)FindResource(r.Primary ? "AccentBrush" : "T_FFF8F1EC") }
                 : r.ShowIcon ? new StatusIcon { Status = r.Icon, Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center }
@@ -94,8 +115,23 @@ public partial class MainWindow
             grid.Children.Add(icon);
             var label = new TextBlock { Text = r.Label, FontSize = 28, FontWeight = r.Saved || r.Primary ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(22, 0, 12, 2),
                 VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC"), TextTrimming = TextTrimming.CharacterEllipsis };
-            Grid.SetColumn(label, 1);
-            grid.Children.Add(label);
+            if (r.Sub is { Length: > 0 } subText)
+            {
+                // v1.44.1 two lines: the label keeps its full width, the detail (an artwork's title, a date) goes under it
+                label.Margin = new Thickness(0);
+                var lines = new StackPanel { Margin = new Thickness(22, 0, 12, 2), VerticalAlignment = VerticalAlignment.Center };
+                lines.Children.Add(label);
+                lines.Children.Add(new TextBlock { Text = subText, FontSize = 21, Margin = new Thickness(0, 2, 0, 0), Foreground = (Brush)FindResource("T_FFEADFD9"), TextTrimming = TextTrimming.CharacterEllipsis });
+                Grid.SetColumn(lines, 1);
+                grid.Children.Add(lines);
+                row.Height = 100;
+            }
+            else
+            {
+                Grid.SetColumn(label, 1);
+                grid.Children.Add(label);
+            }
+            if (r.Thumb is not null || r.ThumbImage is not null) row.Height = r.ThumbShape == SheetThumb.Wide ? 100 : 104;
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (r.Note is { Length: > 0 } note)
                 right.Children.Add(new TextBlock { Text = note, FontSize = 22, Margin = new Thickness(0, 0, r.Opens || r.Saved ? 14 : 0, 1), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFEADFD9") });
@@ -140,7 +176,7 @@ public partial class MainWindow
         }
         bool wasOpen = TvSheet.Visibility == Visibility.Visible;
         TvSheet.Visibility = Visibility.Visible;
-        if (Animate) PanelEntrance(TvSheetCard, wasOpen ? 120 : 150, wasOpen ? 6 : 14); // v1.25: same entrance as every TV panel (a sub-page: shorter)
+        if (Animate && !quiet) PanelEntrance(TvSheetCard, wasOpen ? 120 : 150, wasOpen ? 6 : 14); // v1.25: same entrance as every TV panel (a sub-page: shorter)
         var first = keyed ?? focus ?? TvSheetRows.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled);
         Dispatcher.BeginInvoke(() => { FitTvSheet(); if (first is not null) PadNavigator.SetFocus(first); QueueTvHints(); }, DispatcherPriority.Loaded);
         Log.Info($"TV sheet '{name}' opened: {rows.Count(x => !x.Heading)} rows, saved {rows.FirstOrDefault(r => r.Saved)?.Label ?? "none"}; focus on {(keyed is not null ? $"'{focusKey}'" : focus is null ? "the first row" : "the saved row")}");
@@ -188,6 +224,8 @@ public partial class MainWindow
         TvSheet.Visibility = Visibility.Collapsed;
         FadeTvSheetScrim();
         TvSheetRows.Children.Clear();
+        TvSheetPreview.Content = null; // v1.44.1
+        ++_tvSheetVersion;             // v1.44.1 thumbnails still loading are dropped
         Log.Info($"TV sheet '{_tvSheetName}' closed ({how})");
         var anchor = _tvSheetAnchor;
         // v1.22: "restore" puts focus back where the sheet was opened from (the game), also after a choice.
@@ -219,11 +257,64 @@ public partial class MainWindow
     /// </summary>
     private void FadeTvSheetScrim()
     {
-        if (!Animate) return;
+        if (!Animate || _tvSheetPreviewPage) return; // v1.44.1 the preview's scrim is nearly clear: nothing to fade
         var a = new System.Windows.Media.Animation.DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(170)) { EasingFunction = new System.Windows.Media.Animation.QuadraticEase() };
         a.Completed += (_, _) => { TvSheetScrimGhost.BeginAnimation(OpacityProperty, null); TvSheetScrimGhost.Opacity = 0; TvSheetScrimGhost.Visibility = Visibility.Collapsed; };
         TvSheetScrimGhost.Visibility = Visibility.Visible;
         TvSheetScrimGhost.BeginAnimation(OpacityProperty, a);
+    }
+
+    // ---------- v1.44.1 thumbnails and the preview placement ----------
+
+    private int _tvSheetVersion;
+    private bool _tvSheetPreviewPage;
+    private static Brush SheetBrush(Brush b) { b.Freeze(); return b; }
+    private static readonly Brush SheetScrim = SheetBrush(new SolidColorBrush(Color.FromArgb(0xB3, 0x08, 0x05, 0x06)));
+    private static readonly Brush PreviewScrim = SheetBrush(new SolidColorBrush(Color.FromArgb(0x1A, 0x08, 0x05, 0x06)));
+
+    /// <summary>Decoded sheet thumbnails (path|width), most recent first; shared by every sheet so reopening a list is instant.</summary>
+    private readonly Dictionary<string, BitmapSource> _sheetThumbs = new();
+    private readonly LinkedList<string> _sheetThumbOrder = new();
+
+    private FrameworkElement SheetThumbBox(SheetThumb shape, Func<Task<string?>>? source, ImageSource? image, int sheetVer)
+    {
+        (double w, double h) = shape switch { SheetThumb.Poster => (58.0, 82.0), SheetThumb.Round => (76.0, 76.0), _ => (132.0, 74.0) };
+        var box = new Border
+        {
+            Width = w, Height = h, CornerRadius = new CornerRadius(shape == SheetThumb.Round ? h / 2 : 8), VerticalAlignment = VerticalAlignment.Center,
+            Background = (Brush)FindResource("T_40F4ECE7"), Margin = new Thickness(0, 0, shape == SheetThumb.Wide ? 2 : 0, 0),
+        };
+        if (shape == SheetThumb.Round) box.Clip = new EllipseGeometry(new Point(w / 2, h / 2), w / 2, h / 2);
+        if (image is not null || source is null)
+        {
+            if (image is not null) box.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill, AlignmentY = shape == SheetThumb.Wide ? AlignmentY.Center : AlignmentY.Top };
+            return box;
+        }
+        int decode = shape == SheetThumb.Wide ? 264 : 160;
+        Task.Run(async () =>
+        {
+            string? path = null;
+            try { path = await source(); } catch (Exception ex) { Log.Warn($"TV sheet thumbnail not found: {ex.Message}"); }
+            if (path is null || !System.IO.File.Exists(path)) return (Key: (string?)null, Bmp: (BitmapSource?)null);
+            string key = $"{path}|{decode}";
+            lock (_sheetThumbs) if (_sheetThumbs.TryGetValue(key, out var hit)) return (Key: key, Bmp: hit);
+            var bmp = Art.Load(path, decode);
+            if (bmp is { IsFrozen: false, CanFreeze: true }) bmp.Freeze();
+            return (Key: key, Bmp: bmp);
+        }).ContinueWith(t =>
+        {
+            if (!t.IsCompletedSuccessfully || t.Result.Bmp is not { } bmp || sheetVer != _tvSheetVersion) return;
+            lock (_sheetThumbs)
+            {
+                if (!_sheetThumbs.ContainsKey(t.Result.Key!)) { _sheetThumbs[t.Result.Key!] = bmp; _sheetThumbOrder.AddFirst(t.Result.Key!); }
+                while (_sheetThumbOrder.Count > 120) { _sheetThumbs.Remove(_sheetThumbOrder.Last!.Value); _sheetThumbOrder.RemoveLast(); }
+            }
+            // a tall poster shows its upper part (faces), as the avatar crop does; everything else is centred
+            var brush = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill, AlignmentY = shape == SheetThumb.Wide ? AlignmentY.Center : AlignmentY.Top };
+            brush.Freeze();
+            box.Background = brush;
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+        return box;
     }
 
     /// <summary>v1.25 rows that show a controller badge (Y Details, X More actions): that button runs the row.</summary>

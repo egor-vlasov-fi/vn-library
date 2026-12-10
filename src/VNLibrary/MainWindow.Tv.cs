@@ -389,7 +389,7 @@ public partial class MainWindow
         if (DiscoverOpen && _tv)
         {
             foreach (UIElement el in TvPages.Children)
-                if (el is FrameworkElement { Name.Length: > 0 } && !ReferenceEquals(el, TvDiscoverPage) && el.Visibility != Visibility.Collapsed) el.Visibility = Visibility.Collapsed; // the unnamed header row stays (each page sets its own visibility again)
+                if (el is FrameworkElement { Name.Length: > 0 } && !ReferenceEquals(el, TvDiscoverPage) && !ReferenceEquals(el, TvDetails) && el.Visibility != Visibility.Collapsed) el.Visibility = Visibility.Collapsed; // the unnamed header row stays (each page sets its own visibility again)
             foreach (var el in new UIElement[] { TvLibraryEmpty, TvNoResults, TvFilterBar, TvCollectionHead })
                 el.Visibility = Visibility.Collapsed;
         }
@@ -645,6 +645,7 @@ public partial class MainWindow
 
     private void RestoreTvFocus((Guid? Id, string Part)? key)
     {
+        if (TvDetailsOpen && (DiscoverOpen || TvCollectionsOpen)) { PadNavigator.SetFocus(_tvReadMore ? TvDetailsAbout : TvDetailsPlay); return; } // v1.44.1 Details from My Profile
         if (DiscoverOpen) { FocusTvDiscover(); return; } // v1.27 Discover tab: where it was left
         if (TvCollectionsOpen) { FocusTvCollectionTile(_tvColLast); return; } // v1.27 My Collections tab: the last tile
         if (key is { Part: var qp } && qp.StartsWith('q') && _tvPage == LibraryPage.Continue && _vm.PlayNext.Count > 0)
@@ -695,8 +696,9 @@ public partial class MainWindow
         if (TvVsOpen) { HandleTvVsPad(cmd); return true; }               // v1.40 Want to read › Search VNDB
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inHeader = f is not null && TvHeader.IsAncestorOf(f) && f.IsVisible; // v1.27: the header is the same on every tab
-        if (TvCollectionsOpen && !inHeader) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
-        if (DiscoverOpen && !inHeader) { HandleTvDiscoverPad(cmd); return true; }       // v1.27 Discover tab
+        // v1.44.1 Details over these tabs (opened from My Profile) gets the input, not the tab page under it
+        if (TvCollectionsOpen && !inHeader && !TvDetailsOpen) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
+        if (DiscoverOpen && !inHeader && !TvDetailsOpen) { HandleTvDiscoverPad(cmd); return true; }       // v1.27 Discover tab
         bool inTv = f is not null && TvRoot.IsAncestorOf(f) && f.IsVisible;
         if (TvDetailsOpen)
         {

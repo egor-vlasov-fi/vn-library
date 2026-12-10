@@ -3646,13 +3646,15 @@
                 </Grid>
                 <Border x:Name="TvSheetScrimGhost" Grid.RowSpan="2" Background="#B3080506" IsHitTestVisible="False" Visibility="Collapsed" Opacity="0" />
                 <Grid x:Name="TvSheet" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV choice sheet">
-                    <Border Background="#B3080506" MouseLeftButtonDown="TvSheetScrim_MouseDown" />
+                    <Border x:Name="TvSheetScrim" Background="#B3080506" MouseLeftButtonDown="TvSheetScrim_MouseDown" />
                     <Border x:Name="TvSheetCard" HorizontalAlignment="Center" VerticalAlignment="Center" Width="660" CornerRadius="28" Padding="36,32,36,24"
                             Background="{DynamicResource T_F51D1518}" BorderBrush="{DynamicResource T_40F2A488}" BorderThickness="1.5">
                         <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="8" Direction="270" Opacity="0.55" Color="Black" /></Border.Effect>
                         <StackPanel>
                             <TextBlock x:Name="TvSheetTitle" FontSize="36" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
                             <TextBlock x:Name="TvSheetSubtitle" FontSize="21" Margin="0,6,0,22" TextWrapping="Wrap" Foreground="{DynamicResource T_FFEADFD9}" />
+                            <!-- v1.44.1 a picture shown before a choice is applied (the avatar's round crop) -->
+                            <ContentControl x:Name="TvSheetPreview" Visibility="Collapsed" Focusable="False" IsTabStop="False" Margin="0,0,0,24" HorizontalAlignment="Center" />
                             <!-- v1.22: long pages (game menu → More) scroll; the focused row is kept in view -->
                             <ScrollViewer x:Name="TvSheetScroll" MaxHeight="720" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False" Margin="-26,-26,-26,-16"><!-- v1.24: room for the whole focus glow (it reaches ~22 px outside a row); the
                                      scroller clips to its content area, so the room is the rows' own margin -->
