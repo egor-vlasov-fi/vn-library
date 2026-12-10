@@ -14,6 +14,15 @@ public sealed record WantRelease
     public List<int> SteamAppIds { get; init; } = new();
     public bool Official { get; init; } = true;
     public bool Patch { get; init; }
+    /// <summary>v1.39 VNDB's release type for this work: "complete", "partial" or "trial" (a demo); null in data saved before v1.39.</summary>
+    public string? RType { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Trial => string.Equals(RType, "trial", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A trial, or (release type not fetched yet) a release whose title says it is a demo.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool LikelyTrial => Trial || (RType is null && DemoRules.TitleHint(Title));
 }
 
 /// <summary>
@@ -48,6 +57,9 @@ public sealed record WantToReadItem
     public DateTime? DetailsUtc { get; init; }
     /// <summary>A library edition the user explicitly linked or imported for this work.</summary>
     public List<Guid> LinkedEntries { get; init; } = new();
+    /// <summary>v1.39 library editions the user unlinked from this work: never matched again (by VNDB link, Steam AppID or an
+    /// earlier explicit link) until relinked. The editions themselves, their artwork and play time are untouched.</summary>
+    public List<Guid> UnlinkedEntries { get; init; } = new();
     /// <summary>v1.23: VNDB's screenshots of the work (URLs and content ratings only). The page shows one as wide artwork only
     /// when it passes the library's screenshot filter and is already in the screenshot cache (works offline).</summary>
     public List<VndbImage> Screenshots { get; init; } = new();
@@ -56,13 +68,30 @@ public sealed record WantToReadItem
     /// <summary>v1.31 the user's poster (the shelf cover); null = the VNDB cover. Kept by Update from VNDB.</summary>
     public WantArtOverride? PosterArt { get; init; }
 
-    /// <summary>The same rule as library covers (<see cref="VndbImage.IsSensitive"/>): flagged covers are not shown or cached.</summary>
+    /// <summary>The same rule as library covers: a flagged cover is hidden (and not cached) only with Hide NSFW artwork on (v1.39).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool CoverHidden => ImageSexual >= 1 || ImageViolence >= 1.5;
+    public bool CoverHidden => ArtFilter.Hides(ImageSexual, ImageViolence);
 
-    /// <summary>Steam AppIDs from VNDB's release data for official, non-patch releases (a store page VNDB links to).</summary>
+    /// <summary>Steam AppIDs from VNDB's release data for official, non-patch releases (a store page VNDB links to), demos included.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<int> SteamAppIds => Releases.Where(r => r.Official && !r.Patch).SelectMany(r => r.SteamAppIds).Distinct().ToList();
+
+    /// <summary>v1.39 Steam AppIDs of the full work: official, non-patch, non-trial releases (complete before partial).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    /// <remarks>Without release types (saved before v1.39, until the next update): a release named exactly like the work comes
+    /// first, so a differently named demo or prologue ("… - Episode 0") isn't taken for the work's store page.</remarks>
+    public IReadOnlyList<int> FullSteamAppIds => Releases.Where(r => r.Official && !r.Patch && !r.LikelyTrial)
+        .OrderBy(r => string.Equals(r.RType, "complete", StringComparison.OrdinalIgnoreCase) ? 0 : string.Equals(r.RType, "partial", StringComparison.OrdinalIgnoreCase) ? 1 : 2)
+        .ThenBy(r => string.Equals(r.Title.Trim(), Title.Trim(), StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+        .SelectMany(r => r.SteamAppIds).Distinct().ToList();
+
+    /// <summary>v1.39 the releases with Steam pages were saved before release types were kept: one quiet update fetches them.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool NeedsReleaseTypes => DetailsUtc is not null && Releases.Any(r => r.Official && !r.Patch && r.SteamAppIds.Count > 0 && r.RType is null);
+
+    /// <summary>v1.39 Steam AppIDs VNDB lists only for trial (demo) releases of this work.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<int> TrialSteamAppIds => Releases.Where(r => r.Official && !r.Patch && r.LikelyTrial).SelectMany(r => r.SteamAppIds).Distinct().Except(FullSteamAppIds).ToList();
 
     [System.Text.Json.Serialization.JsonIgnore]
     public string VndbUrl => $"https://vndb.org/{VnId}";
@@ -79,7 +108,8 @@ public enum WantArtSlot { Background, Poster }
 /// <summary>How a saved work relates to the playable library.</summary>
 public enum WantLinkKind { None, VndbLink, SteamAppId, Linked }
 
-public sealed record WantLibraryMatch(Guid EntryId, string Title, string? Edition, WantLinkKind Kind);
+/// <summary>A library edition of a saved work. <see cref="Demo"/>: a demo of it (never counts as owning the work).</summary>
+public sealed record WantLibraryMatch(Guid EntryId, string Title, string? Edition, WantLinkKind Kind, bool Demo = false);
 
 /// <summary>v1.21 Want to read rules (dedup by work id, matching to the library). No UI, no I/O.</summary>
 public static class WantToRead
@@ -110,6 +140,7 @@ public static class WantToRead
             {
                 AddedUtc = old.AddedUtc,
                 LinkedEntries = old.LinkedEntries.Union(item.LinkedEntries).ToList(),
+                UnlinkedEntries = old.UnlinkedEntries.Union(item.UnlinkedEntries).Except(item.LinkedEntries).ToList(),
                 Reason = item.Reason ?? old.Reason,
                 CoverFile = item.CoverFile ?? old.CoverFile,
                 Description = item.Description ?? old.Description,
@@ -136,29 +167,68 @@ public static class WantToRead
     /// Library editions that are this work: linked to the same VNDB work, a Steam edition of a Steam AppID VNDB lists for one of
     /// its releases, or explicitly linked. Separate editions stay separate matches (a Steam and a local copy are both listed).
     /// </summary>
+    /// <remarks>v1.39 an edition the user unlinked is never a match; a demo (its own classification, or a Steam AppID VNDB lists
+    /// only for a trial release) is a match flagged <see cref="WantLibraryMatch.Demo"/>.</remarks>
     public static List<WantLibraryMatch> Match(WantToReadItem item, IEnumerable<LibraryEntry> library)
     {
         var id = NormalizeId(item.VnId);
         var apps = item.SteamAppIds.ToHashSet();
+        var trialApps = item.TrialSteamAppIds.ToHashSet();
+        var unlinked = item.UnlinkedEntries.ToHashSet();
         var result = new List<WantLibraryMatch>();
         foreach (var e in library)
         {
+            if (unlinked.Contains(e.Id)) continue;
             WantLinkKind kind =
                 item.LinkedEntries.Contains(e.Id) ? WantLinkKind.Linked
                 : id is not null && NormalizeId(e.VndbId) == id ? WantLinkKind.VndbLink
                 : e.Source == EntrySource.Steam && e.SteamAppId is int app && apps.Contains(app) ? WantLinkKind.SteamAppId
                 : WantLinkKind.None;
-            if (kind != WantLinkKind.None) result.Add(new(e.Id, e.Title, e.Edition, kind));
+            if (kind == WantLinkKind.None) continue;
+            bool demo = e.Demo?.Manual ?? (e.IsDemo || (e.Source == EntrySource.Steam && e.SteamAppId is int a2 && trialApps.Contains(a2)));
+            result.Add(new(e.Id, e.Title, e.Edition, kind, demo));
         }
         return result;
     }
 
+    /// <summary>v1.39 Unlink from library: the edition is detached from this work (kept in the library with its art and play time)
+    /// and stays detached through Update from VNDB and restarts, until <see cref="Relink"/>.</summary>
+    public static List<WantToReadItem> Unlink(IEnumerable<WantToReadItem> list, string vnId, Guid entryId) =>
+        list.Select(i => NormalizeId(i.VnId) != NormalizeId(vnId) ? i : i with
+        {
+            LinkedEntries = i.LinkedEntries.Where(x => x != entryId).ToList(),
+            UnlinkedEntries = i.UnlinkedEntries.Contains(entryId) ? i.UnlinkedEntries : i.UnlinkedEntries.Append(entryId).ToList(),
+        }).ToList();
+
+    /// <summary>v1.39 relink an edition the user unlinked earlier (an explicit link, so it matches whatever its metadata says).</summary>
+    public static List<WantToReadItem> Relink(IEnumerable<WantToReadItem> list, string vnId, Guid entryId) =>
+        list.Select(i => NormalizeId(i.VnId) != NormalizeId(vnId) ? i : i with
+        {
+            UnlinkedEntries = i.UnlinkedEntries.Where(x => x != entryId).ToList(),
+            LinkedEntries = i.LinkedEntries.Contains(entryId) ? i.LinkedEntries : i.LinkedEntries.Append(entryId).ToList(),
+        }).ToList();
+
+    /// <summary>
+    /// v1.39 the Steam store page of the full work: a non-trial release's AppID VNDB lists, else the full game Steam names as the
+    /// parent of a demo of this work (<paramref name="demoParents"/>: demo AppID → full AppID, from Steam's own app data or a
+    /// classified library demo). Null when neither is known (a demo's page is never offered as the work's store page).
+    /// </summary>
+    public static int? StoreAppId(WantToReadItem item, IReadOnlyDictionary<int, int>? demoParents = null, IEnumerable<int>? linkedDemoParents = null)
+    {
+        if (item.FullSteamAppIds.FirstOrDefault() is int full and > 0) return full;
+        if (demoParents is not null)
+            foreach (var t in item.TrialSteamAppIds)
+                if (demoParents.TryGetValue(t, out int p) && p > 0) return p;
+        return linkedDemoParents?.FirstOrDefault(p => p > 0) is int lp and > 0 ? lp : null;
+    }
+
     /// <summary>Steam AppIDs of this work that are installed but not yet a Steam edition in the library (offer an import).</summary>
+    /// <remarks>v1.39 only the full work's AppIDs (a demo VNDB lists is never offered as the work's import).</remarks>
     public static List<int> InstalledNotImported(WantToReadItem item, IEnumerable<int> installedAppIds, IEnumerable<LibraryEntry> library)
     {
         var have = Steam.SteamImportRules.SteamAppIds(library);
         var installed = installedAppIds.ToHashSet();
-        return item.SteamAppIds.Where(a => installed.Contains(a) && !have.Contains(a)).ToList();
+        return item.FullSteamAppIds.Where(a => installed.Contains(a) && !have.Contains(a)).ToList();
     }
 
     /// <summary>Only a vndb.org work page or a store.steampowered.com app page is ever opened (explicit action).</summary>
@@ -220,7 +290,7 @@ public static class WantToRead
             .Select(r => new WantRelease
             {
                 Id = r.Id, Title = r.Title, Released = r.Released, Languages = r.Languages.Where(l => !l.Mtl).Select(l => l.Code).Distinct().ToList(),
-                Platforms = r.Platforms.ToList(), SteamAppIds = r.SteamAppIds.ToList(), Official = r.Official, Patch = r.Patch,
+                Platforms = r.Platforms.ToList(), SteamAppIds = r.SteamAppIds.ToList(), Official = r.Official, Patch = r.Patch, RType = r.RTypeFor(item.VnId),
             }).ToList(),
         DetailsUtc = nowUtc,
     };
@@ -236,7 +306,7 @@ public static class WantRefresh
     public static bool Differs(WantToReadItem saved, WantToReadItem fetched)
     {
         if (saved.DetailsUtc is null) return true; // the first fetch always counts as an update
-        static string Rel(WantRelease r) => $"{r.Id}|{r.Title}|{r.Released}|{string.Join(",", r.Languages)}|{string.Join(",", r.Platforms)}|{string.Join(",", r.SteamAppIds)}|{r.Official}|{r.Patch}";
+        static string Rel(WantRelease r) => $"{r.Id}|{r.Title}|{r.Released}|{string.Join(",", r.Languages)}|{string.Join(",", r.Platforms)}|{string.Join(",", r.SteamAppIds)}|{r.Official}|{r.Patch}|{r.RType}";
         return saved.Title != fetched.Title || saved.AltTitle != fetched.AltTitle || saved.Released != fetched.Released
             || (saved.Description ?? "") != (fetched.Description ?? "") || saved.LengthCategory != fetched.LengthCategory || saved.LengthMinutes != fetched.LengthMinutes
             || saved.Rating != fetched.Rating || saved.VoteCount != fetched.VoteCount || saved.ImageUrl != fetched.ImageUrl || saved.CoverFile != fetched.CoverFile

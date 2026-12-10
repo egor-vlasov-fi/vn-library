@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows.Media;
 using VNLibrary.Core;
 using VNLibrary.Core.Models;
@@ -22,6 +22,35 @@ public static class Wishlist
 
     public static WantToReadItem? Get(string vnId) => Items().FirstOrDefault(i => i.VnId == WantToRead.NormalizeId(vnId));
 
+    /// <summary>v1.44 a background refresh's result: the read-change-write (and the ~500 KB file write) runs on a worker under the
+    /// store's lock; <see cref="Changed"/> is raised back on the caller's thread, as <see cref="Save"/> does.</summary>
+    private static async Task SaveRefreshedAsync(WantToReadItem item)
+    {
+        bool added = false;
+        var list = await Task.Run(() => App.Services.Store.UpdateWantToRead(l => WantToRead.Upsert(l, item, out added)));
+        Log.Info($"Want to read: {(added ? "saved" : "updated")} {item.VnId} '{item.Title}' ({list.Count} saved, written in the background)");
+        RaiseBackgroundChange();
+    }
+
+    /// <summary>v1.44 true while <see cref="Changed"/> reports a change nobody pressed for (a refresh or prefetch finishing): pages
+    /// may wait until the controller rests before rebuilding.</summary>
+    public static bool BackgroundChange { get; private set; }
+
+    /// <summary>v1.44 a change made by something the user didn't press right now (the phone inbox's sync): pages treat it as
+    /// <see cref="BackgroundChange"/>.</summary>
+    public static T AsBackground<T>(Func<T> change)
+    {
+        bool was = BackgroundChange;
+        BackgroundChange = true;
+        try { return change(); } finally { BackgroundChange = was; }
+    }
+
+    private static void RaiseBackgroundChange()
+    {
+        BackgroundChange = true;
+        try { Changed?.Invoke(); } finally { BackgroundChange = false; }
+    }
+
     public static bool Save(WantToReadItem item)
     {
         var list = WantToRead.Upsert(Items(), item, out bool added);
@@ -31,25 +60,103 @@ public static class Wishlist
         return added;
     }
 
+    /// <summary>
+    /// v1.40 the one save path for a work found by its VNDB ID (Search VNDB, Details, Add from phone): saved from what VNDB
+    /// returned for the work (deduplicated by VNDB ID: an entry that is already saved is left as it is), then its synopsis,
+    /// releases, cover and media are fetched in the background, as after a Save in Discover. Returns true when it was added.
+    /// A work and its remake are different VNDB works, so they stay separate entries; demos are releases, never works.
+    /// </summary>
+    public static bool SaveFound(DiscoverVn vn, string reason)
+    {
+        if (Contains(vn.Id)) { Log.Info($"Want to read: {vn.Id} '{vn.Title}' already saved ({reason}); left as it is"); return false; }
+        Save(WantToRead.FromDiscover(vn, reason));
+        _ = FetchAfterSaveAsync(WantToRead.NormalizeId(vn.Id) ?? vn.Id);
+        return true;
+    }
+
+    /// <summary>v1.40 after a save: synopsis, releases and cover, then the page's media (quiet on failure; Update from VNDB retries).</summary>
+    public static async Task FetchAfterSaveAsync(string vnId)
+    {
+        try { if (await RefreshDetailsAsync(vnId) is { } item) _ = PrefetchMediaAsync(item); }
+        catch (Exception ex) { Log.Warn($"Want to read: details of {vnId} not fetched after save ({ex.Message})"); }
+    }
+
+    /// <summary>
+    /// Removes a saved title on this PC. v1.43: the entry is kept as it was (cover and artwork files stay on disk) in the same
+    /// Recently removed history as removals from the phone (<see cref="PhoneInbox.RecordLocalRemoval"/>), so My Profile — or the
+    /// phone, by saving it again — can put back that same entry for 30 days. The phone's list follows at the next share.
+    /// </summary>
     public static void Remove(string vnId, string how)
     {
         var item = Get(vnId);
         var list = WantToRead.Remove(Items(), vnId);
         App.Services.Store.SaveWantToRead(list);
-        // The cached cover and the user's artwork copies belong only to the list entry.
-        foreach (var rel in new[] { item?.CoverFile, item?.BackgroundArt?.File, item?.PosterArt?.File })
+        if (item is not null) PhoneInbox.RecordLocalRemoval(item, how);
+        Log.Info($"Want to read: removed {vnId} '{item?.Title}' ({how}; kept 30 days in Recently removed); {list.Count} saved");
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// v1.42 a removal from the phone: only the list membership changes. The entry is returned as it was and its cover and artwork
+    /// files stay on disk, so Restore on the phone can put back the same entry (Add from phone keeps it for 30 days). Null when the
+    /// work wasn't saved.
+    /// </summary>
+    public static WantToReadItem? RemoveKeepingFiles(string vnId, string how)
+    {
+        var item = Get(vnId);
+        if (item is null) return null;
+        var list = WantToRead.Remove(Items(), vnId);
+        App.Services.Store.SaveWantToRead(list);
+        Log.Info($"Want to read: removed {item.VnId} '{item.Title}' ({how}; files kept for a restore); {list.Count} saved");
+        Changed?.Invoke();
+        return item;
+    }
+
+    /// <summary>v1.42 puts back an entry removed from the phone, as it was (true when it was added; a saved work is left alone).</summary>
+    public static bool Restore(WantToReadItem item, string how)
+    {
+        if (Contains(item.VnId)) { Log.Info($"Want to read: {item.VnId} already saved; restore skipped ({how})"); return false; }
+        bool added = Save(item);
+        Log.Info($"Want to read: restored {item.VnId} '{item.Title}' ({how})");
+        return added;
+    }
+
+    /// <summary>The cover and artwork copies of an entry; nothing when the work is saved again (its files use the same names).</summary>
+    public static void DeleteFiles(WantToReadItem? item)
+    {
+        if (item is null || Contains(item.VnId)) return;
+        foreach (var rel in new[] { item.CoverFile, item.BackgroundArt?.File, item.PosterArt?.File })
             if (rel is not null)
                 try { var full = Path.Combine(App.Services.Paths.Root, rel); if (File.Exists(full)) File.Delete(full); } catch (Exception ex) { Log.Warn($"Want to read: file not deleted: {ex.Message}"); }
-        Log.Info($"Want to read: removed {vnId} '{item?.Title}' ({how}); {list.Count} saved");
-        Changed?.Invoke();
     }
 
     /// <summary>Remember that a library edition is this work (after an explicit import or a confirmed link).</summary>
     public static void Link(string vnId, Guid entryId)
     {
-        if (Get(vnId) is not { } item || item.LinkedEntries.Contains(entryId)) return;
+        if (Get(vnId) is not { } item) return;
+        if (item.UnlinkedEntries.Contains(entryId)) { Relink(vnId, entryId); return; } // v1.39 an explicit link undoes an earlier unlink
+        if (item.LinkedEntries.Contains(entryId)) return;
         Save(item with { LinkedEntries = item.LinkedEntries.Append(entryId).ToList() });
         Log.Info($"Want to read: {vnId} linked to library edition {entryId}");
+    }
+
+    /// <summary>v1.39 Unlink from library: detach one library entry from the saved work (both stay, with artwork and play time).
+    /// Written directly (not through <see cref="Save"/>, which only ever adds links), so the unlink survives updates and restarts.</summary>
+    public static void Unlink(string vnId, Guid entryId)
+    {
+        if (Get(vnId) is null) return;
+        App.Services.Store.SaveWantToRead(WantToRead.Unlink(Items(), vnId, entryId));
+        Log.Info($"Want to read: {vnId} unlinked from library edition {entryId} (kept: the saved title, the edition, its artwork and play time)");
+        Changed?.Invoke();
+    }
+
+    /// <summary>v1.39 link an entry again that the user unlinked earlier.</summary>
+    public static void Relink(string vnId, Guid entryId)
+    {
+        if (Get(vnId) is null) return;
+        App.Services.Store.SaveWantToRead(WantToRead.Relink(Items(), vnId, entryId));
+        Log.Info($"Want to read: {vnId} relinked to library edition {entryId}");
+        Changed?.Invoke();
     }
 
     /// <summary>
@@ -137,7 +244,7 @@ public static class Wishlist
                 Log.Info($"Want to read: details for {vnId} already up to date");
                 return (WantRefreshOutcome.AlreadyUpToDate, latest, null);
             }
-            Save(item);
+            await SaveRefreshedAsync(item); // v1.44 off the UI thread: this lands while the user is moving around
             Log.Info($"Want to read: details for {vnId}: synopsis {(string.IsNullOrEmpty(item.Description) ? "none" : $"{item.Description.Length} chars")}, {item.Releases.Count} releases, Steam AppIDs [{string.Join(",", item.SteamAppIds)}], cover {(item.CoverHidden ? "hidden (content filter)" : item.CoverFile is null ? "not cached" : "cached")}");
             return (WantRefreshOutcome.Updated, item, null);
         }
@@ -172,7 +279,7 @@ public static class Wishlist
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { Log.Warn($"Want to read: media for {item.VnId} not prefetched: {ex.Message}"); }
         finally { lock (Prefetching) Prefetching.Remove(item.VnId); }
-        if (got > 0) System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => Changed?.Invoke());
+        if (got > 0) System.Windows.Application.Current?.Dispatcher.BeginInvoke(RaiseBackgroundChange);
     }
 
     /// <summary>Verification only (debug-window launches): VNLIBRARY_DEBUG_VNDB_DELAY_MS slows every details request down,

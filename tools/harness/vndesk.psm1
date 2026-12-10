@@ -1,4 +1,4 @@
-# VN Library isolated-desktop harness (v1.19): the test instance runs on its own Windows desktop, so it can never become the
+﻿# VN Library isolated-desktop harness (v1.19): the test instance runs on its own Windows desktop, so it can never become the
 # foreground window on the user's desktop. Driven with PostMessage/WM_COPYDATA only; pictures come from the app's own
 # offscreen capture hook (WM_COPYDATA dwData=2). Never sends global input.
 Add-Type -TypeDefinition @'
@@ -46,6 +46,20 @@ public static class VnDesk {
         var list = new List<IntPtr>();
         EnumDesktopWindows(Desk, (h, l) => { int p; GetWindowThreadProcessId(h, out p); if (p == pid) list.Add(h); return true; }, IntPtr.Zero);
         return list;
+    }
+    // v1.38: position in the test desktop's Z order (0 = topmost of all), -1 = not found.
+    public static int ZIndex(IntPtr w) {
+        EnsureDesktop();
+        int i = 0, at = -1;
+        EnumDesktopWindows(Desk, (h, l) => { if (h == w) { at = i; return false; } i++; return true; }, IntPtr.Zero);
+        return at;
+    }
+    [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtrW(IntPtr h, int idx);
+    public static bool Topmost(IntPtr h) { return ((long)GetWindowLongPtrW(h, -20) & 0x8) != 0; }
+    public static IntPtr Largest(int pid) {
+        IntPtr best = IntPtr.Zero;
+        foreach (var h in Windows(pid)) if (GetWindow(h, 4) == IntPtr.Zero && IsWindowVisible(h)) { best = h; break; }
+        return best;
     }
     public static string Title(IntPtr h) { var sb = new StringBuilder(256); GetWindowTextW(h, sb, 256); return sb.ToString(); }
     public static IntPtr Main(int pid) {

@@ -36,8 +36,8 @@ public partial class MainWindow
     private const uint MONITOR_DEFAULTTONEAREST = 2, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010, SWP_FRAMECHANGED = 0x0020;
     private const int WM_DISPLAYCHANGE = 0x007E, DWMWCP_DONOTROUND = 1;
 
-    /// <summary>"--tv" (the TV Mode shortcut): open straight into TV Mode.</summary>
-    private static readonly bool StartInTv = Environment.GetCommandLineArgs().Skip(1).Any(a => string.Equals(a, "--tv", StringComparison.OrdinalIgnoreCase));
+    /// <summary>v1.40 TV Mode unless --desktop or Start in: Desktop Mode ("--tv", the TV Mode shortcut, always opens TV Mode).</summary>
+    private static (bool Tv, string Origin) StartMode => Core.Models.StartupMode.Resolve(Environment.GetCommandLineArgs().Skip(1), App.Services.Settings.StartupMode);
 
     private bool _tv, _tvStarting;
     public bool IsTvMode => _tv;
@@ -61,8 +61,10 @@ public partial class MainWindow
         // TV Mode is sized for the couch at every resolution; the desktop Text size setting would push it off screen.
         TextScale.SetExclude(TvRoot, true);
         TvLibraryList.ItemsSource = _tvLibrary;
-        PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot)) && !TvControllerHost.IsAncestorOf(fe) && !TvDiscoverHost.IsAncestorOf(fe); // v1.24 (Pick something is outside TvRoot and uses the shared halo): the desktop form on the controller page uses the shared halo
+        PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot)) && !TvControllerHost.IsAncestorOf(fe) && !TvDiscoverHost.IsAncestorOf(fe)
+            || _tv && _osk?.IsAncestorOf(fe) == true; // v1.46 the keyboard's keys draw their own ring (the halo doubled it, offset by the entrance); v1.24 (Pick something is outside TvRoot and uses the shared halo): the desktop form on the controller page uses the shared halo
         InitTvPolish();
+        InitLighting(); // v1.38
         InitTvPointer();
         InitSounds(); // v1.28 interface sounds
         _vm.RecentChanged += () => { if (_tv) RefreshTvLists("Continue changed"); };
@@ -74,14 +76,17 @@ public partial class MainWindow
         // Back in front (a game closed, or the user switched back by hand while it may still run): focus ready for the controller.
         Activated += (_, _) => { if (_tv && !_tvTransition) Dispatcher.BeginInvoke(EnsureTvFocus, DispatcherPriority.Loaded); };
         SourceInitialized += (_, _) => (PresentationSource.FromVisual(this) as HwndSource)?.AddHook(TvHook);
-        if (StartInTv)
-            Loaded += (_, _) => Dispatcher.BeginInvoke(() => EnterTvMode("--tv shortcut"), DispatcherPriority.Loaded);
+        StateChanged += (_, _) => { if (_tv && _tvFitPending && WindowState == WindowState.Normal) FitTvToMonitor("restored from minimized", fromWindow: true); }; // v1.38
+        var start = StartMode;
+        Log.Info($"Start mode: {(start.Tv ? "TV Mode" : "Desktop Mode")} ({start.Origin})");
+        if (start.Tv)
+            Loaded += (_, _) => Dispatcher.BeginInvoke(() => EnterTvMode(start.Origin), DispatcherPriority.Loaded);
     }
 
     private nint TvHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
         // A game may change the display mode (or the user its scaling): keep filling the same display.
-        if (msg == WM_DISPLAYCHANGE && _tv) Dispatcher.BeginInvoke(() => FitTvToMonitor("display changed"), DispatcherPriority.Background);
+        if (msg == WM_DISPLAYCHANGE) OnDisplayChanged(); // v1.38: also in Desktop Mode (focus after a monitor goes away)
         return 0;
     }
 
@@ -128,12 +133,14 @@ public partial class MainWindow
         TvRoot.Visibility = Visibility.Visible;
         ApplyTvOverlayScale();
         InitTvPrompts();
+        if (_gameShelfLoaded) ApplyStartShelf(); // v1.45 the shelf TV Mode was left on
         RefreshTvLists(null);
         UpdateTvFilterBar();
         _tvClockTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(15), DispatcherPriority.Background, (_, _) => TvClock.Text = DateTime.Now.ToString("t"), Dispatcher);
         TvClock.Text = DateTime.Now.ToString("t");
         _tvClockTimer.Start();
         ApplyTvAccent(); // v1.26
+        ApplyTvOled();   // v1.38
         UpdateTvArt();
         UpdateTvScale();
         Log.Info($"TV Mode on ({origin}) on {info.szDevice} {info.rcMonitor.Right - info.rcMonitor.Left}x{info.rcMonitor.Bottom - info.rcMonitor.Top} at {info.rcMonitor.Left},{info.rcMonitor.Top}, scale {VisualTreeHelperDpi():0.##}; desktop window {_tvDesktop.Value.Bounds} {_tvDesktop.Value.State}; motion {TvMotion} (setting {S.Settings.TvMotion}, Windows animations {(SystemParameters.ClientAreaAnimation ? "on" : "off")})");
@@ -143,9 +150,9 @@ public partial class MainWindow
             if (afterEnter is not null) { _tvStarting = false; afterEnter(); }
             else OpenTvStart();
         }, DispatcherPriority.Loaded);
-        Fade(TvRoot, 0, 1, 220, zoom: true, done: null);
+        Fade(TvRoot, 0, 1, 220, zoom: true, done: null, after: () => CoverDeskUnderTv(true)); // v1.38.3
         // v1.20: once TV Mode has settled, prepare the Details panel so its first opening is as smooth as later ones.
-        var warm = new DispatcherTimer(TimeSpan.FromMilliseconds(700), DispatcherPriority.ApplicationIdle, (s, _) => { ((DispatcherTimer)s!).Stop(); WarmTvDetails(); }, Dispatcher);
+        var warm = new DispatcherTimer(TimeSpan.FromMilliseconds(700), DispatcherPriority.ApplicationIdle, (s, _) => { ((DispatcherTimer)s!).Stop(); WarmTvDetails(); Dispatcher.BeginInvoke(WarmDdPage, DispatcherPriority.ApplicationIdle); }, Dispatcher); // v1.44 + Want to read / Discover Details
         warm.Start();
     }
 
@@ -154,6 +161,13 @@ public partial class MainWindow
     {
         if (!skipWelcome && S.Settings.TvWelcome) { ShowTvWelcome(); return; } // v1.26
         _tvStarting = false;
+        if (GamesActive && S.Settings.GameTvLastPage is { } gp) // v1.45 Game Shelf opens where it was left
+        {
+            GoTvTab(TabFromSetting(gp), "TV Mode start (Game Shelf)");
+            Dispatcher.BeginInvoke(() => { if (!GsPageShown && PadNavigator.FocusOf(this) is not FrameworkElement { IsVisible: true }) FocusTvGame(null, "cover"); }, DispatcherPriority.Loaded);
+            Log.Info($"TV Mode opened on Game Shelf ({gp})");
+            return;
+        }
         if (_tvRecent.Count > 0) { ShowTvPage(LibraryPage.Continue); FocusTvGame(_tvRecent[0], "rcover"); }
         else if (_vm.PlayNext.Count > 0) { ShowTvPage(LibraryPage.Continue); FocusTvGame(null, "qposter"); } // v1.18: nothing played yet, but games are queued
         else { ShowTvPage(LibraryPage.Library); FocusTvGame(null, "cover"); }
@@ -164,12 +178,20 @@ public partial class MainWindow
     {
         if (!_tv || _tvTransition) return;
         Log.Info($"TV Mode off ({origin})");
+        if (GsDetailsOpen) CloseGsDetails("leaving TV Mode", refocus: false); // v1.45
+        HideGsPage();
+        LeaveShelfForDesktop(); // v1.45 Desktop Mode shows VN Library
         SetSoundsHalted(true, "TV Mode off"); // v1.28 interface sounds stop with TV Mode
         ShowTvPointer("leaving TV Mode");
         ClosePicker("leaving TV Mode", refocus: false);
+        CloseProfile("leaving TV Mode", refocus: false); // v1.43
+        if (TvVsOpen) { if (OskOpen) CloseOsk(keep: true, "leaving TV Mode"); TvVsPage.Visibility = Visibility.Collapsed; } // v1.40
+        ClearWantSearch("leaving TV Mode"); // v1.40 Desktop's Want to read page always shows every saved title
+        CoverDeskUnderTv(false); // v1.38.3 the desktop's backdrop shows through the fading TV screen again
         Fade(TvRoot, 1, 0, 160, zoom: true, done: () =>
         {
             _tv = false;
+            ApplyTvOled(); // v1.38 OLED Black belongs to TV Mode only
             _tvClockTimer?.Stop();
             TvRoot.Visibility = Visibility.Collapsed;
             TopBar.Visibility = Visibility.Visible;
@@ -203,13 +225,29 @@ public partial class MainWindow
     }
 
     /// <summary>A short fade (and a slight zoom for the TV layer); instant when Windows animation effects are off.</summary>
-    private void Fade(UIElement el, double from, double to, int ms, bool zoom, Action? done)
+    /// <summary>
+    /// v1.38.3 the desktop window's backdrop (artwork, glass, gradients) under TV Mode. TV Mode's root is opaque, so once its
+    /// entrance has finished nothing of the desktop backdrop can be seen, but WPF still drew it under every TV frame that
+    /// changed (it doesn't skip what an opaque layer covers): several full-screen picture layers per frame at 4K during each
+    /// Details slide and title switch. It is hidden (kept in layout and up to date) while TV Mode fully covers it.
+    /// </summary>
+    private void CoverDeskUnderTv(bool covered)
+    {
+        if (covered && (!_tv || TvRoot.Visibility != Visibility.Visible || TvRoot.Opacity < 1)) return;
+        var want = covered ? Visibility.Hidden : Visibility.Visible;
+        if (BackdropHost.Visibility == want) return;
+        BackdropHost.Visibility = want;
+        Log.Info($"TV Mode: desktop backdrop {(covered ? "hidden under the TV screen" : "shown again")}");
+    }
+
+    private void Fade(UIElement el, double from, double to, int ms, bool zoom, Action? done, Action? after = null)
     {
         if (!Animate)
         {
             el.BeginAnimation(OpacityProperty, null);
             el.Opacity = to;
             done?.Invoke();
+            after?.Invoke();
             return;
         }
         _tvTransition = done is not null || _tvTransition;
@@ -221,6 +259,7 @@ public partial class MainWindow
             el.BeginAnimation(OpacityProperty, null);
             el.Opacity = to;
             if (done is not null) { _tvTransition = false; done(); }
+            after?.Invoke();
         };
         if (zoom)
         {
@@ -233,11 +272,17 @@ public partial class MainWindow
     }
 
     /// <summary>Cover the whole display TV Mode was opened on (over the taskbar), in physical pixels.</summary>
-    private void FitTvToMonitor(string? why)
+    /// <param name="fromWindow">v1.38 after a display change: fill the display the window is on now. Windows has already moved
+    /// it off a monitor that went away (and moves it back when that monitor returns); the remembered point would fight that.</param>
+    private void FitTvToMonitor(string? why, bool fromWindow = false)
     {
         if (!_tv) return;
         var hwnd = new WindowInteropHelper(this).Handle;
-        var mon = MonitorFromPoint(_tvMonitorPoint, MONITOR_DEFAULTTONEAREST);
+        // v1.38: a minimized launcher stays minimized. Restoring it here (a display change while a game is played) activated
+        // it over the game; it is fitted when the user restores it (StateChanged).
+        if (WindowState == WindowState.Minimized) { if (why is not null) Log.Info($"TV Mode: not re-fitted while minimized ({why})"); _tvFitPending = true; return; }
+        _tvFitPending = false;
+        var mon = fromWindow && hwnd != 0 ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(_tvMonitorPoint, MONITOR_DEFAULTTONEAREST);
         var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
         if (hwnd == 0 || !GetMonitorInfo(mon, ref info)) return;
         var r = info.rcMonitor;
@@ -254,6 +299,8 @@ public partial class MainWindow
         _tvMonitorPoint = new POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
         if (why is not null) Log.Info($"TV Mode: re-fitted to {info.szDevice} {r.Right - r.Left}x{r.Bottom - r.Top} ({why})");
     }
+
+    private bool _tvFitPending;
 
     /// <summary>The layout is designed at 1920×1080 and scaled to the window (so 1080p and 4K look the same, only sharper).</summary>
     private void UpdateTvScale()
@@ -342,8 +389,11 @@ public partial class MainWindow
         if (TvCollectionsOpen) TvLibraryScroll.Visibility = TvLibCarousel.Visibility = TvLibraryEmpty.Visibility = TvNoResults.Visibility = TvFilterBar.Visibility = Visibility.Collapsed; // v1.24 My Collections covers them
         UpdateTvCollectionHead(); // v1.25
         // v1.23: Want to read is a page here too (posters + the focused work's panel).
-        TvWantPage.Visibility = want && _wantCards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvWantEmpty.Visibility = want && _wantCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // v1.40 a Search saved query with no matches keeps the page (toolbar and a short message), not "Nothing saved yet"
+        TvWantPage.Visibility = want && (_wantCards.Count > 0 || WantFiltering) ? Visibility.Visible : Visibility.Collapsed;
+        TvWantEmpty.Visibility = want && _wantCards.Count == 0 && !WantFiltering ? Visibility.Visible : Visibility.Collapsed;
+        TvWantNoMatch.Visibility = WantFiltering && _wantCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvWantPanel.Visibility = TvWantScroll.Visibility = _wantCards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         // v1.27 the Discover tab is a page of its own: nothing of the other pages shows behind it.
         // v1.35 every other page in TvPages, not a fixed list: v1.31 added the Library carousel (TvLibCarousel) without adding it
         // to the v1.27 list, so Library (Carousel view) → Discover tab drew the carousel and its caption over Discover (the welcome
@@ -351,8 +401,15 @@ public partial class MainWindow
         if (DiscoverOpen && _tv)
         {
             foreach (UIElement el in TvPages.Children)
-                if (el is FrameworkElement { Name.Length: > 0 } && !ReferenceEquals(el, TvDiscoverPage) && el.Visibility != Visibility.Collapsed) el.Visibility = Visibility.Collapsed; // the unnamed header row stays (each page sets its own visibility again)
+                if (el is FrameworkElement { Name.Length: > 0 } && !ReferenceEquals(el, TvDiscoverPage) && !ReferenceEquals(el, TvDetails) && el.Visibility != Visibility.Collapsed) el.Visibility = Visibility.Collapsed; // the unnamed header row stays (each page sets its own visibility again)
             foreach (var el in new UIElement[] { TvLibraryEmpty, TvNoResults, TvFilterBar, TvCollectionHead })
+                el.Visibility = Visibility.Collapsed;
+        }
+        if (GsPageShown && _tv) // v1.45 Want to play / Discover games: a page of its own
+        {
+            foreach (UIElement el in TvPages.Children)
+                if (el is FrameworkElement { Name.Length: > 0 } && !ReferenceEquals(el, TvDetails) && el.Visibility != Visibility.Collapsed) el.Visibility = Visibility.Collapsed;
+            foreach (var el in new UIElement[] { TvLibraryEmpty, TvNoResults, TvFilterBar, TvCollectionHead, TvWantPage, TvWantEmpty, TvContinueScroll, TvContinueEmpty, TvLibraryScroll, TvLibCarousel })
                 el.Visibility = Visibility.Collapsed;
         }
         LayoutTvQueue(); // v1.27 Play Next poster row
@@ -405,7 +462,7 @@ public partial class MainWindow
     }
 
     private void TvBrowse_Click(object sender, RoutedEventArgs e) => TvSwitch(LibraryPage.Library, "Browse Library");
-    private void TvAdd_Click(object sender, RoutedEventArgs e) => OpenAddMenu((FrameworkElement)sender);
+    private void TvAdd_Click(object sender, RoutedEventArgs e) { if (GamesActive) OpenGsAddSheet((FrameworkElement)sender); else OpenAddMenu((FrameworkElement)sender); } // v1.45
 
     private void TvPlay_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm) Launch(vm, "TV Mode Continue"); }
     private void TvCover_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm) TvCoverAccept(vm, (FrameworkElement)sender); } // v1.24: launch menu (Settings)
@@ -427,7 +484,7 @@ public partial class MainWindow
 
     private bool OverlayOpen => NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible
         || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
-        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
+        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || SeriesOpen || GsDetailsOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
         || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
     private (Guid? Id, string Part)? TvFocusKey()
@@ -444,6 +501,7 @@ public partial class MainWindow
         {
             _tvFocus = (vm.Id, part);
             if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm; // the background and the game menu follow the focus
+            QueueDetailsPrefetch(vm); // v1.38.1 its Details pictures decoded ahead (after a pause on it)
             if (part == "rcover" && _railPosters.IndexOf(f as Button ?? new Button()) is var ri and >= 0 && ri != _railIndex) SelectTvRail(ri, "focus"); // v1.29 (a click or a restore)
         }
         else if (f.DataContext is PlayNextRowViewModel row && f.Tag is string qpart && (TvPlayNextList.IsAncestorOf(f) || TvQueueBar.IsAncestorOf(f)))
@@ -526,7 +584,7 @@ public partial class MainWindow
     /// </summary>
     private bool WantPanelMove(FrameworkElement f, NavCommand cmd)
     {
-        if (WantSortMove(f, cmd)) return true; // v1.36 the Sort button above the posters
+        if (WantToolbarMove(f, cmd)) return true; // v1.36 the Sort button above the posters (v1.40 and the two searches)
         bool inPanel = TvWantPanel.IsAncestorOf(f);
         if (f.Tag is "wcover" && cmd is NavCommand.Up or NavCommand.Down && TvWantList.IsAncestorOf(f) && WantGridMove(f, cmd)) return true; // v1.33
         if (f.Tag is "wcover" && cmd == NavCommand.Right)
@@ -606,6 +664,9 @@ public partial class MainWindow
 
     private void RestoreTvFocus((Guid? Id, string Part)? key)
     {
+        if (GsDetailsOpen) { FocusGdAction(null); return; } // v1.45 Game Shelf
+        if (GsPageShown) { GsRestoreFocus(null); return; }
+        if (TvDetailsOpen && (DiscoverOpen || TvCollectionsOpen)) { PadNavigator.SetFocus(_tvReadMore ? TvDetailsAbout : TvDetailsPlay); return; } // v1.44.1 Details from My Profile
         if (DiscoverOpen) { FocusTvDiscover(); return; } // v1.27 Discover tab: where it was left
         if (TvCollectionsOpen) { FocusTvCollectionTile(_tvColLast); return; } // v1.27 My Collections tab: the last tile
         if (key is { Part: var qp } && qp.StartsWith('q') && _tvPage == LibraryPage.Continue && _vm.PlayNext.Count > 0)
@@ -613,7 +674,7 @@ public partial class MainWindow
             FocusQueue(key.Value.Id, qp); // v1.18: by row id, so a deleted game's row is found too
             return;
         }
-        if (_tvPage == LibraryPage.WantToRead && key is not { Part: "desktop" or "settings" or "window" })
+        if (_tvPage == LibraryPage.WantToRead && key is not { Part: "desktop" or "settings" or "window" or "phonesync" })
         {
             // v1.23: back to the shown work's poster (or its panel button it was on).
             if (key is { Part: "wsort" } && TvWantSortButton.IsVisible) { PadNavigator.SetFocus(TvWantSortButton); OnTvFocus(TvWantSortButton); return; } // v1.36
@@ -650,11 +711,17 @@ public partial class MainWindow
         if (TvSettingsOpen) { HandleTvSettingsPad(cmd); return true; }     // v1.29 Settings page
         if (TvRefineOpen) { HandleTvRefinePad(cmd); return true; }         // v1.30 Discover Refine
         if (TvSheetOpen) { HandleTvSheetPad(cmd); return true; } // v1.21 status sheet
+        if (SeriesOpen) { HandleSeriesPad(cmd); return true; }           // v1.38 Series shelf
+        if (GsDetailsOpen) { HandleGsDetailsPad(cmd); return true; }     // v1.45 Game Shelf Details
+        if (ProfileOpen) { HandleProfilePad(cmd); return true; }         // v1.43 My Profile
         if (TvDdOpen) { HandleTvDdPad(cmd); return true; }               // v1.30 Discover details
+        if (TvVsOpen) { HandleTvVsPad(cmd); return true; }               // v1.40 Want to read › Search VNDB
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inHeader = f is not null && TvHeader.IsAncestorOf(f) && f.IsVisible; // v1.27: the header is the same on every tab
-        if (TvCollectionsOpen && !inHeader) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
-        if (DiscoverOpen && !inHeader) { HandleTvDiscoverPad(cmd); return true; }       // v1.27 Discover tab
+        // v1.44.1 Details over these tabs (opened from My Profile) gets the input, not the tab page under it
+        if (TvCollectionsOpen && !inHeader && !TvDetailsOpen) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
+        if (DiscoverOpen && !inHeader && !TvDetailsOpen) { HandleTvDiscoverPad(cmd); return true; }       // v1.27 Discover tab
+        if (GsPageShown && !inHeader && !TvDetailsOpen) { HandleGsPagePad(cmd); return true; }           // v1.45 Want to play / Discover games
         bool inTv = f is not null && TvRoot.IsAncestorOf(f) && f.IsVisible;
         if (TvDetailsOpen)
         {
@@ -743,6 +810,10 @@ public partial class MainWindow
     {
         if (!inTv) { EnsureTvFocus(); return; }
         if (f!.Tag is "wprimary" or "wrefresh" or "wvndb" or "wmore" or "wshots") { FocusWantCard(null); return; } // v1.23: panel → the work's poster
+        if (f.Tag is "wcover" && WantFiltering) { FocusWantSearch("B on a found title"); return; } // v1.40 Search saved: back to the query
+        if (f.Tag is "wsearch") { WantSearchBack(); return; } // v1.40
+        if (f.Tag is "wsearchclear" or "wvsearch" or "wphone") { FocusWantCard(null); return; } // v1.40
+        if (TryProfTripBack(f, fallthrough: false, "B")) return; // v1.44.2 Favorites / Play Next / Want to read opened from My Profile: back to it
         if (f.Tag is "wcover" && ResumeParkedDiscover("B on Want to read")) return; // v1.24: came from Discover → back to it
         if (f.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "rcover"); return; }
         if (ReferenceEquals(f, TvQueueEntry) && _tvRecent.Count > 0) { FocusTvRail(null); return; } // v1.29 back up to the rail
@@ -751,13 +822,14 @@ public partial class MainWindow
         // v1.29: B in opened Play Next closes it (focus on its entry); with nothing played yet the entry is all there is
         if (TvQueueSection.IsAncestorOf(f) && _tvPage == LibraryPage.Continue) { SetTvQueueOpen(false, "B", focus: true); return; }
         if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle") { FocusTvGame(null, _tvRecent.Count > 0 ? "rcover" : "qposter"); return; }
-        if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort") { FocusTvGame(null, "cover"); return; }
+        if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort" or "gsadd") { FocusTvGame(null, "cover"); return; }
         if (f.Tag is "wsort") { FocusWantCard(null); return; } // v1.36
-        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || IsTvTabButton(f))
+        if (ReferenceEquals(f, TvShelfSwitch) || ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvProfileButton) || IsTvTabButton(f))
         {
             LeaveTvHeader("B"); // v1.30: never back onto a header button
             return;
         }
+        if (TryProfTripBack(f, fallthrough: true, "B")) return; // v1.44.2 B would leave the page: back to My Profile instead
         PadNavigator.SetFocus(TvDesktopButton);
         QueueTvHints();
     }
@@ -781,6 +853,11 @@ public partial class MainWindow
     {
         if (!_tv) return false;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (Keyboard.FocusedElement is TextBox wtb && WantSearchKey(wtb, key)) return true; // v1.40 Search saved / Search VNDB fields
+        if (Keyboard.FocusedElement is TextBox gtb && GsSearchKey(gtb, key)) return true; // v1.45 game catalog search
+        if (key == Key.F5 && GamesActive && !OskOpen) { _ = GameShelfSyncNowAsync("F5"); return true; } // v1.46 Sync from phone
+        if (key == Key.F2 && !OskOpen && !TvSheetOpen) { SwitchShelf(GamesActive ? Core.Games.Shelf.Vn : Core.Games.Shelf.Games, "F2"); return true; } // v1.45
+        if (GsDetailsOpen && !TvSheetOpen && GsDetailsKey(e)) return true; // v1.45
         if (Keyboard.FocusedElement is TextBox tb && ReferenceEquals(tb, TvSearchBox))
         {
             // Typing searches; Enter or Down goes to the covers, Esc leaves the box, Up reaches the header.
@@ -795,6 +872,8 @@ public partial class MainWindow
         if (TvCollectionsOpen && key is Key.Escape or Key.Back) { HandleTvPad(NavCommand.Back); return true; } // v1.24: Esc goes back, never leaves TV Mode here
         if (TvSettingsOpen && TvSettingsKey(e)) return true; // v1.29
         if (TvRefineOpen && TvRefineKey(e)) return true;     // v1.30
+        if (SeriesOpen && !TvSheetOpen && SeriesKey(e)) return true; // v1.38
+        if (ProfileOpen && !TvSheetOpen && ProfileKey(e)) return true; // v1.43
         if (TvDdOpen && !TvSheetOpen && TvDdKey(e)) return true; // v1.30
         if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { FocusTvSearch(); return true; }
         if (!TvDetailsOpen && QueueKey(e)) return true; // v1.18 Ctrl+Up / Ctrl+Down / Delete on a Play Next row
@@ -804,7 +883,10 @@ public partial class MainWindow
         switch (key)
         {
             case Key.I when Keyboard.Modifiers == ModifierKeys.None: HandleTvPad(NavCommand.Details); return true;
-            case Key.F11 or Key.Escape: ExitTvMode(key == Key.F11 ? "F11" : "Esc"); return true;
+            case Key.F11: ExitTvMode("F11"); return true;
+            // v1.43 Esc = B everywhere in TV Mode: back one level, and at the top level it stays in TV Mode (B there only moves
+            // focus to Desktop Mode). Desktop Mode stays an explicit choice: its header button, the Window menu, or F11.
+            case Key.Escape: HandleTvPad(NavCommand.Back); return true;
             case Key.Up: HandleTvPad(NavCommand.Up); return true;
             case Key.Down: HandleTvPad(NavCommand.Down); return true;
             case Key.Left: HandleTvPad(NavCommand.Left); return true;
@@ -826,7 +908,7 @@ public partial class MainWindow
     {
         if (_tvHintsQueued || !_tv) return;
         _tvHintsQueued = true;
-        Dispatcher.BeginInvoke(() => { _tvHintsQueued = false; UpdateTvHints(); }, DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(() => { _tvHintsQueued = false; UpdateTvHints(); UpdateFocusGlow(PadNavigator.FocusOf(this) as FrameworkElement); QueueShotGlow(); }, DispatcherPriority.Loaded); // v1.38 lighting follows focus
     }
 
     // ---------- Artwork ----------

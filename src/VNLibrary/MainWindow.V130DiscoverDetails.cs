@@ -44,6 +44,7 @@ public partial class MainWindow
     private List<Views.DiscoverRow> _ddList = [];
     /// <summary>v1.31 Details for saved titles (Want to read): cached data first, Manage saved title, back to the shelf.</summary>
     private bool _ddWant;
+    private DateTime _ddOpenedUtc;
     private Views.DiscoverRow? DdRow => _ddIndex >= 0 && _ddIndex < _ddList.Count ? _ddList[_ddIndex] : null;
 
     private void OpenTvDiscoverDetails(Views.DiscoverRow r, string how)
@@ -64,12 +65,15 @@ public partial class MainWindow
     {
         if (TvDdOpen || c is null || _wantCards.Count == 0) return;
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        PerfMarks.Start();
         _ddList = _wantCards.Select(w => WantDdRow(w.Item, w.DdCover)).ToList(); // v1.37 posters decoded once per card
         long rows = sw.ElapsedMilliseconds;
+        PerfMarks.Mark("rows");
         _ddIndex = Math.Max(0, _wantCards.IndexOf(c));
         _ddWant = true;
         OpenDdPage();
-        Log.Info($"TV Want to read: Details for {c.VnId} '{c.Title}' ({how}); {_ddList.Count} saved; UI work {sw.ElapsedMilliseconds} ms (rows {rows} ms)");
+        Log.Info($"TV Want to read: Details for {c.VnId} '{c.Title}' ({how}); {_ddList.Count} saved; UI work {sw.ElapsedMilliseconds} ms (rows {rows} ms); sections: {PerfMarks.Stop()}");
+        MeasureOpen($"Want to read Details ({_ddList.Count} saved, {(DdSingle ? "Single title" : "title rail")})", sw); // v1.38
     }
 
     /// <summary>A saved title as a Details row (its poster — the user's own when set — and what was saved; nothing fetched).</summary>
@@ -82,6 +86,7 @@ public partial class MainWindow
     private void OpenDdPage()
     {
         BuildDdRail();
+        PerfMarks.Mark("rail");
         if (!_ddHooked)
         {
             _ddHooked = true;
@@ -90,9 +95,14 @@ public partial class MainWindow
             TvDdShotsCol.SizeChanged += (_, _) => SizeDdGallery();
         }
         TvDdPage.Visibility = Visibility.Visible;
+        _ddOpenedUtc = DateTime.UtcNow; // v1.43
+        PerfMarks.Mark("visible");
         ShowDd();
+        PerfMarks.Mark("show");
         Cue(UiCue.Confirm, "Discover details opened");
+        PerfMarks.Mark("cue");
         if (Animate) PanelEntrance(TvDdCard, 170, 12);
+        PerfMarks.Mark("entrance");
         Dispatcher.BeginInvoke(() => { FocusDdRail(); QueueTvHints(); }, DispatcherPriority.Loaded);
     }
 
@@ -106,7 +116,17 @@ public partial class MainWindow
         var shown = DdRow;
         TvDdPage.Visibility = Visibility.Collapsed;
         TvDdRail.Children.Clear(); TvDdShots.Children.Clear(); TvDdPreview.Source = null; _ddGalVer++;
+        _ddArtVer++; TvDdSingleImg.Source = TvDdSingleSoft.Source = null; _ddArtPosterOnly = false; // v1.48 every view has a backdrop now
         Cue(UiCue.Back, "Discover details closed");
+        if (_ddFromVs) { CloseVsDetails(shown, how); return; } // v1.40 Details opened from Search VNDB: back on that result
+        if (_ddStandalone)
+        {
+            // v1.38 Details of a series part opened over the library's Details: back to the Series shelf on that part
+            _ddStandalone = false;
+            _ddArtVer++; TvDdSingleImg.Source = TvDdSingleSoft.Source = null;
+            if (!ReturnToSeries(how)) Dispatcher.BeginInvoke(EnsureTvFocus, DispatcherPriority.Loaded);
+            return;
+        }
         if (_ddWant)
         {
             // v1.31 back on the shelf, on the title that was shown (v1.35: removed meanwhile → the one now in its place, else the last)
@@ -141,9 +161,30 @@ public partial class MainWindow
 
     // ---------- The lower rail ----------
 
+    /// <summary>v1.44 the rail's cards wait until the rail is shown: Single title (the user's Want to read layout) never shows it, and
+    /// building 25 poster cards there was most of the time a Details open took (254 ms on the first open, 58 ms on later ones).</summary>
+    private bool _ddRailStale;
+
     private void BuildDdRail()
     {
         TvDdRail.Children.Clear();
+        _ddRailStale = _ddWant && _ddTrail.Count == 0 && WantSingleLayout; // DdSingle once the page is open
+        if (_ddRailStale) return;
+        BuildDdRailCards();
+    }
+
+    /// <summary>v1.44 the rail is about to be shown or asked for (layout changed, Menu on a card): its cards, built now if they waited.</summary>
+    private void EnsureDdRail()
+    {
+        if (!_ddRailStale) return;
+        _ddRailStale = false;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        BuildDdRailCards();
+        Log.Info($"TV Details: rail cards built when first shown ({_ddList.Count} in {sw.ElapsedMilliseconds} ms)");
+    }
+
+    private void BuildDdRailCards()
+    {
         for (int i = 0; i < _ddList.Count; i++)
         {
             var r = _ddList[i];
@@ -157,7 +198,11 @@ public partial class MainWindow
         if (!_ddWant) SetRailBadges(TvDdRail); // v1.35 Saved (every Want to read title is saved: no badge there)
     }
 
-    private Button? DdRailButton(int i) => (TvDdRail.Children.Cast<UIElement>().ElementAtOrDefault(i) as StackPanel)?.Children[0] as Button;
+    private Button? DdRailButton(int i)
+    {
+        EnsureDdRail(); // v1.44
+        return (TvDdRail.Children.Cast<UIElement>().ElementAtOrDefault(i) as StackPanel)?.Children[0] as Button;
+    }
 
     private void FocusDdRail()
     {
@@ -191,9 +236,13 @@ public partial class MainWindow
         int version = ++_ddVersion;
         string id = r.Result.Vn.Id;
         ResetDdSynopsisView(); // v1.32 every title starts in its normal state: gallery, labels, scroll, focus hints and actions agree
+        PerfMarks.Mark("show:reset");
         ApplyDdLayout();       // v1.35 With title rail / Single title
+        PerfMarks.Mark("show:layout");
         UpdateDdSingleBar();
+        PerfMarks.Mark("show:bar");
         ShowDdSingleArt(r);
+        PerfMarks.Mark("show:art");
         ClearDdLinks();
         _ddSynFull = ""; _ddSynCut = false; _ddFailed = false;
         TvDdSynScroll.ScrollToTop();
@@ -207,9 +256,13 @@ public partial class MainWindow
         TvDdSynopsis.Text = "Getting the synopsis from VNDB…";
         TvDdSynScroll.MaxHeight = 160;
         _ddShots = [];
+        PerfMarks.Mark("show:text");
         ShowDdShotsLoading(id, version);
+        PerfMarks.Mark("show:shotsloading");
         BuildDdActions(r, null);
+        PerfMarks.Mark("show:actions");
         PlaceDdRail();
+        PerfMarks.Mark("show:placerail");
         if (_ddWant && Wishlist.Get(id) is { DetailsUtc: not null } saved) { ShowDdSaved(r, saved, version); QueueTvHints(); return; } // v1.31 offline first
         if (!_ddVn.TryGetValue(id, out var task) || task.IsFaulted) _ddVn[id] = task = FetchDdVn(id);
         task.ContinueWith(t =>
@@ -248,6 +301,8 @@ public partial class MainWindow
     /// </summary>
     private void ShowDdSaved(Views.DiscoverRow r, WantToReadItem i, int version)
     {
+        ShowDdSeriesLink(i.VnId, i.Title, version); // v1.38
+        PerfMarks.Mark("saved:series");
         var facts = new List<string>();
         if (i.Developers.Count > 0) facts.Add(string.Join(", ", i.Developers.Take(2)));
         if (i.LengthCategory is int lc) facts.Add(VndbDiscovery.LengthName(lc));
@@ -255,11 +310,14 @@ public partial class MainWindow
         TvDdTags.Text = facts.Count > 0 ? string.Join("  ·  ", facts) : r.Reason;
         _ddSynFull = i.Description is { Length: > 0 } d ? d : "VNDB has no synopsis for this work.";
         TvDdSynopsis.Text = _ddSynFull;
+        PerfMarks.Mark("saved:text");
         BuildDdActions(r, i.Description);
+        PerfMarks.Mark("saved:actions");
         Dispatcher.BeginInvoke(() => { if (version != _ddVersion) return; FitDdSynopsis(); BuildDdActions(r, i.Description); }, DispatcherPriority.Loaded);
         // v1.34 its screenshots in the gallery (saved data; thumbnails and pictures from the cache, fetched as needed); the user's own
         // background art stays managed from Manage saved title › Artwork
         ShowDdShots(i.VnId, i.Screenshots, version);
+        PerfMarks.Mark("saved:shots");
         Log.Info($"TV Want to read details: {i.VnId} from the saved data ({i.Screenshots.Count} screenshot(s) known)");
     }
 
@@ -362,6 +420,7 @@ public partial class MainWindow
         BuildDdSrcTabs();
         BuildDdThumbs();
         SelectDdShot(_ddSrcPos.GetValueOrDefault(_ddSrc), focus: false);
+        if (_ddArtPosterOnly) UpgradeDdArtFromShots(vnId); // v1.48 only a poster behind the page so far: the title's own screenshot
     }
 
     /// <summary>"VNDB screenshots" (one source) or the two sources as tabs with their LB / RB prompts (both have pictures).</summary>
@@ -717,9 +776,23 @@ public partial class MainWindow
             if (card is not null)
             {
                 var (matches, importable) = WantLinks(card.Item);
-                var primary = WantPage.Primary(matches.Count, importable.Count, card.Item.SteamAppIds.Count);
-                string ptext = primary switch { WantPrimary.OpenInLibrary => "Open in Library", WantPrimary.ImportFromSteam => "Import from Steam…", WantPrimary.ViewOnSteam => "View on Steam", _ => "Open on VNDB" };
-                Add("wprimary", ptext, ptext, true, () => { if (!ReferenceEquals(_want, card)) ShowWant(card, keepScroll: true); if (primary == WantPrimary.OpenInLibrary) CloseTvDiscoverDetails("Open in Library"); WantPrimary_Click(this, new RoutedEventArgs()); });
+                var primary = WantPrimaryFor(card.Item, matches, importable); // v1.39 demos aside; the full game's store page
+                // v1.43 Play when a full edition in the library can start (installed, or Steam's own), Play demo when the library has
+                // only a demo that can start; otherwise the shelf's action (Open in Library, Import, View on Steam, VNDB) as before.
+                var linked = matches.Select(m => _vm.Entries.FirstOrDefault(x => x.Id == m.EntryId)).OfType<EntryViewModel>().ToList();
+                var playModel = WantPlay.Pick(linked.Select(x => x.Model), InstallCheck.Of);
+                var wplay = playModel is null ? null : linked.First(x => ReferenceEquals(x.Model, playModel));
+                if (wplay is not null)
+                {
+                    string pl = wplay.Model.IsDemo ? "Play demo" : "Play";
+                    Add("wplay", pl, $"{pl} {wplay.Title}", true, () => { Log.Info($"TV Want to read Details: {pl} {wplay.Title} ({id})"); Launch(wplay, "Want to read Details"); });
+                }
+                else
+                {
+                    string ptext = primary switch { WantPrimary.OpenInLibrary => "Open in Library", WantPrimary.ImportFromSteam => "Import from Steam…", WantPrimary.ViewOnSteam => "View on Steam", _ => "Open on VNDB" };
+                    Add("wprimary", ptext, ptext, true, () => { if (!ReferenceEquals(_want, card)) ShowWant(card, keepScroll: true); if (primary == WantPrimary.OpenInLibrary) CloseTvDiscoverDetails("Open in Library"); WantPrimary_Click(this, new RoutedEventArgs()); });
+                }
+                Log.Info($"TV Want to read Details: {id} primary {(wplay is not null ? (wplay.Model.IsDemo ? "Play demo" : "Play") + $" ({wplay.Title}, {InstallCheck.Of(wplay.Model)})" : primary.ToString())}; {matches.Count} linked edition(s) [{string.Join(", ", linked.Select(x => $"{x.Title}{(x.Model.IsDemo ? " demo" : "")}: {InstallCheck.Of(x.Model)}"))}]");
                 if (synopsis is { Length: > 0 } && _ddSynCut)
                     Add("more", "Read more", "Read more of the synopsis", false, () => SetDdSynopsis(true, "Read more"));
                 Add("manage", "Manage saved title", "Manage saved title", false, () => { if (TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "ddmanage") is { } mb) OpenDdWantMenu(mb); });
@@ -735,7 +808,7 @@ public partial class MainWindow
         both.Children.Add(new TextBlock { Text = "Saved · Remove", Visibility = saved ? Visibility.Visible : Visibility.Hidden, HorizontalAlignment = HorizontalAlignment.Center });
         Add("save", new Viewbox { Child = both, Stretch = Stretch.None }, saved ? $"Remove {r.Title} from Want to read" : $"Save {r.Title} to Want to read", !saved, () =>
         {
-            _discover?.ToggleSave(r); RefreshTvDiscoverBadges(); UpdateWishlistCount();
+            ToggleDdSaved(r); RefreshTvDiscoverBadges(); UpdateWishlistCount();
             Log.Info($"TV Discover details: {(Wishlist.Contains(id) ? "saved" : "removed")} {id}");
             _ddHiddenDirty = true; // v1.32 the rail behind follows Hide titles in Want to read when Details closes
             BuildDdActions(r, synopsis);
@@ -744,8 +817,10 @@ public partial class MainWindow
             System.Windows.Automation.AutomationProperties.SetHelpText(sb, saved ? "Remove from Want to read" : "Save to Want to read");
         if (synopsis is { Length: > 0 } && _ddSynCut)
             Add("more", "Read more", "Read more of the synopsis", false, () => SetDdSynopsis(true, "Read more"));
-        if (mine.FirstOrDefault() is { } play) // an edition in the library (Launch reports a missing game itself)
-            Add("play", "Play", $"Play {play.Title}", false, () => Launch(play, "Discover details (TV)"));
+        // an edition in the library (Launch reports a missing game itself); v1.39 a demo only: "Play demo", the full game isn't owned
+        var fullMine = mine.Where(e => !e.Model.IsDemo).ToList();
+        if ((fullMine.FirstOrDefault() ?? mine.FirstOrDefault()) is { } play)
+            Add("play", play.Model.IsDemo ? "Play demo" : "Play", $"{(play.Model.IsDemo ? "Play demo" : "Play")} {play.Title}", false, () => Launch(play, "Discover details (TV)"));
         if (mine.Count > 0)
         {
             var e = mine.FirstOrDefault(x => _queue.Contains(x.Id)) ?? mine[0];
@@ -755,7 +830,7 @@ public partial class MainWindow
         // v1.31 last, so it never moves the other actions
         if (_ddFailed) Add("retry", "Retry", "Retry loading from VNDB", false, () => { Log.Info("TV Discover details: Retry"); ShowDd(); Dispatcher.BeginInvoke(FocusDdActions, DispatcherPriority.Loaded); });
 
-        if (mine.FirstOrDefault(e => e.Model.SteamAppId is int) is { Model.SteamAppId: int app })
+        if (fullMine.FirstOrDefault(e => e.Model.SteamAppId is int) is { Model.SteamAppId: int app }) // v1.39 never a demo's page
             Add("steam", "View on Steam", "View on Steam in the browser", false, () =>
             {
                 Log.Info($"TV Discover details: opening the Steam store page of app {app}");
@@ -775,6 +850,38 @@ public partial class MainWindow
         }, DispatcherPriority.Loaded);
         if (keep is not null && TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == keep) is { } again)
             Dispatcher.BeginInvoke(() => PadNavigator.SetFocus(again), DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// v1.38.2 Save / Remove in Details. Before, this went only through the Discover tab (<c>_discover?.ToggleSave</c>), so
+    /// Details opened from anywhere else — a Series part, a relation link — while Discover had never been opened did nothing.
+    /// A row from Discover's results keeps Discover's path (its status line and saved toast); every other row saves here, by
+    /// the row's own VNDB ID. Wishlist.Save upserts by ID, so repeated presses never add a second entry.
+    /// </summary>
+    private void ToggleDdSaved(Views.DiscoverRow r)
+    {
+        var vn = r.Result.Vn;
+        if (_discover is { } d && _dPool.Contains(r)) { d.ToggleSave(r); Log.Info($"Details save: {vn.Id} via Discover"); return; }
+        if (Wishlist.Contains(vn.Id))
+        {
+            Wishlist.Remove(vn.Id, "Details");
+            r.IsSaved = false;
+            _vm.SetStatus($"“{vn.Title}” removed from Want to read.");
+        }
+        else
+        {
+            Wishlist.SaveFound(vn, r.Reason); // v1.40 the shared save path (synopsis, releases and media fetched after it)
+            r.IsSaved = true;
+            _vm.SetStatus($"“{vn.Title}” saved to Want to read.");
+        }
+        _seriesCards.Remove(vn.Id); // the shelf's card caption ("In Want to read") is rebuilt on Back
+        Log.Info($"Details save: {vn.Id} '{vn.Title}' {(r.IsSaved ? "saved" : "removed")} (not from Discover; {Wishlist.Items().Count} in Want to read)");
+    }
+
+    private static async Task FetchDdSavedAsync(string id)
+    {
+        try { if (await Wishlist.RefreshDetailsAsync(id) is { } item) _ = Wishlist.PrefetchMediaAsync(item); }
+        catch (Exception ex) { Log.Warn($"Details save: details of {id} not fetched ({ex.Message})"); }
     }
 
     private void FocusDdActions()
@@ -810,6 +917,8 @@ public partial class MainWindow
             return;
         }
         if (cmd == NavCommand.Details) { if (DdSynopsisAvailable) SetDdSynopsis(true, "Y"); return; } // v1.32 Y: the full Synopsis
+        // v1.43 a second A right after the press that opened Details (a double tap from habit) never runs the first action
+        if (cmd == NavCommand.Accept && DateTime.UtcNow - _ddOpenedUtc < TimeSpan.FromMilliseconds(450)) { Log.Info("TV Details: A right after opening ignored"); return; }
         // v1.34 LB / RB: My screenshots / VNDB when both have pictures (the TV tabs stay where they are)
         if (cmd is NavCommand.PrevTab or NavCommand.NextTab) { SetDdSource(cmd == NavCommand.PrevTab ? DdSource.Mine : DdSource.Vndb, cmd == NavCommand.PrevTab ? "LB" : "RB"); return; }
         if (HandleDdSinglePad(f, cmd)) return; // v1.35 Single title: Previous / Next and Down to them
@@ -865,7 +974,7 @@ public partial class MainWindow
             QueueTvHints();
             return;
         }
-        if (tag == "ddlink" && f is Button lb)
+        if (tag is "ddlink" or "ddseries" && f is Button lb) // v1.38 the Series button is first in this row
         {
             var links = TvDdLinks.Children.OfType<Button>().ToList();
             int li = links.IndexOf(lb);

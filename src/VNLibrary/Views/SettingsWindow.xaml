@@ -103,6 +103,9 @@
                     <CheckBox x:Name="GlassCheck" Content="Frosted glass" Checked="Glass_Changed" Unchecked="Glass_Changed" AutomationProperties.Name="Frosted glass" />
                     <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,12" Text="The selected novel's artwork, softly blurred, behind the library. Covers, screenshots and text stay sharp." />
                     <CheckBox x:Name="TiltCheck" Content="Tilt covers toward the cursor" Checked="Tilt_Changed" Unchecked="Tilt_Changed" AutomationProperties.Name="Tilt covers toward the cursor" />
+                    <!-- v1.39 the artwork filter is opt-in -->
+                    <CheckBox x:Name="HideNsfwCheck" Content="Hide NSFW artwork" Margin="0,10,0,0" Checked="HideNsfw_Changed" Unchecked="HideNsfw_Changed" AutomationProperties.Name="Hide NSFW artwork" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,4" Text="Covers and screenshots VNDB flags as suggestive, explicit or brutal are hidden (a title tile instead). Off: they are shown like any other artwork." />
                     <CheckBox x:Name="BackgroundCheck" Content="Artwork colours behind the Library" Margin="0,10,0,0" Checked="Visual_Changed" Unchecked="Visual_Changed"
                               AutomationProperties.Name="Artwork colours behind the Library" />
                     <CheckBox x:Name="ContinueBannerCheck" Content="Show Continue in Library" Margin="0,10,0,0" Checked="ContinueBanner_Changed" Unchecked="ContinueBanner_Changed"
@@ -158,6 +161,9 @@
                     <CheckBox x:Name="ReturnCheck" Content="Return to launcher when the game closes" Margin="0,14,0,0" Checked="Controller_Changed" Unchecked="Controller_Changed"
                               AutomationProperties.Name="Return to launcher when the game closes" />
                     <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Back on the same page and game. Stays behind if you're using another app." />
+                    <CheckBox x:Name="WindowOrderCheck" Content="Keep game windows in order" Margin="0,14,0,0" Checked="Controller_Changed" Unchecked="Controller_Changed"
+                              AutomationProperties.Name="Keep game windows in order" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="A game window left drawn over VN Library, or always-on-top over the app you switched to, is placed behind it. The game is never closed or resized." />
 
                     <TextBlock Text="PER-GAME BINDINGS · INSIDE A GAME" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
                     <TextBlock x:Name="GameProfileText" Style="{StaticResource Hint}" Margin="0,0,0,8" TextWrapping="Wrap"
@@ -207,6 +213,13 @@
                                 AutomationProperties.Name="Preview interface sounds" ToolTip="Plays the navigation, confirm, back and launch sounds at this volume" />
                     </Grid>
                     <TextBlock x:Name="TvSoundHint" Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="Only VN Library's interface sounds. Games and Windows keep their own volume." />
+                    <!-- v1.40 start mode -->
+                    <TextBlock Text="Start VN Library in" Margin="0,18,0,6" />
+                    <WrapPanel>
+                        <RadioButton x:Name="StartTv" GroupName="StartMode" Content="TV Mode" Checked="StartMode_Changed" Margin="0,0,24,4" AutomationProperties.Name="Start in: TV Mode" />
+                        <RadioButton x:Name="StartDesktop" GroupName="StartMode" Content="Desktop Mode" Checked="StartMode_Changed" Margin="0,0,0,4" AutomationProperties.Name="Start in: Desktop Mode" />
+                    </WrapPanel>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" Text="The TV Mode shortcut always opens TV Mode." />
                     <TextBlock Text="LOOK" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,24,0,0" />
                     <!-- v1.26 TV look: accent, background, welcome screen -->
                     <TextBlock Text="Accent" Margin="0,14,0,6" />

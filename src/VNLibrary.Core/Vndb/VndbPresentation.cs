@@ -10,8 +10,9 @@ namespace VNLibrary.Core.Vndb;
 public static class ScreenshotPicker
 {
     /// <summary>Screenshots fit for the library: not flagged suggestive/explicit or brutal, landscape, with real dimensions.</summary>
+    /// <remarks>v1.39 flagged screenshots are left out only with Hide NSFW artwork on (<see cref="ArtFilter"/>).</remarks>
     public static bool IsSuitable(VndbImage s) =>
-        !s.IsSensitive && s.Width > 0 && s.Height > 0 && s.Width >= s.Height && !string.IsNullOrWhiteSpace(s.Url);
+        !s.IsHidden && s.Width > 0 && s.Height > 0 && s.Width >= s.Height && !string.IsNullOrWhiteSpace(s.Url);
 
     /// <summary>
     /// Suitable screenshots, safest first (stable, so VNDB's order breaks ties), without duplicates. v1.35: at the same safety,
@@ -38,8 +39,9 @@ public static class ScreenshotPicker
     public static VndbImage? HeroCandidate(IEnumerable<VndbImage> shots) => HeroCandidates(shots).FirstOrDefault();
 
     /// <summary>v1.21: every screenshot that may be an automatic backdrop, best first (the app then prefers one without game UI).</summary>
+    /// <remarks>v1.39 with Hide NSFW artwork on, only near-safe pictures; off, any wide one (the safest still come first).</remarks>
     public static IEnumerable<VndbImage> HeroCandidates(IEnumerable<VndbImage> shots) =>
-        Gallery(shots).Where(s => s.Sexual < 0.5 && s.Violence < 0.5 && Models.HeroArt.IsWide(new Models.ImageSize(s.Width, s.Height)));
+        Gallery(shots).Where(s => (!ArtFilter.HideNsfw || (s.Sexual < 0.5 && s.Violence < 0.5)) && Models.HeroArt.IsWide(new Models.ImageSize(s.Width, s.Height)));
 }
 
 /// <summary>Language lists for display.</summary>

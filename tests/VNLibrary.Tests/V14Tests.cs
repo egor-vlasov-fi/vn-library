@@ -162,6 +162,7 @@ public class HeroArtTests
     [Fact]
     public void Small_or_square_banners_and_flagged_screenshots_are_not_featured()
     {
+        using var filter = VNLibrary.Core.Vndb.ArtFilter.Override(true); // v1.39 the rule with Hide NSFW artwork on
         var header = HeroArt.Pick(null, null, null, "header.jpg", new(460, 215), null, null, "c.jpg", new(300, 450));
         Assert.Equal(HeroArtKind.Cover, header.Kind);
         var flagged = HeroArt.Pick(null, null, null, null, null, null, [Shot(1920, 1080, sexual: 1.2), Shot(1920, 1080, violence: 1.6)], "c.jpg", new(300, 450));
@@ -242,6 +243,7 @@ public class VndbPresentationTests
     [Fact]
     public void Gallery_drops_flagged_portrait_and_duplicate_screenshots_and_puts_the_safest_first()
     {
+        using var filter = VNLibrary.Core.Vndb.ArtFilter.Override(true); // v1.39 the rule with Hide NSFW artwork on
         var a = new VndbImage("https://t.vndb.org/sf/1.jpg", 1600, 1200, 0.4, 0);
         var b = new VndbImage("https://t.vndb.org/sf/2.jpg", 1600, 1200, 0, 0);
         var flagged = new VndbImage("https://t.vndb.org/sf/3.jpg", 1600, 1200, 2, 0);

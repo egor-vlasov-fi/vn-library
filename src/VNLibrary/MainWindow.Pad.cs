@@ -149,6 +149,8 @@ public partial class MainWindow : IPadHost
             // v1.17 verification hook: the search text (Desktop and TV share it), as if typed.
             string q = search.cbData > 0 ? System.Runtime.InteropServices.Marshal.PtrToStringUni(search.lpData, search.cbData / 2) : "";
             if (TvRefineOpen) { TvRefSearch.Text = q; Log.Info($"Debug: Refine tag search set to '{q}'"); } // v1.31
+            else if (TvVsOpen) { TvVsBox.Text = q; TvVsBox.CaretIndex = q.Length; Log.Info($"Debug: Search VNDB text set to '{q}'"); } // v1.40
+            else if (_tv && _tvPage == LibraryPage.WantToRead) { TvWantSearchBox.Text = q; TvWantSearchBox.CaretIndex = q.Length; Log.Info($"Debug: Search saved text set to '{q}'"); } // v1.40
             else { _vm.SearchText = q; Log.Info($"Debug: search set to '{q}'"); }
             handled = true;
             return 1;
@@ -170,18 +172,54 @@ public partial class MainWindow : IPadHost
         return IntPtr.Zero;
     }
 
+    /// <summary>v1.45 verification: sets the text of a TextBox found by x:Name or automation name (owned dialogs first).</summary>
+    private void DebugSetText(string name, string value)
+    {
+        TextBox? found = null;
+        void Walk(DependencyObject d)
+        {
+            if (found is not null) return;
+            if (d is TextBox tb && (tb.Name == name || System.Windows.Automation.AutomationProperties.GetName(tb) == name)) { found = tb; return; }
+            int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(d);
+            for (int i = 0; i < n; i++) Walk(System.Windows.Media.VisualTreeHelper.GetChild(d, i));
+        }
+        foreach (var w in OwnedWindows.OfType<Window>().Where(w => w.IsVisible).Reverse()) Walk(w);
+        Walk(this);
+        if (found is null) { Log.Warn($"Debug settext: '{name}' not found"); return; }
+        found.Text = value;
+        Log.Info($"Debug settext: '{name}' = '{value}'");
+    }
+
     private void DebugByName(string text)
     {
         int colon = text.IndexOf(':');
         if (colon < 0) return;
         string verb = text[..colon], name = text[(colon + 1)..];
+        if (verb == "refbounds") { LogRefBounds(); return; } // v1.38
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
+        if (verb == "dd" && DebugHooks) { _ = DebugOpenDiscoverDetails(name); return; } // v1.39 verification: Discover Details of one VNDB work
+        if (verb == "steamimport" && DebugHooks && int.TryParse(name, out int importApp)) { var ids = ImportFromSteam(importApp, this); Log.Info($"Debug: Steam import of {importApp}: {ids.Count} edition(s)"); return; } // v1.39 verification: the import dialog with the AppID ticked
+        if (verb == "inboxcode" && DebugHooks) { ConnectPhone(name, "debug hook"); return; } // v1.40 verification: connect without the clipboard
+        if (verb == "inboxsync" && DebugHooks) { _ = SyncPhoneAsync("debug hook"); return; } // v1.40
+        if (verb == "lstick" && DebugHooks && name.Split(',') is [var lx, var ly, var lms] && float.TryParse(lx, System.Globalization.CultureInfo.InvariantCulture, out var fx)
+            && float.TryParse(ly, System.Globalization.CultureInfo.InvariantCulture, out var fy) && int.TryParse(lms, out var ims)) { _pad.SimulateLeftAnalog(fx, fy, ims); return; } // v1.44.2 verification: the analog left stick
+        if (verb == "type" && DebugHooks) { DebugType(name); return; } // v1.48 verification: characters through KeyDown → TextInput, as a keyboard types them
+        if (verb == "key" && DebugHooks && Enum.TryParse<Key>(name, out var dk)) { DebugKey(dk); return; } // v1.43 verification: a key through WPF's keyboard input
+        if (verb == "settext" && DebugHooks && name.IndexOf('=') is int eq and > 0) { DebugSetText(name[..eq], name[(eq + 1)..]); return; } // v1.45 verification: a text field's text (dialogs included)
+        if (verb == "pickexe" && DebugHooks) { Views.EditEntryWindow.DebugPickExe = name.Length == 0 ? null : name; Log.Info($"Debug: next executable pick = {name}"); return; } // v1.45 verification
+        if (verb == "gdentry" && DebugHooks && GamesActive && GameVms.FirstOrDefault(v => v.Title == name) is { } gdvm) { OpenGsDetailsForEntry(gdvm, null, "debug hook"); return; } // v1.47 verification: a library game's Details
+        if (verb == "where") { Log.Info($"Debug where ({name}): focus {PadNavigator.DescribeFocus(this)}"); return; } // v1.45 verification: where focus is now
+        if (verb == "demo" && DebugHooks) { _ = ClassifyDemosAsync("debug hook", force: true); return; } // v1.39 verification: check every edition again
+#if DEBUG
+        if (verb == "fx") { DebugFx(name); return; } // v1.38.2 measurement only: render tier, effects off by kind
+        if (verb == "hide" && FindName(name) is UIElement hu) { hu.Visibility = Visibility.Hidden; Log.Info($"Debug hide: {name}"); return; } // v1.38.3 measurement only
+#endif
         FrameworkElement? found = null;
         bool Match(string an) => name.EndsWith('*') ? an.StartsWith(name[..^1], StringComparison.Ordinal) : an == name;
         void Walk(DependencyObject d)
         {
             if (found is not null) return;
-            if (d is FrameworkElement fe && fe.IsVisible && (Match(System.Windows.Automation.AutomationProperties.GetName(fe)) || fe.Name == name)) { found = fe; return; }
+            if (d is FrameworkElement fe && fe.IsVisible && (Match(System.Windows.Automation.AutomationProperties.GetName(fe)) || fe.Name == name || (fe.Tag is string tg && tg.Length > 3 && tg == name))) { found = fe; return; } // v1.45 or a unique Tag
             int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(d);
             for (int i = 0; i < n; i++) Walk(System.Windows.Media.VisualTreeHelper.GetChild(d, i));
         }
@@ -194,6 +232,54 @@ public partial class MainWindow : IPadHost
         else PadNavigator.SetFocus(found);
         Log.Info($"Debug {verb}: '{name}' → focus {PadNavigator.DescribeFocus(this)}");
     }
+
+    /// <summary>
+    /// v1.43 verification hook: a key press (PreviewKeyDown, promoted to KeyDown when nobody handles it) processed by WPF's input
+    /// manager on the focused control, as a real keyboard press would be. Posted WM_KEYDOWN reaches nothing while the inactive
+    /// test window has no keyboard focus.
+    /// </summary>
+    private void DebugKey(Key key)
+    {
+        if (PresentationSource.FromVisual(this) is not { } src) return;
+        var target = Keyboard.FocusedElement ?? PadNavigator.FocusOf(this) as IInputElement ?? this;
+        var down = new KeyEventArgs(Keyboard.PrimaryDevice, src, Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent, Source = target };
+        InputManager.Current.ProcessInput(down);
+        Log.Info($"Debug key: {key} on {(target as FrameworkElement)?.GetType().Name} '{System.Windows.Automation.AutomationProperties.GetName(target as DependencyObject ?? this)}' → {(down.Handled ? "handled" : "not handled")}; focus {PadNavigator.DescribeFocus(this)}");
+    }
+
+#if DEBUG
+    /// <summary>v1.38.2 measurement only: "fx:tier" logs the render tier; "fx:off:Blur|Shadow|All" removes those effects in the
+    /// main window (logged with their sizes); "fx:list" lists visible effects with their element's size in device pixels.</summary>
+    private void DebugFx(string arg)
+    {
+        Log.Info($"Debug fx: render tier {System.Windows.Media.RenderCapability.Tier >> 16}, max texture {System.Windows.Media.RenderCapability.MaxHardwareTextureSize}, " +
+                 $"process render mode {System.Windows.Media.RenderOptions.ProcessRenderMode}, PS3 {System.Windows.Media.RenderCapability.IsPixelShaderVersionSupported(3, 0)}");
+        if (arg == "tier") return;
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        int n = 0;
+        void Walk(DependencyObject d)
+        {
+            if (d is UIElement u && u.Effect is { } fx && u.IsVisible)
+            {
+                var sz = u is FrameworkElement fe ? fe.TransformToAncestor(this).TransformBounds(new Rect(0, 0, fe.ActualWidth, fe.ActualHeight)) : Rect.Empty;
+                string kind = fx is System.Windows.Media.Effects.BlurEffect b ? $"Blur r{b.Radius}" : fx is System.Windows.Media.Effects.DropShadowEffect s ? $"Shadow r{s.BlurRadius}" : fx.GetType().Name;
+                bool off = arg.StartsWith("off:") && (arg == "off:All" || kind.StartsWith(arg[4..]));
+                if (arg == "list" || off) Log.Info($"Debug fx: {kind} on {(u as FrameworkElement)?.Name}{u.GetType().Name} {sz.Width * dpi.DpiScaleX:0}x{sz.Height * dpi.DpiScaleY:0}{(off ? " → off" : "")}");
+                if (off) { u.Effect = null; n++; }
+            }
+            else if (d is System.Windows.Media.ContainerVisual cv && cv.Effect is { } vfx)
+            {
+                bool off = arg.StartsWith("off:") && (arg == "off:All" || (vfx is System.Windows.Media.Effects.BlurEffect ? "Blur" : "Shadow").StartsWith(arg[4..]));
+                if (arg == "list" || off) Log.Info($"Debug fx: visual {vfx.GetType().Name} in {cv.GetType().Name}{(off ? " → off" : "")}");
+                if (off) { cv.Effect = null; n++; }
+            }
+            if (d is Visual or System.Windows.Media.Media3D.Visual3D)
+                for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(d); i++) Walk(System.Windows.Media.VisualTreeHelper.GetChild(d, i));
+        }
+        Walk(this);
+        Log.Info($"Debug fx: {arg}: {n} removed");
+    }
+#endif
 
     public void ApplyControllerSettings() => _pad.Enabled = S.Settings.ControllerNavigation;
 
@@ -605,6 +691,7 @@ public partial class MainWindow : IPadHost
     {
         ctx.Tracked = tracked;
         _awaiting = ctx;
+        BeginFocusWatch(); // v1.38
         _pad.Disarm();
         _returnTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => WatchForeground(), Dispatcher);
         _returnTimer.Start();
@@ -614,11 +701,16 @@ public partial class MainWindow : IPadHost
     private void WatchForeground()
     {
         if (_awaiting is not { } ctx) { _returnTimer?.Stop(); return; }
-        var session = S.ActiveSession is { } s && s.Entry.Id == ctx.EntryId ? s : _trackOnly is { } t && t.Entry.Id == ctx.EntryId ? t : null;
+        var session = AwaitedSession(ctx);
         bool alive = session is not null ? !session.HasEnded && session.Tracker.TrackedPids.Count > 0
             : ctx.SteamAppId is int app && SteamLauncher.GetRunningAppId() == app;
-        ctx.Watch.Tick(WindowActivation.Classify(session?.Tracker.TrackedPids), alive, 0.25);
-        if (alive) ctx.GoneTick = null;
+        SampleFocus("watch"); // v1.38: judge focus and stacking, act, log changes
+        // v1.38: a game whose window has closed is no longer "running" for the return decision, even while its processes take
+        // a few more seconds to go: the window that comes to the front then was put there by the game closing, not chosen by
+        // the user, and the launcher wasn't "used during the game".
+        bool playing = alive && _arbiter?.WindowGoneAt is null;
+        ctx.Watch.Tick(WindowActivation.Classify(session?.Tracker.TrackedPids), playing, 0.25);
+        if (alive) ctx.GoneTick = null; // (unchanged: keyboard/mouse input counts from when the processes are gone)
         else if (ctx.GoneTick is null && (session is null || session.Tracker.IsConfirmed)) ctx.GoneTick = (uint)Environment.TickCount;
     }
 
@@ -638,6 +730,7 @@ public partial class MainWindow : IPadHost
         if (_awaiting is not { } ctx || ctx.EntryId != entryId) return;
         _awaiting = null;
         _returnTimer?.Stop();
+        EndFocusWatch($"{kind}, {how}"); // v1.38
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == entryId);
         string title = vm?.Title ?? ctx.Title;
         var owner = WindowActivation.Classify(null);
@@ -743,6 +836,9 @@ public partial class MainWindow : IPadHost
     {
         if (!_tv) return;
         if (NoteOverlay.Visibility == Visibility.Visible) { Log.Info("Return: the note editor is open; focus left in it"); return; }
+        // v1.45 Game Shelf: back where Play was pressed (Game Details, or the Want to play / Discover page)
+        if (GsDetailsOpen) { FocusGdAction("gda-play"); Log.Info($"Return: Game Details still open; focus {PadNavigator.DescribeFocus(this)}"); return; }
+        if (GsPageShown) { GsRestoreFocus(null); Log.Info($"Return: Game Shelf page; focus {PadNavigator.DescribeFocus(this)}"); return; }
         ShowTvPage(ctx.TvPage);
         var k = ctx.TvFocus;
         if (k is { Id: Guid id, Part: var p } && !p.StartsWith('q')) FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == id), p);

@@ -1,0 +1,51 @@
+# ui145.py: the Mini App's Game Shelf at phone size (390x844, DPR 3) in headless Edge, against the branch server on 8845.
+import os, sys, time, shutil, json
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dev
+from cdp import Browser
+out = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shots'); os.makedirs(out, exist_ok=True)
+prof = os.path.join(os.environ['TEMP'], 'vnl-edge-145'); shutil.rmtree(prof, ignore_errors=True)
+b = Browser(prof, port=9361, dpr=3)
+res = []
+def ok(c, m): res.append(bool(c)); print(('PASS ' if c else 'FAIL ') + m, flush=True)
+try:
+    b.go(dev.app_url(8845)); b.wait("!!document.querySelector('#search-body .hint')")
+    errs = b.ev("window.__errs || []")
+    ok(b.ev("!!document.getElementById('shelf-games')"), 'shelf switch present')
+    b.ev("document.getElementById('shelf-games').click()"); time.sleep(.6)
+    ok(b.ev("!document.getElementById('g-search').hidden && document.getElementById('v-search').hidden"), 'Game Shelf search shown, VN search hidden')
+    ok(b.ev("document.getElementById('tab-want-label').textContent") == 'Want to play', 'tab says Want to play')
+    b.shot(f'{out}/m1-games-home.png')
+    b.ev("(() => { const q=document.getElementById('gq'); q.value='silent hill 2'; q.dispatchEvent(new Event('input')); })()")
+    b.wait("document.querySelectorAll('#g-search-body .row[data-game]').length >= 2", 40); time.sleep(2)
+    rows = b.ev("[...document.querySelectorAll('#g-search-body .row[data-game]')].map(r => r.dataset.game + ' | ' + r.querySelector('.t').textContent + ' | ' + (r.querySelector('.m')||{}).textContent)")
+    print('rows', json.dumps(rows, ensure_ascii=False))
+    ok(any('wd:Q752835' in r for r in rows) and any('wd:Q114770599' in r for r in rows), 'original and remake are separate results')
+    b.shot(f'{out}/m2-games-search.png')
+    b.ev("document.querySelector('.row[data-game=\"wd:Q114770599\"]').click()")
+    b.wait("!!document.querySelector('#g-actions .btn')", 40); time.sleep(2.5)
+    ok(b.ev("!!document.querySelector('#g-details .shots img')"), 'remake details show screenshots')
+    b.shot(f'{out}/m3-games-details.png')
+    state = b.ev("document.querySelector('#g-actions').textContent")
+    print('actions:', state)
+    if 'Save to Want to play' in state:
+        b.ev("document.querySelector('#g-actions .btn.primary').click()"); b.wait("document.querySelector('#g-actions').textContent.includes('Waiting for PC')", 15)
+        ok(True, 'saved from details: Waiting for PC')
+    b.shot(f'{out}/m4-games-waiting.png')
+    b.ev("document.getElementById('g-details-back').click()"); time.sleep(.5)
+    b.ev("document.querySelector('.tab[data-go=want]').click()"); b.wait("document.querySelectorAll('#g-want-body .row').length > 0", 15); time.sleep(1.5)
+    print('want sub:', b.ev("document.getElementById('g-want-sub').textContent"))
+    b.shot(f'{out}/m5-games-want.png')
+    b.ev("document.querySelector('.tab[data-go=queue]').click()"); b.wait("document.querySelectorAll('#g-queue-body .row').length > 0", 15); time.sleep(1.5)
+    print('queue:', b.ev("[...document.querySelectorAll('#g-queue-body .row')].map(r=>r.textContent).slice(0,5)"))
+    b.shot(f'{out}/m6-games-queue.png')
+    b.ev("document.getElementById('shelf-vn').click()"); time.sleep(.6)
+    ok(b.ev("!document.getElementById('v-queue').hidden || !document.getElementById('v-search').hidden"), 'back on VN Library')
+    ok(b.ev("document.getElementById('tab-want-label').textContent") == 'Want to read', 'tab says Want to read again')
+    b.go(dev.app_url(8845)); time.sleep(2)
+    ok(b.ev("document.getElementById('shelf-vn').getAttribute('aria-selected')") == 'true', 'reopened on the shelf used last (VN Library)')
+    logs = [l for l in b.logs() if 'error' in json.dumps(l).lower()]
+    ok(not logs, f'no console errors {logs[:3]}')
+finally:
+    b.close()
+print(f'{sum(res)}/{len(res)} passed')

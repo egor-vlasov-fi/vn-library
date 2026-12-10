@@ -58,6 +58,12 @@ public sealed class AppSettings
     /// same page, scroll position, selected game and focus (unless you're using another app).
     /// </summary>
     public bool ReturnToLauncherOnExit { get; set; } = true;
+    /// <summary>
+    /// v1.38 "Keep game windows in order": while a game started here runs, a game window that is drawn over VN Library (when
+    /// VN Library is the active window) or stays always-on-top over the app you switched to is placed behind it. The game is
+    /// never closed, resized or minimized. Off = VN Library never touches a game's window (preview sidecar only).
+    /// </summary>
+    public bool KeepGameWindowsInOrder { get; set; } = true;
     /// <summary>v1.24 TV Mode size of menus, panels and buttons: Compact, Default (the size TV Mode always had) or Large.</summary>
     public string TvUiSize { get; set; } = "Default";
     /// <summary>v1.24 TV Mode: A on a Library cover opens a small launch menu (Play, Newest save, Controller settings); off = A plays at once.</summary>
@@ -74,6 +80,30 @@ public sealed class AppSettings
     /// <summary>v1.26 what fills TV Mode's background: Artwork (the selected game's, default), Image (<see cref="TvBackgroundImage"/>) or Theme.</summary>
     public string TvBackground { get; set; } = TvAppearance.BackgroundArtwork;
     public string? TvBackgroundImage { get; set; }
+    /// <summary>
+    /// v1.38 TV Mode "OLED Black": a true #000000 base with no wallpaper or full-screen gradient, white titles and focus
+    /// outlines, neutral grey metadata; posters and screenshots keep their colours. Takes the place of <see cref="TvBackground"/>
+    /// while on (that choice is kept for when it is switched off). Preview sidecar only.
+    /// </summary>
+    public bool TvOledBlack { get; set; }
+    /// <summary>
+    /// v1.38 TV Mode "Cinematic Lighting": a soft glow in the colours of the focused poster (carousels, Series) or of the large
+    /// screenshot (Details, gallery), close to the picture and fading into the background. Preview sidecar only.
+    /// </summary>
+    public bool TvCinematicLighting { get; set; }
+    /// <summary>
+    /// v1.39 Settings → Appearance "Hide NSFW artwork": off by default (covers and screenshots VNDB flags are shown like any other
+    /// artwork); on, they are hidden everywhere (the pre-v1.39 rule). A saved choice is always kept. Preview sidecar only.
+    /// </summary>
+    public bool HideNsfwArtwork { get; set; }
+    /// <summary>v1.40 "Start in": "Tv", "Desktop", or null (not chosen: TV Mode). --tv / --desktop override it. Preview sidecar only.</summary>
+    public string? StartupMode { get; set; }
+    /// <summary>v1.38 TV Mode idle screen (see <see cref="IdleScreen"/>): off by default. Preview sidecar only.</summary>
+    public bool TvIdleScreen { get; set; }
+    /// <summary>v1.38 minutes without input before the idle screen comes up (1 when first switched on).</summary>
+    public double TvIdleMinutes { get; set; } = IdleScreen.DefaultMinutes;
+    /// <summary>v1.38 show the last opened title as a quiet line under the idle screen's clock.</summary>
+    public bool TvIdleShowTitle { get; set; } = true;
     /// <summary>v1.26 optional welcome screen when TV Mode starts; A / Start goes to <see cref="TvWelcomeStart"/>.</summary>
     public bool TvWelcome { get; set; }
     public string? TvWelcomeImage { get; set; }
@@ -90,6 +120,37 @@ public sealed class AppSettings
     /// <summary>v1.35 Want to read Details: "Rail" (default: the title rail along the bottom) or "Single" (one title, Previous / Next);
     /// independent of <see cref="TvDetailsLayout"/> (preview sidecar only).</summary>
     public string TvWantDetailsLayout { get; set; } = "Rail";
+    /// <summary>v1.43 what A / a left click on a Want to read poster does in TV Mode: "Details" (default: the title's Details page)
+    /// or "Actions" (focus the actions panel beside the posters, as before v1.43). Preview sidecar only.</summary>
+    public string TvWantPosterAction { get; set; } = WantPosterAction.Details;
+    /// <summary>v1.43 My Profile (local only): the display name in TV Mode; null = not set ("Me"). Preview sidecar only.</summary>
+    public string? ProfileName { get; set; }
+    /// <summary>v1.43 My Profile: the avatar picture, a copy kept in the profile folder (relative path, e.g. "profile\avatar-1a2b.png");
+    /// null = the initial on a coloured circle. Preview sidecar only.</summary>
+    public string? ProfileAvatar { get; set; }
+    /// <summary>v1.44 My Profile's Favorite VN: a work key (VNDB id, or "entry:&lt;id&gt;" for an unlinked edition); null = none.</summary>
+    public string? ProfileFavorite { get; set; }
+    /// <summary>v1.44 My Profile's background: a picture copied into the profile folder (relative path); null = automatic (the
+    /// Favorite VN's artwork, or the built-in backdrop without one). <see cref="ProfileBackgroundLabel"/> says where it came from.</summary>
+    public string? ProfileBackground { get; set; }
+    public string? ProfileBackgroundLabel { get; set; }
+    /// <summary>v1.44.2 the chosen background's framing (<see cref="ProfileFraming"/>: Fill / Fit, zoom, position); null = Fill, centred.</summary>
+    public string? ProfileBackgroundFraming { get; set; }
+    /// <summary>v1.44.2 the avatar's original picture (a copy in the profile folder), so framing it again never crops the cropped copy;
+    /// null = only the round copy (<see cref="ProfileAvatar"/>) exists (avatars chosen before v1.44.2).</summary>
+    public string? ProfileAvatarSource { get; set; }
+    /// <summary>v1.44.2 the avatar's framing of <see cref="ProfileAvatarSource"/>; null = Fill, centred.</summary>
+    public string? ProfileAvatarFraming { get; set; }
+    /// <summary>v1.45 which shelf TV Mode shows: "vn" (VN Library, default) or "games" (Game Shelf). Preview sidecar only.</summary>
+    public string? ActiveShelf { get; set; }
+    /// <summary>v1.45 Game Shelf's TV page last shown (Library, Collections, Continue, WantToRead = Want to play, Discover). Preview sidecar only.</summary>
+    public string? GameTvLastPage { get; set; }
+    /// <summary>v1.45 the Game Shelf game selected last. Preview sidecar only.</summary>
+    public Guid? GameLastSelectedEntry { get; set; }
+    /// <summary>v1.45 My Profile's Favorite Game (a work key like <see cref="ProfileFavorite"/>, among Game Shelf games). Preview sidecar only.</summary>
+    public string? ProfileFavoriteGame { get; set; }
+    /// <summary>v1.48 Game Shelf › Library › Steam games: "Off" (default), "Installed" or "Owned" (All owned). Preview sidecar only.</summary>
+    public string? GameSteamView { get; set; }
     /// <summary>v1.36 TV Library sort (<see cref="TvSort.LibraryModes"/>); null = never chosen: the Library's own order (preview sidecar only).</summary>
     public string? TvLibrarySort { get; set; }
     /// <summary>v1.36 TV Want to read sort (<see cref="TvSort.WantModes"/>); null = Recently saved (preview sidecar only).</summary>

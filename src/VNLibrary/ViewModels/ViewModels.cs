@@ -205,8 +205,17 @@ public sealed class EntryViewModel : ObservableObject
         });
     }
 
+    /// <summary>v1.39 the artwork filter changed: the permitted screenshots are chosen again.</summary>
+    public void ResetGallery()
+    {
+        _gallery = null; _shotThumbs = null; _shotsRequested = false; _galleryFrom = Model.Vndb;
+        Raise(nameof(Gallery)); Raise(nameof(HasScreenshots)); Raise(nameof(ShotThumbs));
+    }
+
     // ---- v1.5: favorites and reading status ----
     public bool IsFavorite => Model.Favorite;
+    /// <summary>v1.39 a demo edition (DEMO ribbon on its poster; never counts as owning the full work).</summary>
+    public bool IsDemo => Model.IsDemo;
 
     private string _personalTags = "";
     /// <summary>v1.26 the edition's personal tags ("comfy, rainy day"); set by the window from the tag list.</summary>
@@ -374,7 +383,9 @@ public sealed class EntryViewModel : ObservableObject
     public bool BannerIsFit => !BannerFromCover && Model.BannerFraming?.Fit == ArtFit.Fit;
 
     private ImageSource? _cover;
-    public ImageSource? Cover { get => _cover; private set => Set(ref _cover, value); }
+    public ImageSource? Cover { get => _cover; private set { if (Set(ref _cover, value)) Raise(nameof(HasRealCover)); } }
+    /// <summary>v1.48 a cover of the game's own (not the placeholder): TV Details shows it beside the title.</summary>
+    public bool HasRealCover => _cover is not null && !ReferenceEquals(_cover, _coverPlaceholder);
     private ImageSource? _coverPlaceholder;
     /// <summary>v1.25: the cover is the generated title placeholder (no artwork file yet).</summary>
     public bool CoverIsPlaceholder => _cover is not null && ReferenceEquals(_cover, _coverPlaceholder);
@@ -446,7 +457,7 @@ public sealed class EntryViewModel : ObservableObject
                                   nameof(LastPlayedUtc), nameof(LastPlayedSort), nameof(HasBeenPlayed), nameof(LastPlayedText), nameof(EditionSourceText), nameof(CardMeta), nameof(ControllerShort),
                                   nameof(EditionSubtitle), nameof(HasEditionSubtitle), nameof(PlayedText), nameof(HasPlayedText), nameof(LastPlayedLong), nameof(HasLastPlayed),
                                   nameof(HasPlayLineSeparator), nameof(HasPlayLine), nameof(LastPlayedExact), nameof(ContinueMeta), nameof(LanguagesLine), nameof(HasLanguagesLine), nameof(LanguagesLabel), nameof(LanguagesPrefix), nameof(WorkLanguagesLead), nameof(WorkLanguagesRest), nameof(HasWorkLanguages), nameof(WorkLanguagesPrefix), nameof(EditionLanguages), nameof(HasEditionLanguages),
-                                  nameof(IsFavorite), nameof(IsPinned), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip),
+                                  nameof(IsFavorite), nameof(IsDemo), nameof(IsPinned), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip),
                                   nameof(StatusLabel), nameof(ReadingNote), nameof(HasNote), nameof(NoteActionText), nameof(RecentMeta),
                                   nameof(PlatformText), nameof(EditionIsGeneric), nameof(DetailsEditionText), nameof(PlayInfoText), nameof(HasPlayInfo),
                                   nameof(CoverPlayText), nameof(HasCoverPlayText), nameof(PlaySourceText), nameof(PlayInfoTooltip), nameof(PlayFromSteam),
@@ -499,9 +510,23 @@ public sealed class EntryViewModel : ObservableObject
 /// <summary>Rail destinations that change the center column. Settings opens its own window.</summary>
 public enum LibraryPage { Library, Continue, WantToRead }
 
+/// <summary>v1.45 the shown shelf's entries; <see cref="ReplaceAll"/> swaps shelves with one Reset instead of an event per item.</summary>
+public sealed class EntryCollection : ObservableCollection<EntryViewModel>
+{
+    public void ReplaceAll(IEnumerable<EntryViewModel> items)
+    {
+        CheckReentrancy();
+        Items.Clear();
+        foreach (var i in items) Items.Add(i);
+        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+        OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+    }
+}
+
 public sealed class MainViewModel : ObservableObject
 {
-    public ObservableCollection<EntryViewModel> Entries { get; } = new();
+    public EntryCollection Entries { get; } = new();
     public ICollectionView View { get; }
     /// <summary>v1.15 Continue tab: up to five recently played editions, newest first (see <see cref="RecentPlays"/>).</summary>
     public ObservableCollection<EntryViewModel> Recent { get; } = new();

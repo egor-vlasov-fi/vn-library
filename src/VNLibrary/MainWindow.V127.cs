@@ -43,7 +43,8 @@ public partial class MainWindow
     private Guid? _tvColLast;
 
     private TvTab CurrentTvTab =>
-        DiscoverOpen ? TvTab.Discover
+        GsPageShown ? _gsTab!.Value // v1.45 Game Shelf's Want to play / Discover
+        : DiscoverOpen ? TvTab.Discover
         : TvCollectionsOpen || (_tvPage == LibraryPage.Library && (_tvColSub || _vm.HasActiveCollection)) ? TvTab.Collections
         : _tvPage switch { LibraryPage.Continue => TvTab.Continue, LibraryPage.WantToRead => TvTab.Want, _ => TvTab.Library };
 
@@ -56,6 +57,7 @@ public partial class MainWindow
     {
         TvTab.Collections => "My Collections", TvTab.Continue => "Continue", TvTab.Want => "Want to read", TvTab.Discover => "Discover", _ => "Library",
     };
+    private string TvTabTitle(TvTab t) => GamesActive && t == TvTab.Want ? "Want to play" : TvTabName(t); // v1.45
 
     private static int TvTabIndex(TvTab t) => Array.IndexOf(TvTabOrder, t);
 
@@ -76,6 +78,9 @@ public partial class MainWindow
         var from = CurrentTvTab;
         var swTab = System.Diagnostics.Stopwatch.StartNew(); // v1.30 hitch measurement
         if (TvDetailsOpen) CloseTvDetails("page changed", refocus: false, animate: false);
+        if (GsDetailsOpen) CloseGsDetails("page changed", refocus: false); // v1.45
+        if (GamesActive && tab is TvTab.Want or TvTab.Discover) { ShowGsPage(tab, how); WatchTvFrames($"{TvTabName(from)} → {TvTabName(CurrentTvTab)} ({how})", swTab); return; } // v1.45 Game Shelf's own pages
+        if (GsPageShown) { HideGsPage(); _tvPage = LibraryPage.Library; }
         switch (tab)
         {
             case TvTab.Collections:
@@ -123,7 +128,7 @@ public partial class MainWindow
     {
         var cur = CurrentTvTab;
         foreach (var t in TvTabOrder) TvTabButton(t).Tag = t == cur ? "active" : "";
-        if (_tv && !TvWelcomeOpen) RememberTvPage(cur switch { TvTab.Collections => "Collections", TvTab.Discover => "Discover", _ => _tvPage.ToString() }); // where I left off
+        if (_tv && !TvWelcomeOpen) RememberTvPage(cur switch { TvTab.Collections => "Collections", TvTab.Discover => "Discover", TvTab.Want when GsPageShown => "WantToRead", _ => _tvPage.ToString() }); // where I left off
         UpdateTvGlyphs();
     }
 
@@ -143,7 +148,7 @@ public partial class MainWindow
             lb.Visibility = lb.Content is null ? Visibility.Collapsed : Visibility.Visible;
             rb.Content = _tvPadPrompts && next ? PadGlyph("RB") : null;
             rb.Visibility = rb.Content is null ? Visibility.Collapsed : Visibility.Visible;
-            b.ToolTip = TvTabName(t) + (prev ? (_tvPadPrompts ? " (LB)" : " (Ctrl+Shift+Tab)") : next ? (_tvPadPrompts ? " (RB)" : " (Ctrl+Tab)") : "");
+            b.ToolTip = TvTabTitle(t) + (prev ? (_tvPadPrompts ? " (LB)" : " (Ctrl+Shift+Tab)") : next ? (_tvPadPrompts ? " (RB)" : " (Ctrl+Tab)") : "");
         }
         FitTvHeader();
     }
@@ -171,7 +176,7 @@ public partial class MainWindow
             if (room <= 0) return;
             if (Math.Abs(room - _tvHeaderRoom) < 1 && _tvHeaderGlyphs == GlyphKey()) return; // nothing changed
             _tvHeaderRoom = room; _tvHeaderGlyphs = GlyphKey();
-            UIElement[] steps = [TvBrandText, TvSettingsText, TvClock, TvDesktopText];
+            UIElement[] steps = [TvBrandText, TvSettingsText, TvClock, TvDesktopText, TvPhoneSyncText, TvWindowButton, TvDesktopButton]; // v1.46 then whole buttons with other routes: Window (≡ Menu anywhere), Desktop Mode (B › Exit TV Mode, F11); before, at 1080p Large it was cut off the edge // v1.46 the sync label goes last (its phone icon stays)
             foreach (var s in steps) s.Visibility = Visibility.Visible;
             TvBrandRule.Margin = new Thickness(36, 0, 24, 0);
             int hidden = 0;
@@ -315,7 +320,8 @@ public partial class MainWindow
             if (item.Children[0] is not Button { DataContext: Views.DiscoverRow r, Content: Grid face } || face.Children.OfType<Border>().FirstOrDefault(x => x.Tag is "badge") is not Border badge) continue;
             var mine = LibraryEditionsOf(r.Result.Vn.Id);
             int q = mine.Select(m => _queue.IndexOf(m.Id)).Where(i => i >= 0).DefaultIfEmpty(-1).Min();
-            string? text = q >= 0 ? $"Play Next #{q + 1}" : saved.Contains(r.Result.Vn.Id) ? "Saved" : r.Owned || mine.Count > 0 ? "In your library" : null;
+            bool full = mine.Any(m => !m.Model.IsDemo); // v1.39 a demo isn't the work
+            string? text = q >= 0 ? $"Play Next #{q + 1}" : saved.Contains(r.Result.Vn.Id) ? "Saved" : full || (r.Owned && mine.Count == 0) ? "In your library" : mine.Count > 0 ? "Demo in library" : null;
             ((TextBlock)badge.Child).Text = text ?? "";
             badge.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -550,7 +556,7 @@ public partial class MainWindow
         }
         rows.Add(new(null, false, "Details", false, "Details: synopsis, screenshots and actions", () => Dispatcher.BeginInvoke(() => OpenTvDiscoverDetails(r, "actions menu"), DispatcherPriority.Loaded)) { Glyph = "\uE946", Key = "details" }); // v1.30
         rows.Add(new(null, false, "Open on VNDB", false, "Open on VNDB in the browser", () => { d.OpenOnVndb(r); Back(); }) { Glyph = "", Key = "vndb" });
-        string sub = r.Reason + (mine.Count > 0 ? " · In your library" : "");
+        string sub = r.Reason + (mine.Any(m => !m.Model.IsDemo) ? " · In your library" : mine.Count > 0 ? " · Demo in library" : "");
         Log.Info($"TV Discover: actions for {r.Result.Vn.Id} '{r.Title}' ({(saved ? "saved" : "not saved")}, {mine.Count} edition(s) owned)");
         OpenTvSheet(r.Title, sub, rows, anchor, "discover suggestion", focusKey: focusKey, onCancel: Back, width: TvMenuWidth);
     }

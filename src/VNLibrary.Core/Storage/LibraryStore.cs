@@ -92,14 +92,46 @@ public sealed class LibraryStore
     }
 
     /// <summary>v1.21 Want to read (sidecar only; library.json never has it, so no build's save can drop it).</summary>
+    /// <summary>v1.44 the saved works as last read or written. Reading them meant deserializing every item (synopses, releases,
+    /// screenshots: ~500 KB) on each call, and the UI asks many times per page (6 times per Details open). Items are immutable
+    /// records (their lists are never changed in place), so callers share them; each gets its own list.</summary>
+    private List<WantToReadItem>? _want;
+
     public List<WantToReadItem> LoadWantToRead()
     {
-        lock (_sidecarLock) return Sidecar.ReadWantToRead();
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { lock (_sidecarLock) return [.. (_want ??= Sidecar.ReadWantToRead())]; }
+        finally { PerfCounters.Add(ref PerfCounters.WantReads, ref PerfCounters.WantReadTicks, t0); }
     }
 
     public void SaveWantToRead(IEnumerable<WantToReadItem> items)
     {
-        lock (_sidecarLock) { Sidecar.WriteWantToRead(items); Sidecar.Save(); }
+        lock (_sidecarLock) { var list = items.ToList(); Sidecar.WriteWantToRead(list); _want = AsRead(list); Sidecar.Save(); }
+    }
+
+    /// <summary>v1.44 what reading the list back would give (the same records: ids normalized, the first of each work kept), so a
+    /// save doesn't cost a full read afterwards and unchanged items keep their written form.</summary>
+    private static List<WantToReadItem> AsRead(IEnumerable<WantToReadItem> items)
+    {
+        var list = new List<WantToReadItem>();
+        var seen = new HashSet<string>();
+        foreach (var i in items)
+            if (WantToRead.NormalizeId(i.VnId) is { } id && seen.Add(id)) list.Add(i.VnId == id ? i : i with { VnId = id });
+        return list;
+    }
+
+    /// <summary>v1.44 read, change and save the saved works in one step under the store's lock (safe from a background thread: no
+    /// other change can land between the read and the write). Returns the list as saved.</summary>
+    public List<WantToReadItem> UpdateWantToRead(Func<List<WantToReadItem>, List<WantToReadItem>> change)
+    {
+        lock (_sidecarLock)
+        {
+            var list = change([.. (_want ??= Sidecar.ReadWantToRead())]);
+            Sidecar.WriteWantToRead(list);
+            _want = AsRead(list);
+            Sidecar.Save();
+            return list;
+        }
     }
 
     // ---- v1.26 personal tags, saved filters, user smart collections (preview-data.json only) ----
@@ -113,7 +145,7 @@ public sealed class LibraryStore
     public System.Text.Json.Nodes.JsonNode? RawSection(string section) { lock (_sidecarLock) return Sidecar.Raw(section); }
     public void SetRawSections(IReadOnlyDictionary<string, System.Text.Json.Nodes.JsonNode?> sections)
     {
-        lock (_sidecarLock) { foreach (var (k, v) in sections) Sidecar.SetRaw(k, v); Sidecar.Save(); }
+        lock (_sidecarLock) { foreach (var (k, v) in sections) Sidecar.SetRaw(k, v); _want = null; Sidecar.Save(); }
     }
     public void SaveNamed(string section, IEnumerable<NamedFilter> items) { lock (_sidecarLock) { Sidecar.WriteNamed(section, items); Sidecar.Save(); } }
 
@@ -219,4 +251,19 @@ public sealed class LibraryStore
         try { if (File.Exists(path)) File.Delete(path); }
         catch (Exception ex) { Log.Warn($"Could not delete {path}: {ex.Message}"); }
     }
+}
+
+/// <summary>v1.44 perf diagnostics: how often (and how long) the hot paths read Want to read and save preview-data.json. Read by the
+/// app's open timings (difference before / after); no behaviour depends on them.</summary>
+public static class PerfCounters
+{
+    public static long WantReads, WantReadTicks, SidecarSaves, SidecarSaveTicks;
+    public static void Add(ref long count, ref long ticks, long startTimestamp)
+    {
+        Interlocked.Increment(ref count);
+        Interlocked.Add(ref ticks, System.Diagnostics.Stopwatch.GetTimestamp() - startTimestamp);
+    }
+    public static double Ms(long ticks) => ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+    public static (long WantReads, long WantTicks, long Saves, long SaveTicks) Snapshot() =>
+        (Interlocked.Read(ref WantReads), Interlocked.Read(ref WantReadTicks), Interlocked.Read(ref SidecarSaves), Interlocked.Read(ref SidecarSaveTicks));
 }

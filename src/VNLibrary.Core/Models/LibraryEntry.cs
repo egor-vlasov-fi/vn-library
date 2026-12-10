@@ -121,6 +121,12 @@ public sealed class LibraryEntry
     /// editions, off for Steam editions (which use Steam's own screenshot key).
     /// </summary>
     public bool? CaptureWithVnLibrary { get; set; }
+    /// <summary>v1.39 demo or full game (see <see cref="DemoInfo"/>); null = not checked yet (treated as the full game).</summary>
+    public DemoInfo? Demo { get; set; }
+
+    /// <summary>v1.39 this edition is a demo: it keeps its own launch and play time but never counts as owning the full work.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsDemo => Demo?.IsDemo ?? false;
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool EffectiveCapture => CaptureWithVnLibrary ?? Source == EntrySource.Local;

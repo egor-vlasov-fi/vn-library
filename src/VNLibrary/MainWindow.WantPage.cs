@@ -29,6 +29,9 @@ public sealed class WantCard : ObservableObject
     /// <summary>v1.37 the Details rail's poster (460 px), decoded once per card. A card is rebuilt whenever its cover or poster changes
     /// (ReloadWant), so this never goes stale; before, every Details open decoded every saved poster again (~150 ms for 20 at 4K).</summary>
     public ImageSource? DdCover { get { if (!_ddCoverDone) { _ddCover = Services.Wishlist.Cover(Item, 460); _ddCoverDone = true; } return _ddCover; } }
+    /// <summary>v1.38 the Details poster decoded ahead of time off the UI thread (frozen); ignored once the card has one.</summary>
+    public void SetDdCover(ImageSource? cover) { if (!_ddCoverDone) { _ddCover = cover; _ddCoverDone = true; } }
+    public bool DdCoverReady => _ddCoverDone;
     public string Title => Item.Title;
     public string VnId => Item.VnId;
     /// <summary>No cover to show (hidden by the content filter, not cached yet, or none on VNDB): a quiet title tile instead.</summary>
@@ -113,7 +116,40 @@ public partial class MainWindow
     {
         if (_wantReloading) return;
         _wantInstalled = null;
-        Dispatcher.BeginInvoke(() => { ReloadWant(_wantSelectedId, keepScroll: true); RefreshWantDetails(); });
+        // v1.44 off screen, nothing is rebuilt now: showing the page reloads it (a phone import or refresh used to rebuild every card
+        // and the shown title's panel under the page the user was on)
+        if (!WantPageShown) { Log.Info("Want to read changed while its page is hidden: rebuilt when it is shown"); return; }
+        void Reload() { ReloadWant(_wantSelectedId, keepScroll: true); RefreshWantDetails(); }
+        // v1.44 a change nobody pressed for (a background refresh finishing) rebuilds the page once the controller / keyboard has
+        // rested: it used to land 300–400 ms after a press, in the middle of the next move (a 50–60 ms hitch). The user's own
+        // changes still show at once.
+        if (Wishlist.BackgroundChange) WhenInputRests(Reload, "Want to read changed in the background");
+        else Dispatcher.BeginInvoke(Reload);
+    }
+
+    private DispatcherTimer? _restTimer;
+    private readonly List<(Action Run, string What)> _afterRest = [];
+
+    /// <summary>v1.44 run <paramref name="run"/> when no controller command or key / mouse input came for 450 ms (at most 3 s later).</summary>
+    private void WhenInputRests(Action run, string what)
+    {
+        _afterRest.Add((run, what));
+        long queued = Environment.TickCount64;
+        if (_restTimer is not null) return;
+        _restTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(60) };
+        _restTimer.Tick += (_, _) =>
+        {
+            long now = Environment.TickCount64;
+            long lastPad = Services.PadNavigator.LastCommandTick;
+            uint lastOs = Services.WindowActivation.LastInputTick();
+            long osAgo = unchecked((uint)Environment.TickCount - lastOs);
+            bool quiet = now - lastPad >= 450 && osAgo >= 450;
+            if (!quiet && now - queued < 3000) return;
+            _restTimer!.Stop(); _restTimer = null;
+            var todo = _afterRest.ToList(); _afterRest.Clear();
+            foreach (var (r, w) in todo.DistinctBy(x => x.What)) r();
+        };
+        _restTimer.Start();
     }
 
     /// <summary>v1.31 Details open on a saved title: the shown row follows the saved data (new poster or background, removed).</summary>
@@ -155,7 +191,8 @@ public partial class MainWindow
         {
             var focusId = (PadNavigator.FocusOf(this) as FrameworkElement)?.DataContext is WantCard fc ? fc.VnId : null;
             var items = SortedWishlist(); // v1.36 the chosen order (Details' rail and Previous / Next follow it)
-            var old = _wantCards.ToDictionary(c => c.VnId);
+            var old = _wantCoversStale ? new Dictionary<string, WantCard>() : _wantCards.ToDictionary(c => c.VnId); // v1.39 the artwork filter changed
+            _wantCoversStale = false;
             _wantCards.Clear();
             foreach (var i in items)
             {
@@ -175,6 +212,38 @@ public partial class MainWindow
                 Dispatcher.BeginInvoke(() => { if (WantPageShown && PadNavigator.FocusOf(this) is not FrameworkElement { IsVisible: true }) FocusWantCard(pick); }, DispatcherPriority.Loaded);
         }
         finally { _wantReloading = false; }
+        PrewarmWantPosters();
+    }
+
+    private int _wantPrewarmVer;
+
+    /// <summary>
+    /// v1.38: the 460 px Details posters are decoded in the background as soon as the shelf is loaded, so the first Details
+    /// open doesn't decode them on the UI thread (measured: 136–141 ms of a 260–275 ms first open with 20 saved titles).
+    /// Only plain VNDB covers (a frozen bitmap straight from the file); a user's own framed poster is still made on first
+    /// use on the UI thread. A card rebuilt meanwhile simply doesn't get the stale picture.
+    /// </summary>
+    private void PrewarmWantPosters()
+    {
+        int ver = ++_wantPrewarmVer;
+        var todo = _wantCards.Where(c => !c.DdCoverReady && c.Item.PosterArt is null && !c.Item.CoverHidden && c.Item.CoverFile is not null)
+            .Select(c => (Card: c, File: System.IO.Path.Combine(S.Paths.Root, c.Item.CoverFile!))).ToList();
+        if (todo.Count == 0) return;
+        Task.Run(() =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int done = 0;
+            foreach (var (card, file) in todo)
+            {
+                if (ver != _wantPrewarmVer) return;
+                System.Windows.Media.Imaging.BitmapSource? bmp;
+                try { bmp = Art.LoadCover(file, 460); } catch { continue; }
+                if (bmp is null || !bmp.IsFrozen) continue;
+                done++;
+                Dispatcher.BeginInvoke(() => { if (_wantCards.Contains(card)) card.SetDdCover(bmp); }, DispatcherPriority.Background);
+            }
+            Log.Info($"Want to read: {done} Details poster(s) decoded ahead in the background in {sw.ElapsedMilliseconds} ms");
+        });
     }
 
     private void UpdateWantVisibility()
@@ -194,19 +263,29 @@ public partial class MainWindow
     {
         var lib = _vm.Entries.Select(x => x.Model).ToList();
         var matches = WantToRead.Match(i, lib);
-        var importable = i.SteamAppIds.Count > 0 ? WantToRead.InstalledNotImported(i, WantInstalled(), lib) : new List<int>();
+        var importable = i.FullSteamAppIds.Count > 0 ? WantToRead.InstalledNotImported(i, WantInstalled(), lib) : new List<int>();
         return (matches, importable);
     }
+
+    /// <summary>v1.39 the full editions among the matches (a demo never counts as owning the work).</summary>
+    private static List<WantLibraryMatch> WantFull(List<WantLibraryMatch> matches) => matches.Where(m => !m.Demo).ToList();
 
     private void UpdateWantState(WantCard c)
     {
         var (matches, importable) = WantLinks(c.Item);
-        c.InLibrary = matches.Count > 0;
-        c.StateText = matches.Count > 0 ? (matches.Count == 1 ? "In your library" : $"In your library ({matches.Count} editions)")
+        var full = WantFull(matches);
+        int demos = matches.Count - full.Count;
+        c.InLibrary = full.Count > 0;
+        c.StateText = full.Count > 0 ? (full.Count == 1 ? "In your library" : $"In your library ({full.Count} editions)")
             : importable.Count > 0 ? "Installed on Steam · not imported"
-            : c.Item.SteamAppIds.Count > 0 ? "On Steam"
+            : demos > 0 ? "Demo in library"
+            : WantStoreApp(c.Item, matches) is not null ? "On Steam"
             : c.Item.DetailsUtc is null ? "Details not fetched yet" : "Saved";
     }
+
+    /// <summary>v1.39 the page's main action for a saved work (demos don't count as the work; the store page is the full game's).</summary>
+    private WantPrimary WantPrimaryFor(WantToReadItem i, List<WantLibraryMatch> matches, List<int> importable) =>
+        WantPage.Primary(WantFull(matches).Count, importable.Count, WantStoreApp(i, matches) is null ? 0 : 1);
 
     // ---------- Selection ----------
 
@@ -230,11 +309,14 @@ public partial class MainWindow
         _wantSelectedId = c.VnId;
         var i = c.Item;
         var (matches, importable) = WantLinks(i);
+        PrimeWantSteamKinds(i, () => { if (ReferenceEquals(_want, c)) ShowWant(c, keepScroll: true); }); // v1.39 a demo's full game (Steam's cache)
         UpdateWantState(c);
-        var primary = WantPage.Primary(matches.Count, importable.Count, i.SteamAppIds.Count);
+        var primary = WantPrimaryFor(i, matches, importable);
+        int fullCount = WantFull(matches).Count;
+        var store = WantStoreApp(i, matches);
         var (ptext, pglyph) = primary switch
         {
-            WantPrimary.OpenInLibrary => (matches.Count == 1 ? "Open in Library" : "Open in Library (first edition)", ""),
+            WantPrimary.OpenInLibrary => (fullCount == 1 ? "Open in Library" : "Open in Library (first edition)", ""),
             WantPrimary.ImportFromSteam => ("Import from Steam…", ""),
             WantPrimary.ViewOnSteam => ("View on Steam", ""),
             _ => ("Open on VNDB", ""),
@@ -265,8 +347,9 @@ public partial class MainWindow
         WantFactsText.Visibility = WantFactsText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         BuildWantLibrarySection(c, matches, importable);
         WantVndbButton.Visibility = primary == WantPrimary.OpenOnVndb ? Visibility.Collapsed : Visibility.Visible;
-        WantSteamNote.Text = i.SteamAppIds.Count > 0
-            ? $"Steam store page from VNDB's release data (AppID {string.Join(", ", i.SteamAppIds)}). VN Library doesn't check price or availability."
+        WantSteamNote.Text = store is int sa
+            ? $"Steam store page of the full game (AppID {sa}{(i.FullSteamAppIds.Contains(sa) ? ", from VNDB's release data" : ", Steam's full game for the demo")}).{(i.TrialSteamAppIds.Count > 0 ? $" The demo (AppID {string.Join(", ", i.TrialSteamAppIds)}) isn't used as the work's page." : "")} VN Library doesn't check price or availability."
+            : i.TrialSteamAppIds.Count > 0 ? $"VNDB lists only a demo on Steam (AppID {string.Join(", ", i.TrialSteamAppIds)})."
             : i.DetailsUtc is null ? "" : "VNDB lists no Steam release for this work.";
         WantSteamNote.Visibility = WantSteamNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         WantDescriptionText.Text = i.Description is { Length: > 0 } d ? d : synopsis;
@@ -296,7 +379,33 @@ public partial class MainWindow
             if (_tv) UpdateTvArt(); else UpdateHero();
         }
         Log.Info($"Want to read: showing {i.VnId} '{i.Title}' ({c.StateText}; primary {primary})");
-        if (i.DetailsUtc is null && WantPageShown) _ = WantFetch(c, auto: true);
+        // v1.39 also: a cover the artwork filter used to hide (never downloaded) is fetched once now that it may be shown
+        bool coverMissing = i.CoverFile is null && i.ImageUrl is not null && !i.CoverHidden && i.PosterArt is null;
+        if ((i.DetailsUtc is null || i.NeedsReleaseTypes || coverMissing) && WantPageShown && !_wantTypesAsked.Contains(i.VnId))
+        {
+            if (i.DetailsUtc is not null) _wantTypesAsked.Add(i.VnId); // v1.39 once per session: release types (demo or full) for saved data
+            _ = WantFetch(c, auto: true);
+        }
+    }
+
+    private readonly HashSet<string> _wantTypesAsked = new();
+    private bool _wantCoversStale;
+
+    /// <summary>
+    /// v1.39 Settings → Appearance → Hide NSFW artwork changed: posters, screenshot galleries and backdrops follow at once
+    /// (Discover searches again the next time it opens, so its covers follow too).
+    /// </summary>
+    public void OnArtFilterChanged()
+    {
+        foreach (var vm in _vm.Entries) vm.ResetGallery();
+        _wantCoversStale = true;
+        _wantTypesAsked.Clear();
+        _discoverKey = "";
+        _seriesCards.Clear();
+        ReloadWant(_wantSelectedId, keepScroll: true);
+        _heroKey = null;
+        if (_tv) UpdateTvArt(); else UpdateHero();
+        Log.Info($"Artwork filter: Hide NSFW artwork {(ArtFilter.HideNsfw ? "on" : "off")}; galleries, Want to read posters and backdrops refreshed");
     }
 
     private static string Facts(WantToReadItem i)
@@ -315,17 +424,25 @@ public partial class MainWindow
         foreach (var m in matches)
         {
             string how = m.Kind switch { WantLinkKind.VndbLink => "linked to this VNDB work", WantLinkKind.SteamAppId => "the Steam release VNDB lists", _ => "you connected it" };
-            lines.Add($"{m.Title}{(m.Edition is { Length: > 0 } ed ? $" ({ed})" : "")}: {how}.");
+            lines.Add($"{m.Title}{(m.Edition is { Length: > 0 } ed ? $" ({ed})" : "")}: {(m.Demo ? "a demo of this work (not the full game), " : "")}{how}.");
             var id = m.EntryId;
-            WantLibraryActions.Children.Add(WantActionButton($"Open {m.Title}{(m.Edition is { Length: > 0 } e2 ? $" ({e2})" : "")}", "", "wopen", () => OpenLibraryEntry(id, "Want to read")));
+            WantLibraryActions.Children.Add(WantActionButton($"Open {(m.Demo ? "demo " : "")}{m.Title}{(m.Edition is { Length: > 0 } e2 ? $" ({e2})" : "")}", "", "wopen", () => OpenLibraryEntry(id, "Want to read")));
+            WantLibraryActions.Children.Add(WantActionButton($"Unlink {m.Title}", "", "wunlink", () => WantUnlink(i.VnId, id),
+                tip: "Detach this library entry from the saved title. Both stay, with their artwork and play time."));
+        }
+        foreach (var u in WantUnlinked(i))
+        {
+            var uid = u.Id;
+            lines.Add($"{u.Title}: unlinked by you.");
+            WantLibraryActions.Children.Add(WantActionButton($"Relink {u.Title}", "", "wrelink", () => WantRelink(i.VnId, uid)));
         }
         foreach (var app in importable)
         {
             lines.Add($"Installed on Steam (AppID {app}) but not in VN Library yet.");
             WantLibraryActions.Children.Add(WantActionButton($"Import from Steam (AppID {app})…", "", "wimport", () => WantImportSteam(app)));
         }
-        if (matches.Count == 0 && importable.Count == 0)
-            lines.Add(i.SteamAppIds.Count > 0 ? "Not in your library, and no installed Steam copy was found." : "Not in your library.");
+        if (WantFull(matches).Count == 0 && importable.Count == 0)
+            lines.Add(matches.Count > 0 ? "Only a demo is in your library; the full game isn't." : i.FullSteamAppIds.Count > 0 ? "Not in your library, and no installed Steam copy was found." : "Not in your library.");
         WantLibraryActions.Children.Add(WantActionButton("Choose game executable…", "", "wlocal", WantAddLocal,
             tip: "For a copy you have outside Steam: the normal Add local edition flow, with this title and VNDB link filled in"));
         WantLibraryText.Text = string.Join("\n", lines);
@@ -359,7 +476,7 @@ public partial class MainWindow
         c = c is not null && _wantCards.Contains(c) ? c : _want is { } w && _wantCards.Contains(w) ? w : _wantCards.FirstOrDefault();
         if (c is null)
         {
-            var empty = _tv ? (FrameworkElement)TvWantDiscoverButton : WantDiscoverButton;
+            var empty = _tv ? WantFiltering ? TvWantSearchBox : (FrameworkElement)TvWantDiscoverButton : WantDiscoverButton; // v1.40 no matches: the query
             PadNavigator.SetFocus(empty);
             if (_tv) OnTvFocus(empty);
             return false;
@@ -409,23 +526,76 @@ public partial class MainWindow
     private void TvWantCover_Click(object sender, RoutedEventArgs e)
     {
         // A on a TV poster: to the work's main action (a second A runs it), so a press never opens a browser by itself.
-        if ((sender as FrameworkElement)?.DataContext is WantCard c) { ShowWant(c, keepScroll: true); PadNavigator.SetFocus(TvWantPrimary); TvReveal(TvWantPrimary); QueueTvHints(); }
+        // v1.43 Settings › TV Mode › Want to read poster action: "Open Details" (default) opens the title's Details page instead;
+        // "Focus actions panel" keeps the behaviour above. Both only show things: nothing launches or opens a browser on this press.
+        if ((sender as FrameworkElement)?.DataContext is not WantCard c) return;
+        string how = InputManager.Current.MostRecentInputDevice is MouseDevice ? "left click" : "A";
+        ShowWant(c, keepScroll: true);
+        if (WantPosterAction.OpensDetails(S.Settings.TvWantPosterAction) && _tv)
+        {
+            Log.Info($"TV Want to read: poster {c.VnId} '{c.Title}' ({how}) → Details (poster action: Open Details)");
+            OpenWantDetails(c, $"poster, {how}");
+            return;
+        }
+        Log.Info($"TV Want to read: poster {c.VnId} '{c.Title}' ({how}) → actions panel (poster action: Focus actions panel)");
+        PadNavigator.SetFocus(TvWantPrimary); TvReveal(TvWantPrimary); QueueTvHints();
     }
 
     // ---------- Actions ----------
 
-    private void WantPrimary_Click(object sender, RoutedEventArgs e)
+    private async void WantPrimary_Click(object sender, RoutedEventArgs e)
     {
         if (_want is not { } c) return;
         var i = c.Item;
         var (matches, importable) = WantLinks(i);
-        switch (WantPage.Primary(matches.Count, importable.Count, i.SteamAppIds.Count))
+        switch (WantPrimaryFor(i, matches, importable))
         {
-            case WantPrimary.OpenInLibrary: OpenLibraryEntry(matches[0].EntryId, "Want to read: primary"); break;
+            case WantPrimary.OpenInLibrary: OpenLibraryEntry(WantFull(matches)[0].EntryId, "Want to read: primary"); break;
             case WantPrimary.ImportFromSteam: WantImportSteam(importable[0]); break;
-            case WantPrimary.ViewOnSteam: WantOpenUrl(WantToRead.SteamStoreUrl(i.SteamAppIds[0]), "store.steampowered.com"); break;
+            case WantPrimary.ViewOnSteam: await WantViewOnSteam(c, "primary"); break;
             default: WantOpenUrl(i.VndbUrl, "vndb.org"); break;
         }
+    }
+
+    /// <summary>
+    /// v1.39 View on Steam opens the full game's store page. Saved data without release types gets them first (one quick update,
+    /// so a demo listed first isn't opened by mistake); offline, the best guess from what is saved is used.
+    /// </summary>
+    private async Task WantViewOnSteam(WantCard c, string how)
+    {
+        var i = c.Item;
+        if (i.NeedsReleaseTypes && !Wishlist.IsFetching(i.VnId))
+        {
+            Log.Info($"Want to read: release types for {i.VnId} fetched before View on Steam");
+            var (outcome, item, _) = await Wishlist.RefreshAsync(i.VnId);
+            if (item is not null) i = item;
+            Log.Info($"Want to read: release types for {i.VnId}: {outcome}");
+        }
+        var store = WantStoreApp(i);
+        Log.Info($"Want to read: View on Steam for {i.VnId} ({how}) → {(store is int s ? $"AppID {s}" : "no full-game page known")}; VNDB AppIDs full [{string.Join(",", i.FullSteamAppIds)}], demo [{string.Join(",", i.TrialSteamAppIds)}]");
+        if (store is int app) WantOpenUrl(WantToRead.SteamStoreUrl(app), "store.steampowered.com");
+        else _vm.SetStatus($"No Steam store page of the full “{i.Title}” is known; VNDB lists only a demo there.");
+    }
+
+    /// <summary>v1.39 library entries the user unlinked from this work that still exist (for Relink).</summary>
+    private List<EntryViewModel> WantUnlinked(WantToReadItem i) =>
+        i.UnlinkedEntries.Select(id => _vm.Entries.FirstOrDefault(x => x.Id == id)).OfType<EntryViewModel>().ToList();
+
+    /// <summary>v1.39 Unlink from library: the saved title and the entry both stay (artwork, play time); remembered through updates and restarts.</summary>
+    private void WantUnlink(string vnId, Guid entryId)
+    {
+        var title = _vm.Entries.FirstOrDefault(x => x.Id == entryId)?.Title ?? entryId.ToString();
+        Wishlist.Unlink(vnId, entryId);
+        ReloadWant(vnId, keepScroll: true);
+        _vm.SetStatus($"“{title}” is no longer linked to this saved title. Both are kept; Relink it from Manage saved title.");
+    }
+
+    private void WantRelink(string vnId, Guid entryId)
+    {
+        var title = _vm.Entries.FirstOrDefault(x => x.Id == entryId)?.Title ?? entryId.ToString();
+        Wishlist.Relink(vnId, entryId);
+        ReloadWant(vnId, keepScroll: true);
+        _vm.SetStatus($"“{title}” is linked to this saved title again.");
     }
 
     private void WantVndb_Click(object sender, RoutedEventArgs e) { if (_want is { } c) WantOpenUrl(c.Item.VndbUrl, "vndb.org"); }
@@ -454,10 +624,14 @@ public partial class MainWindow
         if (_want is not { } c) return;
         var i = c.Item;
         var (matches, importable) = WantLinks(i);
+        var full = WantFull(matches);
         var actions = new List<(string Label, string Glyph, Action Run, bool Primary)>();
-        foreach (var m in matches) { var id = m.EntryId; actions.Add(($"Open {m.Title}{(m.Edition is { Length: > 0 } ed ? $" ({ed})" : "")} in Library", "", () => OpenLibraryEntry(id, "Want to read menu"), true)); }
-        foreach (var app in importable) actions.Add(($"Import from Steam (AppID {app})…", "", () => WantImportSteam(app), matches.Count == 0));
-        if (i.SteamAppIds.Count > 0) actions.Add(("View on Steam", "", () => WantOpenUrl(WantToRead.SteamStoreUrl(i.SteamAppIds[0]), "store.steampowered.com"), false));
+        foreach (var m in matches) { var id = m.EntryId; actions.Add(($"Open {(m.Demo ? "demo " : "")}{m.Title}{(m.Edition is { Length: > 0 } ed ? $" ({ed})" : "")} in Library", "", () => OpenLibraryEntry(id, "Want to read menu"), !m.Demo)); }
+        foreach (var app in importable) actions.Add(($"Import from Steam (AppID {app})…", "", () => WantImportSteam(app), full.Count == 0));
+        if (i.FullSteamAppIds.Count > 0 || i.TrialSteamAppIds.Count > 0 || WantStoreApp(i, matches) is not null) actions.Add(("View on Steam", "", () => _ = WantViewOnSteam(c, "menu"), false));
+        // v1.39 detach a linked library entry (both are kept), or link one again that was unlinked
+        foreach (var m in matches) { var id = m.EntryId; actions.Add(($"Unlink {m.Title} from library", "", () => WantUnlink(i.VnId, id), false)); }
+        foreach (var u in WantUnlinked(i)) { var uid = u.Id; actions.Add(($"Relink {u.Title}", "", () => WantRelink(i.VnId, uid), false)); }
         actions.Add(("Open on VNDB", "", () => WantOpenUrl(i.VndbUrl, "vndb.org"), false));
         actions.Add((WantRefresh.ButtonText(WantRefreshState(i.VnId)) is var rt && rt == "Update from VNDB" ? "Update from VNDB" : rt, "", () => _ = WantFetch(c, auto: false), false));
         actions.Add(("Link a copy on this PC…", "", WantAddLocal, false));

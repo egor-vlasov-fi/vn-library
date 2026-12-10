@@ -175,6 +175,7 @@ public class V123WantPageTests
     [Fact]
     public void Artwork_candidates_use_the_library_backdrop_rule()
     {
+        using var filter = VNLibrary.Core.Vndb.ArtFilter.Override(true); // v1.39 the rule with Hide NSFW artwork on
         var item = new WantToReadItem
         {
             VnId = "v17", Title = "x",

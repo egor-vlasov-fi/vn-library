@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -146,6 +146,11 @@ public partial class MainWindow
         [
             new("tv", "TV Mode", () =>
             [
+                // v1.40 TV Mode is the default start; Desktop Mode can be chosen here (the --tv / --desktop arguments still win)
+                new SetRow { Key = "startmode", Label = "Start in", Kind = SetKind.Choice, Options = () => ["TV Mode", "Desktop Mode"],
+                    Index = () => Core.Models.StartupMode.Normalize(S.Settings.StartupMode) == Core.Models.StartupMode.Desktop ? 1 : 0,
+                    Choose = i => { S.Settings.StartupMode = i == 1 ? Core.Models.StartupMode.Desktop : Core.Models.StartupMode.Tv; S.SaveSettings(); d.SyncStartMode(); Log.Info($"TV Settings: Start in → {S.Settings.StartupMode}"); },
+                    Help = () => "The mode VN Library opens in. The TV Mode shortcut (--tv) always opens TV Mode." },
                 Radio("size", "UI size", size, ["Compact", "Default", "Large"], () => "Menus, panels, buttons and text in TV Mode. Default is the size TV Mode always had. Applies at once."),
                 Radio("motion", "Motion", motion, ["Off", "Subtle", "Full"], () => HintOf(d.TvMotionHint)),
                 Toggle("sounds", "Interface sounds", d.TvSoundsCheck, () => "Soft cues in TV Mode only: a quiet tick when the selection moves, Confirm, Back, and a launch sound when a game starts."),
@@ -167,6 +172,23 @@ public partial class MainWindow
                 new SetRow { Key = "bgpic", Label = "Background picture", Kind = SetKind.Action, Verb = "Choose picture", Run = () => PickSetPicture(d, d.TvBgChoose, "Background picture"),
                     Value = () => string.IsNullOrWhiteSpace(S.Settings.TvBackgroundImage) ? "None" : System.IO.Path.GetFileName(S.Settings.TvBackgroundImage),
                     Help = () => HintOf(d.TvBgStatus), Visible = () => d.TvBgImage.IsChecked == true },
+                // v1.38.1 OLED Black and Cinematic Lighting moved to Appearance (Theme + Cinematic Lighting); same saved settings
+                // v1.38 idle screen
+                new SetRow { Key = "idle", Label = "Idle screen", Kind = SetKind.Toggle, Get = () => S.Settings.TvIdleScreen,
+                    Set = v => { S.Settings.TvIdleScreen = v; S.SaveSettings(); Log.Info($"TV Settings: Idle screen → {(v ? $"on, after {IdleScreen.Label(S.Settings.TvIdleMinutes)}" : "off")}"); },
+                    Help = () => "After a while without input, TV Mode fades to black with a small clock that moves now and then. The first press only wakes it. While on, the display is kept awake in TV Mode (not during a game)." },
+                new SetRow { Key = "idledelay", Label = "Idle screen after", Kind = SetKind.Choice, Visible = () => S.Settings.TvIdleScreen,
+                    Options = () => ["1 minute", "2 minutes", IdleScreen.IsPreset(S.Settings.TvIdleMinutes) ? "Custom" : $"Custom: {IdleScreen.Label(S.Settings.TvIdleMinutes)}"],
+                    Index = () => Math.Abs(S.Settings.TvIdleMinutes - 1) < 0.001 ? 0 : Math.Abs(S.Settings.TvIdleMinutes - 2) < 0.001 ? 1 : 2,
+                    Choose = i => { S.Settings.TvIdleMinutes = i == 0 ? 1 : i == 1 ? 2 : IdleScreen.IsPreset(S.Settings.TvIdleMinutes) ? IdleScreen.CustomChoices[1] : S.Settings.TvIdleMinutes; S.SaveSettings(); Log.Info($"TV Settings: Idle screen after {IdleScreen.Label(S.Settings.TvIdleMinutes)}"); },
+                    Help = () => "How long without mouse, keyboard or controller input." },
+                new SetRow { Key = "idlecustom", Label = "Custom delay", Kind = SetKind.Choice, Visible = () => S.Settings.TvIdleScreen && !IdleScreen.IsPreset(S.Settings.TvIdleMinutes),
+                    Options = () => IdleScreen.CustomChoices.Select(IdleScreen.Label).ToArray(),
+                    Index = () => Math.Max(0, Array.FindIndex(IdleScreen.CustomChoices, c => Math.Abs(c - S.Settings.TvIdleMinutes) < 0.001)),
+                    Choose = i => { S.Settings.TvIdleMinutes = IdleScreen.CustomChoices[i]; S.SaveSettings(); Log.Info($"TV Settings: Idle screen after {IdleScreen.Label(S.Settings.TvIdleMinutes)} (custom)"); },
+                    Help = () => $"Now {IdleScreen.Label(S.Settings.TvIdleMinutes)}. Any other value can be set as tvIdleMinutes in the settings file." },
+                new SetRow { Key = "idletitle", Label = "Show the last opened title", Kind = SetKind.Toggle, Visible = () => S.Settings.TvIdleScreen, Get = () => S.Settings.TvIdleShowTitle,
+                    Set = v => { S.Settings.TvIdleShowTitle = v; S.SaveSettings(); }, Help = () => "A quiet line under the clock." },
                 // v1.32 Gallery View beside the Legacy layout (Continue, Library and My Collections; Discover keeps its own Details)
                 new SetRow { Key = "detailslayout", Label = "Details layout", Kind = SetKind.Choice, Options = () => ["Legacy View", "Gallery View"],
                     Index = () => GalleryPreferred ? 1 : 0,
@@ -177,16 +199,32 @@ public partial class MainWindow
                     Index = () => WantSingleLayout ? 1 : 0,
                     Choose = i => { S.Settings.TvWantDetailsLayout = i == 1 ? "Single" : "Rail"; S.SaveSettings(); Log.Info($"TV Settings: Want to read Details → {S.Settings.TvWantDetailsLayout}"); },
                     Help = () => "Details for saved titles. With title rail: your saved titles along the bottom. Single title: one title over its artwork, with Previous and Next in the saved order." },
-                Toggle("launchsheet", "Launch menu on A", d.TvLaunchSheetCheck, () => "A on a Library cover opens Play, Details, Favorites, Newest save, Controller and Game settings. Off: A starts the game at once. Play buttons always start it directly."),
+                // v1.43 what A or a left click on a Want to read poster does
+                new SetRow { Key = "wantposter", Label = "Want to read poster action", Kind = SetKind.Choice, Options = () => ["Open Details", "Focus actions panel"],
+                    Index = () => WantPosterAction.OpensDetails(S.Settings.TvWantPosterAction) ? 0 : 1,
+                    Choose = i => { S.Settings.TvWantPosterAction = i == 1 ? WantPosterAction.Actions : WantPosterAction.Details; S.SaveSettings(); Log.Info($"TV Settings: Want to read poster action → {S.Settings.TvWantPosterAction}"); },
+                    Help = () => "What A or a left click on a Want to read poster does. Open Details: the title's Details page (B or Esc comes back to the same poster). Focus actions panel: the buttons beside the posters, as before. Y always opens Details and X Manage saved title." },
+                Toggle("launchsheet", "Launch menu on A", d.TvLaunchSheetCheck, () => "A on a Library cover opens Play, Details, Favorites, Play Next, Controller settings and More actions. Off: A starts the game at once. Play buttons always start it directly."),
                 new SetRow { Key = "tvreset", Label = "Reset TV appearance", Kind = SetKind.Action, Verb = "Reset", Run = () => Click(d.TvLookReset),
                     Help = () => "Theme accent, the game's artwork behind TV Mode and no welcome screen. Size, motion and sounds stay." },
             ]),
             new("appearance", "Appearance", () =>
             [
+                // v1.38.1 one Theme choice (Default / OLED Black) with Cinematic Lighting beside it, first in Appearance (moved from
+                // TV Mode; the saved values tvOledBlack / tvCinematicLighting are unchanged, so the active theme and lighting carry over)
+                new SetRow { Key = "oled", Label = "Theme", Kind = SetKind.Choice, Options = () => ["Default", "OLED Black"],
+                    Index = () => S.Settings.TvOledBlack ? 1 : 0,
+                    Choose = i => { bool v = i == 1; if (S.Settings.TvOledBlack == v) return; S.Settings.TvOledBlack = v; S.SaveSettings(); ApplyTvLook(); Log.Info($"TV Settings: Theme → {(v ? "OLED Black" : "Default")}"); },
+                    Help = () => "TV Mode. Default: the Background and Accent chosen in TV Mode. OLED Black: a true black screen, no wallpaper or gradient, white titles and focus, grey details; posters and screenshots keep their colours." },
+                new SetRow { Key = "lighting", Label = "Cinematic Lighting", Kind = SetKind.Toggle, Get = () => S.Settings.TvCinematicLighting,
+                    Set = v => { S.Settings.TvCinematicLighting = v; S.SaveSettings(); ApplyTvLook(); Log.Info($"TV Settings: Cinematic Lighting → {(v ? "on" : "off")}"); },
+                    Help = () => "TV Mode, with either theme. A soft glow in the colours of the focused poster, and of the large screenshot in Details. It stays close to the picture and fades into the background." },
                 new SetRow { Key = "textsize", Label = "Text size", Kind = SetKind.Slider, Range = d.TextSizeSlider,
                     Help = () => "Applies at once to every VN Library window. TV Mode keeps its own size (TV Mode › UI size)." },
                 Radio("theme", "Colours", theme, ["Warm sunset", "Follow artwork"], () => "A restrained palette from the selected novel's artwork for windows, menus and buttons. Text contrast and warning colours stay the same."),
                 Toggle("glass", "Frosted glass", d.GlassCheck, () => "The selected novel's artwork, softly blurred, behind the library. Covers, screenshots and text stay sharp."),
+                // v1.39 the artwork filter is opt-in (off: flagged covers and screenshots are shown)
+                Toggle("nsfw", "Hide NSFW artwork", d.HideNsfwCheck, () => "Covers and screenshots VNDB flags as suggestive, explicit or brutal are hidden everywhere, with a title tile instead. Off: they are shown like any other artwork."),
                 Toggle("tilt", "Tilt covers toward the cursor", d.TiltCheck, () => "Desktop Mode: covers lean a little toward the mouse pointer."),
                 Toggle("artbg", "Artwork colours behind the Library", d.BackgroundCheck, () => "Desktop Mode: the Library surface takes a tint from the selected artwork."),
                 Toggle("continuebanner", "Show Continue in Library", d.ContinueBannerCheck, () => "Desktop Mode: the Continue row at the top of the Library."),
@@ -199,6 +237,7 @@ public partial class MainWindow
                     ? "When Settings closes, the controller will stop moving around VN Library (keyboard and mouse still work). You'll be asked first."
                     : "A plays, B goes back, X opens the game menu, Y shows details, LB / RB switch tabs, the right stick scrolls long text. Read only while VN Library is in front."),
                 Toggle("return", "Return to launcher when a game closes", d.ReturnCheck, () => "Back on the same page and game. Stays behind if you're using another app."),
+                Toggle("worder", "Keep game windows in order", d.WindowOrderCheck, () => "A game window left over VN Library or over the app you switched to is placed behind it."),
                 new SetRow { Key = "profile", Label = _setGame is null ? "Controller profile" : $"Controller profile: {_setGame.Title}", Kind = SetKind.Action, Verb = "Open profile",
                     Run = () => { if (_setGame is { } g) OpenTvController(g, () => Dispatcher.BeginInvoke(() => { if (TvSettingsOpen) FocusSetRow("profile"); }, DispatcherPriority.Loaded)); },
                     Help = () => d.GameProfileText.Text, Visible = () => _setGame is not null },
@@ -218,6 +257,7 @@ public partial class MainWindow
                     Help = () => d.SteamText.Text, Visible = () => S.Settings.SteamPathOverride is { Length: > 0 } },
                 new SetRow { Key = "steamplay", Label = "Play time", Kind = SetKind.Note, Help = () => d.SteamPlayText.Text, Value = () => d.SteamPlayText.Text },
             ]),
+            new("phone", "Add from phone", PhoneSettingsRows), // v1.40 the Telegram inbox
             new("data", "Data", () =>
             [
                 new SetRow { Key = "datafolder", Label = "Open data folder", Kind = SetKind.Action, Verb = "Open folder", Run = () => Click(d.OpenDataButton),

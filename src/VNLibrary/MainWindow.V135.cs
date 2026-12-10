@@ -39,7 +39,7 @@ public partial class MainWindow
         if (NoteOverlay.Visibility == Visibility.Visible || PickerOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
             || DescriptionOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible || OwnedWindows.OfType<Window>().Any(w => w.IsVisible)) return false;
         if (TvDdOpen) return !_ddReadMore && DdShotCount >= 2;
-        if (DiscoverOpen && TvDiscoverPage.IsVisible)
+        if (DiscoverOpen && TvDiscoverPage.IsVisible && !TvDetailsOpen) // v1.44.1 not under Details from My Profile
         {
             if (PadNavigator.FocusOf(this) is FrameworkElement f && TvHeader.IsAncestorOf(f)) return false; // the tab row keeps its Left / Right
             return _dpShots.Count >= 2 && TvDiscoverPager.Visibility == Visibility.Visible;
@@ -108,9 +108,10 @@ public partial class MainWindow
     private void ApplyDdLayout()
     {
         bool single = DdSingle;
+        if (!single && !_ddReadMore) EnsureDdRail(); // v1.44 built only when shown
         TvDdRailBlock.Visibility = single || _ddReadMore ? Visibility.Collapsed : Visibility.Visible;
         TvDdSingleBar.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
-        TvDdSingleArt.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
+        TvDdSingleArt.Visibility = Visibility.Visible; // v1.48 every Details view (Discover, Series parts, linked works) has its title's backdrop
         // v1.36 Single title keeps the divider's room (hidden): the text column never runs into the gallery (a long two-line title)
         TvDdDivider.Visibility = single ? Visibility.Hidden : _ddReadMore ? Visibility.Collapsed : Visibility.Visible;
         ShowDdSinglePoster(single ? DdRow : null); // v1.36 the poster beside the title
@@ -118,7 +119,6 @@ public partial class MainWindow
         {
             TvDdCrumbBar.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
             TvDdPreviewFrame.BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
-            TvDdSingleImg.Source = TvDdSingleSoft.Source = null;
         }
     }
 
@@ -153,15 +153,40 @@ public partial class MainWindow
     {
         int to = _ddIndex + dir;
         if (!DdSingle || to < 0 || to >= _ddList.Count) { Log.Info($"TV Want to read details: {how} at the {(dir < 0 ? "first" : "last")} saved title (disabled: nothing happens)"); return; }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         _ddIndex = to;
         ShowDd();
         Cue(UiCue.Navigate, "saved title");
-        if (Animate && !DebugNoFx("single")) PanelEntrance(TvDdBody, 170, 10);
+        if (Animate && !DebugNoFx("single")) PanelEntrance(TvDdBody, 170, 10, cache: !DebugNoFx("ddcache")); // v1.38.3 one texture while it rises
+        MeasureTvTransition($"want details {how}", sw.Elapsed.TotalMilliseconds, 600); // v1.38.3 frame pacing of the switch and what follows it (art, glow)
+#if DEBUG
+        if (DebugNoFx("listanims")) foreach (int at in new[] { 60, 150, 250, 400 }) { var t = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(at) }; t.Tick += (_, _) => { t.Stop(); LogAnimated($"{at} ms after {how}"); }; t.Start(); }
+#endif
         // focus stays on the button pressed (also when it is now at its end: it is dimmed and does nothing)
         PadNavigator.SetFocus(dir < 0 ? TvDdPrev : TvDdNext);
         Log.Info($"TV Want to read details: {how} → {_ddIndex + 1} / {_ddList.Count} '{DdRow?.Title}'; focus {PadNavigator.DescribeFocus(this)}");
         QueueTvHints();
     }
+
+#if DEBUG
+    /// <summary>v1.38.3 measurement only: every visible element with a running animation (on itself or its transforms), with its size and cache.</summary>
+    private void LogAnimated(string when)
+    {
+        var hits = new List<string>();
+        void Walk(DependencyObject d)
+        {
+            if (d is UIElement u && u.IsVisible)
+            {
+                bool own = u.HasAnimatedProperties || u.RenderTransform is Animatable { HasAnimatedProperties: true }
+                    || u.RenderTransform is TransformGroup g && g.Children.Any(c => c.HasAnimatedProperties);
+                if (own && u is FrameworkElement fe) hits.Add($"{(fe.Name is { Length: > 0 } n ? n : fe.GetType().Name)} {fe.ActualWidth:0}x{fe.ActualHeight:0} o{fe.Opacity:0.00}{(fe.CacheMode is not null ? " cached" : "")}{(fe.Effect is not null ? " fx" : "")}");
+            }
+            if (d is Visual) for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) Walk(VisualTreeHelper.GetChild(d, i));
+        }
+        Walk(this);
+        Log.Info($"Debug anims {when}: {(hits.Count == 0 ? "none" : string.Join(" | ", hits))}");
+    }
+#endif
 
     /// <summary>The bar's place for focus: Next, or Previous at the last title.</summary>
     private void FocusDdSingleBar()
@@ -207,7 +232,8 @@ public partial class MainWindow
     /// </summary>
     private void ShowDdSingleArt(Views.DiscoverRow r)
     {
-        if (!DdSingle) return;
+        if (!TvDdOpen) return; // v1.48 not only Single title: Discover, a Series part and a linked work get the same treatment
+        _ddArtPosterOnly = false;
         int v = ++_ddArtVer;
         string id = r.Result.Vn.Id;
         var item = Wishlist.Get(id);
@@ -233,20 +259,27 @@ public partial class MainWindow
             return (src, choice.Framing, soft, cover, choice.Kind, pal);
         }).ContinueWith(t =>
         {
-            if (v != _ddArtVer || !DdSingle || DdRow?.Result.Vn.Id != id) { Log.Info($"TV Want to read details: artwork for {id} arrived late; dropped"); return; }
+            if (v != _ddArtVer || !TvDdOpen || DdRow?.Result.Vn.Id != id) { Log.Info($"TV Want to read details: artwork for {id} arrived late; dropped"); return; }
             if (!t.IsCompletedSuccessfully) { Log.Warn($"TV Want to read details: artwork for {id} failed ({t.Exception?.GetBaseException().Message})"); return; }
             var (src, framing, soft, cover, kind, pal) = t.Result;
             BitmapSource? art;
             string what;
             if (src is not null) { art = framing is { } fr ? Art.Framed(src, 16.0 / 9, fr, Math.Min(width, src.PixelWidth)) : src; what = $"{kind} artwork"; }
-            else if (cover is not null) { art = cover; what = "poster (no wide artwork on this PC)"; }
+            else if (cover is not null) { art = cover; what = "poster (no wide artwork on this PC)"; _ddArtPosterOnly = !DdSingle; } // v1.48 outside Want's Single title: its screenshot once known
             else if (item is { PosterArt: not null } && Wishlist.Cover(item, 900) is BitmapSource own) { art = own; soft = TinyCover.Of(own); what = "own poster"; }
-            else { art = poster; soft = TinyCover.Of(poster); what = poster is null ? "nothing (no permitted artwork)" : "poster"; }
+            else { art = poster; soft = TinyCover.Of(poster); what = poster is null ? "nothing (no permitted artwork)" : "poster"; _ddArtPosterOnly = !DdSingle; } // v1.48 a VNDB screenshot replaces it once known
             TvDdSingleImg.Source = art;
             TvDdSingleSoft.Source = soft;
             ApplyDdSingleHighlight(pal);
-            if (Animate && !DebugNoFx("single")) TvDdSingleArt.BeginAnimation(OpacityProperty, new DoubleAnimation(0.35, 1, Ms(240)) { EasingFunction = MotionEase });
-            Log.Info($"TV Want to read details: single title '{r.Title}' over its {what}{(art is null ? " (dark page)" : $" {art.PixelWidth}x{art.PixelHeight}")}");
+            if (Animate && !DebugNoFx("single") && !DebugNoFx("ddartfade"))
+            {
+                // v1.38.3 the full-screen artwork (picture, soft copy, shades) fades in as one texture, not re-composed every frame
+                var fade = new DoubleAnimation(0.35, 1, Ms(240)) { EasingFunction = MotionEase };
+                if (!DebugNoFx("ddcache")) SlideCache(TvDdSingleArt, fade, inTvScale: true);
+                TvDdSingleArt.BeginAnimation(OpacityProperty, fade);
+            }
+            Log.Info($"TV {(DdSingle ? "Want to read details: single title" : "Details: backdrop of")} '{r.Title}' over its {what}{(art is null ? " (dark page)" : $" {art.PixelWidth}x{art.PixelHeight}")}");
+            if (_ddArtPosterOnly && _ddShots.Count > 0) UpgradeDdArtFromShots(id);
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 

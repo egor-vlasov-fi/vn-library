@@ -1,0 +1,5 @@
+exec(open(r'C:/Claude Projects/VN/_work/v1.29/rm.py').read().split("p, bom, s = load('MainWindow.TvPolish.cs')")[0])
+p, bom, s = load('MainWindow.V127.cs')
+s = remove_member(s, 'private bool TvQueueMove(FrameworkElement f, NavCommand cmd)')
+save(p, bom, s)
+print('ok')

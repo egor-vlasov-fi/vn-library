@@ -29,12 +29,13 @@ public partial class App : Application
         // before anything reads the data folder (so a running app never holds stale data while files change underneath it).
         WaitForPrevious(e.Args);
         ImportOutcome = PortableBackup.ApplyPending(paths);
+        VNLibrary.Core.Storage.PreviewSidecar.WriteBehind = true; // v1.44 preview-data.json is written off the UI thread
         Services = new AppServices(paths);
 
         // Whatever happens, never leave an injected key held down.
         DispatcherUnhandledException += OnDispatcherException;
         AppDomain.CurrentDomain.UnhandledException += (_, a) => { Log.Error("Unhandled exception", a.ExceptionObject as Exception); SafeShutdownInput(); };
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => SafeShutdownInput();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { SafeShutdownInput(); VNLibrary.Core.Storage.PreviewSidecar.FlushAll(); };
         SessionEnding += (_, _) => SafeShutdownInput();
 
         ActivationGuard.Start();
@@ -134,6 +135,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         SafeShutdownInput();
+        VNLibrary.Core.Storage.PreviewSidecar.FlushAll(); // v1.44 the last write-behind save is on disk before the process ends
         Log.Info("VN Library exiting");
         base.OnExit(e);
     }

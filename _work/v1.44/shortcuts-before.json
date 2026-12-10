@@ -1,0 +1,23 @@
+[
+  {
+    "Path": "C:\\Claude Projects\\VN\\VN Library Preview.lnk",
+    "Target": "C:\\Claude Projects\\VN\\publish\\VNLibrary-win-x64-v1.43.0-preview\\VNLibrary.exe",
+    "Arguments": "",
+    "WorkingDirectory": "C:\\Claude Projects\\VN\\publish\\VNLibrary-win-x64-v1.43.0-preview",
+    "Icon": "C:\\Claude Projects\\VN\\publish\\VNLibrary-win-x64-v1.43.0-preview\\VNLibrary.exe,0"
+  },
+  {
+    "Path": "C:\\Claude Projects\\VN\\VN Library TV Mode Preview.lnk",
+    "Target": "C:\\Claude Projects\\VN\\publish\\VNLibrary-win-x64-v1.43.0-preview\\VNLibrary.exe",
+    "Arguments": "--tv",
+    "WorkingDirectory": "C:\\Claude Projects\\VN\\publish\\VNLibrary-win-x64-v1.43.0-preview",
+    "Icon": "C:\\Claude Projects\\VN\\publish\\VNLibrary-win-x64-v1.43.0-preview\\VNLibrary.exe,0"
+  },
+  {
+    "Path": "C:\\Users\\Amadeo\\Desktop\\VNLibrary.exe - Shortcut.lnk",
+    "Target": "C:\\Claude Projects\\VN\\publish\\VNLibrary-win-x64-v1.43.0-preview\\VNLibrary.exe",
+    "Arguments": "",
+    "WorkingDirectory": "C:\\Claude Projects\\VN\\publish\\VNLibrary-win-x64-v1.43.0-preview",
+    "Icon": "C:\\Claude Projects\\VN\\publish\\VNLibrary-win-x64-v1.43.0-preview\\VNLibrary.exe,0"
+  }
+]

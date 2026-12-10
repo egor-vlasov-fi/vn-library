@@ -1,0 +1,564 @@
+﻿using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using VNLibrary.Core;
+using VNLibrary.Core.Input;
+using VNLibrary.Core.Models;
+using VNLibrary.Core.Vndb;
+using VNLibrary.Services;
+using VNLibrary.ViewModels;
+
+namespace VNLibrary;
+
+/// <summary>
+/// v1.38 the Series shelf (TV Mode), opened from Details: the work's series in VNDB's order (see <see cref="SeriesBuilder"/>),
+/// one row for the line, separate rows for branches, alternative versions, side stories and fan discs. Spoiler-free: covers,
+/// titles and years only.
+/// <list type="bullet">
+/// <item>What is known is kept in <c>cache\series.json</c>, so the shelf opens at once and offline; VNDB is asked in the
+/// background and the rows fill in. A failed request leaves what is shown and says so.</item>
+/// <item>Covers: an edition in the library, then the saved title's poster (the user's own when set), then VNDB's cover through
+/// the app's image cache, unless the content filter hides it (then a title tile).</item>
+/// <item>Each part shows whether it is the current one, in the library or in Want to read. A opens its choices: Details, Play
+/// (a linked library edition), Save to / Remove from Want to read, Link a local copy… (the existing add-edition flow, linked
+/// by VNDB id, so nothing is duplicated). B goes back to where the shelf was opened, on the same control.</item>
+/// </list>
+/// </summary>
+public partial class MainWindow
+{
+    private Grid? _seriesRoot;
+    private StackPanel? _seriesRows;
+    private TextBlock? _seriesTitle, _seriesNote;
+    private Image? _seriesGlowA, _seriesGlowB;
+    private bool _seriesGlowFrontA;
+    private Dictionary<string, SeriesNode>? _seriesKnown;
+    private string _seriesId = "", _seriesWork = "";
+    private FrameworkElement? _seriesOrigin;
+    private int _seriesVer;
+    private string? _seriesFocusId, _seriesReturnId;
+    private bool _ddStandalone;
+    private readonly Dictionary<string, Views.DiscoverRow> _seriesCards = new();
+
+    private bool SeriesOpen => _seriesRoot is { Visibility: Visibility.Visible };
+
+    private const double SeriesW = 232, SeriesH = 348, SeriesSmallW = 164, SeriesSmallH = 246, SeriesGap = 30;
+
+    // ---------- What is known (cache) ----------
+
+    private string SeriesCachePath => System.IO.Path.Combine(S.Paths.Root, "cache", "series.json");
+
+    private sealed record CachedRelation(string Id, string Title, string Relation, bool Official, string? Released);
+    private sealed record CachedNode(string Id, string Title, string? Released, List<CachedRelation> Relations, string? ImageUrl, bool ImageSensitive, DateTime FetchedUtc);
+
+    private Dictionary<string, SeriesNode> SeriesKnown()
+    {
+        if (_seriesKnown is not null) return _seriesKnown;
+        _seriesKnown = new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (System.IO.File.Exists(SeriesCachePath))
+                foreach (var n in JsonSerializer.Deserialize<List<CachedNode>>(System.IO.File.ReadAllText(SeriesCachePath)) ?? [])
+                {
+                    _seriesKnown[n.Id] = new SeriesNode(n.Id, n.Title, n.Released, n.Relations.Select(r => new VndbRelation(r.Id, r.Title, r.Relation, r.Official, r.Released)).ToList(), true, n.ImageUrl, n.ImageSensitive);
+                    _seriesFetched[n.Id] = n.FetchedUtc;
+                }
+        }
+        catch (Exception ex) { Log.Warn($"Series: the saved series data couldn't be read ({ex.Message}); it will be fetched again"); }
+        return _seriesKnown;
+    }
+
+    private readonly Dictionary<string, DateTime> _seriesFetched = new(StringComparer.OrdinalIgnoreCase);
+
+    private void SaveSeriesKnown()
+    {
+        try
+        {
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(SeriesCachePath)!);
+            var list = SeriesKnown().Values.Where(n => n.Loaded).Select(n => new CachedNode(n.Id, n.Title, n.Released,
+                n.Relations.Select(r => new CachedRelation(r.Id, r.Title, r.Relation, r.Official, r.Released)).ToList(), n.ImageUrl, n.ImageSensitive,
+                _seriesFetched.TryGetValue(n.Id, out var t) ? t : DateTime.UtcNow)).ToList();
+            System.IO.File.WriteAllText(SeriesCachePath, JsonSerializer.Serialize(list));
+        }
+        catch (Exception ex) { Log.Warn($"Series: couldn't save the series data ({ex.Message})"); }
+    }
+
+    private void RememberSeriesWork(VndbVn vn)
+    {
+        string? url = vn.Image is { } img ? new[] { img.Url, img.Thumbnail }.FirstOrDefault(u => u is { Length: > 0 } && Uri.TryCreate(u, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host.EndsWith("vndb.org")) : null;
+        string id = vn.Id.ToLowerInvariant();
+        SeriesKnown()[id] = new SeriesNode(id, vn.Title, vn.Released, vn.Relations, true, url, vn.Image?.IsSensitive ?? false);
+        _seriesFetched[id] = DateTime.UtcNow;
+    }
+
+    /// <summary>Whether a Series button makes sense for this work: unknown yet (true: it will look), or known to have parts.</summary>
+    private bool SeriesWorthOffering(string? vnId)
+    {
+        if (WantToRead.NormalizeId(vnId) is not { } id) return false;
+        return !SeriesKnown().TryGetValue(id, out var n) || !n.Loaded || SeriesBuilder.Build(id, SeriesKnown()).Any;
+    }
+
+    // ---------- Open / close ----------
+
+    /// <summary>Open the shelf for a VNDB work. <paramref name="origin"/> gets focus back on B.</summary>
+    private void OpenSeries(string vnId, string title, FrameworkElement? origin, string how)
+    {
+        if (!_tv || WantToRead.NormalizeId(vnId) is not { } id) return;
+        if (_seriesReturnId is not null && SeriesKnownLine(id).Contains(_seriesId))
+        {
+            // Details of a part that was opened from this shelf: its Series button goes back to the shelf.
+            Log.Info($"Series: back to the open shelf from {id} ({how})");
+            HandleTvPad(NavCommand.Back);
+            return;
+        }
+        EnsureSeriesPage();
+        _seriesId = id; _seriesWork = title; _seriesOrigin = origin; _seriesFocusId = id;
+        _seriesRoot!.Visibility = Visibility.Visible;
+        Cue(UiCue.Confirm, "Series shelf opened");
+        BuildSeries(SeriesBuilder.Build(id, SeriesKnown()), "saved on this PC");
+        if (Animate) PanelEntrance(_seriesRoot, 170, 10);
+        Log.Info($"Series: shelf opened for {id} '{title}' ({how})");
+        _ = LoadSeries(id);
+        QueueTvHints();
+    }
+
+    private HashSet<string> SeriesKnownLine(string id) =>
+        SeriesBuilder.Build(id, SeriesKnown()).Rows.SelectMany(r => r.Parts).Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private void CloseSeries(string how, bool refocus = true)
+    {
+        if (!SeriesOpen) return;
+        _seriesVer++;
+        _seriesRoot!.Visibility = Visibility.Collapsed;
+        _seriesRows!.Children.Clear();
+        _seriesCards.Clear();
+        _seriesCoverAsked.Clear();
+        _seriesGlowA!.Source = _seriesGlowB!.Source = null;
+        Cue(UiCue.Back, "Series shelf closed");
+        Log.Info($"Series: shelf closed ({how})");
+        if (!refocus) return;
+        var origin = _seriesOrigin;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (origin is { IsVisible: true }) PadNavigator.SetFocus(origin);
+            else if (TvDdOpen) FocusDdActions();
+            else EnsureTvFocus();
+            Log.Info($"Series: focus back on {PadNavigator.DescribeFocus(this)}");
+            QueueTvHints();
+        }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Follow prequels and sequels on VNDB until the line is whole (a few small requests), refreshing the rows as they arrive.</summary>
+    private async Task LoadSeries(string id)
+    {
+        int ver = ++_seriesVer;
+        var known = SeriesKnown();
+        bool asked = false;
+        try
+        {
+            // The work itself is refreshed when it was last fetched a while ago (a new sequel may have been added).
+            var first = SeriesBuilder.Frontier(id, known);
+            if (first.Count == 0 && (!_seriesFetched.TryGetValue(id, out var when) || DateTime.UtcNow - when > TimeSpan.FromDays(7))) first = [id];
+            for (int round = 0; round < 6 && first.Count > 0; round++)
+            {
+                asked = true;
+                if (DebugEnv("VNLIBRARY_DEBUG_SERIES_FAIL") == "1") { await Task.Delay(400); throw new VndbException(VndbErrorKind.Offline, "VNDB couldn't be reached (simulated for testing)"); }
+                if (int.TryParse(DebugEnv("VNLIBRARY_DEBUG_SERIES_DELAY"), out int ms) && ms > 0) await Task.Delay(ms);
+                var got = await S.Vndb.GetVnsAsync(first.Take(25));
+                foreach (var vn in got) RememberSeriesWork(vn);
+                // A work VNDB no longer has: marked loaded with what a relation said, so it isn't asked for again.
+                foreach (var miss in first.Take(25).Where(f => got.All(g => !string.Equals(g.Id, f, StringComparison.OrdinalIgnoreCase))))
+                    if (!known.ContainsKey(miss)) known[miss] = new SeriesNode(miss, SeriesBuilder.Build(id, known).Rows.SelectMany(r => r.Parts).FirstOrDefault(p => p.Id == miss)?.Title ?? miss, null, [], true);
+                Log.Info($"Series: {id} round {round + 1}: asked {string.Join(", ", first.Take(25))}; got {got.Count}");
+                if (ver == _seriesVer && SeriesOpen && _seriesId == id) BuildSeries(SeriesBuilder.Build(id, known), "updating");
+                first = SeriesBuilder.Frontier(id, known);
+            }
+            if (asked) SaveSeriesKnown();
+            if (ver != _seriesVer || !SeriesOpen || _seriesId != id) return;
+            var shelf = SeriesBuilder.Build(id, known);
+            BuildSeries(shelf, asked ? "from VNDB" : "saved on this PC");
+            Log.Info($"Series: {id} → {(shelf.Any ? string.Join(" | ", shelf.Rows.Select(r => $"{r.Label}: {string.Join(" → ", r.Parts.Select(p => p.Id + (p.Current ? "*" : "")))}")) : "no series on VNDB")}");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Series: {id} couldn't be updated from VNDB ({ex.GetBaseException().Message}); showing what is saved on this PC");
+            if (ver != _seriesVer || !SeriesOpen || _seriesId != id) return;
+            BuildSeries(SeriesBuilder.Build(id, known), "offline");
+        }
+    }
+
+    // ---------- The page ----------
+
+    private void EnsureSeriesPage()
+    {
+        if (_seriesRoot is not null) return;
+        var host = (Grid)TvDdPage.Parent;
+        _seriesRoot = new Grid { Visibility = Visibility.Collapsed };
+        Grid.SetRowSpan(_seriesRoot, 2);
+        AutomationProperties.SetName(_seriesRoot, "Series shelf");
+        var back = new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x08, 0x09)), Tag = "seriesback" };
+        _seriesRoot.Children.Add(back);
+        // a soft wash of the focused cover behind the rows (two layers that cross-fade); never over the text column's contrast
+        _seriesGlowA = new Image { Stretch = Stretch.UniformToFill, Opacity = 0, IsHitTestVisible = false };
+        _seriesGlowB = new Image { Stretch = Stretch.UniformToFill, Opacity = 0, IsHitTestVisible = false };
+        foreach (var g in new[] { _seriesGlowA, _seriesGlowB })
+        {
+            RenderOptions.SetBitmapScalingMode(g, BitmapScalingMode.Linear);
+            g.Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 60, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance };
+            _seriesRoot.Children.Add(g);
+        }
+        _seriesRoot.Children.Add(new Border { Tag = "seriesshade", IsHitTestVisible = false, Background = new LinearGradientBrush(Color.FromArgb(0xE6, 0x0B, 0x08, 0x09), Color.FromArgb(0xB8, 0x0B, 0x08, 0x09), 90) });
+        var card = new Grid { Margin = new Thickness(72, 34, 72, 110) };
+        card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        card.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var crumb = new TextBlock { Text = "DETAILS  /  SERIES", FontSize = 20, FontWeight = FontWeights.SemiBold };
+        crumb.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
+        card.Children.Add(crumb);
+        var head = new StackPanel { Margin = new Thickness(0, 6, 0, 14) };
+        _seriesTitle = new TextBlock { FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 54, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        _seriesTitle.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
+        _seriesNote = new TextBlock { FontSize = 23, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+        _seriesNote.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
+        head.Children.Add(_seriesTitle); head.Children.Add(_seriesNote);
+        Grid.SetRow(head, 1); card.Children.Add(head);
+        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(-24, 0, -24, 0) };
+        _seriesRows = new StackPanel { Margin = new Thickness(24, 14, 24, 24) };
+        scroll.Content = _seriesRows;
+        Grid.SetRow(scroll, 2); card.Children.Add(scroll);
+        _seriesRoot.Children.Add(card);
+        host.Children.Add(_seriesRoot);
+        ApplyTvOled(); // the new page's background and shade follow OLED Black (on or off)
+    }
+
+    private Views.DiscoverRow SeriesCard(SeriesPart p)
+    {
+        if (_seriesCards.TryGetValue(p.Id, out var have))
+        {
+            // made before the work's data arrived (only its name was known then): its cover is asked for now
+            if (have.Cover is null && SeriesKnown().GetValueOrDefault(p.Id) is { ImageSensitive: false, ImageUrl: { } late } && _seriesCoverAsked.Add(p.Id)) LoadSeriesCover(have, p.Id, late);
+            return have;
+        }
+        var node = SeriesKnown().GetValueOrDefault(p.Id);
+        var saved = Wishlist.Get(p.Id);
+        var owned = LibraryEditionsOf(p.Id);
+        bool hidden = node is { ImageSensitive: true } && saved is null && owned.Count == 0;
+        var vn = new DiscoverVn(p.Id, p.Title) { Released = p.Released, ImageUrl = hidden ? null : node?.ImageUrl };
+        var row = new Views.DiscoverRow { Result = new DiscoverResult(vn, 0, "", owned.Count > 0), IsSaved = saved is not null, CoverUrl = hidden ? null : node?.ImageUrl };
+        // library edition's cover, then the saved title's poster, then VNDB's cover through the image cache
+        row.Cover = owned.Select(o => o.Cover).FirstOrDefault(c => c is not null) ?? (saved is not null ? Wishlist.Cover(saved, 460) : null);
+        if (row.Cover is null && !hidden && node?.ImageUrl is { } url && _seriesCoverAsked.Add(p.Id)) LoadSeriesCover(row, p.Id, url);
+        _seriesCards[p.Id] = row;
+        return row;
+    }
+
+    private readonly HashSet<string> _seriesCoverAsked = new(StringComparer.OrdinalIgnoreCase);
+
+    private void LoadSeriesCover(Views.DiscoverRow row, string id, string url) =>
+        _ = RemoteImages.LoadAsync(url, 460).ContinueWith(c =>
+        {
+            if (c.IsCompletedSuccessfully && c.Result is { } bmp) { row.Cover = bmp; if (_seriesFocusId == id && SeriesOpen) SeriesGlow(bmp); }
+            else { _seriesCoverAsked.Remove(id); Log.Info($"Series: cover of {id} not available (title tile shown)"); }
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+
+    private static string SeriesYear(string? released) => released is { Length: >= 4 } d && char.IsDigit(d[0]) ? d[..4] : "";
+
+    private void BuildSeries(SeriesShelf shelf, string source)
+    {
+        if (_seriesRows is null) return;
+        var keep = (PadNavigator.FocusOf(this) as FrameworkElement)?.DataContext is Views.DiscoverRow fr && _seriesCards.ContainsValue(fr) ? fr.Result.Vn.Id : _seriesFocusId;
+        _seriesRows.Children.Clear();
+        var main = shelf.Rows.FirstOrDefault(r => r.Kind == SeriesRowKind.Main);
+        int at = main?.Parts.ToList().FindIndex(p => p.Current) ?? -1;
+        _seriesTitle!.Text = shelf.Any && main is { Parts.Count: > 1 } ? $"{_seriesWork}  ·  part {at + 1} of {main.Parts.Count}" : _seriesWork;
+        _seriesNote!.Text = !shelf.Any
+            ? source switch { "updating" or "saved on this PC" => "Looking up the series on VNDB…", "offline" => "VNDB couldn't be reached, and nothing about this series is saved on this PC yet.", _ => "VNDB lists no other parts or versions of this work." }
+            : source switch { "offline" => "VNDB couldn't be reached. Showing what is saved on this PC.", "updating" => "Checking VNDB for more parts…", _ => shelf.Complete ? "In VNDB's order. Covers and titles only." : "In VNDB's order. Some parts couldn't be checked." };
+        foreach (var r in shelf.Rows)
+        {
+            bool big = r.Kind is SeriesRowKind.Main;
+            double w = big ? SeriesW : SeriesSmallW, h = big ? SeriesH : SeriesSmallH;
+            var label = new TextBlock { Text = r.Kind == SeriesRowKind.Main && r.Parts.Count > 1 ? "Series" : r.Label, FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, _seriesRows.Children.Count == 0 ? 0 : 26, 0, 14) };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
+            _seriesRows.Children.Add(label);
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Tag = "seriesrow" };
+            AutomationProperties.SetName(line, r.Label);
+            for (int i = 0; i < r.Parts.Count; i++)
+            {
+                var p = r.Parts[i];
+                var row = SeriesCard(p);
+                var item = (StackPanel)BuildRailCard(row, "seriespart", w, h, SeriesGap);
+                var b = (Button)item.Children[0];
+                bool owned = LibraryEditionsOf(p.Id).Count > 0, saved = Wishlist.Contains(p.Id);
+                string state = string.Join(" · ", new[] { p.Current ? "Current" : null, owned ? "In your library" : null, saved ? "Want to read" : null }.Where(x => x is not null));
+                string year = SeriesYear(p.Released);
+                AutomationProperties.SetName(b, $"{r.Label} part {i + 1} of {r.Parts.Count}: {p.Title}{(year.Length > 0 ? $", {year}" : "")}{(state.Length > 0 ? $", {state}" : ", not in your library")}");
+                if (p.Current) b.SetResourceReference(Control.BorderBrushProperty, "AccentBrush");
+                var info = new TextBlock { Text = state.Length > 0 ? state : year, FontSize = 16, FontWeight = state.Length > 0 ? FontWeights.SemiBold : FontWeights.Normal, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+                info.SetResourceReference(TextBlock.ForegroundProperty, p.Current ? "AccentHoverBrush" : "T_FFEADFD9");
+                item.Children.Add(info);
+                SetSeriesBadge(b, p.Current ? "Current" : owned ? "In library" : saved ? "Saved" : null);
+                b.Click += (_, _) => OpenSeriesPartSheet(p, b);
+                b.GotFocus += (_, _) => { _seriesFocusId = p.Id; b.BringIntoView(new Rect(-30, -60, b.ActualWidth + 60, b.ActualHeight + 150)); SeriesGlow(row.Cover); QueueTvHints(); };
+                line.Children.Add(item);
+                if (big && i < r.Parts.Count - 1)
+                {
+                    var arrow = new TextBlock { Text = "→", FontSize = 30, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(-6, h / 2 - 22, SeriesGap - 6, 0), IsHitTestVisible = false };
+                    arrow.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
+                    line.Children.Add(arrow);
+                }
+            }
+            _seriesRows.Children.Add(line);
+        }
+        Dispatcher.BeginInvoke(() => { if (SeriesOpen && !TvSheetOpen) FocusSeriesPart(keep); }, DispatcherPriority.Loaded);
+    }
+
+    private static void SetSeriesBadge(Button b, string? text)
+    {
+        if (b.Content is not Grid face) return;
+        foreach (var bd in face.Children.OfType<Border>())
+            if (bd.Tag is "badge") { bd.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible; if (bd.Child is TextBlock t) t.Text = text ?? ""; }
+    }
+
+    private IEnumerable<Button> SeriesButtons() =>
+        _seriesRows?.Children.OfType<StackPanel>().Where(s => s.Tag is "seriesrow").SelectMany(s => s.Children.OfType<StackPanel>()).Select(i => i.Children[0]).OfType<Button>() ?? [];
+
+    private void FocusSeriesPart(string? id)
+    {
+        var all = SeriesButtons().ToList();
+        var b = all.FirstOrDefault(x => (x.DataContext as Views.DiscoverRow)?.Result.Vn.Id == id) ?? all.FirstOrDefault();
+        if (b is not null) PadNavigator.SetFocus(b);
+        QueueTvHints();
+    }
+
+    /// <summary>The backdrop follows the focused cover (a blurred wash, cross-faded); none with OLED Black unless Cinematic Lighting is on.</summary>
+    private void SeriesGlow(ImageSource? cover)
+    {
+        if (_seriesGlowA is null || _seriesGlowB is null) return;
+        bool on = SeriesGlowAllowed;
+        var soft = on && cover is not null ? TinyCover.Of(cover) : null;
+        var front = _seriesGlowFrontA ? _seriesGlowA : _seriesGlowB;
+        var backImg = _seriesGlowFrontA ? _seriesGlowB : _seriesGlowA;
+        if (ReferenceEquals(front.Source, soft)) return;
+        backImg.Source = soft;
+        _seriesGlowFrontA = !_seriesGlowFrontA;
+        double to = soft is null ? 0 : SeriesGlowOpacity;
+        int ms = Animate ? (int)Ms(260).TotalMilliseconds : 0;
+        if (ms == 0) { front.BeginAnimation(OpacityProperty, null); backImg.BeginAnimation(OpacityProperty, null); front.Opacity = 0; backImg.Opacity = to; return; }
+        backImg.BeginAnimation(OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = MotionEase });
+        front.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(ms)) { EasingFunction = MotionEase });
+    }
+
+    // ---------- The library's Details ----------
+
+    /// <summary>The Series button among the library Details' secondary actions, for an edition linked to VNDB.</summary>
+    private void UpdateTvDetailsSeries(EntryViewModel? vm)
+    {
+        foreach (var old in TvDetailsActions.Children.OfType<Button>().Where(b => b.Tag is "ddseries").ToList()) TvDetailsActions.Children.Remove(old);
+        if (vm is null || WantToRead.NormalizeId(vm.Model.VndbId) is not { } id) return;
+        if (!SeriesKnown().TryGetValue(id, out var n) || !n.Loaded) { _ = PrefetchSeriesWork(id, vm); return; }
+        if (!SeriesBuilder.Build(id, SeriesKnown()).Any) return;
+        var b = SeriesButton(id, vm.Title, "library Details");
+        // beside Play and Read more (the main action row is shown in every Details layout), the same size as Read more
+        b.Height = 72; b.Padding = new Thickness(26, 0, 26, 0); b.Margin = new Thickness(0, 0, 22, 14);
+        foreach (var t in ((StackPanel)b.Content).Children.OfType<TextBlock>()) t.FontSize = t.FontSize >= 21 ? 27 : 24;
+        TvDetailsActions.Children.Add(b);
+    }
+
+    /// <summary>One small request for the work's relations, so its Details can offer the shelf; silent when VNDB can't be reached.</summary>
+    private async Task PrefetchSeriesWork(string id, EntryViewModel vm)
+    {
+        try
+        {
+            if (DebugEnv("VNLIBRARY_DEBUG_SERIES_FAIL") == "1") return;
+            var got = await S.Vndb.GetVnsAsync([id]);
+            foreach (var v in got) RememberSeriesWork(v);
+            Log.Info($"Series: relations of {id} fetched for its Details: {(got.Count == 0 ? "not on VNDB" : string.Join(", ", got[0].Relations.Select(r => $"{r.Id}:{r.Relation}")) is { Length: > 0 } rel ? rel : "none")}");
+            if (got.Count == 0) return;
+            SaveSeriesKnown();
+            if (TvDetailsOpen && ReferenceEquals(TvDetails.DataContext, vm)) UpdateTvDetailsSeries(vm);
+        }
+        catch (Exception ex) { Log.Info($"Series: relations of {id} not fetched ({ex.GetBaseException().Message}); no Series button for now"); }
+    }
+
+    /// <summary>A saved title's Details (shown from what is saved, without asking VNDB): the Series button from the saved
+    /// series data, or after one small request for the work's relations.</summary>
+    private void ShowDdSeriesLink(string vnId, string title, int version)
+    {
+        if (WantToRead.NormalizeId(vnId) is not { } id) return;
+        void Add()
+        {
+            if (version != _ddVersion || !TvDdOpen || !SeriesBuilder.Build(id, SeriesKnown()).Any) return;
+            if (TvDdLinks.Children.OfType<Button>().Any(b => b.Tag is "ddseries")) return;
+            TvDdLinks.Children.Insert(0, SeriesButton(id, title, "Details"));
+            if (!_ddReadMore) TvDdLinks.Visibility = Visibility.Visible;
+            QueueTvHints();
+        }
+        if (SeriesKnown().TryGetValue(id, out var n) && n.Loaded) { Add(); return; }
+        if (DebugEnv("VNLIBRARY_DEBUG_SERIES_FAIL") == "1") return;
+        _ = S.Vndb.GetVnsAsync([id]).ContinueWith(t =>
+        {
+            if (!t.IsCompletedSuccessfully) { Log.Info($"Series: relations of {id} not fetched ({t.Exception?.GetBaseException().Message}); no Series button for now"); return; }
+            foreach (var v in t.Result) RememberSeriesWork(v);
+            if (t.Result.Count > 0) { SaveSeriesKnown(); Add(); }
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    // ---------- A part's choices ----------
+
+    private void OpenSeriesPartSheet(SeriesPart p, Button anchor)
+    {
+        var owned = LibraryEditionsOf(p.Id);
+        bool saved = Wishlist.Contains(p.Id);
+        var rows = new List<SheetRow>
+        {
+            new(null, false, p.Current ? "Back to its Details" : "Details", false, $"Series: Details of {p.Title}", () => OpenSeriesPartDetails(p)) { Glyph = "", Primary = owned.Count == 0, Key = "details" },
+        };
+        foreach (var e in owned)
+            rows.Insert(0, new(null, false, owned.Count > 1 ? $"Play  ·  {e.Edition}" : "Play", false, $"Series: Play {e.Title} ({e.Edition})", () => { CloseSeries("play", refocus: false); Launch(e, "Series shelf"); }) { Glyph = "", Primary = true, Key = "play" });
+        if (saved)
+            rows.Add(new(null, false, "Remove from Want to read", false, $"Series: Remove {p.Title} from Want to read", () => SeriesToggleSaved(p, false)) { Glyph = "", Key = "save" });
+        else
+            rows.Add(new(null, false, "Save to Want to read", false, $"Series: Save {p.Title} to Want to read", () => SeriesToggleSaved(p, true)) { Glyph = "", Key = "save" });
+        if (owned.Count == 0)
+            rows.Add(new(null, false, "Link a local copy…", false, $"Series: Link a local copy of {p.Title}", () => SeriesLinkLocal(p)) { Glyph = "", Key = "link", Note = "Choose its executable" });
+        string state = string.Join(" · ", new[] { p.Current ? "Current part" : null, owned.Count > 0 ? "In your library" : null, saved ? "In Want to read" : null, owned.Count == 0 && !saved ? "Not in your library" : null }.Where(x => x is not null));
+        OpenTvSheet(p.Title, state, rows, anchor, "series part");
+    }
+
+    private WantToReadItem SeriesItem(SeriesPart p)
+    {
+        var node = SeriesKnown().GetValueOrDefault(p.Id);
+        return WantToRead.FromDiscover(new DiscoverVn(p.Id, p.Title) { Released = p.Released, ImageUrl = node is { ImageSensitive: false } ? node.ImageUrl : null }, $"Part of the {_seriesWork} series");
+    }
+
+    private void SeriesToggleSaved(SeriesPart p, bool save)
+    {
+        if (save && !Wishlist.Contains(p.Id)) { Wishlist.Save(SeriesItem(p)); _vm.SetStatus($"“{p.Title}” saved to Want to read."); Log.Info($"Series: {p.Id} '{p.Title}' saved to Want to read"); }
+        else if (!save && Wishlist.Contains(p.Id)) { Wishlist.Remove(p.Id, "Series shelf"); _vm.SetStatus($"“{p.Title}” removed from Want to read."); Log.Info($"Series: {p.Id} removed from Want to read"); }
+        RefreshSeriesAfterChange(p.Id);
+    }
+
+    private void SeriesLinkLocal(SeriesPart p)
+    {
+        if (LibraryEditionsOf(p.Id).Count > 0) { _vm.SetStatus($"“{p.Title}” is already in your library."); return; }
+        var id = AddLocalEdition(SeriesItem(p), this);
+        if (id is Guid g && Wishlist.Contains(p.Id)) Wishlist.Link(p.Id, g);
+        _vm.SetStatus(id is null ? "No edition was added." : $"Added a local edition of “{p.Title}”.");
+        Log.Info($"Series: link a local copy of {p.Id}: {(id is null ? "cancelled" : $"edition {id} added")}");
+        RefreshSeriesAfterChange(p.Id);
+    }
+
+    private void RefreshSeriesAfterChange(string focusId)
+    {
+        _seriesCards.Remove(focusId);
+        _seriesCoverAsked.Remove(focusId);
+        _seriesFocusId = focusId;
+        if (WantPageShown || _tvPage == LibraryPage.WantToRead) ReloadWant(_wantSelectedId, keepScroll: true);
+        if (SeriesOpen) BuildSeries(SeriesBuilder.Build(_seriesId, SeriesKnown()), "from VNDB");
+    }
+
+    /// <summary>A part's Details: the same Details screen as a linked work. B there comes back to the shelf, on that part.</summary>
+    private void OpenSeriesPartDetails(SeriesPart p)
+    {
+        if (p.Current && string.Equals(p.Id, _seriesId, StringComparison.OrdinalIgnoreCase)) { CloseSeries("current part's Details"); return; }
+        var row = SeriesCard(p);
+        _seriesReturnId = p.Id;
+        _seriesRoot!.Visibility = Visibility.Collapsed; // kept as it is: B returns here
+        Log.Info($"Series: Details of {p.Id} '{p.Title}' ({(TvDdOpen ? "from Details" : "from the library's Details")})");
+        var open = new Views.DiscoverRow { Result = new DiscoverResult(new DiscoverVn(p.Id, p.Title) { Released = p.Released }, 0, $"Part of the {_seriesWork} series", LibraryEditionsOf(p.Id).Count > 0), IsSaved = Wishlist.Contains(p.Id), Cover = row.Cover };
+        if (TvDdOpen && DdRow is { } cur)
+        {
+            _ddTrail.Push((_ddList, _ddIndex, _ddOrder, _ddWant, cur.Title, p.Id, "Series part"));
+            _ddList = [open]; _ddIndex = 0; _ddOrder = [0]; _ddWant = false;
+            BuildDdRail();
+            ShowDd();
+        }
+        else
+        {
+            _ddStandalone = true;
+            _ddTrail.Clear();
+            _ddList = [open]; _ddIndex = 0; _ddOrder = [0]; _ddWant = false;
+            OpenDdPage();
+        }
+        Dispatcher.BeginInvoke(FocusDdActions, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>B from a part's Details that the shelf opened: the shelf again, as it was, on that part. True when it did.</summary>
+    private bool ReturnToSeries(string how)
+    {
+        if (_seriesReturnId is not { } id || _seriesRoot is null) return false;
+        _seriesReturnId = null;
+        _seriesFocusId = id;
+        _seriesRoot.Visibility = Visibility.Visible;
+        BuildSeries(SeriesBuilder.Build(_seriesId, SeriesKnown()), "from VNDB"); // states may have changed in Details (saved, linked)
+        Log.Info($"Series: back on the shelf at {id} ({how})");
+        QueueTvHints();
+        return true;
+    }
+
+    // ---------- Input ----------
+
+    private void HandleSeriesPad(NavCommand cmd)
+    {
+        var f = PadNavigator.FocusOf(this) as Button;
+        var rows = _seriesRows?.Children.OfType<StackPanel>().Where(s => s.Tag is "seriesrow").Select(s => s.Children.OfType<StackPanel>().Select(i => (Button)i.Children[0]).ToList()).Where(l => l.Count > 0).ToList() ?? [];
+        int r = rows.FindIndex(l => f is not null && l.Contains(f));
+        if (r < 0)
+        {
+            if (cmd == NavCommand.Back) CloseSeries("B"); else FocusSeriesPart(_seriesFocusId);
+            return;
+        }
+        int c = rows[r].IndexOf(f!);
+        switch (cmd)
+        {
+            case NavCommand.Left: if (c > 0) PadNavigator.SetFocus(rows[r][c - 1]); break;
+            case NavCommand.Right: if (c < rows[r].Count - 1) PadNavigator.SetFocus(rows[r][c + 1]); break;
+            case NavCommand.Up or NavCommand.Down:
+                int to = r + (cmd == NavCommand.Down ? 1 : -1);
+                if (to < 0 || to >= rows.Count) break;
+                double x = f!.TranslatePoint(new Point(f.ActualWidth / 2, 0), _seriesRows).X;
+                PadNavigator.SetFocus(rows[to].OrderBy(b => Math.Abs(b.TranslatePoint(new Point(b.ActualWidth / 2, 0), _seriesRows).X - x)).First());
+                break;
+            case NavCommand.Accept or NavCommand.Menu: PadNavigator.Activate(f!); break;
+            case NavCommand.Details: if (f!.DataContext is Views.DiscoverRow row && SeriesPartOf(row.Result.Vn.Id) is { } part) OpenSeriesPartDetails(part); break;
+            case NavCommand.Back: CloseSeries("B"); break;
+        }
+        QueueTvHints();
+    }
+
+    private SeriesPart? SeriesPartOf(string id) =>
+        SeriesBuilder.Build(_seriesId, SeriesKnown()).Rows.SelectMany(r => r.Parts).FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    private bool SeriesKey(KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        NavCommand? cmd = key switch
+        {
+            Key.Left => NavCommand.Left, Key.Right => NavCommand.Right, Key.Up => NavCommand.Up, Key.Down => NavCommand.Down,
+            Key.Enter or Key.Space => NavCommand.Accept, Key.Escape or Key.Back => NavCommand.Back, Key.I => NavCommand.Details, _ => null,
+        };
+        if (cmd is not { } c) return false;
+        HandleSeriesPad(c);
+        e.Handled = true;
+        return true;
+    }
+
+    /// <summary>The Series button of a Details screen (same look as the Previous work / Sequel links).</summary>
+    private Button SeriesButton(string vnId, string title, string how)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(new TextBlock { Style = (Style)FindResource("Icon"), Text = "", FontSize = 19, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 12, 0) });
+        row.Children.Add(new TextBlock { Text = "Series", FontSize = 21, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new TextBlock { Text = "→", FontSize = 20, Margin = new Thickness(12, -2, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        var b = new Button { Style = (Style)FindResource("TvQuietButton"), Tag = "ddseries", Content = row, Height = 52, Padding = new Thickness(18, 0, 18, 0), Margin = new Thickness(0, 0, 14, 0) };
+        AutomationProperties.SetName(b, "Series");
+        AutomationProperties.SetHelpText(b, "Open the series shelf");
+        b.Click += (_, _) => OpenSeries(vnId, title, b, how);
+        return b;
+    }
+}

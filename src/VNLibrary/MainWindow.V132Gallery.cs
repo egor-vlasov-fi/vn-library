@@ -131,6 +131,8 @@ public partial class MainWindow
         TvGalleryFrame.Visibility = Visibility.Visible;
         if (shot.Image is not null) TvGalleryPreview.Source = shot.Image; // the thumbnail first: no empty frame while the full one loads
         if (TvDetails.DataContext is not EntryViewModel vm) return;
+        // v1.38.1 the full picture decoded before (earlier open / ahead): shown at once, nothing loads
+        if (CachedDetailsLarge(vm.Id, shot.Personal, shot.Index) is { } ready) { TvGalleryPreview.Source = ready; TouchDetailsPics(vm.Id); return; }
         var gallery = vm.Gallery.ToList();
         var personal = vm.Personal.ToList();
         var shots = S.Screenshots;
@@ -144,8 +146,14 @@ public partial class MainWindow
             return path is not null ? Art.Load(path, 1920) : null;
         }).ContinueWith(t =>
         {
+            if (t.IsCompletedSuccessfully && t.Result is BitmapSource kept) KeepDetailsLarge(vm.Id, mine, at, kept); // v1.38.1 for the next open
             if (v != _galVersion || !TvDetailsOpen || !_tvGallery) return; // another picture (or title) by now
-            if (t.IsCompletedSuccessfully && t.Result is BitmapSource bmp) { TvGalleryPreview.Source = bmp; return; }
+            if (t.IsCompletedSuccessfully && t.Result is BitmapSource bmp)
+            {
+                // v1.38.1 not in the middle of the opening slide (a 1920 px upload there was a visible hitch)
+                AfterTvDetailsSettled(() => { if (v == _galVersion && TvDetailsOpen && _tvGallery) TvGalleryPreview.Source = bmp; });
+                return;
+            }
             if (TvGalleryPreview.Source is null)
             {
                 TvGalleryFrame.Visibility = Visibility.Collapsed;

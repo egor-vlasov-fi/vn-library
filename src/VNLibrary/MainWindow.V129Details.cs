@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -38,14 +38,17 @@ public partial class MainWindow
 
     private void OpenTvDetails(EntryViewModel vm, string part, string how)
     {
+        if (GamesActive && _tv) { OpenGsDetailsForEntry(vm, PadNavigator.FocusOf(this) as FrameworkElement, how); return; } // v1.45 Game Shelf Details
         var sw = System.Diagnostics.Stopwatch.StartNew();
         Cue(UiCue.Confirm, $"Details opened ({how})"); // v1.28
         bool first = !_tvDetailsOpenedOnce;
         _tvDetailsOpenedOnce = true;
+        UpdateTvDetailsSeries(vm); // v1.38
         _tvDetailsFinishClose?.Invoke();
         if (TvDetailsOpen) CloseTvDetails("replaced", refocus: false, animate: false);
         _tvDetailsReturn = null; // v1.24: set again by the game menu when it opened Details
         _tvDetailsFrom = (vm.Id, part, _tvPage);
+        _tvDetailsTabUnder = !_tv ? null : TvDiscoverPage.Visibility == Visibility.Visible ? TvDiscoverPage : TvCollectionsOpen ? TvCollectionsPage : null; // v1.44.1
         _tvDetailsLastAction = _tvDetailsLastMinor = null;
         _tvDetailsSettled = false;
         _tvReadMore = false;
@@ -75,7 +78,7 @@ public partial class MainWindow
         FitTvAbout();
         double uiMs = sw.Elapsed.TotalMilliseconds;
         var under = TvDetailsUnderlay(_tvPage);
-        int ms = Motion.Duration(TvMotion, 300);
+        int ms = Motion.Duration(TvMotion, 300) * DetailsSlowMo; // v1.38.1 (slow motion: verification only)
         _tvDetailsSettleAt = Environment.TickCount64 + ms;
         if (ms > 0)
         {
@@ -85,31 +88,42 @@ public partial class MainWindow
             foreach (var u in under)
             {
                 var tt = ShiftOf(u);
-                tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, Motion.Offset(level, 70), dur) { EasingFunction = easeIn });
-                u.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(ms * 0.8)) { EasingFunction = easeIn });
+                var ua = new DoubleAnimation(0, Motion.Offset(level, 70), dur) { EasingFunction = easeIn };
+                SlideCache(u, ua, inTvScale: true); // v1.38.2 one texture per moving block, not the whole page re-drawn every frame
+                tt.BeginAnimation(TranslateTransform.YProperty, ua);
+                // v1.38.1 the page is gone before Details' text (at 30 %) and screenshots (at 45 %) come in. It faded with an ease-in
+                // over 80 % before, so the Continue covers were still ~80 % visible under the incoming large screenshot (overlap).
+                u.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(ms * 0.28)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
             }
             var bd = new DoubleAnimation(0, 1, dur) { EasingFunction = MotionEase };
             bd.Completed += (_, _) => { if (v == _tvDetailsVersion && TvDetailsOpen && !_tvDetailsClosing) SettleTvDetails(under); };
             TvDetailsBackdrop.BeginAnimation(OpacityProperty, bd);
             double z = level == MotionLevel.Full ? 1.07 : 1.025;
             var za = new DoubleAnimation(z, 1, TimeSpan.FromMilliseconds(ms * 1.3)) { EasingFunction = MotionEase };
+            SlideCache(TvDetailsArtFrame, za, inTvScale: false); // the artwork (and its soft-edge mask) scaled as one texture
             TvDetailsArtZoom.BeginAnimation(ScaleTransform.ScaleXProperty, za);
             TvDetailsArtZoom.BeginAnimation(ScaleTransform.ScaleYProperty, za);
             var textIn = TimeSpan.FromMilliseconds(ms * 0.8);
             // Before a delayed animation starts WPF shows the base value: start from the hidden state so nothing flashes.
             TvDetailsTop.Opacity = 0; TvDetailsShift.X = -Motion.Offset(level, 16);
             TvShotsPanel.Opacity = 0; TvShotsShift.Y = Motion.Offset(level, 70);
-            TvDetailsTop.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.3), EasingFunction = MotionEase });
+            var topIn = new DoubleAnimation(0, 1, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.3), EasingFunction = MotionEase };
+            var shotsIn = new DoubleAnimation(0, 1, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.45), EasingFunction = MotionEase };
+            SlideCache(TvDetailsTop, topIn, inTvScale: true);
+            SlideCache(TvShotsPanel, shotsIn, inTvScale: true);
+            TvDetailsTop.BeginAnimation(OpacityProperty, topIn);
             TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-Motion.Offset(level, 16), 0, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.3), EasingFunction = MotionEase });
-            TvShotsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.45), EasingFunction = MotionEase });
+            TvShotsPanel.BeginAnimation(OpacityProperty, shotsIn);
             TvShotsShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, 70), 0, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.45), EasingFunction = MotionEase });
             MeasureTvTransition($"details open{(first ? " (first)" : "")}", uiMs, ms);
+            MeasureOpen($"Library Details open{(first ? " (first)" : "")} ({_tvPage}, {TvMotion})", sw); // v1.38.1 input readiness beside the frame timing
         }
         else
         {
             ClearDetailsAnimations();
             TvDetailsBackdrop.Opacity = 1;
             SettleTvDetails(under);
+            MeasureOpen($"Library Details open{(first ? " (first)" : "")} ({_tvPage}, {TvMotion})", sw); // v1.38.1
         }
         PadNavigator.SetFocus(TvDetailsPlay);
         QueueTvHints();
@@ -121,13 +135,62 @@ public partial class MainWindow
 
     private bool _tvDetailsClosing;
 
-    /// <summary>The page under Details that moves down and out (and back): the Continue rail and queue, or the Library grid and its filters.</summary>
-    private FrameworkElement[] TvDetailsUnderlay(LibraryPage page) => page switch
+    /// <summary>
+    /// v1.38.2 the Details slide's frame pacing. Measured on the LG TV (4K 120 Hz) and the 1080p 144 Hz monitor: the render thread
+    /// re-drew each moving block in full every frame (every poster, text run, glow and mask of the page underneath, the Details
+    /// text and screenshots), ~11–13 ms of render-thread CPU per frame with the GPU nearly idle, so it delivered ~80–90 fps in
+    /// bursts (animation ticks 6, 7, 26 ms … : a ~25 Hz beat that reads as "30 FPS"). While a block only moves or fades it is
+    /// drawn once into a texture (at the TV's scale, so it stays sharp at 4K) and then just composited; the cache is dropped
+    /// when that block's animation ends, so live content (focus ring, pictures that arrive later) is drawn normally again.
+    /// </summary>
+    private void SlideCache(FrameworkElement el, AnimationTimeline anim, bool inTvScale)
     {
-        LibraryPage.Library => [TvLibraryScroll, TvLibCarousel, TvFilterBar, TvCollectionHead, TvNoResults, TvLibraryEmpty], // v1.31 + carousel
-        LibraryPage.WantToRead => [TvWantPage],
-        _ => [TvContinueScroll, TvContinueEmpty],
-    };
+        if (DebugNoFx("slidecache")) return; // measurement only (Debug builds): the v1.38.1 behaviour
+        var cache = new BitmapCache { RenderAtScale = CacheScale(el, inTvScale), SnapsToDevicePixels = true }; // v1.44.2 + monitor DPI
+        el.CacheMode = cache;
+        _slideCached.Add(el);
+        anim.Completed += (_, _) => { if (ReferenceEquals(el.CacheMode, cache)) { el.CacheMode = null; _slideCached.Remove(el); } };
+    }
+
+    private readonly HashSet<FrameworkElement> _slideCached = new();
+
+    /// <summary>v1.44.2 the scale a BitmapCache needs to hold an element at device resolution: the TV layout's scale (1920×1080
+    /// enlarged to the screen) times the monitor's DPI scale (a cache is made in device-independent units and ignores both).</summary>
+    private double CacheScale(Visual el, bool inTvScale)
+    {
+        double dpi = 1;
+        try { dpi = VisualTreeHelper.GetDpi(el).DpiScaleX; } catch (InvalidOperationException) { }
+        double tv = inTvScale ? Math.Max(1, TvScale.ScaleX) : 1;
+        return Math.Clamp(tv * dpi, 1, 4);
+    }
+
+    /// <summary>v1.38.2 a slide cut short (B during the opening, a press during the close, Motion Off): no cached texture stays.</summary>
+    private void DropSlideCaches()
+    {
+        foreach (var el in _slideCached) if (el.CacheMode is BitmapCache) el.CacheMode = null;
+        _slideCached.Clear();
+    }
+
+    /// <summary>v1.38.1 verification only (VNLIBRARY_DEBUG_DETAILS_SLOWMO=N, 1–20): the Details open/close transition N times slower, so
+    /// captures can show what is drawn at each point of it. 1 (no change) when unset.</summary>
+    private static readonly int DetailsSlowMo = int.TryParse(Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_DETAILS_SLOWMO"), out var sm) ? Math.Clamp(sm, 1, 20) : 1;
+
+    /// <summary>The page under Details that moves down and out (and back): the Continue rail and queue, or the Library grid and its filters.</summary>
+    private FrameworkElement[] TvDetailsUnderlay(LibraryPage page)
+    {
+        FrameworkElement[] parts = page switch
+        {
+            LibraryPage.Library => [TvLibraryScroll, TvLibCarousel, TvFilterBar, TvCollectionHead, TvNoResults, TvLibraryEmpty], // v1.31 + carousel
+            LibraryPage.WantToRead => [TvWantPage],
+            _ => [TvContinueScroll, TvContinueEmpty],
+        };
+        // v1.44.1 Details opened from My Profile while Discover or My Collections was the tab: that page leaves with the rest (it
+        // drew under Details and took its input before)
+        return _tvDetailsTabUnder is { } tab ? [.. parts, tab] : parts;
+    }
+
+    /// <summary>v1.44.1 the tab page (Discover, My Collections) under Details while it is open; kept so closing brings back the same one.</summary>
+    private FrameworkElement? _tvDetailsTabUnder;
 
     private static TranslateTransform ShiftOf(UIElement u)
     {
@@ -147,6 +210,7 @@ public partial class MainWindow
 
     private void ClearDetailsAnimations()
     {
+        DropSlideCaches(); // v1.38.2
         TvDetailsBackdrop.BeginAnimation(OpacityProperty, null);
         TvDetailsArtZoom.BeginAnimation(ScaleTransform.ScaleXProperty, null); TvDetailsArtZoom.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         TvDetailsArtZoom.ScaleX = TvDetailsArtZoom.ScaleY = 1;
@@ -159,6 +223,8 @@ public partial class MainWindow
     private void CloseTvDetails(string how, bool refocus = true, bool animate = true)
     {
         if (!TvDetailsOpen || _tvDetailsClosing) { if (_tvDetailsClosing && !animate) _tvDetailsFinishClose?.Invoke(); return; }
+        if (_detailsFromProfile && refocus) animate = false; // v1.44 back to My Profile: it fades in instead (the page under Details never shows)
+        _detailsFromProfile = false;
         var from = _tvDetailsFrom;
         _tvDetailsFrom = null;
         var menuReturn = _tvDetailsReturn; // v1.24: opened from the game menu → B goes back to its Details row
@@ -184,6 +250,7 @@ public partial class MainWindow
                 var tt = ShiftOf(u); tt.BeginAnimation(TranslateTransform.YProperty, null); tt.Y = 0;
                 if (u.Visibility == Visibility.Hidden) u.Visibility = Visibility.Visible;
             }
+            _tvDetailsTabUnder = null; // v1.44.1 (shown again with the rest of the page above)
             TvDetails.Visibility = Visibility.Collapsed;
             TvDetailsBackdrop.Visibility = Visibility.Collapsed;
             TvDetailsBackdrop.Opacity = 0;
@@ -208,29 +275,47 @@ public partial class MainWindow
             else Log.Info($"TV Mode: details closed ({how})");
             QueueTvHints();
         }
-        int ms = animate ? Motion.Duration(TvMotion, 240) : 0;
-        if (ms == 0) { Finish(); return; }
+        var closeSw = System.Diagnostics.Stopwatch.StartNew(); // v1.38.1
+        int ms = animate ? Motion.Duration(TvMotion, 240) * DetailsSlowMo : 0;
+        if (ms == 0) { Finish(); if (animate) MeasureOpen($"Library Details back ({page}, {TvMotion})", closeSw); return; }
         var level = TvMotion;
         var dur = TimeSpan.FromMilliseconds(ms);
+        // v1.38.1 Details' text and large screenshot leave first (35 %); the page rises after them (from 30 %), so the big
+        // screenshot is never drawn over the Continue covers. Before, both ran from 0 and crossed for most of the close.
+        var quick = TimeSpan.FromMilliseconds(ms * 0.35);
+        var rise = TimeSpan.FromMilliseconds(ms * 0.70);
+        var riseAt = TimeSpan.FromMilliseconds(ms * 0.30);
+        var outEase = new QuadraticEase { EasingMode = EasingMode.EaseOut };
         foreach (var u in under)
         {
             if (u.Visibility == Visibility.Hidden) u.Visibility = Visibility.Visible;
             var tt = ShiftOf(u);
-            if (tt.Y == 0 && !tt.HasAnimatedProperties) tt.Y = Motion.Offset(level, 70);
-            if (u.Opacity >= 1 && !u.HasAnimatedProperties) u.Opacity = 0;
-            tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, dur) { EasingFunction = MotionEase });
-            u.BeginAnimation(OpacityProperty, new DoubleAnimation(1, dur) { EasingFunction = MotionEase });
+            // start from where it is now (a press during the opening): held there until the rise begins, never a flash
+            double y = tt.HasAnimatedProperties ? tt.Y : tt.Y == 0 ? Motion.Offset(level, 70) : tt.Y;
+            double o = u.HasAnimatedProperties ? u.Opacity : u.Opacity >= 1 ? 0 : u.Opacity;
+            tt.BeginAnimation(TranslateTransform.YProperty, null); tt.Y = y;
+            u.BeginAnimation(OpacityProperty, null); u.Opacity = o;
+            var ur = new DoubleAnimation(0, rise) { BeginTime = riseAt, EasingFunction = MotionEase };
+            SlideCache(u, ur, inTvScale: true); // v1.38.2
+            tt.BeginAnimation(TranslateTransform.YProperty, ur);
+            u.BeginAnimation(OpacityProperty, new DoubleAnimation(1, rise) { BeginTime = riseAt, EasingFunction = MotionEase });
         }
         UpdateTvEmptyStates(); // the right page parts show again (Hidden → their real state) while they rise
-        var quick = TimeSpan.FromMilliseconds(ms * 0.6);
-        TvDetailsTop.BeginAnimation(OpacityProperty, new DoubleAnimation(0, quick));
-        TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-Motion.Offset(level, 12), quick));
-        TvShotsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0, quick));
-        TvShotsShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, 70), quick));
+        var topOut = new DoubleAnimation(0, quick) { EasingFunction = outEase };
+        var shotsOut = new DoubleAnimation(0, quick) { EasingFunction = outEase };
+        SlideCache(TvDetailsTop, topOut, inTvScale: true); // v1.38.2
+        SlideCache(TvShotsPanel, shotsOut, inTvScale: true);
+        TvDetailsTop.BeginAnimation(OpacityProperty, topOut);
+        TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-Motion.Offset(level, 12), quick) { EasingFunction = outEase });
+        TvShotsPanel.BeginAnimation(OpacityProperty, shotsOut);
+        TvShotsShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, 70), quick) { EasingFunction = outEase });
         var bd = new DoubleAnimation(0, dur) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+        SlideCache(TvDetailsBackdrop, bd, inTvScale: false); // v1.38.2 nothing inside it moves on the way out: one texture fading
         bd.Completed += (_, _) => Finish();
         _tvDetailsFinishClose = Finish; // v1.25: a press during the close ends it at once and then acts (Y right after B reopens)
         TvDetailsBackdrop.BeginAnimation(OpacityProperty, bd);
+        MeasureTvTransition("details back", closeSw.Elapsed.TotalMilliseconds, ms); // v1.38.1
+        MeasureOpen($"Library Details back ({page}, {TvMotion})", closeSw);
     }
 
     /// <summary>The header shows where Details is ("Continue / Details") instead of the five tabs.</summary>
@@ -238,7 +323,7 @@ public partial class MainWindow
     {
         TvTabs.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         TvDetailsCrumb.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        TvDetailsCrumb.Text = $"{TvTabName(CurrentTvTab)}  /  Details";
+        TvDetailsCrumb.Text = _detailsFromProfile ? "My Profile  /  Details" : $"{TvTabName(CurrentTvTab)}  /  Details"; // v1.44.1
     }
 
     // ---------- Backdrop ----------
@@ -612,6 +697,11 @@ public partial class MainWindow
         TvDetailsStripClip.Visibility = total > 0 ? Visibility.Visible : Visibility.Collapsed;
         _tvFrames = Enumerable.Range(0, total).Select(i => new TvShot(null, mine ? $"My screenshot {i + 1} of {total}" : $"Screenshot {i + 1} of {total} from VNDB", i, mine,
             mine ? (personal[i].FromSteam ? "Steam" : "VN Library") : "")).ToList();
+        // v1.38.1 pictures decoded before (an earlier open, or ahead while the game had focus) are there on the first frame
+        int cachedFrames = 0;
+        foreach (var fr in _tvFrames)
+            if (CachedDetailsThumb(vm.Id, mine, fr.Index) is { } have) { fr.Image = have; fr.Requested = true; cachedFrames++; }
+        if (cachedFrames > 0) TouchDetailsPics(vm.Id);
         TvDetailsShots.ItemsSource = _tvFrames;
         // v1.33 Gallery View: each source comes back to its own last picture while this title's Details stays open
         int startAt = _tvGallery && total > 0 && _galPos.TryGetValue(source, out var kept) ? Math.Clamp(kept, 0, total - 1) : 0;
@@ -623,7 +713,7 @@ public partial class MainWindow
         if (_tvGallery) { _galIndex = -1; TvGalleryPreview.Source = null; SelectTvGalleryShot(startAt, total == 0 ? TvDetailsNoShots.Text : null); } // v1.32 (v1.34: never the other source's picture)
         if (total == 0) return;
         Dispatcher.BeginInvoke(() => FollowTvStrip(startAt, animate: false), DispatcherPriority.Loaded);
-        Log.Info($"TV Mode: details filmstrip for '{vm}': {where}, {total} frame(s)");
+        Log.Info($"TV Mode: details filmstrip for '{vm}': {where}, {total} frame(s){(cachedFrames > 0 ? $", {cachedFrames} already decoded" : "")}");
     }
 
     private void UpdateTvStripCount()
@@ -726,7 +816,9 @@ public partial class MainWindow
             return pics;
         }).ContinueWith(t =>
         {
-            if (t.IsFaulted || v != _tvShotsVersion || !TvDetailsOpen || !ReferenceEquals(TvDetails.DataContext, vm)) return;
+            if (t.IsFaulted) return;
+            foreach (var (f, b) in t.Result) KeepDetailsThumb(vm.Id, f.Personal, f.Index, b); // v1.38.1 for the next open
+            if (v != _tvShotsVersion || !TvDetailsOpen || !ReferenceEquals(TvDetails.DataContext, vm)) return;
             AfterTvDetailsSettled(() =>
             {
                 if (v != _tvShotsVersion) return;
@@ -782,6 +874,7 @@ public partial class MainWindow
             }
             return null;
         }
+        // v1.38.2 Series is back in the action row (as in v1.38.0): it moves like Play and Read more, no special case
         if (_tvGallery) return TvGalleryNavMove(f, cmd); // v1.32 two columns: actions on the left, source tabs and thumbnails on the right
         var rows = new List<List<FrameworkElement>>
         {
@@ -866,6 +959,7 @@ public partial class MainWindow
             "dnote" => (TvDetails.DataContext as EntryViewModel)?.NoteActionText ?? "Note",
             "dtabv" => TvShotTabVndb.IsChecked == true ? null : "Show VNDB screenshots",
             "dtabm" => TvShotTabMine.IsChecked == true ? null : "Show my screenshots",
+            "ddseries" => "Open series", // v1.38.1
             _ => null,
         };
         if (a is not null) add("A", "Enter", a, Cmd(NavCommand.Accept));

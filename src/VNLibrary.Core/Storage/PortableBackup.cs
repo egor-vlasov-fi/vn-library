@@ -94,6 +94,7 @@ public static class PortableBackup
 
     public static ExportSummary Export(LibraryStore store, string destFile, bool includeArtwork, string appVersion)
     {
+        PreviewSidecar.FlushAll(); // v1.44 a write-behind save finishes before the data folder is read or replaced
         var paths = store.Paths;
         var entries = store.Load();
         var tmp = destFile + ".tmp";
@@ -285,6 +286,7 @@ public static class PortableBackup
     /// </summary>
     public static ImportResult Apply(string file, AppPaths dest, ImportOptions options, CancellationToken cancel = default)
     {
+        PreviewSidecar.FlushAll(); // v1.44 a write-behind save finishes before the data folder is read or replaced
         var b = Read(file); // validates again: the file may have changed since the preview
         cancel.ThrowIfCancellationRequested();
         var snapshot = Path.Combine(dest.Root, "backups", $"pre-import-{DateTime.Now:yyyyMMdd-HHmmss}");
@@ -539,9 +541,10 @@ public static class PortableBackup
         foreach (var w in fake.ReadWantToRead())
         {
             var linked = w.LinkedEntries.Select(id => Map(map, id)).Where(live.Contains).ToList();
+            var unlinked = w.UnlinkedEntries.Select(id => Map(map, id)).Where(live.Contains).ToList(); // v1.39
             int at = want.FindIndex(x => string.Equals(x.VnId, w.VnId, StringComparison.OrdinalIgnoreCase));
-            if (at < 0) want.Add(w with { LinkedEntries = linked });
-            else if (prefer) want[at] = w with { LinkedEntries = linked.Union(want[at].LinkedEntries).ToList() };
+            if (at < 0) want.Add(w with { LinkedEntries = linked, UnlinkedEntries = unlinked });
+            else if (prefer) want[at] = w with { LinkedEntries = linked.Union(want[at].LinkedEntries).ToList(), UnlinkedEntries = unlinked.Union(want[at].UnlinkedEntries).Except(linked).ToList() };
         }
         store.SaveWantToRead(want);
 
@@ -575,6 +578,7 @@ public static class PortableBackup
     /// <summary>Copies the backup and the chosen options next to the data, to be applied by <see cref="ApplyPending"/> on restart.</summary>
     public static void Stage(string file, AppPaths dest, ImportOptions o)
     {
+        PreviewSidecar.FlushAll(); // v1.44 a write-behind save finishes before the data folder is read or replaced
         var dir = PendingFolder(dest);
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
         Directory.CreateDirectory(dir);
