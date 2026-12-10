@@ -73,7 +73,7 @@
   }
   function syncBackButton() {
     if (!tg || !tg.BackButton) return;
-    try { if (S.viewer || S.detailsId) tg.BackButton.show(); else tg.BackButton.hide(); } catch (_) { }
+    try { if (S.viewer || S.detailsId || G.detailsId) tg.BackButton.show(); else tg.BackButton.hide(); } catch (_) { }
   }
 
   // ---------------------------------------------------------------- API
@@ -196,6 +196,7 @@
   const TAB_NAME = { search: 'Search', want: 'Want to read', queue: 'Queue' };
 
   function go(tab) {
+    if (S.shelf === 'games') return gGo(tab); // v1.45 Game Shelf's own pages
     if (S.viewer) closeViewer();
     if (S.detailsId) closeDetails(tab === S.detailsOrigin);
     if (tab === S.tab && !$(VIEW[tab]).hidden) {
@@ -218,6 +219,7 @@
 
   function back() {
     if (S.viewer) return closeViewer();
+    if (G.detailsId) return gCloseDetails(true); // v1.45
     if (S.detailsId) return closeDetails(true);
   }
 
@@ -803,7 +805,7 @@
       ? [waiting.length ? `${waiting.length} waiting for VN Library` : null, attention.length ? `${attention.length} need${attention.length === 1 ? 's' : ''} attention` : null].filter(Boolean).join(' · ')
       : 'Nothing waiting for VN Library.';
     fill($('queue-body'), kids);
-    setBadge(waiting.length + attention.length);
+    if (S.shelf !== 'games') setBadge(waiting.length + attention.length);
   }
 
   function setBadge(n) { const b = $('queue-badge'); b.hidden = !n; b.textContent = n > 99 ? '99+' : String(n); }
@@ -837,7 +839,7 @@
     pulseBusy = false;
     if (p) {
       S.waiting = p.waiting;
-      setBadge(p.waiting + p.attention);
+      if (S.shelf !== 'games') setBadge(p.waiting + p.attention);
       Object.entries(p.states || {}).forEach(([id, st]) => remember(id, st));
       if (before !== null && p.seq !== before && !S.busy) applyMove();
       else if (!S.busy) { renderSearchStates(); renderActions(); }
@@ -867,10 +869,360 @@
   /** Back in the app (or Telegram says it is active again): check now, and redraw the visible page from the service. */
   function refreshAll() {
     if (document.visibilityState === 'hidden') return;
+    if (S.shelf === 'games') { if (G.detailsId) gLoadDetails(G.detailsId, true); else gShow(G.tab); gPulse(); return; } // v1.45
     if (S.detailsId) loadDetails(S.detailsId, true);
     else if (S.tab === 'want') loadWant();
     else if (S.tab === 'queue') loadQueue();
     pulse();
+  }
+
+  // ---------------------------------------------------------------- v1.45 Game Shelf
+  // The launcher's second shelf. Its own calls (api/games/...), its own views; Want to play and its queue live apart from VN Library's
+  // (an older VN Library on the PC never sees a game). Paths and launch settings stay on the PC: the phone only knows "installed".
+  const SHELF_KEY = 'vnl.shelf';
+  const G = { tab: 'search', q: '', seq: 0, results: null, states: {}, want: null, queue: null, details: null, detailsId: null, origin: null, dseq: 0, memo: {}, waiting: 0, busy: 0 };
+  const GVIEW = { search: 'g-search', want: 'g-want', queue: 'g-queue' };
+  const GSCROLL = { search: 'g-search-scroll', want: 'g-want-scroll', queue: 'g-queue-scroll' };
+  const GNAME = { search: 'Search', want: 'Want to play', queue: 'Queue' };
+  S.shelf = 'vn';
+
+  function gRemember(id, st) { if (id && st && st.status) G.states[id] = { status: st.status, installed: !!st.installed, op: st.op || null, note: st.note || null }; }
+  function gState(id) { return G.states[id] || { status: 'none', installed: false, op: null, note: null }; }
+  function gPill(st) {
+    switch (st && st.status) {
+      case 'saved': return st.installed ? h('span', { class: 'pill installed', text: 'Installed' }) : h('span', { class: 'pill saved', text: 'Saved' });
+      case 'adding': return h('span', { class: 'pill queued', text: 'Waiting for PC' });
+      case 'removing': return h('span', { class: 'pill dismissed', text: 'Removing' });
+      case 'attention': return h('span', { class: 'pill attention', text: 'Needs attention' });
+      default: return null;
+    }
+  }
+  const gCard = (x) => ({ title: x.title, cover: x.cover || x.coverUrl || null });
+
+  function setShelf(shelf, quiet) {
+    if (shelf !== 'vn' && shelf !== 'games') shelf = 'vn';
+    if (shelf === S.shelf && !quiet) return;
+    if (!quiet) tap();
+    if (S.viewer) closeViewer();
+    if (S.detailsId) closeDetails(false);
+    if (G.detailsId) gCloseDetails(false);
+    S.shelf = shelf;
+    try { localStorage.setItem(SHELF_KEY, shelf); } catch (_) { }
+    $('shelf-vn').setAttribute('aria-selected', String(shelf === 'vn'));
+    $('shelf-games').setAttribute('aria-selected', String(shelf === 'games'));
+    $('tab-want-label').textContent = shelf === 'games' ? 'Want to play' : 'Want to read';
+    for (const k in VIEW) $(VIEW[k]).hidden = true;
+    for (const k in GVIEW) $(GVIEW[k]).hidden = true;
+    const tab = shelf === 'games' ? G.tab : S.tab;
+    document.querySelectorAll('.tab').forEach((b) => { if (b.dataset.go === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    if (shelf === 'games') { $(GVIEW[G.tab]).hidden = false; gShow(G.tab); gPulse(); }
+    else { $(VIEW[S.tab]).hidden = false; if (S.tab === 'want') loadWant(); if (S.tab === 'queue') loadQueue(); pulse(); }
+    syncBackButton();
+  }
+
+  function gGo(tab) {
+    if (G.detailsId) gCloseDetails(tab === G.origin);
+    if (!$(GVIEW[G.tab]).hidden) G.memo[G.tab] = $(GSCROLL[G.tab]).scrollTop;
+    for (const k in GVIEW) $(GVIEW[k]).hidden = k !== tab;
+    G.tab = tab;
+    document.querySelectorAll('.tab').forEach((b) => { if (b.dataset.go === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    $(GSCROLL[tab]).scrollTop = G.memo[tab] || 0;
+    gShow(tab);
+    gPulse();
+  }
+
+  function gShow(tab) {
+    if (tab === 'search') { if (G.results) gRenderResults(); else gRenderHome(); }
+    if (tab === 'want') gLoadWant();
+    if (tab === 'queue') gLoadQueue();
+  }
+
+  // -- search
+  const GRECENT = 'vnl.grecent';
+  function gRecent() { try { const r = JSON.parse(localStorage.getItem(GRECENT) || '[]'); return Array.isArray(r) ? r.filter((x) => typeof x === 'string' && x.length >= 2 && x.length <= 100).slice(0, 8) : []; } catch (_) { return []; } }
+  function gPushRecent(q) { try { localStorage.setItem(GRECENT, JSON.stringify([q, ...gRecent().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 8))); } catch (_) { } }
+
+  function gRenderHome() {
+    const r = gRecent();
+    fill($('g-search-body'),
+      h('div', { class: 'hint' }, h('h2', { text: 'Find a game' }),
+        h('p', { text: 'Search Steam, GOG and Wikipedia (for older PC games) by title.' }),
+        h('p', { text: 'Save it to Want to play here; VN Library adds it to Game Shelf the next time it syncs on your PC. Linking it to an executable happens on the PC.' })),
+      r.length ? h('div', { class: 'section-label', text: 'Recent searches' }) : null,
+      r.length ? h('div', { class: 'recent' }, r.map((q) => h('button', { class: 'chip-btn', type: 'button', text: q, onclick: () => { $('gq').value = q; $('gq-clear').hidden = false; gSearch(q); } }))) : null);
+  }
+
+  let gAbort = null, gDebounce = 0;
+  async function gSearch(raw) {
+    const q = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (q.length < 2) return;
+    if (q === G.q && G.results) return;
+    clearTimeout(gDebounce);
+    if (gAbort) gAbort.abort();
+    gAbort = new AbortController();
+    const seq = ++G.seq;
+    G.q = q;
+    fill($('g-search-body'), skeletonRows(6));
+    $('g-search-scroll').scrollTop = 0;
+    try {
+      const r = await api('games/search?q=' + encodeURIComponent(q), { signal: gAbort.signal });
+      if (seq !== G.seq) return;
+      r.results.forEach((x) => gRemember(x.id, x));
+      G.results = r;
+      gPushRecent(q);
+      gRenderResults();
+    } catch (e) {
+      if (e.name === 'AbortError' || seq !== G.seq) return;
+      G.results = null;
+      fill($('g-search-body'), errorBox(e.message, () => { G.q = ''; gSearch(q); }));
+    }
+  }
+
+  function gRow(x, origin) {
+    const meta = [x.year, x.note].filter(Boolean).join(' · ');
+    return h('button', { class: 'row', type: 'button', 'data-game': x.id, onclick: () => gOpenDetails(x.id, origin, x) },
+      posterInner('thumb', gCard(x)),
+      h('div', { class: 'txt' }, h('div', { class: 't', text: x.title }), meta ? h('div', { class: 'm', text: meta }) : null,
+        h('div', { class: 'pills' }, gPill(gState(x.id)))),
+      IC.chev());
+  }
+
+  function gRenderResults() {
+    const r = G.results;
+    if (!r) return;
+    if (!r.results.length) {
+      fill($('g-search-body'), h('div', { class: 'hint' }, h('h2', { text: 'No matches' }), h('p', { text: `Nothing in the game catalog for “${r.query}”.` }),
+        h('p', { text: 'Check the spelling. A game no catalog knows can be added by hand on the PC.' })));
+      return;
+    }
+    fill($('g-search-body'), h('div', { class: 'list' }, r.results.map((x) => gRow(x, 'search'))),
+      h('p', { class: 'foot', text: 'Games that share a title show their year: an original and its remake are different games.' }));
+  }
+
+  function gRenderStates() {
+    document.querySelectorAll('#g-search-body .row[data-game], #g-want-body .row[data-game]').forEach((row) => {
+      const holder = row.querySelector('.pills');
+      if (holder) fill(holder, gPill(gState(row.dataset.game)));
+    });
+  }
+
+  // -- Want to play
+  async function gLoadWant() {
+    if (!G.want) fill($('g-want-body'), skeletonRows(5));
+    try { G.want = await api('games/want'); G.want.items.forEach((x) => gRemember(x.id, x)); gRenderWant(); }
+    catch (e) { if (!G.want) fill($('g-want-body'), errorBox(e.message, gLoadWant)); }
+  }
+
+  function gRenderWant() {
+    const w = G.want;
+    if (!w) return;
+    const waiting = w.items.filter((x) => x.status === 'adding' || x.status === 'removing').length;
+    $('g-want-sub').textContent = !w.synced
+      ? (w.items.length ? 'Not synced from your PC yet · waiting changes shown' : 'VN Library on your PC hasn’t shared Want to play yet.')
+      : `${w.items.filter((x) => x.status !== 'removing').length} saved · synced ${ago(w.receivedUtc)}${waiting ? ` · ${waiting} waiting for PC` : ''}`;
+    if (!w.items.length) {
+      fill($('g-want-body'), h('div', { class: 'hint' }, h('h2', { text: 'Nothing saved yet' }), h('p', { text: 'Search for a game and save it to Want to play.' })));
+      return;
+    }
+    keepScroll('g-want-scroll', () => fill($('g-want-body'), h('div', { class: 'list' }, w.items.map((x) => gRow(x, 'want')))));
+  }
+
+  // -- Queue
+  async function gLoadQueue() {
+    if (!G.queue) fill($('g-queue-body'), skeletonRows(4));
+    try { G.queue = await api('games/queue'); gRenderQueue(); }
+    catch (e) { if (!G.queue) fill($('g-queue-body'), errorBox(e.message, gLoadQueue)); }
+  }
+
+  const GSTATE = {
+    pending: ['Waiting for PC', 'queued', IC.clock], applied: ['Synced', 'saved', IC.check], present: ['Already there', 'saved', IC.check],
+    absent: ['Wasn’t there', 'dismissed', IC.check], cancelled: ['Undone', 'dismissed', IC.undo], failed: ['Couldn’t apply', 'attention', IC.warn],
+  };
+  function gRenderQueue() {
+    const q = G.queue;
+    if (!q) return;
+    G.waiting = q.waiting;
+    $('g-queue-sub').textContent = q.waiting ? `${q.waiting} waiting for VN Library` : 'Nothing waiting for VN Library.';
+    if (!q.items.length) {
+      fill($('g-queue-body'), h('div', { class: 'hint' }, h('h2', { text: 'No changes yet' }), h('p', { text: 'Games you save or remove here wait in this list until your PC confirms them.' })));
+      return;
+    }
+    const row = (o) => {
+      const [label, cls, ic] = GSTATE[o.state] || [o.state, 'dismissed', IC.clock];
+      const what = o.action === 'remove' ? 'Remove from Want to play' : 'Save to Want to play';
+      return h('button', { class: 'row', type: 'button', onclick: () => gOpenDetails(o.gameId, 'queue', { id: o.gameId, title: o.title, year: o.year, cover: o.cover }) },
+        posterInner('thumb', { title: o.title, cover: o.cover }),
+        h('div', { class: 'txt' }, h('div', { class: 't', text: o.title }), h('div', { class: 'm', text: `${what} · ${ago(o.doneUtc || o.createdUtc)}` }),
+          o.note ? h('div', { class: 'm', text: o.note }) : null, h('div', { class: 'pills' }, h('span', { class: 'pill ' + cls }, ic(), label))),
+        IC.chev());
+    };
+    fill($('g-queue-body'), h('div', { class: 'list' }, q.items.map(row)),
+      h('p', { class: 'foot', text: 'Changes are accepted while your PC is off; “Synced” appears once VN Library has applied them.' }));
+  }
+
+  // -- Details
+  function gOpenDetails(id, origin, seed) {
+    tap();
+    G.memo[origin] = $(GSCROLL[origin]).scrollTop;
+    G.origin = origin; G.detailsId = id; G.details = null;
+    $('g-details-back-label').textContent = GNAME[origin];
+    $(GVIEW[origin]).hidden = true;
+    $('g-details').hidden = false;
+    $('g-details-scroll').scrollTop = 0;
+    if (seed && seed.status) gRemember(id, seed);
+    gRenderDetails({ ...(seed || {}), id, loading: true });
+    syncBackButton();
+    gLoadDetails(id);
+  }
+
+  function gCloseDetails(restore) {
+    G.dseq++;
+    G.detailsId = null; G.details = null;
+    $('g-details').hidden = true;
+    fill($('g-details-body'));
+    if (restore && G.origin) {
+      $(GVIEW[G.origin]).hidden = false;
+      $(GSCROLL[G.origin]).scrollTop = G.memo[G.origin] || 0;
+      if (G.origin === 'search') gRenderStates();
+      if (G.origin === 'want') gLoadWant();
+      if (G.origin === 'queue') gLoadQueue();
+    }
+    syncBackButton();
+  }
+
+  async function gLoadDetails(id, quiet) {
+    const seq = ++G.dseq;
+    try {
+      const d = await api('games/game?id=' + encodeURIComponent(id));
+      if (seq !== G.dseq || G.detailsId !== id) return;
+      gRemember(id, d);
+      G.details = d.game;
+      if (quiet) gRenderActions(); else gRenderDetails(d.game);
+    } catch (e) {
+      if (seq !== G.dseq || G.detailsId !== id || quiet) return;
+      const body = $('g-details-body');
+      body.querySelectorAll('.loading-note').forEach((n) => n.remove());
+      body.append(errorBox(e.message, () => gLoadDetails(id)));
+    }
+  }
+
+  function gRenderDetails(d) {
+    const kind = d.kind || d.note;
+    // "2024 video game remake developed by Bloober Team" already says the year and the developer
+    const meta = [kind && d.year && String(kind).startsWith(String(d.year)) ? null : d.year, kind,
+      d.developer && kind && String(kind).toLowerCase().includes(String(d.developer).toLowerCase().split(' ')[0]) ? null : d.developer].filter(Boolean);
+    const box = h('div', { class: 'hero' });
+    if (d.cover) {
+      box.append(h('div', { class: 'bg', style: `background-image:url("${encodeURI(d.cover)}")` }));
+      box.append(img(d.cover, { class: 'art', fetchpriority: 'high' }, () => box.append(h('div', { class: 'ph-note', text: 'The image couldn’t be loaded' }))));
+    } else if (!d.loading) box.append(h('div', { class: 'ph-note', text: 'No cover in the catalog' }));
+    const kids = [box, h('div', { class: 'dhead' }, h('h1', { text: d.title || ' ' }), meta.length ? h('div', { class: 'meta' }, meta.map((m) => h('span', { text: String(m) }))) : null)];
+    if (d.description) {
+      const long = d.description.length > 150 || d.description.includes('\n');
+      const p = h('p', { class: 'desc' + (long ? ' clamp' : ''), text: d.description });
+      kids.push(p);
+      if (long) { const more = h('button', { class: 'more', type: 'button', text: 'Read more', onclick: () => { const c = p.classList.toggle('clamp'); more.textContent = c ? 'Read more' : 'Show less'; } }); kids.push(more); }
+    } else if (!d.loading) kids.push(h('p', { class: 'desc', style: 'color:var(--muted)', text: 'No description in the catalog.' }));
+    kids.push(h('div', { id: 'g-actions' }));
+    if (d.loading) kids.push(h('p', { class: 'muted-line loading-note', style: 'margin-top:22px', text: 'Loading details…' }));
+    else if ((d.shots || []).length) kids.push(h('div', { class: 'section-label', text: 'Screenshots' }), h('div', { class: 'shots' }, d.shots.map((s) => img(s, { loading: 'lazy' }))));
+    fill($('g-details-body'), kids);
+    gRenderActions(d);
+  }
+
+  function gRenderActions(dIn) {
+    const d = dIn || G.details;
+    const box = document.getElementById('g-actions');
+    if (!box || !d || !d.id) return;
+    const st = gState(d.id);
+    const out = [];
+    if (st.status === 'saved') {
+      out.push(h('div', { class: 'actions' }, h('button', { class: 'btn done', type: 'button', disabled: true }, IC.check(), 'Saved in Want to play')));
+      out.push(h('div', { class: 'status saved' }, IC.check(), h('div', { class: 'grow' },
+        h('div', { class: 's1', text: st.installed ? 'Installed on your PC' : 'In Want to play on your PC' }),
+        h('div', { class: 's2', text: st.installed ? 'Linked to its executable in Game Shelf' : 'Link it to its executable in Game Shelf on your PC' }))));
+      const rm = h('button', { class: 'btn quiet', type: 'button', onclick: () => gChange('remove', d, rm) }, IC.remove(), 'Remove from Want to play');
+      out.push(h('div', { class: 'actions minor' }, rm));
+    } else if (st.status === 'removing') {
+      const undo = h('button', { class: 'btn', type: 'button', onclick: () => gChange('add', d, undo) }, IC.undo(), 'Undo');
+      out.push(h('div', { class: 'status' }, IC.clock(), h('div', { class: 'grow' }, h('div', { class: 's1', text: 'Removed on your phone' }),
+        h('div', { class: 's2', text: 'Leaves Want to play at the next sync (a game installed on the PC stays in Game Shelf)' })), undo));
+    } else if (st.status === 'adding') {
+      const undo = h('button', { class: 'btn', type: 'button', onclick: () => gChange('remove', d, undo) }, IC.undo(), 'Undo');
+      out.push(h('div', { class: 'status' }, IC.clock(), h('div', { class: 'grow' }, h('div', { class: 's1', text: 'Waiting for PC' }),
+        h('div', { class: 's2', text: 'Added to Want to play when VN Library syncs on your PC' })), undo));
+    } else {
+      if (st.status === 'attention' && st.note) out.push(h('div', { class: 'status attention' }, IC.warn(), h('div', { class: 'grow' }, h('div', { class: 's1', text: 'The PC couldn’t apply the last change' }), h('div', { class: 's2', text: st.note }))));
+      const b = h('button', { class: 'btn primary', type: 'button', onclick: () => gChange('add', d, b) }, IC.bookmark(), 'Save to Want to play');
+      out.push(h('div', { class: 'actions' }, b));
+    }
+    fill(box, out);
+  }
+
+  async function gChange(kind, d, button) {
+    if (button) button.disabled = true;
+    const body = { gameId: d.id, title: d.title, year: typeof d.year === 'number' ? d.year : undefined, cover: d.cover || undefined, opId: opId() };
+    G.busy++;
+    try {
+      let r;
+      try { r = await api('games/' + kind, { method: 'POST', body }); }
+      catch (e) { if (e.status) throw e; r = await api('games/' + kind, { method: 'POST', body }); } // a lost answer: the same opId again
+      gRemember(d.id, r);
+      haptic('success');
+      toast(r.result === 'undone' ? 'Undone' : kind === 'add' ? (r.status === 'saved' ? 'Already in Want to play' : 'Saved · waiting for your PC') : 'Removed · waiting for your PC',
+        r.result === 'queued' ? { label: 'Undo', run: () => gChange(kind === 'add' ? 'remove' : 'add', d) } : null);
+      G.want = null; G.queue = null;
+    } catch (e) {
+      haptic('error');
+      toast(e.message);
+    } finally {
+      G.busy--;
+      gRenderActions(); gRenderStates();
+      gPulse();
+    }
+  }
+
+  // -- live updates (only while a change waits for the PC)
+  let gTimer = 0, gBusyPulse = false;
+  async function gPulse() {
+    clearTimeout(gTimer);
+    if (S.shelf !== 'games' || document.visibilityState === 'hidden' || !initData || gBusyPulse) return;
+    gBusyPulse = true;
+    const ids = new Set();
+    if (G.detailsId) ids.add(G.detailsId);
+    document.querySelectorAll('#g-search-body .row[data-game], #g-want-body .row[data-game]').forEach((r) => ids.add(r.dataset.game));
+    let p = null;
+    try { p = await api('games/pulse?ids=' + encodeURIComponent([...ids].slice(0, 40).join(','))); } catch (_) { }
+    gBusyPulse = false;
+    if (!p) return;
+    const moved = G.lastSeq != null && p.seq !== G.lastSeq;
+    G.lastSeq = p.seq; G.waiting = p.waiting;
+    setBadge(p.waiting);
+    Object.entries(p.states || {}).forEach(([id, st]) => gRemember(id, st));
+    if (!G.busy) {
+      gRenderStates(); gRenderActions();
+      if (moved && !G.detailsId && G.tab === 'want') gLoadWant();
+      if (moved && !G.detailsId && G.tab === 'queue') gLoadQueue();
+    }
+    if (p.waiting > 0) gTimer = setTimeout(gPulse, 5000);
+  }
+
+  function gStart() {
+    $('shelf-vn').addEventListener('click', () => setShelf('vn'));
+    $('shelf-games').addEventListener('click', () => setShelf('games'));
+    $('g-search-form').addEventListener('submit', (e) => { e.preventDefault(); gSearch($('gq').value); $('gq').blur(); });
+    $('gq').addEventListener('input', () => {
+      const q = $('gq').value;
+      $('gq-clear').hidden = !q;
+      clearTimeout(gDebounce);
+      if (q.trim().length < 2) { if (gAbort) gAbort.abort(); G.q = ''; G.results = null; if (!q.trim()) gRenderHome(); return; }
+      gDebounce = setTimeout(() => gSearch(q), 650);
+    });
+    $('gq-clear').addEventListener('click', () => { $('gq').value = ''; $('gq-clear').hidden = true; G.q = ''; G.results = null; gRenderHome(); $('gq').focus(); });
+    $('g-details-back').addEventListener('click', back);
+    let saved = 'vn';
+    try { saved = localStorage.getItem(SHELF_KEY) || 'vn'; } catch (_) { }
+    if (saved === 'games') setShelf('games', true);
   }
 
   // ---------------------------------------------------------------- start
@@ -896,6 +1248,7 @@
     if (q0 && q0.trim().length >= 2) { $('q').value = q0.trim().slice(0, 100); onQueryInput(); runSearch($('q').value); }
     pulse();
     loadQueue();
+    gStart(); // v1.45 Game Shelf (opens on the shelf the phone used last)
   }
 
   start();

@@ -515,7 +515,7 @@ class HostedProcessTests(unittest.TestCase):
         items = self.call("GET", "/v1/items")[1]["items"]
         self.assertEqual([(i["id"], i["key"]) for i in items], [(1001, "vndb:v12402"), (1002, "steam:658620")])
         self.assertEqual(set(items[0]), {"id", "kind", "key", "url", "receivedUtc", "note", "attempts"})  # the v1.40 contract
-        self.assertEqual(self.call("GET", "/v1/health")[1], {"ok": True, "version": 1, "open": 2, "changes": 0})
+        self.assertEqual(self.call("GET", "/v1/health")[1], {"ok": True, "version": 1, "open": 2, "changes": 0, "gameOps": 0})  # v1.45 gameOps (older launchers ignore it)
         self.assertEqual(self.call("POST", "/v1/items/1001/ack", {"result": "imported", "vnId": "v12402", "title": "x"})[0], 200)
         self.wait(lambda: any("Imported to Want to read: The House in Fata Morgana (#1001)" == m.get("text") for m in ft.sent), "import notice")
         self.assertEqual(self.call("POST", "/v1/items/1002/note", {"note": "Choose one"})[0], 200)
@@ -1029,6 +1029,117 @@ class ImageRecipeTests(unittest.TestCase):
         for f in v.WEBAPP_FILES:
             self.assertIn(f"!webapp/{f}", ignore)
             self.assertTrue(os.path.isfile(os.path.join(v.WEBAPP_DIR, f)), f)
+
+
+class StubGames:
+    """The game catalog without the network (v1.45 tests)."""
+    def __init__(self, *a, **k):
+        pass
+
+    def search(self, q):
+        hits = [{"id": "wd:Q752835", "title": "Silent Hill 2", "year": 2001, "note": "2001 survival horror video game", "cover": None, "pc": True, "also": []},
+                {"id": "wd:Q114770599", "title": "Silent Hill 2", "year": 2024, "note": "2024 video game remake", "cover": "https://shared.akamai.steamstatic.com/x.jpg",
+                 "pc": True, "also": ["steam:2124490"]}]
+        return [h for h in hits if "silent" in q.lower()], q == "offline"
+
+    def details(self, gid):
+        return {"id": gid, "title": "Silent Hill 3", "year": 2003, "kind": "2003 horror video game", "description": "Heather.",
+                "cover": "https://upload.wikimedia.org/wikipedia/en/c/ca/Sh3_boxart.jpg", "shots": ["https://evil.example/x.jpg", "https://upload.wikimedia.org/a.jpg"]}
+
+
+class V145GameShelfTests(MiniAppHttpTests):
+    """v1.45 Game Shelf on the phone: kept apart from the VN queue, confirmed by the launcher, surviving restarts."""
+
+    def start(self):
+        self._orig = v.GameCatalog
+        v.GameCatalog = StubGames
+        try:
+            super().start()
+        finally:
+            v.GameCatalog = self._orig
+
+    def post(self, path, body):
+        return self.call("POST", path, body, init=signed())[:2]
+
+    def launcher(self, method, path, body=None):
+        return self.call(method, path, body, token=self.API)[:2]
+
+    def test_search_and_details_with_states(self):
+        c, r = self.app_get("/app/api/games/search?q=silent%20hill%202")
+        self.assertEqual(200, c)
+        self.assertEqual(["wd:Q752835", "wd:Q114770599"], [x["id"] for x in r["results"]])
+        self.assertEqual("none", r["results"][0]["status"])
+        c, r = self.app_get("/app/api/games/game?id=wd:Q837338")
+        self.assertEqual(200, c)
+        self.assertEqual(2003, r["game"]["year"])
+        self.assertEqual(["https://upload.wikimedia.org/a.jpg"], r["game"]["shots"])  # only known image hosts
+        self.assertEqual(400, self.app_get("/app/api/games/game?id=C:%5CGames%5Csh3.exe")[0])
+        self.assertEqual(502, self.app_get("/app/api/games/search?q=offline")[0])
+
+    def test_a_game_never_reaches_an_older_launcher(self):
+        c, r = self.post("/app/api/games/add", {"gameId": "steam:2124490", "title": "SILENT HILL 2", "opId": "op-add-00001"})
+        self.assertEqual((200, "queued", "adding"), (c, r["result"], r["status"]))
+        self.assertEqual([], self.launcher("GET", "/v1/items")[1]["items"])        # what launchers before 1.45 read
+        self.assertEqual([], self.launcher("GET", "/v1/changes")[1]["changes"])
+        h = self.launcher("GET", "/v1/health")[1]
+        self.assertEqual((0, 0, 1), (h["open"], h["changes"], h["gameOps"]))
+        ops = self.launcher("GET", "/v1/games/ops")[1]["ops"]
+        self.assertEqual([("add", "steam:2124490")], [(o["action"], o["gameId"]) for o in ops])
+
+    def test_waits_until_the_launcher_confirms(self):
+        self.post("/app/api/games/add", {"gameId": "wd:Q837338", "title": "Silent Hill 3", "opId": "op-add-00002"})
+        w = self.app_get("/app/api/games/want")[1]
+        self.assertEqual([("wd:Q837338", "adding")], [(i["id"], i["status"]) for i in w["items"]])
+        self.assertFalse(w["synced"])
+        op = self.launcher("GET", "/v1/games/ops")[1]["ops"][0]
+        c, r = self.launcher("POST", f"/v1/games/ops/{op['id']}/ack", {"result": "applied"})
+        self.assertEqual((200, True), (c, r["changed"]))
+        self.assertFalse(self.launcher("POST", f"/v1/games/ops/{op['id']}/ack", {"result": "applied"})[1]["changed"])  # idempotent
+        self.assertEqual("saved", self.app_get("/app/api/games/want")[1]["items"][0]["status"])
+        q = self.app_get("/app/api/games/queue")[1]
+        self.assertEqual(("applied", 0), (q["items"][0]["state"], q["waiting"]))
+        self.assertEqual(400, self.launcher("POST", f"/v1/games/ops/{op['id']}/ack", {"result": "imported"})[0])
+
+    def test_snapshot_keeps_no_paths_and_undo_of_a_removal(self):
+        body = {"generatedUtc": "2026-12-10T10:00:00Z", "items": [
+            {"gameId": "wd:Q752835", "title": "Silent Hill 2", "year": 2001, "installed": True, "exePath": r"C:\Games\SH_2_DC\sh2pc.exe", "arguments": "-w"},
+            {"gameId": "not-a-game", "title": "x"}, {"gameId": "wd:Q752835", "title": "dup"}]}
+        c, r = self.launcher("PUT", "/v1/games/want", body)
+        self.assertEqual((200, 1), (c, r["count"]))
+        row = self.store.db.execute("SELECT items FROM game_want").fetchone()[0]
+        self.assertNotIn("sh2pc", row); self.assertNotIn("arguments", row)
+        self.assertTrue(self.launcher("PUT", "/v1/games/want", {"generatedUtc": "2026-12-09T00:00:00Z", "items": []})[1]["stale"])
+        w = self.app_get("/app/api/games/want")[1]
+        self.assertEqual((True, "saved", True), (w["synced"], w["items"][0]["status"], w["items"][0]["installed"]))
+        self.assertEqual("queued", self.post("/app/api/games/remove", {"gameId": "wd:Q752835", "opId": "op-rem-00001"})[1]["result"])
+        self.assertEqual("removing", self.app_get("/app/api/games/want")[1]["items"][0]["status"])
+        r = self.post("/app/api/games/add", {"gameId": "wd:Q752835", "opId": "op-undo-0001"})[1]  # Undo before the PC took it
+        self.assertEqual(("undone", "saved"), (r["result"], r["status"]))
+        self.assertEqual([], self.launcher("GET", "/v1/games/ops")[1]["ops"])
+        again = self.post("/app/api/games/add", {"gameId": "wd:Q752835", "opId": "op-undo-0001"})[1]
+        self.assertTrue(again["repeat"])
+
+    def test_pending_changes_survive_a_restart(self):
+        self.post("/app/api/games/add", {"gameId": "gog:1141086411", "title": "Silent Hill 4: The Room", "opId": "op-add-00003"})
+        self.stop()
+        self.start()
+        ops = self.launcher("GET", "/v1/games/ops")[1]["ops"]
+        self.assertEqual(["gog:1141086411"], [o["gameId"] for o in ops])
+        self.assertEqual("Silent Hill 4: The Room", ops[0]["title"])
+
+    def test_csp_allows_game_artwork_hosts(self):
+        _, _, h = self.call("GET", "/app/", raw=True)
+        self.assertIn("steamstatic.com", h["Content-Security-Policy"])
+        self.assertIn("upload.wikimedia.org", h["Content-Security-Policy"])
+
+    def test_game_rules(self):
+        self.assertEqual("wd:Q752835", v.game_id("WD:q752835"))
+        self.assertIsNone(v.game_id("vndb:v1"))
+        self.assertEqual("Silent Hill 2", v.game_base_title("Silent Hill 2: Enhanced Edition"))
+        self.assertEqual(100, v.game_score("silent hill II", "SILENT HILL 2"))
+        self.assertIsNone(v.game_img("https://evil.example/a.jpg"))
+        self.assertEqual("https://upload.wikimedia.org/wikipedia/en/e/e3/A.jpg",
+                         v.wiki_original("https://thumb.wikimedia.org/wikipedia/en/thumb/e/e3/A.jpg/330px-A.jpg"))
 
 
 if __name__ == "__main__":

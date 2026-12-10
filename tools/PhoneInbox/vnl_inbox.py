@@ -70,6 +70,15 @@ Mini App (v1.41; Telegram's signed initData of the allowed account in the X-Tele
   GET  /app/api/pulse?ids=  v1.42: the change sequence, what waits, and the states of the given works
   GET  /app/api/queue       queued, needs attention, imported, already saved, dismissed
   GET  /app/api/want        the last Want to read snapshot and when it arrived
+
+Game Shelf (v1.45; kept apart from the VN queue so launchers before 1.45 never see a game)
+  GET  /v1/games/ops                      {"ops": [pending adds / removals for Want to play, oldest first]}
+  POST /v1/games/ops/<id>/ack {"result": "applied"|"present"|"absent"|"failed", "note"?}
+  PUT  /v1/games/want         {"generatedUtc", "items": [{gameId, title, year, coverUrl, note, installed, addedUtc}]}
+  GET  /app/api/games/search?q=   game catalog search (Steam, GOG, Wikidata / Wikipedia) with each game's state
+  GET  /app/api/games/game?id=    one game: cover, year, description, screenshots
+  POST /app/api/games/add | /app/api/games/remove   {"gameId", "title"?, "opId"?}   (the opposite action undoes a waiting one)
+  GET  /app/api/games/want | queue | pulse?ids=
 """
 from __future__ import annotations
 
@@ -1356,6 +1365,612 @@ class MiniApp:
                      "states": self._states(vids) if vids else {}}
 
 
+# ---------------------------------------------------------------- v1.45 Game Shelf
+#
+# Game Shelf (the launcher's second shelf) on the phone: catalog search, game details, Want to play and its queue. Everything here is
+# kept apart from VN Library's items and changes: its own table (game_ops) and its own launcher endpoints (/v1/games/...), so a
+# launcher older than 1.45 never sees a game and can't import one as a visual novel. Executables and launch settings never leave
+# the PC; the snapshot the launcher sends says only whether a game is installed.
+
+_GAME_ID = re.compile(r"(steam:[1-9]\d{0,9}|gog:[1-9]\d{0,14}|wd:Q[1-9]\d{0,10}|manual:[0-9a-f]{8,40})")
+GAME_IMG_HOSTS = ("https://shared.akamai.steamstatic.com/", "https://cdn.akamai.steamstatic.com/", "https://images.gog-statics.com/",
+                  "https://images-1.gog-statics.com/", "https://images-2.gog-statics.com/", "https://images-3.gog-statics.com/",
+                  "https://images-4.gog-statics.com/", "https://upload.wikimedia.org/")
+
+
+def game_id(raw) -> str | None:
+    s = str(raw or "").strip()
+    if ":" not in s:
+        return None
+    kind, val = s.split(":", 1)
+    kind = kind.lower()
+    s = f"{kind}:{val.upper() if kind == 'wd' else val.lower()}"
+    return s if _GAME_ID.fullmatch(s) else None
+
+
+def game_img(url) -> str | None:
+    u = str(url or "")
+    return u if len(u) < 600 and u.startswith(GAME_IMG_HOSTS) else None
+
+
+def _gnorm(s: str | None) -> str:
+    t = (s or "").lower().replace("&", " and ").replace("’", "'")
+    t = re.sub(r"[™®©]", "", t)
+    t = re.sub(r"[^\w]+", " ", t).strip()
+    words = {"ii": "2", "iii": "3", "iv": "4", "v": "5", "the": ""}
+    return " ".join(w for w in (words.get(x, x) for x in t.split()) if w)
+
+
+_EDITION = re.compile(r"^(?P<base>.+?)\s*(?:[:\-–—(\[]\s*)?(?:the\s+)?(enhanced edition|definitive edition|director'?s cut|complete edition|special edition|"
+                      r"game of the year edition|goty edition|goty|gold edition|ultimate edition|deluxe edition|collector'?s edition|anniversary edition|"
+                      r"remastered|hd remaster|restless dreams)\s*[)\]]?$", re.I)
+
+
+def game_base_title(q: str) -> str:
+    m = _EDITION.match((q or "").strip())
+    return m.group("base").strip(" :-–—") if m else (q or "").strip()
+
+
+def game_score(q: str, title: str) -> int:
+    a, b = _gnorm(game_base_title(q)), _gnorm(title)
+    if not a or not b:
+        return 0
+    if a == b:
+        return 100
+    if b.startswith(a + " "):
+        return 70
+    if a.startswith(b + " "):
+        return 60
+    qs, ts = set(a.split()), set(b.split())
+    return round(50 * len(qs & ts) / max(len(qs), len(ts)))
+
+
+def game_year(s) -> int | None:
+    m = re.search(r"(19[5-9]\d|20\d\d)", str(s or ""))
+    return int(m.group(1)) if m else None
+
+
+def game_text(html_text: str | None, limit: int = 1600) -> str:
+    t = re.sub(r"<\s*(br|/p|/li|/h\d)\s*/?\s*>", "\n", html_text or "", flags=re.I)
+    t = html.unescape(re.sub(r"<[^>]+>", "", t))
+    t = re.sub(r"[ \t\r\f\v]+", " ", t)
+    t = re.sub(r" *\n *", "\n", t)
+    t = re.sub(r"\n{3,}", "\n\n", t).strip()
+    if len(t) > limit:
+        cut = t.rfind(" ", 0, limit)
+        t = t[: cut if cut > limit // 2 else limit].rstrip() + "…"
+    return t
+
+
+class GameCatalog:
+    """The launcher's game catalog, the same keyless sources (v1.45): Steam store, GOG, Wikidata + English Wikipedia."""
+
+    VIDEO_GAME, EDITION = "Q7889", "Q60997816"
+    PC = {"Q1406", "Q47604", "Q16338", "Q3251801", "Q14116"}
+
+    def __init__(self, timeout: float = 15, bases: dict | None = None):
+        self.timeout = timeout
+        b = bases or {}
+        self.steam = b.get("steam", "https://store.steampowered.com")
+        self.gog_catalog = b.get("gog_catalog", "https://catalog.gog.com")
+        self.gog_api = b.get("gog_api", "https://api.gog.com")
+        self.wikidata = b.get("wikidata", "https://www.wikidata.org")
+        self.wikipedia = b.get("wikipedia", "https://en.wikipedia.org")
+
+    def _get(self, url: str):
+        req = urllib.request.Request(url, headers={"User-Agent": "vnl-inbox/1 (VN Library Game Shelf; personal)", "Accept": "application/json"})
+        for attempt in (1, 2):
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                    return json.loads(r.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                if e.code in (429, 500, 502, 503, 504) and attempt == 1:
+                    time.sleep(0.8)
+                    continue
+                return None
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+                if attempt == 1:
+                    time.sleep(0.5)
+                    continue
+                raise
+
+    @staticmethod
+    def steam_cover(app: int) -> str:
+        return f"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app}/library_600x900_2x.jpg"
+
+    def _entities(self, ids, sitelinks=False) -> dict:
+        ids = list(dict.fromkeys(ids))[:50]
+        if not ids:
+            return {}
+        d = self._get(f"{self.wikidata}/w/api.php?action=wbgetentities&ids={'|'.join(ids)}&props=claims|labels|descriptions"
+                      f"{'|sitelinks' if sitelinks else ''}&languages=en&sitefilter=enwiki&format=json") or {}
+        return {k: v for k, v in (d.get("entities") or {}).items() if isinstance(v, dict) and "missing" not in v}
+
+    @staticmethod
+    def _ids(e, p):
+        return [((c.get("mainsnak") or {}).get("datavalue") or {}).get("value", {}).get("id") for c in (e.get("claims") or {}).get(p, [])
+                if isinstance(((c.get("mainsnak") or {}).get("datavalue") or {}).get("value"), dict)]
+
+    @staticmethod
+    def _strs(e, p):
+        return [str(((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")) for c in (e.get("claims") or {}).get(p, [])
+                if isinstance(((c.get("mainsnak") or {}).get("datavalue") or {}).get("value"), (str, int))]
+
+    @staticmethod
+    def _first_year(e):
+        ys = []
+        for c in (e.get("claims") or {}).get("P577", []):
+            t = (((c.get("mainsnak") or {}).get("datavalue") or {}).get("value") or {}).get("time")
+            if isinstance(t, str) and len(t) > 5 and t[1:5].isdigit() and 1950 < int(t[1:5]) < 2100:
+                ys.append(int(t[1:5]))
+        return min(ys) if ys else None
+
+    def _label(self, e):
+        return ((e.get("labels") or {}).get("en") or {}).get("value")
+
+    def _desc(self, e):
+        return ((e.get("descriptions") or {}).get("en") or {}).get("value")
+
+    def search(self, query: str) -> tuple[list[dict], bool]:
+        """(results, every source unreachable). Each result: {id, title, year, note, cover, pc, also}."""
+        q = game_base_title(re.sub(r"\s+", " ", query or "").strip())
+        out, failed = {}, 0
+        res = {}
+        threads = []
+
+        def run(name, fn):
+            try:
+                res[name] = fn(q)
+            except Exception as e:  # one source down: the others still answer
+                log.warning("Game catalog: %s search failed (%s)", name, type(e).__name__)
+                res[name] = None
+
+        for name, fn in (("wd", self._search_wd), ("steam", self._search_steam), ("gog", self._search_gog)):
+            t = threading.Thread(target=run, args=(name, fn), daemon=True)
+            t.start()
+            threads.append(t)
+        for t in threads:
+            t.join(self.timeout * 2 + 5)
+        failed = sum(1 for k in ("wd", "steam", "gog") if res.get(k) is None)
+        merged = list(res.get("wd") or [])
+        for h_ in (res.get("steam") or []) + (res.get("gog") or []):
+            same = next((x for x in merged if x["id"] == h_["id"] or h_["id"] in x["also"] or (
+                _gnorm(x["title"]) == _gnorm(h_["title"]) and x.get("year") and h_.get("year") and abs(x["year"] - h_["year"]) <= 1
+                and (x["id"].startswith("wd:") or h_["id"].startswith("wd:")))), None)
+            if same:
+                same["cover"] = same.get("cover") or h_.get("cover")
+                same["pc"] = same["pc"] or h_["pc"]
+                same["also"] = list(dict.fromkeys(same["also"] + [h_["id"]]))
+            else:
+                merged.append(h_)
+        merged = [x for x in merged if game_score(q, x["title"]) >= 30 or _gnorm(q) in _gnorm(x["title"])]
+        merged.sort(key=lambda x: (-game_score(q, x["title"]), not x["pc"], x.get("year") or 9999))
+        merged = merged[:20]
+        # Wikidata works have no picture of their own: their Wikipedia box art (two small requests each, in parallel, first six)
+        def cover(x):
+            try:
+                e = self._entities([x["id"][3:]], sitelinks=True).get(x["id"][3:]) or {}
+                wp = (((e.get("sitelinks") or {}).get("enwiki")) or {}).get("title")
+                if wp:
+                    summ = self._get(f"{self.wikipedia}/api/rest_v1/page/summary/{urllib.parse.quote(wp.replace(' ', '_'))}") or {}
+                    x["cover"] = game_img(wiki_original((summ.get("originalimage") or {}).get("source")))
+            except Exception:
+                pass
+        ts = [threading.Thread(target=cover, args=(x,), daemon=True) for x in merged if x["id"].startswith("wd:") and not x.get("cover")][:6]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(self.timeout + 2)
+        return merged, failed == 3
+
+    def _search_steam(self, q):
+        d = self._get(f"{self.steam}/api/storesearch/?term={urllib.parse.quote(q)}&l=english&cc=US") or {}
+        return [{"id": f"steam:{i['id']}", "title": i["name"], "year": None, "note": "On Steam", "cover": self.steam_cover(int(i["id"])), "pc": True, "also": []}
+                for i in d.get("items") or [] if isinstance(i, dict) and i.get("id") and i.get("name") and i.get("type", "app") == "app"]
+
+    def _search_gog(self, q):
+        d = self._get(f"{self.gog_catalog}/v1/catalog?limit=10&query=like:{urllib.parse.quote(q)}&order=desc:score&productType=in:game,pack") or {}
+        out = []
+        for p in d.get("products") or []:
+            if not isinstance(p, dict) or not p.get("id") or not p.get("title"):
+                continue
+            dev = (p.get("developers") or [None])[0]
+            out.append({"id": f"gog:{p['id']}", "title": p["title"], "year": game_year(p.get("releaseDate")), "note": f"On GOG · {dev}" if dev else "On GOG",
+                        "cover": game_img(p.get("coverVertical")), "pc": True, "also": []})
+        return out
+
+    def _search_wd(self, q):
+        s = self._get(f"{self.wikidata}/w/api.php?action=wbsearchentities&search={urllib.parse.quote(q)}&language=en&type=item&limit=15&format=json") or {}
+        found = [(x.get("id"), x.get("label"), x.get("description")) for x in s.get("search") or [] if isinstance(x, dict) and x.get("id")]
+        ents = self._entities([f[0] for f in found])
+        works = []
+        for fid, _, _ in found:
+            e = ents.get(fid)
+            if not e:
+                continue
+            types = self._ids(e, "P31")
+            if self.VIDEO_GAME in types:
+                works.append(fid)
+            elif self.EDITION in types and self._ids(e, "P629"):
+                works.append(self._ids(e, "P629")[0])
+        works = list(dict.fromkeys(works))
+        ents.update(self._entities([w for w in works if w not in ents]))
+        out = []
+        for w in works:
+            e = ents.get(w)
+            if not e:
+                continue
+            label = self._label(e) or next((f[1] for f in found if f[0] == w), None)
+            if not label:
+                continue
+            also = [f"steam:{int(s)}" for s in self._strs(e, "P1733") if str(s).isdigit()]
+            out.append({"id": f"wd:{w}", "title": label, "year": self._first_year(e), "note": self._desc(e) or next((f[2] for f in found if f[0] == w), None),
+                        "cover": self.steam_cover(int(also[0][6:])) if also else None, "pc": any(p in self.PC for p in self._ids(e, "P400")), "also": also})
+        return out
+
+    def details(self, gid: str) -> dict | None:
+        """{id, title, year, kind, developer, description, cover, shots[]} or None."""
+        kind, val = gid.split(":", 1)
+        if kind == "steam":
+            return self._steam(int(val), gid)
+        if kind == "gog":
+            return self._gog(val)
+        if kind == "wd":
+            return self._wd(val)
+        return None
+
+    def _steam(self, app: int, gid: str):
+        d = (self._get(f"{self.steam}/api/appdetails?appids={app}&l=english") or {}).get(str(app)) or {}
+        data = d.get("data") if d.get("success") else None
+        if not isinstance(data, dict):
+            return None
+        short, about = game_text(data.get("short_description"), 600), game_text(data.get("about_the_game"), 1600)
+        return {"id": gid, "title": data.get("name") or f"Steam app {app}", "year": game_year((data.get("release_date") or {}).get("date")),
+                "kind": "Game on Steam", "developer": (data.get("developers") or [None])[0], "description": about if len(about) > len(short) + 40 else short,
+                "cover": self.steam_cover(app), "shots": [s.get("path_full").split("?")[0] for s in (data.get("screenshots") or [])[:8] if s.get("path_full")]}
+
+    def _gog(self, pid: str):
+        d = self._get(f"{self.gog_api}/products/{pid}?expand=description,screenshots&locale=en-US") or {}
+        if not d.get("title"):
+            return None
+        shots = [s["formatter_template_url"].replace("{formatter}", "ggvgl_2x").replace(".png", ".jpg") for s in (d.get("screenshots") or [])[:8]
+                 if isinstance(s, dict) and s.get("formatter_template_url")]
+        cover = None
+        try:
+            c = self._get(f"{self.gog_catalog}/v1/catalog?limit=10&query=like:{urllib.parse.quote(d['title'])}&productType=in:game,pack") or {}
+            mine = next((p for p in c.get("products") or [] if str(p.get("id")) == pid), None)
+            cover = game_img((mine or {}).get("coverVertical"))
+        except Exception:
+            pass
+        desc = d.get("description") or {}
+        return {"id": f"gog:{pid}", "title": d["title"], "year": game_year(d.get("release_date")), "kind": "Game on GOG", "developer": None,
+                "description": game_text(desc.get("full") or desc.get("lead")), "cover": cover, "shots": shots}
+
+    def _wd(self, q: str):
+        e = self._entities([q], sitelinks=True).get(q)
+        if not e:
+            return None
+        if self.VIDEO_GAME not in self._ids(e, "P31") and self._ids(e, "P629"):
+            w = self._ids(e, "P629")[0]
+            if w != q:
+                return self._wd(w)
+        out = {"id": f"wd:{q}", "title": self._label(e) or q, "year": self._first_year(e), "kind": self._desc(e), "developer": None,
+               "description": None, "cover": None, "shots": []}
+        dev = self._ids(e, "P178")
+        if dev:
+            out["developer"] = self._label(self._entities(dev[:1]).get(dev[0]) or {})
+        steam = [int(s) for s in self._strs(e, "P1733") if str(s).isdigit()]
+        if steam:
+            s = self._steam(steam[0], out["id"])
+            if s:
+                s.update(id=out["id"], year=out["year"] or s["year"], kind=out["kind"] or s["kind"], developer=out["developer"] or s["developer"])
+                return s
+        wp = (((e.get("sitelinks") or {}).get("enwiki")) or {}).get("title")
+        if not wp:
+            return out
+        page = urllib.parse.quote(wp.replace(" ", "_"))
+        summ = self._get(f"{self.wikipedia}/api/rest_v1/page/summary/{page}") or {}
+        out["cover"] = wiki_original(((summ.get("originalimage") or {}).get("source")))
+        ex = self._get(f"{self.wikipedia}/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&titles={urllib.parse.quote(wp)}") or {}
+        text = next((p.get("extract") for p in ((ex.get("query") or {}).get("pages") or {}).values() if p.get("extract")), None)
+        out["description"] = game_text(text or summ.get("extract"), 1600)
+        media = self._get(f"{self.wikipedia}/api/rest_v1/page/media-list/{page}") or {}
+        cover_name = (out["cover"] or "").rsplit("/", 1)[-1]
+        for m in media.get("items") or []:
+            if m.get("type") != "image":
+                continue
+            name = re.sub(r"^File:", "", m.get("title") or "")
+            if name.replace(" ", "_") == urllib.parse.unquote(cover_name) or name.lower().endswith(".svg") or "logo" in name.lower():
+                continue
+            src = ((m.get("srcset") or [{}])[-1]).get("src")
+            if src:
+                out["shots"].append(wiki_original("https:" + src if src.startswith("//") else src))
+            if len(out["shots"]) >= 6:
+                break
+        return out
+
+
+def wiki_original(u: str | None) -> str | None:
+    if not u:
+        return None
+    u = u.split("?")[0]
+    t = u.find("/thumb/")
+    if t > 0 and u.rfind("/") > t + 7:
+        u = u[:t].replace("//thumb.wikimedia.org", "//upload.wikimedia.org") + "/" + u[t + 7: u.rfind("/")]
+    return u
+
+
+class GameOps:
+    """Game Shelf's phone operations and Want to play snapshot, in the same SQLite file as the VN queue (own tables, same
+    change sequence). state: pending | cancelled (undone on the phone first) | applied | present (already there) | absent (not there)
+    | failed (the PC couldn't apply it; the note says why)."""
+
+    def __init__(self, store: Store):
+        self.store, self.db = store, store.db
+        with store._lock:
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS game_ops (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, game_id TEXT NOT NULL, title TEXT, info TEXT,
+                    state TEXT NOT NULL DEFAULT 'pending', note TEXT, created_utc TEXT NOT NULL, done_utc TEXT, done_seq INTEGER);
+                CREATE INDEX IF NOT EXISTS game_ops_id ON game_ops(game_id);
+                CREATE INDEX IF NOT EXISTS game_ops_state ON game_ops(state);
+                CREATE TABLE IF NOT EXISTS game_want (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), items TEXT NOT NULL, count INTEGER NOT NULL, generated_utc TEXT, received_utc TEXT NOT NULL, seq INTEGER);
+            """)
+
+    def snapshot(self) -> tuple[int, dict, dict | None]:
+        r = self.db.execute("SELECT items, COALESCE(seq,0), generated_utc, received_utc FROM game_want WHERE id=1").fetchone()
+        if not r:
+            return -1, {}, None
+        items = json.loads(r[0])
+        return r[1], {i["gameId"]: i for i in items}, {"generatedUtc": r[2], "receivedUtc": r[3], "items": items}
+
+    def put_want(self, items: list[dict], generated: str | None) -> bool:
+        with self.store._lock:
+            old = self.db.execute("SELECT generated_utc FROM game_want WHERE id=1").fetchone()
+            if old and old[0] and generated and generated < old[0]:
+                return False
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                seq = self.store._bump()
+                self.db.execute("INSERT OR REPLACE INTO game_want(id,items,count,generated_utc,received_utc,seq) VALUES(1,?,?,?,?,?)",
+                                (json.dumps(items, ensure_ascii=False), len(items), generated, now_utc(), seq))
+                self.db.execute("COMMIT")
+                return True
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+
+    def membership(self, gid: str, snap_seq=None, snap=None) -> dict:
+        if snap is None:
+            snap_seq, snap, _ = self.snapshot()
+        saved = gid in snap
+        done = self.db.execute("SELECT action, state, COALESCE(done_seq,0) FROM game_ops WHERE game_id=? AND state IN ('applied','present','absent') "
+                               "ORDER BY COALESCE(done_seq,0) DESC, id DESC LIMIT 1", (gid,)).fetchone()
+        if done and done[2] > snap_seq:
+            saved = done[0] == "add"
+        pend = self.db.execute("SELECT id, action, created_utc, note FROM game_ops WHERE game_id=? AND state='pending' ORDER BY id DESC LIMIT 1", (gid,)).fetchone()
+        failed = self.db.execute("SELECT id, note FROM game_ops WHERE game_id=? AND state='failed' AND COALESCE(done_seq,0) > ? ORDER BY id DESC LIMIT 1",
+                                 (gid, snap_seq)).fetchone()
+        if pend:
+            status = "removing" if pend[1] == "remove" else ("saved" if saved else "adding")
+        elif failed and not saved:
+            status = "attention"
+        else:
+            status = "saved" if saved else "none"
+        s = snap.get(gid) or {}
+        return {"status": status, "saved": status == "saved", "installed": bool(s.get("installed")) if saved else False,
+                "op": {"id": pend[0], "action": pend[1], "createdUtc": pend[2]} if pend else None, "note": failed[1] if failed and not pend else None}
+
+    def states(self, ids) -> dict:
+        with self.store._lock:
+            snap_seq, snap, _ = self.snapshot()
+            return {g: self.membership(g, snap_seq, snap) for g in ids}
+
+    def op(self, action: str, gid: str, title: str | None, info: dict | None, op_id: str | None) -> dict:
+        """The phone's add / remove (Undo is the opposite action). One transaction; a repeated opId gets the first answer."""
+        with self.store._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                if op_id:
+                    r = self.db.execute("SELECT response FROM requests WHERE op_id=?", ("g-" + op_id,)).fetchone()
+                    if r:
+                        self.db.execute("ROLLBACK")
+                        return {**json.loads(r[0]), "repeat": True}
+                m = self.membership(gid)
+                pend = m["op"]
+                if pend and pend["action"] != action:  # Undo: the opposite change was still waiting for the PC
+                    self.db.execute("UPDATE game_ops SET state='cancelled', done_utc=?, done_seq=? WHERE id=? AND state='pending'",
+                                    (now_utc(), self.store._bump(), pend["id"]))
+                    out = {"result": "undone"}
+                elif pend:
+                    out = {"result": "waiting", "opId": pend["id"]}
+                elif action == "add" and m["status"] == "saved":
+                    out = {"result": "saved"}
+                elif action == "remove" and m["status"] != "saved":
+                    out = {"result": "none"}
+                else:
+                    cur = self.db.execute("INSERT INTO game_ops(action,game_id,title,info,state,created_utc) VALUES(?,?,?,?,'pending',?)",
+                                          (action, gid, title, json.dumps(info, ensure_ascii=False) if info else None, now_utc()))
+                    self.store._bump()
+                    out = {"result": "queued", "opId": cur.lastrowid}
+                if op_id:
+                    self.db.execute("INSERT INTO requests(op_id,response,created_utc) VALUES(?,?,?)", ("g-" + op_id, json.dumps(out), now_utc()))
+                self.db.execute("COMMIT")
+                return out
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+
+    def pending(self) -> list[dict]:
+        rows = self.db.execute("SELECT id, action, game_id, title, info, created_utc FROM game_ops WHERE state='pending' ORDER BY id").fetchall()
+        return [{"id": r[0], "action": r[1], "gameId": r[2], "title": r[3], "info": json.loads(r[4]) if r[4] else {}, "createdUtc": r[5]} for r in rows]
+
+    def ack(self, op_id: int, result: str, note: str | None) -> tuple[bool, bool]:
+        """(found, changed). Idempotent: a repeated ack of a finished operation changes nothing."""
+        with self.store._lock:
+            r = self.db.execute("SELECT state FROM game_ops WHERE id=?", (op_id,)).fetchone()
+            if not r:
+                return False, False
+            if r[0] != "pending":
+                return True, False
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                self.db.execute("UPDATE game_ops SET state=?, note=?, done_utc=?, done_seq=? WHERE id=? AND state='pending'",
+                                (result, (note or "")[:300] or None, now_utc(), self.store._bump(), op_id))
+                self.db.execute("COMMIT")
+                return True, True
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+
+    def history(self, limit: int = 60) -> list[dict]:
+        rows = self.db.execute("SELECT id, action, game_id, title, info, state, note, created_utc, done_utc FROM game_ops ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [{"id": r[0], "action": r[1], "gameId": r[2], "title": r[3], "info": json.loads(r[4]) if r[4] else {}, "state": r[5], "note": r[6],
+                 "createdUtc": r[7], "doneUtc": r[8]} for r in rows]
+
+    def waiting(self) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM game_ops WHERE state='pending'").fetchone()[0] or 0
+
+
+GAME_WANT_FIELDS = ("gameId", "title", "year", "coverUrl", "note", "installed", "addedUtc")
+
+
+def clean_game_snapshot(body: dict) -> tuple[list[dict], str | None]:
+    """The launcher's Want to play snapshot: catalog id, title, year, cover address, a short note, installed or not, saved date.
+    Nothing else is kept (no paths, no launch settings)."""
+    raw = body.get("items")
+    if not isinstance(raw, list) or len(raw) > 10000:
+        raise ValueError("items must be a list (at most 10000)")
+    out, seen = [], set()
+    for x in raw:
+        if not isinstance(x, dict):
+            raise ValueError("every item must be an object")
+        gid = game_id(x.get("gameId"))
+        if not gid or gid in seen:
+            continue
+        seen.add(gid)
+        y = x.get("year")
+        out.append({"gameId": gid, "title": str(x.get("title") or gid)[:200], "year": y if isinstance(y, int) and 1950 < y < 2100 else None,
+                    "coverUrl": game_img(x.get("coverUrl")), "note": str(x.get("note") or "")[:200] or None, "installed": bool(x.get("installed")),
+                    "addedUtc": str(x.get("addedUtc") or "")[:40] or None})
+    gen = body.get("generatedUtc")
+    return out, (str(gen)[:40] if gen else None)
+
+
+class GamesApp:
+    """The Mini App's Game Shelf API (search, details, add, remove, Want to play, queue, pulse)."""
+
+    CACHE_SECONDS = 3600
+
+    def __init__(self, ops: GameOps, catalog: GameCatalog | None):
+        self.ops, self.catalog = ops, catalog
+        self._cache: dict[str, tuple[float, dict]] = {}
+        self._lock = threading.Lock()
+
+    def _cached(self, key):
+        with self._lock:
+            v = self._cache.get(key)
+            return v[1] if v and time.time() - v[0] < self.CACHE_SECONDS else None
+
+    def _put(self, key, v):
+        with self._lock:
+            if len(self._cache) > 400:
+                self._cache.clear()
+            self._cache[key] = (time.time(), v)
+
+    def search(self, q: str) -> tuple[int, dict]:
+        q = re.sub(r"\s+", " ", q or "").strip()[:100]
+        if len(q) < 2:
+            return 400, {"error": "Type at least two letters."}
+        if not self.catalog:
+            return 503, {"error": "The game catalog is off on this service."}
+        try:
+            results, down = self.catalog.search(q)
+        except Exception as e:
+            log.warning("Game catalog search failed: %s", type(e).__name__)
+            return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
+        if down:
+            return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
+        for r in results:
+            self._put("hit:" + r["id"], r)
+        st = self.ops.states([r["id"] for r in results])
+        return 200, {"query": q, "results": [{**r, **st[r["id"]]} for r in results], "seq": self.ops.store.seq()}
+
+    def details(self, raw: str) -> tuple[int, dict]:
+        gid = game_id(raw)
+        if not gid:
+            return 400, {"error": "Not a game id."}
+        d = self._cached("game:" + gid)
+        if d is None and gid.startswith("manual:"):
+            _, snap, _ = self.ops.snapshot()
+            s = snap.get(gid) or {}
+            d = {"id": gid, "title": s.get("title") or "Game", "year": s.get("year"), "kind": "Added by you on the PC", "description": None,
+                 "cover": s.get("coverUrl"), "shots": []}
+        if d is None:
+            try:
+                d = self.catalog.details(gid) if self.catalog else None
+            except Exception as e:
+                log.warning("Game catalog details failed: %s", type(e).__name__)
+                return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
+            if d is None:
+                return 404, {"error": "The catalog doesn't know this game any more."}
+            d["cover"] = game_img(d.get("cover"))
+            d["shots"] = [s for s in (game_img(x) for x in d.get("shots") or []) if s]
+            self._put("game:" + gid, d)
+        return 200, {"game": d, **self.ops.states([gid])[gid], "seq": self.ops.store.seq()}
+
+    def op(self, action: str, body: dict) -> tuple[int, dict]:
+        gid = game_id(body.get("gameId"))
+        if not gid:
+            return 400, {"error": "Not a game id."}
+        op_id = str(body.get("opId") or "")[:64] or None
+        if op_id and not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", op_id):
+            return 400, {"error": "bad opId"}
+        known = self._cached("game:" + gid) or self._cached("hit:" + gid) or {}
+        _, snap, _ = self.ops.snapshot()
+        s = snap.get(gid) or {}
+        title = known.get("title") or s.get("title") or str(body.get("title") or "")[:200] or None
+        y = known.get("year") or s.get("year") or body.get("year")
+        info = {k: v for k, v in {"year": y if isinstance(y, int) else None, "cover": game_img(known.get("cover") or s.get("coverUrl") or body.get("cover")),
+                                  "note": known.get("note") or known.get("kind")}.items() if v}
+        r = self.ops.op(action, gid, title, info or None, op_id)
+        log.info("Mini App: game %s %s -> %s%s", action, gid, r.get("result"), " (repeat)" if r.get("repeat") else "")
+        return 200, {**r, **self.ops.states([gid])[gid], "seq": self.ops.store.seq()}
+
+    def want(self) -> tuple[int, dict]:
+        """Want to play as last synced, with what happened since: confirmed changes applied, adds waiting shown as waiting,
+        removals waiting left in with their state (so Undo stays one tap away)."""
+        with self.ops.store._lock:
+            snap_seq, snap, w = self.ops.snapshot()
+            ids = list(snap) + [g for (g,) in self.ops.db.execute("SELECT DISTINCT game_id FROM game_ops") if g not in snap]
+            mem = {g: self.ops.membership(g, snap_seq, snap) for g in ids}
+            latest = {r[0]: (r[1], json.loads(r[2]) if r[2] else {}) for r in self.ops.db.execute(
+                "SELECT game_id, title, info FROM game_ops WHERE id IN (SELECT MAX(id) FROM game_ops GROUP BY game_id)")}
+        items = []
+        for g in ids:
+            m = mem[g]
+            if m["status"] == "none":
+                continue
+            s = snap.get(g) or {}
+            title, info = latest.get(g, (None, {}))
+            items.append({"id": g, "title": s.get("title") or title or g, "year": s.get("year") or info.get("year"), "cover": s.get("coverUrl") or info.get("cover"),
+                          "note": s.get("note") or info.get("note"), "addedUtc": s.get("addedUtc"), **m})
+        return 200, {"synced": w is not None, "generatedUtc": (w or {}).get("generatedUtc"), "receivedUtc": (w or {}).get("receivedUtc"),
+                     "items": items, "seq": self.ops.store.seq()}
+
+    def queue(self) -> tuple[int, dict]:
+        rows = [{"id": o["id"], "action": o["action"], "gameId": o["gameId"], "title": o["title"] or o["gameId"], "state": o["state"], "note": o["note"],
+                 "year": o["info"].get("year"), "cover": o["info"].get("cover"), "createdUtc": o["createdUtc"], "doneUtc": o["doneUtc"]}
+                for o in self.ops.history()]
+        return 200, {"items": rows, "waiting": self.ops.waiting(), "seq": self.ops.store.seq(),
+                     "pcSeen": self.ops.store.meta("games_client_utc")}
+
+    def pulse(self, ids: str | None) -> tuple[int, dict]:
+        gids = [g for g in dict.fromkeys(game_id(x) for x in (ids or "").split(",")) if g][:40]
+        return 200, {"seq": self.ops.store.seq(), "waiting": self.ops.waiting(), "states": self.ops.states(gids) if gids else {}}
+
+
 WANT_FIELDS = ("vnId", "title", "released", "imageUrl", "imageSexual", "imageViolence", "addedUtc")
 
 
@@ -1389,7 +2004,7 @@ def clean_want_snapshot(body: dict) -> tuple[list[dict], str | None]:
 
 WEBAPP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp")
 WEBAPP_FILES = {"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8"}
-WEBAPP_CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' https://t.vndb.org data:; "
+WEBAPP_CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' https://t.vndb.org https://shared.akamai.steamstatic.com https://cdn.akamai.steamstatic.com https://*.gog-statics.com https://upload.wikimedia.org data:; "
               "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
 
 # ---------------------------------------------------------------- API
@@ -1400,6 +2015,10 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
     notify = bool(cfg.get("notify_on_import", True))
     bot_token = str(cfg.get("telegram_token") or "")
     allowed = int(cfg.get("allowed_user_id") or 0)
+
+    # v1.45 Game Shelf: own tables and endpoints (older launchers never call /v1/games/..., so they never see a game)
+    gops = GameOps(store)
+    games = GamesApp(gops, None if cfg.get("games_catalog") is False else GameCatalog(bases=cfg.get("game_bases"))) if app is not None else None
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "vnl-inbox"
@@ -1483,6 +2102,12 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return self._send(*app.want())
             if path == "/app/api/pulse":
                 return self._send(*app.pulse((query.get("ids") or [""])[0]))
+            if path.startswith("/app/api/games/") and games is not None:  # v1.45 Game Shelf
+                arg = lambda k: (query.get(k) or [""])[0]
+                route = {"search": lambda: games.search(arg("q")), "game": lambda: games.details(arg("id")), "want": games.want,
+                         "queue": games.queue, "pulse": lambda: games.pulse(arg("ids"))}.get(path[len("/app/api/games/"):])
+                if route:
+                    return self._send(*route())
             self._send(404, {"error": "not found"})
 
         def do_GET(self):
@@ -1503,9 +2128,14 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             if not self._auth():
                 return
             if path == "/v1/health":  # v1.42: "changes" = removals waiting (VN Library 1.42 checks this between syncs)
-                return self._send(200, {"ok": True, "version": VERSION, "open": len(store.open_items()), "changes": store.pending_counts()["removals"]})
+                return self._send(200, {"ok": True, "version": VERSION, "open": len(store.open_items()), "changes": store.pending_counts()["removals"],
+                                        "gameOps": gops.waiting()})  # v1.45: Game Shelf operations waiting (launchers before 1.45 ignore it)
             if path == "/v1/items":
                 return self._send(200, {"items": store.open_items()})
+            if path == "/v1/games/ops":  # v1.45 Game Shelf: the phone's adds and removals for Want to play, oldest first
+                with store._lock:
+                    store.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('games_client_utc',?)", (now_utc(),))
+                return self._send(200, {"ops": gops.pending()})
             if path == "/v1/changes":  # v1.42: removals from the phone (never listed in /v1/items, so older launchers can't take them for adds)
                 with store._lock:
                     store.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('changes_client_utc',?)", (now_utc(),))
@@ -1513,6 +2143,16 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             self._send(404, {"error": "not found"})
 
         def do_PUT(self):
+            if urllib.parse.urlparse(self.path).path == "/v1/games/want":  # v1.45 Game Shelf's Want to play snapshot
+                if not self._auth():
+                    return
+                try:
+                    gitems, ggen = clean_game_snapshot(self._body(4 * 1024 * 1024))
+                except (ValueError, json.JSONDecodeError) as e:
+                    return self._send(400, {"error": f"bad body: {e}"})
+                stored = gops.put_want(gitems, ggen)
+                log.info("Want to play snapshot: %d game(s)%s", len(gitems), "" if stored else " (older than the stored one: ignored)")
+                return self._send(200, {"ok": True, "count": len(gitems), "stale": not stored})
             if urllib.parse.urlparse(self.path).path != "/v1/want":
                 return self._send(404, {"error": "not found"})
             if not self._auth():
@@ -1527,6 +2167,14 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
 
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path
+            if path in ("/app/api/games/add", "/app/api/games/remove") and games is not None:  # v1.45
+                if not self._app_user():
+                    return
+                try:
+                    body = self._body(4096)
+                except (ValueError, json.JSONDecodeError):
+                    return self._send(400, {"error": "bad body"})
+                return self._send(*games.op("add" if path.endswith("/add") else "remove", body))
             if path in ("/app/api/add", "/app/api/remove"):
                 if not self._app_user():
                     return
@@ -1541,6 +2189,15 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 body = self._body()
             except (ValueError, json.JSONDecodeError):
                 return self._send(400, {"error": "bad body"})
+            if (g := re.fullmatch(r"/v1/games/ops/(\d+)/ack", path)):  # v1.45
+                result = body.get("result")
+                if result not in ("applied", "present", "absent", "failed"):
+                    return self._send(400, {"error": "result must be applied, present, absent or failed"})
+                found, changed = gops.ack(int(g.group(1)), result, body.get("note"))
+                if not found:
+                    return self._send(404, {"error": "no such game operation"})
+                log.info("game operation %s acknowledged (%s)", g.group(1), result)
+                return self._send(200, {"ok": True, "changed": changed})
             if (c := re.fullmatch(r"/v1/changes/(\d+)/ack", path)):
                 result = body.get("result")
                 if result not in ("applied", "absent"):
