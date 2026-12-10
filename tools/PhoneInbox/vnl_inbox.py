@@ -38,6 +38,9 @@ Hosted mode (serve) environment
   VNL_MINIAPP_MENU          true (default): the chat's menu button and the /start menu open the Mini App; false: no
                             Mini App button (a menu button this service set earlier goes back to the command list)
   VNL_LISTEN_HOST (default 0.0.0.0), VNL_ALLOW_EPHEMERAL=1 (start on Railway without a volume)   for tests
+  IGDB_CLIENT_ID            v1.47 a Twitch application's Client ID      (both unset: Game Shelf uses Steam / GOG / Wikidata only)
+  IGDB_CLIENT_SECRET        v1.47 its Client Secret. Used only for Twitch's token request; never logged or sent to a client
+  IGDB_TEST_API_BASE, IGDB_TEST_TOKEN_URL   tests only: a local fake (fake_igdb.py) on 127.0.0.1
 
 Config (JSON, keep it private: chmod 600):
   telegram_token      the bot token from @BotFather
@@ -75,7 +78,8 @@ Game Shelf (v1.45; kept apart from the VN queue so launchers before 1.45 never s
   GET  /v1/games/ops                      {"ops": [pending adds / removals for Want to play, oldest first]}
   POST /v1/games/ops/<id>/ack {"result": "applied"|"present"|"absent"|"failed", "note"?}
   PUT  /v1/games/want         {"generatedUtc", "items": [{gameId, title, year, coverUrl, note, installed, addedUtc}]}
-  GET  /app/api/games/search?q=   game catalog search (Steam, GOG, Wikidata / Wikipedia) with each game's state
+  GET  /app/api/games/search?q=   game catalog search (v1.47: IGDB, else Steam, GOG, Wikidata / Wikipedia) with each game's state
+  GET  /v1/games/catalog/search?q= | /v1/games/catalog/game?id=   v1.47 the same catalog for the launcher (bearer token)
   GET  /app/api/games/game?id=    one game: cover, year, description, screenshots
   POST /app/api/games/add | /app/api/games/remove   {"gameId", "title"?, "opId"?}   (the opposite action undoes a waiting one)
   GET  /app/api/games/want | queue | pulse?ids=
@@ -1372,10 +1376,10 @@ class MiniApp:
 # launcher older than 1.45 never sees a game and can't import one as a visual novel. Executables and launch settings never leave
 # the PC; the snapshot the launcher sends says only whether a game is installed.
 
-_GAME_ID = re.compile(r"(steam:[1-9]\d{0,9}|gog:[1-9]\d{0,14}|wd:Q[1-9]\d{0,10}|manual:[0-9a-f]{8,40})")
+_GAME_ID = re.compile(r"(igdb:[1-9]\d{0,9}|steam:[1-9]\d{0,9}|gog:[1-9]\d{0,14}|wd:Q[1-9]\d{0,10}|manual:[0-9a-f]{8,40})")
 GAME_IMG_HOSTS = ("https://shared.akamai.steamstatic.com/", "https://cdn.akamai.steamstatic.com/", "https://images.gog-statics.com/",
                   "https://images-1.gog-statics.com/", "https://images-2.gog-statics.com/", "https://images-3.gog-statics.com/",
-                  "https://images-4.gog-statics.com/", "https://upload.wikimedia.org/")
+                  "https://images-4.gog-statics.com/", "https://upload.wikimedia.org/", "https://images.igdb.com/igdb/image/upload/")
 
 
 def game_id(raw) -> str | None:
@@ -1553,7 +1557,7 @@ class GameCatalog:
                 wp = (((e.get("sitelinks") or {}).get("enwiki")) or {}).get("title")
                 if wp:
                     summ = self._get(f"{self.wikipedia}/api/rest_v1/page/summary/{urllib.parse.quote(wp.replace(' ', '_'))}") or {}
-                    x["cover"] = game_img(wiki_original((summ.get("originalimage") or {}).get("source")))
+                    x["cover"] = game_img(wiki_free(wiki_original((summ.get("originalimage") or {}).get("source"))))
             except Exception:
                 pass
         ts = [threading.Thread(target=cover, args=(x,), daemon=True) for x in merged if x["id"].startswith("wd:") and not x.get("cover")][:6]
@@ -1670,7 +1674,7 @@ class GameCatalog:
             return out
         page = urllib.parse.quote(wp.replace(" ", "_"))
         summ = self._get(f"{self.wikipedia}/api/rest_v1/page/summary/{page}") or {}
-        out["cover"] = wiki_original(((summ.get("originalimage") or {}).get("source")))
+        out["cover"] = wiki_free(wiki_original(((summ.get("originalimage") or {}).get("source"))))
         ex = self._get(f"{self.wikipedia}/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&titles={urllib.parse.quote(wp)}") or {}
         text = next((p.get("extract") for p in ((ex.get("query") or {}).get("pages") or {}).values() if p.get("extract")), None)
         out["description"] = game_text(text or summ.get("extract"), 1600)
@@ -1682,12 +1686,251 @@ class GameCatalog:
             name = re.sub(r"^File:", "", m.get("title") or "")
             if name.replace(" ", "_") == urllib.parse.unquote(cover_name) or name.lower().endswith(".svg") or "logo" in name.lower():
                 continue
-            src = ((m.get("srcset") or [{}])[-1]).get("src")
+            src = wiki_free(((m.get("srcset") or [{}])[-1]).get("src"))
             if src:
                 out["shots"].append(wiki_original("https:" + src if src.startswith("//") else src))
             if len(out["shots"]) >= 6:
                 break
         return out
+
+
+class IgdbError(Exception):
+    """kind: not_configured | invalid_credentials | unavailable (network, timeout, 5xx, 429, odd answer)."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # the token never follows a redirect
+        return None
+
+
+class IgdbClient:
+    """v1.47 IGDB (api.igdb.com/v4) with a Twitch application's credentials (IGDB_CLIENT_ID, IGDB_CLIENT_SECRET).
+    The secret goes only to Twitch's token endpoint; the app access token lives in this process's memory, is reused until shortly
+    before it expires (or IGDB answers 401) and is never logged, stored or sent to a client. IGDB allows 4 requests a second:
+    requests are spaced, a 429 / 5xx / network failure is retried once, every request has a timeout."""
+
+    def __init__(self, client_id: str | None, secret: str | None, bases: dict | None = None, timeout: float = 10):
+        b = bases or {}
+        self.client_id, self._secret = (client_id or "").strip(), (secret or "").strip()
+        self.api = b.get("igdb_api", "https://api.igdb.com/v4").rstrip("/")
+        self.token_url = b.get("twitch_token", "https://id.twitch.tv/oauth2/token")
+        self.timeout = timeout
+        self._token: str | None = None
+        self._expires = 0.0
+        self._lock = threading.Lock()
+        self._gap = threading.Lock()
+        self._last = 0.0
+        self._open = urllib.request.build_opener(_NoRedirect()).open
+        self.requests = 0  # upstream IGDB calls (tests and the log check the cache with it)
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.client_id and self._secret)
+
+    def _access(self, renew: bool = False) -> str:
+        if not self.configured:
+            raise IgdbError("not_configured", "IGDB_CLIENT_ID and IGDB_CLIENT_SECRET are not set")
+        with self._lock:
+            if not renew and self._token and time.time() < self._expires:
+                return self._token
+            self._token = None
+            body = urllib.parse.urlencode({"client_id": self.client_id, "client_secret": self._secret, "grant_type": "client_credentials"}).encode()
+            try:
+                with self._open(urllib.request.Request(self.token_url, data=body, method="POST"), timeout=self.timeout) as r:
+                    d = json.loads(r.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                if e.code in (400, 401, 403):
+                    raise IgdbError("invalid_credentials", f"Twitch refused IGDB_CLIENT_ID / IGDB_CLIENT_SECRET ({e.code})") from None
+                raise IgdbError("unavailable", f"Twitch sign-in answered {e.code}") from None
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+                raise IgdbError("unavailable", f"Twitch sign-in unreachable ({type(e).__name__})") from None
+            tok = d.get("access_token") if isinstance(d, dict) else None
+            if not isinstance(tok, str) or not tok:
+                raise IgdbError("unavailable", "Twitch sign-in returned no token")
+            secs = d.get("expires_in")
+            life = secs - 60 if isinstance(secs, (int, float)) and secs > 120 else 3600
+            self._token, self._expires = tok, time.time() + life
+            log.info("IGDB: app access token issued (valid for about %d h)", life // 3600)
+            return tok
+
+    def post(self, endpoint: str, query: str) -> list:
+        tok = self._access()
+        renewed = retried = False
+        while True:
+            with self._gap:  # 4 requests a second at most
+                wait = self._last + 0.26 - time.time()
+                if wait > 0:
+                    time.sleep(wait)
+                self._last = time.time()
+            req = urllib.request.Request(f"{self.api}/{endpoint}", data=query.encode("utf-8"), method="POST",
+                                         headers={"Client-ID": self.client_id, "Authorization": "Bearer " + tok, "Accept": "application/json",
+                                                  "Content-Type": "text/plain", "User-Agent": "vnl-inbox/1 (VN Library Game Shelf; personal)"})
+            self.requests += 1
+            try:
+                with self._open(req, timeout=self.timeout) as r:
+                    d = json.loads(r.read().decode("utf-8"))
+                if not isinstance(d, list):
+                    raise IgdbError("unavailable", "IGDB returned an unreadable answer")
+                return d
+            except urllib.error.HTTPError as e:
+                if e.code == 401 and not renewed:
+                    renewed = True
+                    tok = self._access(renew=True)
+                    continue
+                if (e.code == 429 or e.code >= 500) and not retried:
+                    retried = True
+                    time.sleep(1.0)
+                    continue
+                if e.code in (401, 403):
+                    raise IgdbError("invalid_credentials", f"IGDB refused the credentials ({e.code})") from None
+                raise IgdbError("unavailable", f"IGDB answered {e.code}") from None
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+                if not retried:
+                    retried = True
+                    time.sleep(0.5)
+                    continue
+                raise IgdbError("unavailable", f"IGDB unreachable ({type(e).__name__})") from None
+
+
+IGDB_IMG = "https://images.igdb.com/igdb/image/upload/"
+IGDB_PAGE = "https://www.igdb.com/games/"
+# IGDB game_type: 0 main game, 1 DLC, 2 expansion, 3 bundle, 4 standalone expansion, 5 mod, 6 episode, 7 season, 8 remake, 9 remaster,
+# 10 expanded game, 11 port, 12 fork, 13 pack, 14 update. Editions of one release (Deluxe, Day One) have a version_parent.
+IGDB_SKIP_TYPES = {1, 5, 6, 7, 13, 14}
+IGDB_TYPE_LABEL = {2: "Expansion", 3: "Bundle", 4: "Standalone expansion", 8: "Remake", 9: "Remaster", 10: "Expanded edition", 11: "Port", 12: "Fork"}
+IGDB_TYPE_RANK = {0: 0, 8: 1, 10: 2, 9: 2, 11: 2, 4: 3, 2: 4, 12: 4, 3: 5}
+IGDB_PC_PLATFORMS = {6, 13, 14, 3}  # Windows PC, DOS, Mac, Linux
+_IGDB_IMAGE_ID = re.compile(r"[a-z0-9]{2,40}")
+
+
+def igdb_img(image_id, size: str) -> str | None:
+    s = str(image_id or "")
+    return f"{IGDB_IMG}t_{size}/{s}.jpg" if _IGDB_IMAGE_ID.fullmatch(s) else None
+
+
+def igdb_text(q: str) -> str:
+    """A search text Apicalypse can't misread: no quotes, backslashes, semicolons or control characters."""
+    return re.sub(r'[\\";\x00-\x1f]+', " ", q or "").strip()[:100]
+
+
+class IgdbCatalog:
+    """v1.47 IGDB as Game Shelf's primary catalog (search and Details for the launcher and the Mini App alike)."""
+
+    SEARCH_FIELDS = ("id,name,slug,url,first_release_date,game_type,version_parent,platforms.abbreviation,platforms.name,cover.image_id,"
+                     "external_games.external_game_source,external_games.uid")
+    DETAIL_FIELDS = ("id,name,slug,url,first_release_date,game_type,summary,storyline,platforms.abbreviation,platforms.name,cover.image_id,"
+                     "screenshots.image_id,genres.name,involved_companies.developer,involved_companies.company.name,"
+                     "external_games.external_game_source,external_games.uid")
+
+    def __init__(self, client: IgdbClient):
+        self.client = client
+
+    @staticmethod
+    def _year(g) -> int | None:
+        t = g.get("first_release_date")
+        if isinstance(t, (int, float)):
+            y = time.gmtime(t).tm_year
+            return y if 1950 < y < 2100 else None
+        return None
+
+    @staticmethod
+    def _platforms(g) -> list[str]:
+        out = []
+        for p in g.get("platforms") or []:
+            if isinstance(p, dict):
+                n = p.get("abbreviation") or p.get("name")
+                if isinstance(n, str) and n and n not in out:
+                    out.append(n[:40])
+        return out[:12]
+
+    @staticmethod
+    def _pc(g) -> bool:
+        return any(isinstance(p, dict) and p.get("id") in IGDB_PC_PLATFORMS for p in g.get("platforms") or [])
+
+    @staticmethod
+    def _also(g) -> list[str]:
+        out = []
+        for e in g.get("external_games") or []:
+            if not isinstance(e, dict):
+                continue
+            src, uid = e.get("external_game_source", e.get("category")), str(e.get("uid") or "")
+            if src == 1 and uid.isdigit():
+                out.append(f"steam:{int(uid)}")
+            elif src == 5 and uid.isdigit():
+                out.append(f"gog:{int(uid)}")
+        return [x for x in dict.fromkeys(out) if game_id(x)][:8]
+
+    @staticmethod
+    def _url(g) -> str:
+        u = g.get("url")
+        if isinstance(u, str) and u.startswith(IGDB_PAGE) and len(u) < 200:
+            return u
+        slug = g.get("slug")
+        return IGDB_PAGE + slug if isinstance(slug, str) and re.fullmatch(r"[a-z0-9-]{1,120}", slug) else f"https://www.igdb.com/g/{int(g['id']):x}"
+
+    def _note(self, g) -> str | None:
+        parts = [IGDB_TYPE_LABEL.get(g.get("game_type")), ", ".join(self._platforms(g)[:5]) or None]
+        return " · ".join(p for p in parts if p) or None
+
+    def search(self, query: str) -> list[dict]:
+        q = igdb_text(game_base_title(query))
+        # "Silent Hill 2 Remake": IGDB names the remake "Silent Hill 2"; the word only says which one to list first
+        want = None
+        m = re.fullmatch(r"(?i)(.+?)[\s:(\-]+(remake|remaster(?:ed)?)\)?", q)
+        if m and len(m.group(1).strip()) >= 2:
+            q, want = m.group(1).strip(), (8 if m.group(2).lower() == "remake" else 9)
+        if len(q) < 2:
+            return []
+        rows = self.client.post("games", f'search "{q}"; fields {self.SEARCH_FIELDS}; where version_parent = null; limit 40;')
+        out = []
+        for g in rows:
+            if not isinstance(g, dict) or not isinstance(g.get("id"), int) or not isinstance(g.get("name"), str):
+                continue
+            if g.get("game_type") in IGDB_SKIP_TYPES:
+                continue
+            if not (game_score(q, g["name"]) >= 30 or _gnorm(q) in _gnorm(g["name"])):
+                continue
+            out.append({"id": f"igdb:{g['id']}", "title": g["name"][:200], "year": self._year(g), "note": self._note(g),
+                        "cover": igdb_img((g.get("cover") or {}).get("image_id"), "cover_big"), "pc": self._pc(g), "also": self._also(g),
+                        "platforms": self._platforms(g), "url": self._url(g), "source": "IGDB",
+                        "_rank": -1 if want is not None and g.get("game_type") == want else IGDB_TYPE_RANK.get(g.get("game_type"), 3)})
+        # the exact title first; among equal titles the original game before its remake / remaster / port, then the oldest
+        out.sort(key=lambda x: (-game_score(q, x["title"]), x["_rank"], x.get("year") or 9999))
+        for x in out:
+            x.pop("_rank", None)
+        return out[:20]
+
+    def details(self, igdb_id: int) -> dict | None:
+        rows = self.client.post("games", f"fields {self.DETAIL_FIELDS}; where id = {int(igdb_id)}; limit 1;")
+        g = next((r for r in rows if isinstance(r, dict) and r.get("id") == int(igdb_id)), None)
+        if not g:
+            return None
+        texts = [game_text(g.get("summary"), 1600)]
+        story = game_text(g.get("storyline"), 1600)
+        if story and story[:80] not in texts[0]:
+            texts.append(story)
+        dev = next((c["company"]["name"] for c in g.get("involved_companies") or [] if isinstance(c, dict) and c.get("developer")
+                    and isinstance((c.get("company") or {}).get("name"), str)), None)
+        genres = [x["name"] for x in g.get("genres") or [] if isinstance(x, dict) and isinstance(x.get("name"), str)][:3]
+        kind = " · ".join(p for p in [IGDB_TYPE_LABEL.get(g.get("game_type")), ", ".join(genres) or None] if p) or None
+        shot_ids = [s.get("image_id") for s in g.get("screenshots") or [] if isinstance(s, dict)][:10]
+        cover_id = (g.get("cover") or {}).get("image_id")
+        return {"id": f"igdb:{g['id']}", "title": str(g.get("name") or f"IGDB game {igdb_id}")[:200], "year": self._year(g), "kind": kind,
+                "developer": dev, "description": "\n\n".join(t for t in texts if t) or None, "platforms": self._platforms(g), "pc": self._pc(g),
+                "cover": igdb_img(cover_id, "cover_big_2x"), "coverLarge": igdb_img(cover_id, "1080p"),
+                "shots": [u for u in (igdb_img(s, "1080p") for s in shot_ids) if u],
+                "thumbs": [u for u in (igdb_img(s, "screenshot_big") for s in shot_ids) if u],
+                "also": self._also(g), "url": self._url(g), "source": "IGDB"}
+
+
+def wiki_free(u: str | None) -> str | None:
+    """v1.47 English Wikipedia's own uploads (/wikipedia/en/) are non-free (fair use for the article only): never imported.
+    Wikimedia Commons files are free and stay usable."""
+    return u if u and "/wikipedia/en/" not in u else None
 
 
 def wiki_original(u: str | None) -> str | None:
@@ -1716,7 +1959,11 @@ class GameOps:
                 CREATE INDEX IF NOT EXISTS game_ops_state ON game_ops(state);
                 CREATE TABLE IF NOT EXISTS game_want (
                     id INTEGER PRIMARY KEY CHECK (id = 1), items TEXT NOT NULL, count INTEGER NOT NULL, generated_utc TEXT, received_utc TEXT NOT NULL, seq INTEGER);
+                CREATE TABLE IF NOT EXISTS catalog_cache (k TEXT PRIMARY KEY, v TEXT NOT NULL, t REAL NOT NULL);
             """)
+            # v1.47 the launcher's matched library games (catalog ids only), so the phone never adds a game the PC already has
+            if "library" not in [r[1] for r in self.db.execute("PRAGMA table_info(game_want)")]:
+                self.db.execute("ALTER TABLE game_want ADD COLUMN library TEXT")
 
     def snapshot(self) -> tuple[int, dict, dict | None]:
         r = self.db.execute("SELECT items, COALESCE(seq,0), generated_utc, received_utc FROM game_want WHERE id=1").fetchone()
@@ -1725,7 +1972,15 @@ class GameOps:
         items = json.loads(r[0])
         return r[1], {i["gameId"]: i for i in items}, {"generatedUtc": r[2], "receivedUtc": r[3], "items": items}
 
-    def put_want(self, items: list[dict], generated: str | None) -> bool:
+    def library(self) -> list[dict]:
+        """v1.47 [{gameId, also[], title, year}] of the launcher's matched library games (empty before a 1.47 launcher sends it)."""
+        r = self.db.execute("SELECT library FROM game_want WHERE id=1").fetchone()
+        try:
+            return json.loads(r[0]) if r and r[0] else []
+        except ValueError:
+            return []
+
+    def put_want(self, items: list[dict], generated: str | None, library: list[dict] | None = None) -> bool:
         with self.store._lock:
             old = self.db.execute("SELECT generated_utc FROM game_want WHERE id=1").fetchone()
             if old and old[0] and generated and generated < old[0]:
@@ -1733,8 +1988,13 @@ class GameOps:
             self.db.execute("BEGIN IMMEDIATE")
             try:
                 seq = self.store._bump()
-                self.db.execute("INSERT OR REPLACE INTO game_want(id,items,count,generated_utc,received_utc,seq) VALUES(1,?,?,?,?,?)",
-                                (json.dumps(items, ensure_ascii=False), len(items), generated, now_utc(), seq))
+                if library is None:  # a launcher before 1.47: the library list it never sent stays as it was
+                    r = self.db.execute("SELECT library FROM game_want WHERE id=1").fetchone()
+                    lib = r[0] if r else None
+                else:
+                    lib = json.dumps(library, ensure_ascii=False)
+                self.db.execute("INSERT OR REPLACE INTO game_want(id,items,count,generated_utc,received_utc,seq,library) VALUES(1,?,?,?,?,?,?)",
+                                (json.dumps(items, ensure_ascii=False), len(items), generated, now_utc(), seq, lib))
                 self.db.execute("COMMIT")
                 return True
             except Exception:
@@ -1858,20 +2118,51 @@ def clean_game_snapshot(body: dict) -> tuple[list[dict], str | None]:
     return out, (str(gen)[:40] if gen else None)
 
 
+def clean_game_library(body: dict) -> list[dict] | None:
+    """v1.47 the launcher's matched library games: catalog id, its other ids, title, year. None when the launcher sent no list."""
+    raw = body.get("library")
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or len(raw) > 10000:
+        raise ValueError("library must be a list (at most 10000)")
+    out, seen = [], set()
+    for x in raw:
+        if not isinstance(x, dict):
+            raise ValueError("every library game must be an object")
+        gid = game_id(x.get("gameId"))
+        also = [a for a in dict.fromkeys(game_id(v) for v in (x.get("also") or [])[:20] if isinstance(x.get("also"), list)) if a and a != gid]
+        if not gid or gid in seen:
+            continue
+        seen.add(gid)
+        y = x.get("year")
+        out.append({"gameId": gid, "also": also, "title": str(x.get("title") or "")[:200] or None,
+                    "year": y if isinstance(y, int) and 1950 < y < 2100 else None})
+    return out
+
+
+def same_game(t1, y1, t2, y2) -> bool:
+    """One game under two catalog ids: the same title (editions left out) and the same known year. Without both years: never
+    (Silent Hill 2 (2001) and its 2024 remake share a title)."""
+    return bool(t1 and t2 and isinstance(y1, int) and y1 == y2 and _gnorm(game_base_title(t1)) == _gnorm(game_base_title(t2)))
+
+
 class GamesApp:
-    """The Mini App's Game Shelf API (search, details, add, remove, Want to play, queue, pulse)."""
+    """The Game Shelf catalog and phone API: search and Details for the Mini App and the launcher (v1.47: IGDB first, the keyless
+    sources when IGDB is off, down or has no match), add, remove, Want to play, queue, pulse."""
 
     CACHE_SECONDS = 3600
+    SEARCH_TTL, DETAILS_TTL, FALLBACK_TTL = 12 * 3600, 7 * 86400, 600
 
-    def __init__(self, ops: GameOps, catalog: GameCatalog | None):
-        self.ops, self.catalog = ops, catalog
+    def __init__(self, ops: GameOps, catalog: GameCatalog | None, igdb: IgdbCatalog | None = None):
+        self.ops, self.catalog, self.igdb = ops, catalog, igdb
         self._cache: dict[str, tuple[float, dict]] = {}
         self._lock = threading.Lock()
+        self.igdb_state = "ok" if igdb and igdb.client.configured else "not_configured"
 
-    def _cached(self, key):
+    def _cached(self, key, ttl=None):
         with self._lock:
             v = self._cache.get(key)
-            return v[1] if v and time.time() - v[0] < self.CACHE_SECONDS else None
+            return v[1] if v and time.time() - v[0] < (ttl or self.CACHE_SECONDS) else None
 
     def _put(self, key, v):
         with self._lock:
@@ -1879,46 +2170,202 @@ class GamesApp:
                 self._cache.clear()
             self._cache[key] = (time.time(), v)
 
+    # v1.47 catalog answers survive restarts (SQLite next to the queue), so reopening Details never asks IGDB again
+    def _stored(self, key, ttl):
+        v = self._cached(key, ttl)
+        if v is not None:
+            return v
+        st = self.ops.store
+        with st._lock:
+            r = st.db.execute("SELECT v, t FROM catalog_cache WHERE k=?", (key,)).fetchone()
+        if not r or time.time() - r[1] > ttl:
+            return None
+        try:
+            v = json.loads(r[0])
+        except ValueError:
+            return None
+        self._put(key, v)
+        return v
+
+    def _store(self, key, v):
+        self._put(key, v)
+        st = self.ops.store
+        with st._lock:
+            st.db.execute("INSERT OR REPLACE INTO catalog_cache(k,v,t) VALUES(?,?,?)", (key, json.dumps(v, ensure_ascii=False), time.time()))
+            if st.db.execute("SELECT COUNT(*) FROM catalog_cache").fetchone()[0] > 3000:
+                st.db.execute("DELETE FROM catalog_cache WHERE k IN (SELECT k FROM catalog_cache ORDER BY t LIMIT 500)")
+
+    def _igdb_failed(self, e: IgdbError, what: str):
+        if self.igdb_state != e.kind:
+            log.warning("IGDB %s: %s (falling back to the keyless catalog)", what, e)
+        self.igdb_state = e.kind
+
+    def catalog_search(self, q: str) -> tuple[list[dict], str, str]:
+        """(results, source "IGDB" | "fallback", igdb state ok | no_match | not_configured | invalid_credentials | unavailable)."""
+        key = "s:" + _gnorm(q)
+        if self.igdb and self.igdb.client.configured:
+            hit = self._stored("igdb" + key, self.SEARCH_TTL)
+            if hit is not None and hit:
+                return hit, "IGDB", "ok"
+            try:
+                res = self.igdb.search(q) if hit is None else []
+                self.igdb_state = "ok"
+                if res:
+                    self._store("igdb" + key, res)
+                    return res, "IGDB", "ok"
+                if hit is None:
+                    self._store("igdb" + key, [])
+                state = "no_match"
+            except IgdbError as e:
+                self._igdb_failed(e, "search")
+                state = e.kind
+        else:
+            state = "not_configured"
+        fb = self._cached("fb" + key, self.FALLBACK_TTL)
+        if fb is None:
+            if not self.catalog:
+                raise IgdbError("unavailable", "no catalog")
+            fb, down = self.catalog.search(q)
+            if down:
+                raise IgdbError("unavailable", "every keyless source failed")
+            self._put("fb" + key, fb)
+        return [{**x, "source": x.get("source") or "fallback"} for x in fb], "fallback", state
+
+    def catalog_details(self, gid: str) -> dict | None:
+        """One game's Details: cached (memory, then SQLite), else IGDB for igdb: ids, else the keyless source of the id."""
+        if gid.startswith("igdb:"):
+            d = self._stored("igdb:g:" + gid, self.DETAILS_TTL)
+            if d is not None:
+                return d
+            if not (self.igdb and self.igdb.client.configured):
+                raise IgdbError("not_configured", "IGDB is not set up on this service")
+            try:
+                d = self.igdb.details(int(gid[5:]))
+                self.igdb_state = "ok"
+            except IgdbError as e:
+                self._igdb_failed(e, "details")
+                raise
+            if d is not None:
+                self._store("igdb:g:" + gid, d)
+            return d
+        d = self._cached("game:" + gid)
+        if d is not None:
+            return d
+        d = self.catalog.details(gid) if self.catalog else None
+        if d is not None:
+            d["cover"] = game_img(d.get("cover"))
+            d["shots"] = [x for x in (game_img(u) for u in d.get("shots") or []) if x]
+            d.setdefault("source", "Wikidata / Wikipedia" if gid.startswith("wd:") else "Steam" if gid.startswith("steam:") else "GOG")
+            self._put("game:" + gid, d)
+        return d
+
+    def _known(self, gid: str) -> dict:
+        return self._cached("igdb:g:" + gid, self.DETAILS_TTL) or self._cached("game:" + gid) or self._cached("hit:" + gid) or {}
+
+    def resolve(self, gid: str, title=None, year=None, snap=None, lib=None) -> tuple[str, dict | None]:
+        """(the id Want to play knows this game by, the matched library game or None). A game is the same when an id matches (its
+        own or one of its other ids, e.g. a Steam app) or, failing that, the title and year match."""
+        if snap is None:
+            _, snap, _ = self.ops.snapshot()
+        if lib is None:
+            lib = self.ops.library()
+        k = self._known(gid)
+        title, year = title or k.get("title"), year if isinstance(year, int) else k.get("year")
+        ids = {gid, *[a for a in k.get("also") or [] if game_id(a)]}
+        for x in lib:
+            if x["gameId"] in ids or ids & set(x.get("also") or []):
+                return gid, x
+        if gid in snap:
+            return gid, None
+        for sid in snap:
+            if sid in ids:
+                return sid, None
+        for x in lib:
+            if same_game(title, year, x.get("title"), x.get("year")):
+                return gid, x
+        for sid, s in snap.items():
+            if same_game(title, year, s.get("title"), s.get("year")):
+                return sid, None
+        return gid, None
+
+    def states(self, ids, hints: dict | None = None) -> dict:
+        with self.ops.store._lock:
+            snap_seq, snap, _ = self.ops.snapshot()
+            lib = self.ops.library()
+            out = {}
+            for g in ids:
+                h = (hints or {}).get(g) or {}
+                key, in_lib = self.resolve(g, h.get("title"), h.get("year"), snap, lib)
+                m = self.ops.membership(key, snap_seq, snap)
+                if in_lib and m["status"] in ("none", "attention"):
+                    m = {**m, "status": "library", "saved": False, "installed": True, "note": None}
+                if in_lib:
+                    m["library"] = in_lib.get("title") or True
+                if key != g:
+                    m["sameAs"] = key
+                out[g] = m
+            return out
+
     def search(self, q: str) -> tuple[int, dict]:
         q = re.sub(r"\s+", " ", q or "").strip()[:100]
         if len(q) < 2:
             return 400, {"error": "Type at least two letters."}
-        if not self.catalog:
+        if not self.catalog and not self.igdb:
             return 503, {"error": "The game catalog is off on this service."}
         try:
-            results, down = self.catalog.search(q)
+            results, source, state = self.catalog_search(q)
+        except IgdbError:
+            return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
         except Exception as e:
             log.warning("Game catalog search failed: %s", type(e).__name__)
             return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
-        if down:
-            return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
         for r in results:
             self._put("hit:" + r["id"], r)
-        st = self.ops.states([r["id"] for r in results])
-        return 200, {"query": q, "results": [{**r, **st[r["id"]]} for r in results], "seq": self.ops.store.seq()}
+        st = self.states([r["id"] for r in results], {r["id"]: r for r in results})
+        # the membership's note is the PC's failure note: it replaces the catalog's note only when that needs attention (before 1.47
+        # it always did, so result rows lost their "Remake · PC, PS5" line)
+        return 200, {"query": q, "source": source, "igdb": state, "seq": self.ops.store.seq(),
+                     "results": [{**r, **st[r["id"]], "note": st[r["id"]]["note"] if st[r["id"]]["status"] == "attention" else r.get("note")} for r in results]}
 
     def details(self, raw: str) -> tuple[int, dict]:
         gid = game_id(raw)
         if not gid:
             return 400, {"error": "Not a game id."}
-        d = self._cached("game:" + gid)
-        if d is None and gid.startswith("manual:"):
+        d = None
+        if gid.startswith("manual:"):
             _, snap, _ = self.ops.snapshot()
             s = snap.get(gid) or {}
             d = {"id": gid, "title": s.get("title") or "Game", "year": s.get("year"), "kind": "Added by you on the PC", "description": None,
-                 "cover": s.get("coverUrl"), "shots": []}
+                 "cover": s.get("coverUrl"), "shots": [], "source": "manual"}
         if d is None:
             try:
-                d = self.catalog.details(gid) if self.catalog else None
+                d = self.catalog_details(gid)
+            except IgdbError as e:
+                # v1.47 a saved game stays usable: what the PC's snapshot (or the phone's own change) says about it
+                if (saved := self._saved_card(gid)) is not None:
+                    d = saved
+                elif e.kind == "not_configured":
+                    return 503, {"error": "IGDB isn't set up on this service yet, so this game's details can't be fetched."}
+                else:
+                    return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
             except Exception as e:
                 log.warning("Game catalog details failed: %s", type(e).__name__)
                 return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
             if d is None:
                 return 404, {"error": "The catalog doesn't know this game any more."}
-            d["cover"] = game_img(d.get("cover"))
-            d["shots"] = [s for s in (game_img(x) for x in d.get("shots") or []) if s]
-            self._put("game:" + gid, d)
-        return 200, {"game": d, **self.ops.states([gid])[gid], "seq": self.ops.store.seq()}
+        return 200, {"game": d, **self.states([gid], {gid: d})[gid], "seq": self.ops.store.seq()}
+
+    def _saved_card(self, gid: str) -> dict | None:
+        _, snap, _ = self.ops.snapshot()
+        s = snap.get(gid)
+        lib = next((x for x in self.ops.library() if x["gameId"] == gid), None)
+        r = self.ops.db.execute("SELECT title, info FROM game_ops WHERE game_id=? ORDER BY id DESC LIMIT 1", (gid,)).fetchone()
+        if not (s or lib or r):
+            return None
+        info = json.loads(r[1]) if r and r[1] else {}
+        return {"id": gid, "title": (s or {}).get("title") or (lib or {}).get("title") or (r[0] if r else None) or "Game",
+                "year": (s or {}).get("year") or (lib or {}).get("year") or info.get("year"), "kind": (s or {}).get("note") or info.get("note"),
+                "description": None, "cover": (s or {}).get("coverUrl") or info.get("cover"), "shots": [], "source": "saved", "offline": True}
 
     def op(self, action: str, body: dict) -> tuple[int, dict]:
         gid = game_id(body.get("gameId"))
@@ -1927,16 +2374,21 @@ class GamesApp:
         op_id = str(body.get("opId") or "")[:64] or None
         if op_id and not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", op_id):
             return 400, {"error": "bad opId"}
-        known = self._cached("game:" + gid) or self._cached("hit:" + gid) or {}
+        known = self._known(gid)
+        y0 = body.get("year")
+        key, in_lib = self.resolve(gid, known.get("title") or str(body.get("title") or "")[:200] or None, known.get("year") or (y0 if isinstance(y0, int) else None))
+        if action == "add" and in_lib:
+            log.info("Mini App: game add %s -> already in the library as %s", gid, in_lib.get("gameId"))
+            return 200, {"result": "library", **self.states([gid])[gid], "seq": self.ops.store.seq()}
         _, snap, _ = self.ops.snapshot()
-        s = snap.get(gid) or {}
-        title = known.get("title") or s.get("title") or str(body.get("title") or "")[:200] or None
-        y = known.get("year") or s.get("year") or body.get("year")
-        info = {k: v for k, v in {"year": y if isinstance(y, int) else None, "cover": game_img(known.get("cover") or s.get("coverUrl") or body.get("cover")),
+        s = snap.get(key) or {}
+        title = s.get("title") or known.get("title") or str(body.get("title") or "")[:200] or None
+        y = s.get("year") or known.get("year") or y0
+        info = {k: v for k, v in {"year": y if isinstance(y, int) else None, "cover": game_img(s.get("coverUrl") or known.get("cover") or body.get("cover")),
                                   "note": known.get("note") or known.get("kind")}.items() if v}
-        r = self.ops.op(action, gid, title, info or None, op_id)
-        log.info("Mini App: game %s %s -> %s%s", action, gid, r.get("result"), " (repeat)" if r.get("repeat") else "")
-        return 200, {**r, **self.ops.states([gid])[gid], "seq": self.ops.store.seq()}
+        r = self.ops.op(action, key, title, info or None, op_id)
+        log.info("Mini App: game %s %s%s -> %s%s", action, gid, f" (as {key})" if key != gid else "", r.get("result"), " (repeat)" if r.get("repeat") else "")
+        return 200, {**r, **self.states([gid])[gid], "seq": self.ops.store.seq()}
 
     def want(self) -> tuple[int, dict]:
         """Want to play as last synced, with what happened since: confirmed changes applied, adds waiting shown as waiting,
@@ -1968,7 +2420,7 @@ class GamesApp:
 
     def pulse(self, ids: str | None) -> tuple[int, dict]:
         gids = [g for g in dict.fromkeys(game_id(x) for x in (ids or "").split(",")) if g][:40]
-        return 200, {"seq": self.ops.store.seq(), "waiting": self.ops.waiting(), "states": self.ops.states(gids) if gids else {}}
+        return 200, {"seq": self.ops.store.seq(), "waiting": self.ops.waiting(), "states": self.states(gids) if gids else {}}
 
 
 WANT_FIELDS = ("vnId", "title", "released", "imageUrl", "imageSexual", "imageViolence", "addedUtc")
@@ -2004,7 +2456,7 @@ def clean_want_snapshot(body: dict) -> tuple[list[dict], str | None]:
 
 WEBAPP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp")
 WEBAPP_FILES = {"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8"}
-WEBAPP_CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' https://t.vndb.org https://shared.akamai.steamstatic.com https://cdn.akamai.steamstatic.com https://*.gog-statics.com https://upload.wikimedia.org data:; "
+WEBAPP_CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' https://t.vndb.org https://shared.akamai.steamstatic.com https://cdn.akamai.steamstatic.com https://*.gog-statics.com https://upload.wikimedia.org https://images.igdb.com data:; "
               "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
 
 # ---------------------------------------------------------------- API
@@ -2018,7 +2470,13 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
 
     # v1.45 Game Shelf: own tables and endpoints (older launchers never call /v1/games/..., so they never see a game)
     gops = GameOps(store)
-    games = GamesApp(gops, None if cfg.get("games_catalog") is False else GameCatalog(bases=cfg.get("game_bases"))) if app is not None else None
+    # v1.47 IGDB first (credentials from IGDB_CLIENT_ID / IGDB_CLIENT_SECRET; never sent to a client), the keyless sources as fallback.
+    # The launcher uses the same catalog through /v1/games/catalog/..., so the secret never leaves this service.
+    igdb_client = IgdbClient(cfg.get("igdb_client_id") or os.environ.get("IGDB_CLIENT_ID"), cfg.get("igdb_client_secret") or os.environ.get("IGDB_CLIENT_SECRET"),
+                             bases=cfg.get("game_bases"))
+    log.info("Game catalog: IGDB %s", "configured" if igdb_client.configured else "not configured (IGDB_CLIENT_ID / IGDB_CLIENT_SECRET unset): keyless sources only")
+    games = GamesApp(gops, None if cfg.get("games_catalog") is False else GameCatalog(bases=cfg.get("game_bases")),
+                     IgdbCatalog(igdb_client) if cfg.get("games_catalog") is not False else None)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "vnl-inbox"
@@ -2034,8 +2492,20 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 self._send(401, {"error": "unauthorized"})
             return ok
 
+        def parse_request(self):  # one handler serves every request of a kept-alive connection: each starts unread
+            self._read_body = False
+            return super().parse_request()
+
         def _send(self, code: int, obj: dict) -> None:
             b = json.dumps(obj, ensure_ascii=False).encode()
+            # v1.47 an answer before the body was read (401, 404): read it first (small ones), so the client isn't reset mid-upload
+            if not getattr(self, "_read_body", False) and self.command in ("POST", "PUT"):
+                self._read_body = True
+                n = int(self.headers.get("Content-Length", "0") or 0)
+                if 0 < n <= 4 * 1024 * 1024:
+                    self.rfile.read(n)
+                elif n:
+                    self.close_connection = True
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
@@ -2048,6 +2518,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             n = int(self.headers.get("Content-Length", "0") or 0)
             if n > limit:
                 raise ValueError("body too large")
+            self._read_body = True
             b = json.loads(self.rfile.read(n).decode() or "{}") if n else {}
             if not isinstance(b, dict):
                 raise ValueError("body must be an object")
@@ -2129,13 +2600,18 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return
             if path == "/v1/health":  # v1.42: "changes" = removals waiting (VN Library 1.42 checks this between syncs)
                 return self._send(200, {"ok": True, "version": VERSION, "open": len(store.open_items()), "changes": store.pending_counts()["removals"],
-                                        "gameOps": gops.waiting()})  # v1.45: Game Shelf operations waiting (launchers before 1.45 ignore it)
+                                        "gameOps": gops.waiting(),  # v1.45: Game Shelf operations waiting (launchers before 1.45 ignore it)
+                                        # v1.47: ok | not_configured | invalid_credentials | unavailable | no_match, and IGDB calls since start
+                                        "catalog": {"igdb": games.igdb_state, "igdbRequests": games.igdb.client.requests if games.igdb else 0}})
             if path == "/v1/items":
                 return self._send(200, {"items": store.open_items()})
             if path == "/v1/games/ops":  # v1.45 Game Shelf: the phone's adds and removals for Want to play, oldest first
                 with store._lock:
                     store.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('games_client_utc',?)", (now_utc(),))
                 return self._send(200, {"ops": gops.pending()})
+            if path in ("/v1/games/catalog/search", "/v1/games/catalog/game"):  # v1.47 the launcher's catalog (same as the Mini App's)
+                arg = (urllib.parse.parse_qs(u.query).get("q" if path.endswith("search") else "id") or [""])[0]
+                return self._send(*(games.search(arg) if path.endswith("search") else games.details(arg)))
             if path == "/v1/changes":  # v1.42: removals from the phone (never listed in /v1/items, so older launchers can't take them for adds)
                 with store._lock:
                     store.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('changes_client_utc',?)", (now_utc(),))
@@ -2147,11 +2623,14 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 if not self._auth():
                     return
                 try:
-                    gitems, ggen = clean_game_snapshot(self._body(4 * 1024 * 1024))
+                    gbody = self._body(4 * 1024 * 1024)
+                    gitems, ggen = clean_game_snapshot(gbody)
+                    glib = clean_game_library(gbody)  # v1.47
                 except (ValueError, json.JSONDecodeError) as e:
                     return self._send(400, {"error": f"bad body: {e}"})
-                stored = gops.put_want(gitems, ggen)
-                log.info("Want to play snapshot: %d game(s)%s", len(gitems), "" if stored else " (older than the stored one: ignored)")
+                stored = gops.put_want(gitems, ggen, glib)
+                log.info("Want to play snapshot: %d game(s)%s%s", len(gitems), "" if glib is None else f", {len(glib)} matched library game(s)",
+                         "" if stored else " (older than the stored one: ignored)")
                 return self._send(200, {"ok": True, "count": len(gitems), "stale": not stored})
             if urllib.parse.urlparse(self.path).path != "/v1/want":
                 return self._send(404, {"error": "not found"})
@@ -2358,6 +2837,17 @@ def env_config(env=None) -> dict:
             raise ConfigError("VNL_PUBLIC_URL must start with https:// (Telegram opens Mini Apps over HTTPS only)")
         cfg["miniapp_url"] = pub.rstrip("/") + "/app/"
     cfg["miniapp_menu"] = _flag(env.get("VNL_MINIAPP_MENU"), True)
+    # v1.47 IGDB (a Twitch application's Client ID and Client Secret); optional: without them Game Shelf uses the keyless sources
+    cfg["igdb_client_id"], cfg["igdb_client_secret"] = get("IGDB_CLIENT_ID"), get("IGDB_CLIENT_SECRET")
+    if bool(cfg["igdb_client_id"]) != bool(cfg["igdb_client_secret"]):
+        log.warning("Only one of IGDB_CLIENT_ID / IGDB_CLIENT_SECRET is set: IGDB stays off until both are")
+    # tests only: a local stand-in for Twitch and IGDB (fake_igdb.py). Only loopback addresses, so the secret can't be sent elsewhere.
+    bases = {k: get(e) for k, e in (("igdb_api", "IGDB_TEST_API_BASE"), ("twitch_token", "IGDB_TEST_TOKEN_URL")) if get(e)}
+    for k, u in bases.items():
+        if not re.match(r"^http://(127\.0\.0\.1|localhost):\d+/", u):
+            raise ConfigError(f"{k}: IGDB_TEST_* addresses must be http://127.0.0.1:<port>/... (tests only)")
+    if bases:
+        cfg["game_bases"] = bases
     return cfg
 
 

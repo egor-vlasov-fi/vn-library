@@ -886,7 +886,7 @@
   const GNAME = { search: 'Search', want: 'Want to play', queue: 'Queue' };
   S.shelf = 'vn';
 
-  function gRemember(id, st) { if (id && st && st.status) G.states[id] = { status: st.status, installed: !!st.installed, op: st.op || null, note: st.note || null }; }
+  function gRemember(id, st) { if (id && st && st.status) G.states[id] = { status: st.status, installed: !!st.installed, op: st.op || null, note: st.note || null, library: st.library || null }; }
   function gState(id) { return G.states[id] || { status: 'none', installed: false, op: null, note: null }; }
   function gPill(st) {
     switch (st && st.status) {
@@ -894,6 +894,7 @@
       case 'adding': return h('span', { class: 'pill queued', text: 'Waiting for PC' });
       case 'removing': return h('span', { class: 'pill dismissed', text: 'Removing' });
       case 'attention': return h('span', { class: 'pill attention', text: 'Needs attention' });
+      case 'library': return h('span', { class: 'pill installed', text: 'In Game Shelf' }); // v1.47 already a game on the PC
       default: return null;
     }
   }
@@ -946,7 +947,7 @@
     const r = gRecent();
     fill($('g-search-body'),
       h('div', { class: 'hint' }, h('h2', { text: 'Find a game' }),
-        h('p', { text: 'Search Steam, GOG and Wikipedia (for older PC games) by title.' }),
+        h('p', { text: 'Search the IGDB game catalog by title. When IGDB can’t answer, Steam, GOG and Wikidata are searched instead.' }),
         h('p', { text: 'Save it to Want to play here; VN Library adds it to Game Shelf the next time it syncs on your PC. Linking it to an executable happens on the PC.' })),
       r.length ? h('div', { class: 'section-label', text: 'Recent searches' }) : null,
       r.length ? h('div', { class: 'recent' }, r.map((q) => h('button', { class: 'chip-btn', type: 'button', text: q, onclick: () => { $('gq').value = q; $('gq-clear').hidden = false; gSearch(q); } }))) : null);
@@ -995,8 +996,12 @@
         h('p', { text: 'Check the spelling. A game no catalog knows can be added by hand on the PC.' })));
       return;
     }
-    fill($('g-search-body'), h('div', { class: 'list' }, r.results.map((x) => gRow(x, 'search'))),
-      h('p', { class: 'foot', text: 'Games that share a title show their year: an original and its remake are different games.' }));
+    // v1.47 which catalog answered: IGDB, or the keyless sources when IGDB is off, down or has no match
+    const why = { no_match: 'IGDB has no match', not_configured: 'IGDB isn’t set up on the service', invalid_credentials: 'IGDB refused the service’s credentials', unavailable: 'IGDB can’t be reached right now' }[r.igdb];
+    fill($('g-search-body'), r.source === 'fallback' ? h('p', { class: 'muted-line', style: 'margin:0 22px 12px', text: `${why || 'IGDB didn’t answer'}: results from Steam, GOG and Wikidata.` }) : null,
+      h('div', { class: 'list' }, r.results.map((x) => gRow(x, 'search'))),
+      h('p', { class: 'foot', text: r.source === 'IGDB' ? 'Results from IGDB. Games that share a title show their year: an original and its remake are different games.'
+        : 'Games that share a title show their year: an original and its remake are different games.' }));
   }
 
   function gRenderStates() {
@@ -1122,12 +1127,28 @@
       const p = h('p', { class: 'desc' + (long ? ' clamp' : ''), text: d.description });
       kids.push(p);
       if (long) { const more = h('button', { class: 'more', type: 'button', text: 'Read more', onclick: () => { const c = p.classList.toggle('clamp'); more.textContent = c ? 'Read more' : 'Show less'; } }); kids.push(more); }
-    } else if (!d.loading) kids.push(h('p', { class: 'desc', style: 'color:var(--muted)', text: 'No description in the catalog.' }));
+    } else if (!d.loading) kids.push(h('p', { class: 'desc', style: 'color:var(--muted)', text: d.offline ? 'The game catalog can’t be reached right now: showing what your PC saved.' : 'No description in the catalog.' }));
     kids.push(h('div', { id: 'g-actions' }));
     if (d.loading) kids.push(h('p', { class: 'muted-line loading-note', style: 'margin-top:22px', text: 'Loading details…' }));
-    else if ((d.shots || []).length) kids.push(h('div', { class: 'section-label', text: 'Screenshots' }), h('div', { class: 'shots' }, d.shots.map((s) => img(s, { loading: 'lazy' }))));
+    else {
+      const shots = (d.thumbs && d.thumbs.length ? d.thumbs : d.shots) || []; // v1.47 IGDB: screen-sized thumbnails for the strip
+      if (shots.length) kids.push(h('div', { class: 'section-label', text: 'Screenshots' }), h('div', { class: 'shots' }, shots.map((s) => img(s, { loading: 'lazy' }))));
+      kids.push(gFacts(d));
+    }
     fill($('g-details-body'), kids);
     gRenderActions(d);
+  }
+
+  // v1.47 the game's facts and where they come from, with a link to the catalog page (IGDB)
+  function gFacts(d) {
+    const rows = [];
+    const fact = (k, v) => v && rows.push(h('div', { class: 'fact' }, h('div', { class: 'k', text: k }), h('div', { class: 'v', text: v })));
+    fact('Released', d.year);
+    fact('Platforms', (d.platforms || []).join(', '));
+    fact('Developer', d.developer);
+    fact('Details from', d.source === 'manual' ? 'Entered on your PC' : d.source === 'saved' ? 'Saved on your PC' : d.source || null);
+    if (d.url && /^https:\/\/www\.igdb\.com\//.test(d.url)) rows.push(h('button', { class: 'linkrow', type: 'button', onclick: () => openLink(d.url) }, 'Open on IGDB', IC.ext()));
+    return rows.length ? h('section', { class: 'block', 'aria-label': 'About' }, h('h2', { text: 'About' }), h('div', { class: 'facts' }, rows)) : null;
   }
 
   function gRenderActions(dIn) {
@@ -1136,7 +1157,11 @@
     if (!box || !d || !d.id) return;
     const st = gState(d.id);
     const out = [];
-    if (st.status === 'saved') {
+    if (st.status === 'library') { // v1.47 a game the PC already has (matched): never added a second time
+      out.push(h('div', { class: 'status saved' }, IC.check(), h('div', { class: 'grow' },
+        h('div', { class: 's1', text: 'Already in Game Shelf on your PC' }),
+        h('div', { class: 's2', text: typeof st.library === 'string' ? `As “${st.library}”` : 'Matched to this game' }))));
+    } else if (st.status === 'saved') {
       out.push(h('div', { class: 'actions' }, h('button', { class: 'btn done', type: 'button', disabled: true }, IC.check(), 'Saved in Want to play')));
       out.push(h('div', { class: 'status saved' }, IC.check(), h('div', { class: 'grow' },
         h('div', { class: 's1', text: st.installed ? 'Installed on your PC' : 'In Want to play on your PC' }),
@@ -1169,7 +1194,7 @@
       catch (e) { if (e.status) throw e; r = await api('games/' + kind, { method: 'POST', body }); } // a lost answer: the same opId again
       gRemember(d.id, r);
       haptic('success');
-      toast(r.result === 'undone' ? 'Undone' : kind === 'add' ? (r.status === 'saved' ? 'Already in Want to play' : 'Saved · waiting for your PC') : 'Removed · waiting for your PC',
+      toast(r.result === 'undone' ? 'Undone' : r.result === 'library' ? 'Already in Game Shelf on your PC' : kind === 'add' ? (r.status === 'saved' ? 'Already in Want to play' : 'Saved · waiting for your PC') : 'Removed · waiting for your PC',
         r.result === 'queued' ? { label: 'Undo', run: () => gChange(kind === 'add' ? 'remove' : 'add', d) } : null);
       G.want = null; G.queue = null;
     } catch (e) {

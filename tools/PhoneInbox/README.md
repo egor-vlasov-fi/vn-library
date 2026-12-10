@@ -59,6 +59,7 @@ variables, the HTTP API listens on `0.0.0.0:$PORT`, and the SQLite queue lives o
 * **Variables**: `VNL_API_TOKEN` (24+ characters, see below), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_ID`. Without the
   two Telegram variables the service runs API only. Optional: `VNL_FIRST_ITEM_ID` (default 1001, see Notes),
   `VNL_NOTIFY_ON_IMPORT`, `VNL_SHOW_EXPLICIT_COVERS`, `VNL_PUBLIC_URL`, `VNL_MINIAPP_MENU` (see Mini App).
+  v1.47: `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET` (see Game catalog: IGDB).
 * **Networking**: generate a public domain (target port = the one the logs show, normally 8080).
 
 Make the API token and the launcher's connection code on your PC once Railway shows the domain:
@@ -75,6 +76,26 @@ Cut-over from a local copy: only one poller may use a bot token at a time, so ad
 you stop the local bot. Let VN Library sync the local queue first (nothing waiting), then stop it, set the variables,
 and paste the new code. The new queue starts numbering at #1001 so its items never meet the numbers VN Library
 remembers from the local queue.
+
+## Game catalog: IGDB (v1.47)
+
+Game Shelf (on the phone and in VN Library on the PC) searches **IGDB** first: title, release year, platforms, description, cover,
+screenshots and a link to the game's IGDB page. VN Library asks this service (`/v1/games/catalog/search`, `/v1/games/catalog/game`
+with its own token), so the IGDB credentials exist only here.
+
+Set two Railway variables, from a Twitch application (dev.twitch.tv › Console › Applications, Client Type *Confidential*):
+
+- `IGDB_CLIENT_ID`: the application's Client ID
+- `IGDB_CLIENT_SECRET`: its Client Secret
+
+The secret is sent only to Twitch's token endpoint. The access token stays in the service's memory (reused until it expires) and is
+never logged or sent to a phone or PC. Answers are cached in the SQLite file on the volume (search 12 h, Details 7 days), so reopening
+Details doesn't ask IGDB again. `/v1/health` reports `catalog.igdb`: `ok`, `not_configured`, `invalid_credentials`, `unavailable`
+or `no_match`.
+
+Without the variables, or when IGDB is down or has no match, search uses the keyless sources (Steam, GOG, Wikidata), and the
+phone says so. Saved games stay usable. English Wikipedia's own (non-free) pictures are no longer used: a missing picture stays empty.
+A game the PC already has (matched by any of its ids, or by title and year) shows "In Game Shelf" and is never added twice.
 
 ## Connect VN Library
 

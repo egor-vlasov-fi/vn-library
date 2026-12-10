@@ -1,7 +1,7 @@
 """Tests for vnl_inbox.py (standard library only): python -I test_vnl_inbox.py.
 
 The bot is driven with real Telegram/VNDB HTTP clients against fake_telegram.py running in-process."""
-import json, os, sqlite3, sys, tempfile, threading, unittest, urllib.request, urllib.error
+import json, logging, os, sqlite3, sys, tempfile, threading, unittest, urllib.parse, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -515,7 +515,8 @@ class HostedProcessTests(unittest.TestCase):
         items = self.call("GET", "/v1/items")[1]["items"]
         self.assertEqual([(i["id"], i["key"]) for i in items], [(1001, "vndb:v12402"), (1002, "steam:658620")])
         self.assertEqual(set(items[0]), {"id", "kind", "key", "url", "receivedUtc", "note", "attempts"})  # the v1.40 contract
-        self.assertEqual(self.call("GET", "/v1/health")[1], {"ok": True, "version": 1, "open": 2, "changes": 0, "gameOps": 0})  # v1.45 gameOps (older launchers ignore it)
+        self.assertEqual(self.call("GET", "/v1/health")[1], {"ok": True, "version": 1, "open": 2, "changes": 0, "gameOps": 0,
+                                                        "catalog": {"igdb": "not_configured", "igdbRequests": 0}})  # v1.45 gameOps, v1.47 catalog (older launchers ignore both)
         self.assertEqual(self.call("POST", "/v1/items/1001/ack", {"result": "imported", "vnId": "v12402", "title": "x"})[0], 200)
         self.wait(lambda: any("Imported to Want to read: The House in Fata Morgana (#1001)" == m.get("text") for m in ft.sent), "import notice")
         self.assertEqual(self.call("POST", "/v1/items/1002/note", {"note": "Choose one"})[0], 200)
@@ -1140,6 +1141,171 @@ class V145GameShelfTests(MiniAppHttpTests):
         self.assertIsNone(v.game_img("https://evil.example/a.jpg"))
         self.assertEqual("https://upload.wikimedia.org/wikipedia/en/e/e3/A.jpg",
                          v.wiki_original("https://thumb.wikimedia.org/wikipedia/en/thumb/e/e3/A.jpg/330px-A.jpg"))
+
+
+class V147IgdbTests(V145GameShelfTests):
+    """v1.47 IGDB as Game Shelf's primary catalog (fake Twitch + IGDB answering with real recorded answers), keyless fallback,
+    the cache, secrets kept server-side, and no duplicate of a game the PC already has."""
+
+    def setUp(self):
+        import fake_igdb
+        self.fake = fake_igdb.FakeIgdb().start()
+        self._env = {k: os.environ.pop(k) for k in ("IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET") if k in os.environ}
+        self.igdb_cfg = {"igdb_client_id": fake_igdb.CLIENT, "igdb_client_secret": fake_igdb.SECRET, "game_bases": self.fake.bases}
+        self.logs = []
+        h = logging.Handler()
+        h.emit = lambda r: self.logs.append(r.getMessage())
+        v.log.addHandler(h)
+        self._h = h
+        super().setUp()
+
+    def tearDown(self):
+        super().tearDown()
+        v.log.removeHandler(self._h)
+        self.fake.stop()
+        os.environ.update(self._env)
+
+    def start(self):
+        self._orig = v.GameCatalog
+        v.GameCatalog = StubGames
+        try:
+            self.store = v.Store(os.path.join(self.dir, "q.sqlite3"), 1001)
+            self.tg = v.Telegram(BOT, BASE)
+            cfg = {"api_token": self.API, "telegram_token": BOT, "allowed_user_id": ME, "notify_on_import": True, **self.igdb_cfg}
+            self.app = v.MiniApp(self.store, v.Vndb(BASE + "/vndb/kana"), ME)
+            self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), v.make_handler(self.store, self.tg, cfg, self.app))
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+            self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        finally:
+            v.GameCatalog = self._orig
+
+    def mode(self, m):
+        req = urllib.request.Request(self.fake.base + "/_mode", data=json.dumps({"mode": m}).encode(), method="POST")
+        urllib.request.urlopen(req, timeout=5).read()
+
+    # the old v1.45 expectations assumed the keyless catalog; with IGDB they are covered by the tests below
+    def test_search_and_details_with_states(self):
+        c, r = self.app_get("/app/api/games/search?q=" + urllib.parse.quote("Silent Hill 2: Enhanced Edition"))
+        self.assertEqual((200, "IGDB", "ok"), (c, r["source"], r["igdb"]))
+        ids = [(x["id"], x["year"]) for x in r["results"]]
+        self.assertEqual(("igdb:481", 2001), ids[0])                  # the original first; the edition is left out of the search
+        self.assertIn(("igdb:222341", 2024), ids)                      # the remake is a separate result
+        remake = next(x for x in r["results"] if x["id"] == "igdb:222341")
+        self.assertTrue(remake["note"].startswith("Remake"))
+        self.assertIn("steam:2124490", remake["also"])
+        self.assertTrue(r["results"][0]["cover"].startswith("https://images.igdb.com/igdb/image/upload/t_cover_big/"))
+        self.assertEqual("https://www.igdb.com/games/silent-hill-2", r["results"][0]["url"])
+        c, r = self.app_get("/app/api/games/search?q=Silent%20Hill%203")
+        self.assertEqual(("igdb:482", 2003), (r["results"][0]["id"], r["results"][0]["year"]))
+        c, r = self.app_get("/app/api/games/search?q=Silent%20Hill%202%20Remake")
+        self.assertEqual("igdb:222341", r["results"][0]["id"])           # "remake" picks which one comes first
+
+    def test_details_fields_and_cache(self):
+        c, r = self.app_get("/app/api/games/game?id=igdb:481")
+        g = r["game"]
+        self.assertEqual((200, "Silent Hill 2", 2001, "Team Silent", ["PS2"]), (c, g["title"], g["year"], g["developer"], g["platforms"]))
+        self.assertGreater(len(g["description"]), 300)
+        self.assertEqual(6, len(g["shots"]))
+        self.assertTrue(all(s.startswith("https://images.igdb.com/igdb/image/upload/t_1080p/") for s in g["shots"]))
+        self.assertTrue(g["cover"].startswith("https://images.igdb.com/igdb/image/upload/t_cover_big_2x/"))
+        self.assertEqual("https://www.igdb.com/games/silent-hill-3", self.app_get("/app/api/games/game?id=igdb:482")[1]["game"]["url"])
+        n = self.fake.stats["games"]
+        for _ in range(3):
+            self.assertEqual(200, self.app_get("/app/api/games/game?id=igdb:481")[0])
+        self.assertEqual(n, self.fake.stats["games"])                  # reopening Details asks IGDB nothing
+        self.assertEqual(1, self.fake.stats["token"])                  # one token for every request
+        self.stop(); self.start()                                       # a restart (redeploy keeps the volume)
+        self.assertEqual("Silent Hill 2", self.app_get("/app/api/games/game?id=igdb:481")[1]["game"]["title"])
+        self.assertEqual(n, self.fake.stats["games"])
+
+    def test_launcher_uses_the_same_catalog(self):
+        self.assertEqual(401, self.call("GET", "/v1/games/catalog/search?q=Silent%20Hill%203")[0])
+        c, r = self.launcher("GET", "/v1/games/catalog/search?q=Silent%20Hill%203")
+        self.assertEqual((200, "igdb:482"), (c, r["results"][0]["id"]))
+        c, r = self.launcher("GET", "/v1/games/catalog/game?id=igdb:482")
+        self.assertEqual((200, 2003, 6), (c, r["game"]["year"], len(r["game"]["shots"])))
+        self.assertEqual("ok", self.launcher("GET", "/v1/health")[1]["catalog"]["igdb"])
+
+    def test_fallback_when_igdb_is_down_or_unconfigured(self):
+        self.mode("down")
+        c, r = self.app_get("/app/api/games/search?q=silent%20hill%202")
+        self.assertEqual((200, "fallback", "unavailable"), (c, r["source"], r["igdb"]))
+        self.assertEqual(["wd:Q752835", "wd:Q114770599"], [x["id"] for x in r["results"]])
+        self.assertEqual(200, self.app_get("/app/api/games/game?id=wd:Q837338")[0])   # saved cards keep working
+        self.assertEqual(502, self.app_get("/app/api/games/game?id=igdb:482")[0])    # never cached, IGDB down
+        self.launcher("PUT", "/v1/games/want", {"generatedUtc": "2026-12-10T10:00:00Z", "items": [{"gameId": "igdb:481", "title": "Silent Hill 2", "year": 2001}]})
+        c, r = self.app_get("/app/api/games/game?id=igdb:481")                      # saved: what the PC said about it
+        self.assertEqual((200, "Silent Hill 2", True, "saved"), (c, r["game"]["title"], r["game"]["offline"], r["status"]))
+        self.assertEqual("unavailable", self.launcher("GET", "/v1/health")[1]["catalog"]["igdb"])
+        self.mode("ok")
+        r = self.app_get("/app/api/games/search?q=silent%20hill%203")[1]
+        self.assertEqual("IGDB", r["source"])
+        self.igdb_cfg = {"igdb_client_id": "", "igdb_client_secret": ""}
+        self.stop(); self.start()
+        before = dict(self.fake.stats)
+        r = self.app_get("/app/api/games/search?q=silent%20hill%202%20x")[1]
+        self.assertEqual(("fallback", "not_configured"), (r["source"], r["igdb"]))
+        self.assertEqual(before, self.fake.stats)
+        self.assertEqual(503, self.app_get("/app/api/games/game?id=igdb:999")[0])
+
+    def test_bad_credentials_fall_back_and_never_leak(self):
+        self.mode("badcreds")
+        r = self.app_get("/app/api/games/search?q=silent%20hill%202")[1]
+        self.assertEqual(("fallback", "invalid_credentials"), (r["source"], r["igdb"]))
+        h = self.launcher("GET", "/v1/health")[1]
+        self.assertEqual("invalid_credentials", h["catalog"]["igdb"])
+        self.mode("ok")
+        for p in ("/app/api/games/search?q=silent%20hill%203", "/app/api/games/game?id=igdb:482"):
+            self.assertNotIn(b"fake-igdb-secret", self.call("GET", p, init=signed(), raw=True)[1])
+            self.assertNotIn(b"fake-igdb-access-token", self.call("GET", p, init=signed(), raw=True)[1])
+        self.assertNotIn(b"fake-igdb", self.call("GET", "/app/app.js", raw=True)[1])
+        text = "\n".join(self.logs)
+        self.assertNotIn("fake-igdb-secret", text)
+        self.assertNotIn("fake-igdb-access-token", text)
+        self.assertIn("IGDB", text)
+
+    def test_csp_allows_game_artwork_hosts(self):
+        _, _, h = self.call("GET", "/app/", raw=True)
+        self.assertIn("https://images.igdb.com", h["Content-Security-Policy"])
+
+    def test_a_matched_library_game_is_never_added_twice(self):
+        body = {"generatedUtc": "2026-12-10T10:00:00Z", "items": [{"gameId": "wd:Q837338", "title": "Silent Hill 3", "year": 2003}],
+                "library": [{"gameId": "igdb:481", "also": ["wd:Q752835", "C:\\x"], "title": "Silent Hill 2", "year": 2001, "exePath": "C:\\Games\\SH_2_DC\\sh2pc.exe"}]}
+        self.assertEqual(200, self.launcher("PUT", "/v1/games/want", body)[0])
+        row = self.store.db.execute("SELECT library FROM game_want").fetchone()[0]
+        self.assertNotIn("sh2pc", row)
+        r = self.app_get("/app/api/games/search?q=" + urllib.parse.quote("Silent Hill 2"))[1]
+        st = {x["id"]: x["status"] for x in r["results"]}
+        self.assertEqual(("library", "none"), (st["igdb:481"], st["igdb:222341"]))     # the 2024 remake is another game
+        c, a = self.post("/app/api/games/add", {"gameId": "igdb:481", "opId": "op-sh2-00001"})
+        self.assertEqual((200, "library"), (c, a["result"]))
+        self.assertEqual([], self.launcher("GET", "/v1/games/ops")[1]["ops"])
+        self.assertEqual("queued", self.post("/app/api/games/add", {"gameId": "igdb:222341", "opId": "op-sh2r-0001"})[1]["result"])
+        # Silent Hill 3 is on Want to play under its older (Wikidata) id: the IGDB result is the same game
+        r = self.app_get("/app/api/games/search?q=Silent%20Hill%203")[1]
+        sh3 = r["results"][0]
+        self.assertEqual(("igdb:482", "saved", "wd:Q837338"), (sh3["id"], sh3["status"], sh3["sameAs"]))
+        self.assertEqual("saved", self.post("/app/api/games/add", {"gameId": "igdb:482", "opId": "op-sh3-00001"})[1]["result"])
+        self.assertEqual("queued", self.post("/app/api/games/remove", {"gameId": "igdb:482", "opId": "op-sh3-00002"})[1]["result"])
+        ops = self.launcher("GET", "/v1/games/ops")[1]["ops"]
+        self.assertEqual([("add", "igdb:222341"), ("remove", "wd:Q837338")], [(o["action"], o["gameId"]) for o in ops])
+        # an older launcher's snapshot (no library list) keeps the list it never sent
+        self.launcher("PUT", "/v1/games/want", {"generatedUtc": "2026-12-10T11:00:00Z", "items": []})
+        self.assertEqual("library", self.app_get("/app/api/games/game?id=igdb:481")[1]["status"])
+
+    def test_rules(self):
+        self.assertEqual("igdb:481", v.game_id("IGDB:481"))
+        self.assertIsNone(v.game_id("igdb:abc"))
+        self.assertTrue(v.same_game("Silent Hill 2: Enhanced Edition", 2001, "SILENT HILL 2", 2001))
+        self.assertFalse(v.same_game("Silent Hill 2", 2001, "Silent Hill 2", 2024))
+        self.assertFalse(v.same_game("Silent Hill 2", None, "Silent Hill 2", None))
+        self.assertEqual('Silent Hill 2  x', v.igdb_text('Silent Hill 2"; x'))
+        self.assertIsNone(v.igdb_img("../x", "1080p"))
+        self.assertIsNone(v.wiki_free("https://upload.wikimedia.org/wikipedia/en/c/ca/Sh3_boxart.jpg"))
+        self.assertEqual("https://upload.wikimedia.org/wikipedia/commons/a/a.jpg", v.wiki_free("https://upload.wikimedia.org/wikipedia/commons/a/a.jpg"))
+        self.assertEqual("", v.env_config({"VNL_API_TOKEN": "x" * 30, "VNL_DATA_DIR": self.dir})["igdb_client_id"])
+        cfg = v.env_config({"VNL_API_TOKEN": "x" * 30, "VNL_DATA_DIR": self.dir, "IGDB_CLIENT_ID": "a", "IGDB_CLIENT_SECRET": "b"})
+        self.assertEqual(("a", "b"), (cfg["igdb_client_id"], cfg["igdb_client_secret"]))
 
 
 if __name__ == "__main__":
