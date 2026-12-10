@@ -145,14 +145,23 @@ public partial class MainWindow
     private void SlideCache(FrameworkElement el, AnimationTimeline anim, bool inTvScale)
     {
         if (DebugNoFx("slidecache")) return; // measurement only (Debug builds): the v1.38.1 behaviour
-        double scale = inTvScale ? Math.Max(1, TvScale.ScaleX) : 1;
-        var cache = new BitmapCache { RenderAtScale = scale, SnapsToDevicePixels = true };
+        var cache = new BitmapCache { RenderAtScale = CacheScale(el, inTvScale), SnapsToDevicePixels = true }; // v1.44.2 + monitor DPI
         el.CacheMode = cache;
         _slideCached.Add(el);
         anim.Completed += (_, _) => { if (ReferenceEquals(el.CacheMode, cache)) { el.CacheMode = null; _slideCached.Remove(el); } };
     }
 
     private readonly HashSet<FrameworkElement> _slideCached = new();
+
+    /// <summary>v1.44.2 the scale a BitmapCache needs to hold an element at device resolution: the TV layout's scale (1920×1080
+    /// enlarged to the screen) times the monitor's DPI scale (a cache is made in device-independent units and ignores both).</summary>
+    private double CacheScale(Visual el, bool inTvScale)
+    {
+        double dpi = 1;
+        try { dpi = VisualTreeHelper.GetDpi(el).DpiScaleX; } catch (InvalidOperationException) { }
+        double tv = inTvScale ? Math.Max(1, TvScale.ScaleX) : 1;
+        return Math.Clamp(tv * dpi, 1, 4);
+    }
 
     /// <summary>v1.38.2 a slide cut short (B during the opening, a press during the close, Motion Off): no cached texture stays.</summary>
     private void DropSlideCaches()

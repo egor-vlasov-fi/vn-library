@@ -790,6 +790,7 @@ public partial class MainWindow
         if (f.Tag is "wcover" && WantFiltering) { FocusWantSearch("B on a found title"); return; } // v1.40 Search saved: back to the query
         if (f.Tag is "wsearch") { WantSearchBack(); return; } // v1.40
         if (f.Tag is "wsearchclear" or "wvsearch" or "wphone") { FocusWantCard(null); return; } // v1.40
+        if (TryProfTripBack(f, fallthrough: false, "B")) return; // v1.44.2 Favorites / Play Next / Want to read opened from My Profile: back to it
         if (f.Tag is "wcover" && ResumeParkedDiscover("B on Want to read")) return; // v1.24: came from Discover → back to it
         if (f.Tag is "note" or "status" or "details" && f.DataContext is EntryViewModel vm) { FocusTvGame(vm, "rcover"); return; }
         if (ReferenceEquals(f, TvQueueEntry) && _tvRecent.Count > 0) { FocusTvRail(null); return; } // v1.29 back up to the rail
@@ -805,6 +806,7 @@ public partial class MainWindow
             LeaveTvHeader("B"); // v1.30: never back onto a header button
             return;
         }
+        if (TryProfTripBack(f, fallthrough: true, "B")) return; // v1.44.2 B would leave the page: back to My Profile instead
         PadNavigator.SetFocus(TvDesktopButton);
         QueueTvHints();
     }

@@ -88,6 +88,7 @@ public partial class MainWindow
         if (TvPageCovered) { Log.Info($"My Profile not opened ({how}): another page is open"); return; } // the header is under it
         var sw = System.Diagnostics.Stopwatch.StartNew();
         _profFrom = from ?? TvProfileButton;
+        _profTrip = null; // v1.44.2 opened again (back from a page, or from the header): any earlier route is finished
         EnsureProfilePage();
         _profRoot!.Visibility = Visibility.Visible;
         // v1.44 the processed background is in memory after the first time: shown at once, checked again in the background
@@ -120,7 +121,7 @@ public partial class MainWindow
         _profRoot.Visibility = Visibility.Collapsed;
         _profCard!.Children.Clear();
         if (!quiet) Cue(UiCue.Back, "My Profile closed");
-        Log.Info($"My Profile closed ({how})");
+        Log.Info($"My Profile closed ({how}); {TvTabName(CurrentTvTab)} under it"); // v1.44.2
         if (!refocus) return;
         Dispatcher.BeginInvoke(() =>
         {
@@ -189,7 +190,7 @@ public partial class MainWindow
             Log.Info($"My Profile: name → '{ProfileDisplayName}'");
             _vm.SetStatus($"Display name saved: {ProfileDisplayName}.");
             if (ProfileOpen) { BuildProfile(); Dispatcher.BeginInvoke(() => FocusProfile("edit"), DispatcherPriority.Loaded); }
-        }, cancelled: () => Dispatcher.BeginInvoke(() => { if (ProfileOpen) FocusProfile("edit"); }, DispatcherPriority.Loaded), maxLength: 32);
+        }, cancelled: () => Dispatcher.BeginInvoke(() => { if (ProfileOpen) OpenEditProfileSheet("name"); }, DispatcherPriority.Loaded), maxLength: 32); // v1.44.2 back to its parent
     }
 
     private void ResetAvatar(string how)

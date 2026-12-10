@@ -123,6 +123,9 @@ public partial class MainWindow
             }
         }
         if (!string.IsNullOrWhiteSpace(S.Settings.ProfileAvatar))
+            rows.Insert(0, new SheetRow(null, false, "Adjust framing…", false, "Adjust the framing of your avatar", AdjustAvatar) // v1.44.2
+            { Glyph = "\uE7A8", Opens = true, Key = "adjust", Note = S.Settings.ProfileAvatarFraming is { Length: > 0 } af ? FramingNote(ProfileFraming.Parse(af)) : "Zoom and move" });
+        if (!string.IsNullOrWhiteSpace(S.Settings.ProfileAvatar))
             rows.Add(new SheetRow(null, false, "Reset to my initial", false, "Reset avatar", () => ResetAvatar("sheet")) { Glyph = "", Key = "reset" });
         const string sub = "A poster, a screenshot from your library or any picture you browse to. You see the round crop before it is used.";
         OpenTvSheet("Choose avatar", sub, rows, ProfSheetAnchor, "profile avatar", back: () => OpenEditProfileSheet("avatar"), focusKey: focusKey,
@@ -168,98 +171,6 @@ public partial class MainWindow
         ConfirmAvatar(FileSource(file), "browsed", portrait: false, back: () => OpenAvatarSheet("browse"));
     }
 
-    /// <summary>The round crop of the picture, shown before it is used: Use this picture saves it; Choose another (or B) goes back to
-    /// the list it came from; a click outside or Esc on the first page changes nothing.</summary>
-    private void ConfirmAvatar(Func<Task<string?>> source, string how, bool portrait, Action back)
-    {
-        int ver = ++_profPreviewVer;
-        Task.Run(async () =>
-        {
-            var path = await source();
-            if (path is null || !File.Exists(path)) return (Crop: (BitmapSource?)null, W: 0, H: 0, Error: (string?)"the picture isn't on this PC any more");
-            try { var (sq, w, h) = MakeAvatarCrop(path, portrait); return (Crop: (BitmapSource?)sq, W: w, H: h, Error: (string?)null); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException)
-            { return (Crop: (BitmapSource?)null, W: 0, H: 0, Error: (string?)ex.Message); }
-        }).ContinueWith(t =>
-        {
-            if (ver != _profPreviewVer || !ProfileOpen) return;
-            if (!t.IsCompletedSuccessfully || t.Result.Crop is not { } sq)
-            {
-                string why = t.IsCompletedSuccessfully ? t.Result.Error ?? "unknown" : t.Exception?.GetBaseException().Message ?? "unknown";
-                Log.Warn($"My Profile: avatar from {how} not shown: {why}");
-                _vm.SetStatus($"That picture couldn't be used: {why}.", error: true);
-                return;
-            }
-            var (_, w, h, _) = t.Result;
-            var rows = new List<SheetRow>
-            {
-                new(null, false, "Use this picture", false, "Use this picture as your avatar", () => SaveAvatar(sq, how, w, h)) { Glyph = "", Primary = true, Key = "use" },
-                new(null, false, "Choose another", false, "Choose another picture", back) { Glyph = "", Stay = true, Key = "back" },
-            };
-            Log.Info($"My Profile: avatar preview of {how} ({w}x{h})");
-            OpenTvSheet("Use this avatar?", "This round crop is your avatar on My Profile and in the header.", rows, ProfSheetAnchor, "profile avatar confirm",
-                back: back, onCancel: () => FocusProfile("edit"), width: TvMenuWidth, preview: AvatarPreview(sq));
-        }, TaskScheduler.FromCurrentSynchronizationContext());
-    }
-
-    private FrameworkElement AvatarPreview(BitmapSource sq)
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-        foreach (var (size, caption) in new[] { (230.0, "My Profile"), (64.0, "Header") })
-        {
-            var col = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(size > 100 ? 0 : 44, 0, 0, 0) };
-            var g = new Grid { Width = size, Height = size, HorizontalAlignment = HorizontalAlignment.Center };
-            g.Children.Add(new Ellipse { Fill = new ImageBrush(sq) { Stretch = Stretch.UniformToFill } });
-            var ring = new Ellipse { StrokeThickness = size > 100 ? 3 : 2 }; ring.SetResourceReference(Shape.StrokeProperty, "T_40F4ECE7");
-            g.Children.Add(ring);
-            col.Children.Add(g);
-            var t = new TextBlock { Text = caption, FontSize = 19, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) };
-            t.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
-            col.Children.Add(t);
-            row.Children.Add(col);
-        }
-        System.Windows.Automation.AutomationProperties.SetName(row, "Avatar preview");
-        return row;
-    }
-
-    /// <summary>A square crop (centred; a tall poster keeps its upper part, where faces usually are), at most 320 px. Off the UI thread.</summary>
-    private static (BitmapSource Crop, int W, int H) MakeAvatarCrop(string source, bool portrait)
-    {
-        var bmp = Art.Load(source, 900) ?? throw new IOException("not a picture VN Library can read");
-        int w = bmp.PixelWidth, h = bmp.PixelHeight, side = Math.Min(w, h);
-        int x = (w - side) / 2, y = h > w ? (int)((h - side) * (portrait ? 0.12 : 0.5)) : 0;
-        BitmapSource sq = new CroppedBitmap(bmp, new Int32Rect(x, y, side, side));
-        if (side > 320) sq = new TransformedBitmap(sq, new ScaleTransform(320.0 / side, 320.0 / side));
-        var done = new WriteableBitmap(sq); // one plain bitmap (the chain above would decode again on every use)
-        done.Freeze();
-        return (done, w, h);
-    }
-
-    private void SaveAvatar(BitmapSource sq, string how, int w, int h)
-    {
-        try
-        {
-            var dir = System.IO.Path.Combine(S.Paths.Root, "profile");
-            Directory.CreateDirectory(dir);
-            var rel = System.IO.Path.Combine("profile", $"avatar-{DateTime.UtcNow:yyyyMMddHHmmss}.png");
-            var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(sq));
-            using (var fs = File.Create(System.IO.Path.Combine(S.Paths.Root, rel))) enc.Save(fs);
-            var old = S.Settings.ProfileAvatar;
-            S.Settings.ProfileAvatar = rel;
-            S.SaveSettings();
-            DeleteOldAvatar(old, rel);
-            UpdateProfileAvatar();
-            Log.Info($"My Profile: avatar set from {how} ({w}x{h} → {rel})");
-            _vm.SetStatus("Avatar saved.");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException)
-        {
-            Log.Warn($"My Profile: avatar from {how} not saved: {ex.Message}");
-            _vm.SetStatus($"That picture couldn't be used: {ex.Message}", error: true);
-        }
-        if (ProfileOpen) { BuildProfile(); Dispatcher.BeginInvoke(() => FocusProfile("edit"), DispatcherPriority.Loaded); }
-    }
-
     // ---------- Background ----------
 
     private void OpenBackgroundSheet(string? focusKey = null)
@@ -290,6 +201,8 @@ public partial class MainWindow
             Glyph = "", Stay = true, Key = "google", Enabled = fav is not null,
             Sub = fav is null ? "Choose a Favorite VN first, or open a title's screenshots" : $"“{ImageSearch.Query(fav.Title)}” opens in your browser",
         });
+        if (custom) rows.Insert(1, new SheetRow(null, false, "Adjust framing…", false, "Adjust the framing of your background", AdjustBackground) // v1.44.2
+            { Glyph = "\uE7A8", Opens = true, Key = "adjust", Sub = S.Settings.ProfileBackgroundLabel ?? "Your picture", Note = FramingNote(BgFramingInUse) });
         if (custom) rows.Add(new SheetRow(null, false, "Reset to automatic", false, "Reset background", () => SetProfileBackground(null, null, "reset")) { Glyph = "", Key = "reset" });
         string sub = (custom ? $"Now: {S.Settings.ProfileBackgroundLabel ?? "a picture you chose"}. " : "") + "The page's colours follow the background; you see a picture on the page before it is used.";
         OpenTvSheet("Background", sub, rows, ProfSheetAnchor, "profile background", back: () => OpenEditProfileSheet("bg"), focusKey: focusKey,
@@ -408,71 +321,20 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>
-    /// Processes the picture (the same cached processing the page background uses, off the UI thread) and shows it on the page
-    /// with its colours; the sheet moves low over a nearly clear scrim. Use this background keeps it; Back / B return to the list,
-    /// Esc on the sheet or a click outside cancel: both bring back the background and colours that were there.
-    /// </summary>
-    private void PreviewBackground(Func<Task<string?>> source, string label, string how, Action back)
-    {
-        int ver = ++_profPreviewVer;
-        string dir = ProfileCacheDir;
-        var sw = Stopwatch.StartNew();
-        Task.Run(async () =>
-        {
-            string? path = null;
-            try { path = await source(); } catch (Exception ex) { Log.Warn($"My Profile: background picture not found: {ex.Message}"); }
-            if (path is null || !File.Exists(path)) return (Path: (string?)null, Key: "", Bmp: (BitmapSource?)null, Look: ProfileLook.Neutral, Error: (string?)"the picture isn't on this PC and couldn't be downloaded");
-            string key = ProfileBgKey(path, false);
-            var (bmp, look, _) = LoadOrMakeProfileBackdrop(path, dir, key, false);
-            return (Path: (string?)path, Key: key, Bmp: bmp, Look: look, Error: bmp is null ? "it isn't a picture VN Library can read" : null);
-        }).ContinueWith(t =>
-        {
-            if (ver != _profPreviewVer || !ProfileOpen) return;
-            if (!t.IsCompletedSuccessfully || t.Result.Bmp is not { } bmp || t.Result.Path is not { } path)
-            {
-                string why = t.IsCompletedSuccessfully ? t.Result.Error ?? "unknown" : t.Exception?.GetBaseException().Message ?? "unknown";
-                Log.Warn($"My Profile: background preview of {how} not shown: {why}");
-                _vm.SetStatus($"That picture couldn't be used: {why}.", error: true);
-                return;
-            }
-            var look = t.Result.Look;
-            _profPreview = (path, t.Result.Key, bmp, look, label, how);
-            ++_profBgVer; // a background refresh still running doesn't replace the preview
-            ShowProfileBackdrop(bmp, look, fade: Animate);
-            Log.Info($"My Profile: background preview of {how} ({label}) in {sw.ElapsedMilliseconds} ms; look {look.Name}");
-            void Back() { EndBgPreview(); back(); }
-            var rows = new List<SheetRow>
-            {
-                new(null, false, "Use this background", false, "Use this background", ApplyBgPreview) { Glyph = "", Primary = true, Key = "use" },
-                new(null, false, "Back", false, "Back to the pictures", Back) { Glyph = "", Stay = true, Key = "back" },
-            };
-            OpenTvSheet("Preview", $"{label}. The page's colours follow it.", rows, ProfSheetAnchor, "profile background preview",
-                back: Back, onCancel: () => { EndBgPreview(); FocusProfile("edit"); }, width: TvMenuWidth, previewPage: true);
-        }, TaskScheduler.FromCurrentSynchronizationContext());
-    }
-
     /// <summary>The previewed picture goes; the background and colours in use come back.</summary>
     private void EndBgPreview()
     {
         ++_profPreviewVer;
+        CancelFramer("closed (back)"); // v1.44.2 the framing in use comes back with the picture
         if (_profPreview is null) return;
         _profPreview = null;
-        if (ProfileOpen) ShowProfileBackdrop(_profBgBmp, _profBgLook, fade: Animate);
+        if (ProfileOpen) ShowProfileBackdrop(_profBgBmp, _profBgLook, fade: Animate && !_bgAdjust);
         Log.Info("My Profile: background preview closed; the background in use is back");
-    }
-
-    private void ApplyBgPreview()
-    {
-        if (_profPreview is not { } p) return;
-        _profPreview = null;
-        ++_profPreviewVer;
-        SetProfileBackground(p.Path, p.Label, p.How, prepared: (p.Key, p.Bmp, p.Look));
     }
 
     /// <summary>A custom background (a copy in the profile folder, so moving or deleting the original doesn't matter), or automatic
     /// (null). The Favorite VN is not touched. A previewed picture's processed copy is reused, so nothing is processed again.</summary>
-    private void SetProfileBackground(string? source, string? label, string how, (string Key, BitmapSource Bmp, ProfileLook Look)? prepared = null)
+    private void SetProfileBackground(string? source, string? label, string how, (string Key, BitmapSource Bmp, ProfileLook Look)? prepared = null, ArtFraming? framing = null)
     {
         var old = S.Settings.ProfileBackground;
         string? rel = null;
@@ -508,13 +370,17 @@ public partial class MainWindow
         }
         S.Settings.ProfileBackground = rel;
         S.Settings.ProfileBackgroundLabel = rel is null ? null : label;
+        S.Settings.ProfileBackgroundFraming = rel is null || framing is not { IsDefault: false } fset ? null : ProfileFraming.Serialize(fset); // v1.44.2
         S.SaveSettings();
         if (old != rel) DeleteOldAvatar(old, rel); // the same "only our own copies in profile\" rule as the avatar
-        Log.Info($"My Profile: background → {(rel is null ? "automatic" : $"{rel} ({label})")} ({how}); Favorite VN unchanged ({S.Settings.ProfileFavorite ?? "none"})");
+        Log.Info($"My Profile: background → {(rel is null ? "automatic" : $"{rel} ({label}), framing {S.Settings.ProfileBackgroundFraming ?? "default"}")} ({how}); Favorite VN unchanged ({S.Settings.ProfileFavorite ?? "none"})");
         _vm.SetStatus(rel is null ? "Background: automatic." : "Background saved.");
         if (!ProfileOpen) return;
         RefreshProfileBackdrop(show: true, "background changed");
         BuildProfile();
         Dispatcher.BeginInvoke(() => FocusProfile("edit"), DispatcherPriority.Loaded);
     }
+
+    /// <summary>v1.44.2 a short note for a framing ("Fill · 140 %", "Fit").</summary>
+    private static string FramingNote(ArtFraming f) => f.Fit == ArtFit.Fit ? "Fit" : f.IsDefault ? "Fill" : $"Fill · {f.Zoom * 100:0} %";
 }

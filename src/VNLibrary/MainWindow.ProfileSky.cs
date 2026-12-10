@@ -76,9 +76,7 @@ public partial class MainWindow
             }, new Point(0.85, 0), new Point(0.2, 1)),
         };
         _profRoot!.Children.Add(_profBgFallback);
-        _profBgImg = new Image { Stretch = Stretch.UniformToFill, Opacity = 0, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        RenderOptions.SetBitmapScalingMode(_profBgImg, BitmapScalingMode.HighQuality);
-        _profRoot.Children.Add(_profBgImg);
+        BuildProfileBgLayer(); // v1.44.2 the picture placed by its framing (and the soft field Fit leaves)
         // soft overlays (static gradients; colours from the look)
         _profVeil = new Rectangle { IsHitTestVisible = false };
         _profLeftScrim = new Rectangle { IsHitTestVisible = false };
@@ -325,9 +323,18 @@ public partial class MainWindow
                 if (index < first) first = index; else if (index >= first + shown) first = index - shown + 1;
                 first = Math.Clamp(first, 0, Math.Max(0, count - shown));
                 sv.ScrollToVerticalOffset(first * pitch);
+                ShowWindow();
+            }
+            // v1.44.2 the stray line under the last whole row was the NEXT row's top border: the view ends one glow below the last
+            // shown row, exactly where the next row (one gap = one glow further) begins, and at 4K / fractional scales its 1.2 px
+            // anti-aliased edge landed inside the view. Rows outside the shown window are not drawn at all (still focusable, so
+            // the controller reaches them and Show scrolls them in), whatever the scale or rounding.
+            void ShowWindow()
+            {
+                for (int j = 0; j < buttons.Count; j++) buttons[j].Opacity = j >= first && j < first + shown ? 1 : 0;
             }
             sp.RequestBringIntoView += (_, e) => e.Handled = true; // only Show scrolls (whole rows)
-            sv.PreviewMouseWheel += (_, e) => { e.Handled = true; first = Math.Clamp(first - Math.Sign(e.Delta), 0, Math.Max(0, count - shown)); sv.ScrollToVerticalOffset(first * pitch); };
+            sv.PreviewMouseWheel += (_, e) => { e.Handled = true; first = Math.Clamp(first - Math.Sign(e.Delta), 0, Math.Max(0, count - shown)); sv.ScrollToVerticalOffset(first * pitch); ShowWindow(); };
             var room = new Grid { ClipToBounds = false };
             room.SizeChanged += (_, e) =>
             {
@@ -387,14 +394,16 @@ public partial class MainWindow
         var head = ProfLine("Collections", _profDense ? 30 : 36, weight: FontWeights.SemiBold, display: true); head.Margin = new Thickness(2, 0, 0, _profDense ? 8 : 16);
         col.Children.Add(head);
         var tiles = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Rows = 1, Margin = new Thickness(0, 12, 0, 0) };
-        tiles.Children.Add(SkyTile("favorites", "Favorites", m.FavoritesCount, "Your favorites in Library", () => { CloseProfile("Favorites", refocus: false); OpenCollectionInLibrary(SmartCollections.Favorites.Id, "My Profile › Favorites"); }));
-        tiles.Children.Add(SkyTile("queue", "Play Next", m.QueueCount, "Play Next on Continue", () =>
+        // v1.44.2 each opens its page with a way back: B / Esc at that page's top level returns here, on the same tile
+        tiles.Children.Add(SkyTile("favorites", "Favorites", m.FavoritesCount, "Your favorites in Library",
+            () => StartProfTrip("favorites", "Favorites", () => OpenCollectionInLibrary(SmartCollections.Favorites.Id, "My Profile › Favorites"))));
+        tiles.Children.Add(SkyTile("queue", "Play Next", m.QueueCount, "Play Next on Continue", () => StartProfTrip("queue", "Play Next", () =>
         {
-            CloseProfile("Play Next", refocus: false);
             if (_tvPage != LibraryPage.Continue) TvSwitch(LibraryPage.Continue, "My Profile › Play Next");
             Dispatcher.BeginInvoke(() => SetTvQueueOpen(true, "My Profile", focus: true), DispatcherPriority.Loaded);
-        }));
-        tiles.Children.Add(SkyTile("want", "Want to read", m.Stats.WantToRead, "Want to read", () => { CloseProfile("Want to read", refocus: false); OpenWishlist(null, "My Profile › Want to read"); }));
+        })));
+        tiles.Children.Add(SkyTile("want", "Want to read", m.Stats.WantToRead, "Want to read",
+            () => StartProfTrip("want", "Want to read", () => OpenWishlist(null, "My Profile › Want to read"))));
         Grid.SetRow(tiles, 1); col.Children.Add(tiles);
         var linkRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(22, 0, 22, 0) };
         var lt = ProfLine(m.Removed > 0 ? $"Recently removed ({m.Removed})" : "Recently removed", 23); lt.TextDecorations = TextDecorations.Underline; lt.VerticalAlignment = VerticalAlignment.Center;
@@ -508,6 +517,8 @@ public partial class MainWindow
         LibraryEntry? fav = custom is null ? ProfileStats.FavoriteEdition(_vm.Entries.Select(e => e.Model), S.Settings.ProfileFavorite, e => e.LastPlayedUtc) : null;
         string dir = ProfileCacheDir;
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        var framing = BgFramingInUse; // v1.44.2 the colours of the part that shows
+        double rfw = _profRoot is { ActualWidth: > 0 } pr0 ? pr0.ActualWidth : 1920, rfh = _profRoot is { ActualHeight: > 0 } pr1 ? pr1.ActualHeight : 1080;
         Task.Run(() =>
         {
             string? path = null; bool portrait = false;
@@ -522,6 +533,7 @@ public partial class MainWindow
             string key = ProfileBgKey(path, portrait);
             if (key == _profBgKey && _profBgBmp is not null) return (Key: key, Bmp: _profBgBmp, Look: _profBgLook, Made: false);
             var (bmp, look, made) = LoadOrMakeProfileBackdrop(path, dir, key, portrait);
+            if (bmp is not null && path == custom && !framing.IsDefault) look = LookFor(PicInfoFor(bmp), framing, bmp.PixelWidth, bmp.PixelHeight, rfw, rfh);
             return (Key: bmp is null ? null : key, Bmp: bmp, Look: bmp is null ? ProfileLook.Neutral : look, Made: made);
         }).ContinueWith(t =>
         {
@@ -536,16 +548,18 @@ public partial class MainWindow
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
-    private void ShowProfileBackdrop(BitmapSource? bmp, ProfileLook look, bool fade)
+    private void ShowProfileBackdrop(BitmapSource? bmp, ProfileLook look, bool fade, ArtFraming? framing = null)
     {
         bool lookChanged = look != _profLook;
         if (lookChanged) ApplyProfileLook(look);
-        if (_profBgImg is null) return;
-        _profBgImg.BeginAnimation(OpacityProperty, null);
+        if (_profBgImg is null || _profBgLayer is null) return;
+        _profBgShown = framing ?? BgFramingInUse; // v1.44.2 the picture's framing (Fill / Fit, zoom, position)
+        _profBgLayer.BeginAnimation(OpacityProperty, null);
         _profBgImg.Source = bmp;
-        if (bmp is null) { _profBgImg.Opacity = 0; }
-        else if (fade) _profBgImg.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(Motion.Duration(TvMotion, 320))) { EasingFunction = MotionEase });
-        else _profBgImg.Opacity = 1;
+        PlaceProfileBg();
+        if (bmp is null) { _profBgLayer.Opacity = 0; }
+        else if (fade) _profBgLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(Motion.Duration(TvMotion, 320))) { EasingFunction = MotionEase });
+        else _profBgLayer.Opacity = 1;
         if (lookChanged && ProfileOpen)
         {
             // v1.44.1 only focus that was on the page comes back to its tile; focus in a sheet (a preview) stays there
@@ -659,7 +673,7 @@ public partial class MainWindow
         if (!string.IsNullOrWhiteSpace(current))
             rows.Add(new SheetRow(null, false, "Clear Favorite VN", false, "Clear Favorite VN", () => SetProfileFavorite(null, null)) { Glyph = "\uE894", Key = "clear" });
         OpenTvSheet("Favorite VN", "Shown beside your name. Its artwork is the automatic background.", rows, (FrameworkElement?)ProfAnchor("edit") ?? _profCard!, "profile favorite",
-            back: back, focusKey: current, onCancel: () => FocusProfile("edit"), width: TvMenuWidth + 160);
+            back: back, focusKey: current, onCancel: () => FocusProfile(back is null ? "fav" : "edit"), width: TvMenuWidth + 160); // v1.44.2 from the empty tile: back on it
     }
 
     private void SetProfileFavorite(string? key, string? title)

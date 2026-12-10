@@ -48,6 +48,7 @@ public sealed class PreviewSidecar
         "startupMode", // v1.40
         "tvWantPosterAction", "profileName", "profileAvatar", // v1.43
         "profileFavorite", "profileBackground", "profileBackgroundLabel", // v1.44
+        "profileBackgroundFraming", "profileAvatarSource", "profileAvatarFraming", // v1.44.2
     ];
 
     /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>

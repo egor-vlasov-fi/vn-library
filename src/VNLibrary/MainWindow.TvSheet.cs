@@ -77,6 +77,7 @@ public partial class MainWindow
         TvSheetScrim.Background = previewPage ? PreviewScrim : SheetScrim;
         TvSheetScroll.MaxHeight = Math.Clamp(TvOverlayRoom() - 170, 300, 760); // v1.24: the card stays on screen at every TV UI size (v1.25: FitTvSheet ends it on a whole row)
         TvSheetScrimGhost.BeginAnimation(OpacityProperty, null); TvSheetScrimGhost.Visibility = Visibility.Collapsed; // v1.24: back to a menu: no double dimming
+        _pad.LeftStickCaptured = false; // v1.44.2 only a framing sheet takes the left stick (it sets it again after opening)
         _tvSheetAnchor = anchor;
         _tvSheetName = name;
         _tvSheetBack = back;
@@ -221,6 +222,7 @@ public partial class MainWindow
     private void CloseTvSheet(string how, Action? choose)
     {
         if (!TvSheetOpen) return;
+        _pad.LeftStickCaptured = false; // v1.44.2
         TvSheet.Visibility = Visibility.Collapsed;
         FadeTvSheetScrim();
         TvSheetRows.Children.Clear();
@@ -322,6 +324,7 @@ public partial class MainWindow
 
     private void HandleTvSheetPad(NavCommand cmd)
     {
+        if (HandleFramerPad(cmd)) { QueueTvHints(); return; } // v1.44.2 framing a picture: D-pad nudges, never moves focus
         if ((cmd == NavCommand.Details && _tvSheetShortcuts.TryGetValue("Y", out var sb)) || (cmd == NavCommand.Menu && _tvSheetShortcuts.TryGetValue("X", out sb)))
         {
             Log.Info($"TV sheet '{_tvSheetName}': {(cmd == NavCommand.Details ? "Y" : "X")} → '{System.Windows.Automation.AutomationProperties.GetName(sb)}'");
@@ -361,6 +364,7 @@ public partial class MainWindow
     private bool TvSheetKey(KeyEventArgs e)
     {
         if (!TvSheetOpen) return false;
+        if (FramerKey(e.Key)) return true; // v1.44.2 arrows nudge, PgUp / PgDn zoom, F Fill / Fit, C Reset framing
         switch (e.Key)
         {
             case Key.Up: HandleTvSheetPad(NavCommand.Up); return true;

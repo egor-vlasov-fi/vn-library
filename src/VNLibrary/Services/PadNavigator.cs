@@ -202,7 +202,17 @@ public sealed class PadNavigator
         if (!WindowActivation.OwnsForeground()) { _disarm = true; return; } // a game or another app took over between UI checks
         if (_disarm) { _input.Disarm(); _disarm = false; _stickArmed = false; }
         _buffer.Clear();
-        _input.Update(snap, dt, _buffer);
+        // v1.44.2 while a picture is framed the left stick moves it smoothly (analog) and never moves focus
+        var navSnap = snap;
+        if (Volatile.Read(ref _lsCapture) != 0)
+        {
+            Volatile.Write(ref _lsX, snap.Connected ? snap.LeftX : 0);
+            Volatile.Write(ref _lsY, snap.Connected ? snap.LeftY : 0);
+            navSnap = snap with { LeftX = 0, LeftY = 0 };
+            if (snap.Connected && Math.Abs(snap.LeftX) + Math.Abs(snap.LeftY) > LsDeadZone && Interlocked.CompareExchange(ref _lsLoopQueued, 1, 0) == 0)
+                _main.Dispatcher.BeginInvoke(StartLsLoop, DispatcherPriority.Input);
+        }
+        _input.Update(navSnap, dt, _buffer);
         // v1.21 right stick: after a disarm (start, a game handed back) it must rest once before it scrolls, like the buttons.
         double v = snap.Connected ? StickScroll.Velocity(snap.RightX, snap.RightY) : 0;
         if (!_stickArmed) { if (v == 0 && _input.Armed) _stickArmed = true; v = 0; }
@@ -241,6 +251,66 @@ public sealed class PadNavigator
             if (!held) { t.Stop(); Log.Info($"Left stick (debug): released after {ms} ms, {sent} command(s)"); }
         };
         t.Start();
+    }
+
+    // ---------- v1.44.2 left stick as an analog control (framing a picture) ----------
+
+    private const double LsDeadZone = 0.2;
+    private int _lsCapture, _lsLoopQueued;
+    private float _lsX, _lsY;
+    private float _lsSimX, _lsSimY;
+    private long _lsSimUntil;
+    private DispatcherTimer? _lsTimer;
+    private readonly System.Diagnostics.Stopwatch _lsClock = new();
+    private double _lsLast;
+
+    /// <summary>While true the left stick is read as an analog control (<see cref="LeftStickMoved"/>), not as directions.</summary>
+    public bool LeftStickCaptured
+    {
+        get => Volatile.Read(ref _lsCapture) != 0;
+        set { Volatile.Write(ref _lsCapture, value ? 1 : 0); if (!value) { Volatile.Write(ref _lsX, 0); Volatile.Write(ref _lsY, 0); } }
+    }
+
+    /// <summary>The captured left stick, about every 12 ms while it is pushed: x, y (−1..1 after the dead zone, eased; SDL: +y is
+    /// down) and the seconds since the last call.</summary>
+    public event Action<double, double, double>? LeftStickMoved;
+
+    /// <summary>Verification hook: the captured left stick held at (x, y) for <paramref name="ms"/>.</summary>
+    public void SimulateLeftAnalog(float x, float y, int ms)
+    {
+        Volatile.Write(ref _lsSimX, x); Volatile.Write(ref _lsSimY, y);
+        Volatile.Write(ref _lsSimUntil, Environment.TickCount64 + ms);
+        Log.Info($"Left stick (debug): analog ({x:0.00}, {y:0.00}) for {ms} ms");
+        if (Interlocked.CompareExchange(ref _lsLoopQueued, 1, 0) == 0) StartLsLoop();
+    }
+
+    private void StartLsLoop()
+    {
+        _lsTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(12), DispatcherPriority.Input, (_, _) => LsFrame(), _main.Dispatcher);
+        if (_lsTimer.IsEnabled) return;
+        _lsClock.Restart();
+        _lsLast = 0;
+        _lsTimer.Start();
+        LsFrame();
+    }
+
+    private void LsFrame()
+    {
+        bool sim = Environment.TickCount64 < Volatile.Read(ref _lsSimUntil);
+        double x = sim ? Volatile.Read(ref _lsSimX) : Volatile.Read(ref _lsX), y = sim ? Volatile.Read(ref _lsSimY) : Volatile.Read(ref _lsY);
+        double now = _lsClock.Elapsed.TotalSeconds, dt = _lsLast == 0 ? 1 / 60.0 : Math.Clamp(now - _lsLast, 0, 0.05);
+        _lsLast = now;
+        double mag = Math.Sqrt(x * x + y * y);
+        if (!LeftStickCaptured || mag <= LsDeadZone || _host.PadHeld() is not null)
+        {
+            _lsTimer?.Stop();
+            Interlocked.Exchange(ref _lsLoopQueued, 0);
+            return;
+        }
+        // past the dead zone, eased (a light push moves slowly for fine placement, a full push quickly)
+        double t = Math.Clamp((mag - LsDeadZone) / (1 - LsDeadZone), 0, 1), k = Math.Pow(t, 1.6) / mag;
+        SetPadMode(true);
+        LeftStickMoved?.Invoke(x * k, y * k, dt);
     }
 
     // ---------- v1.21 right-stick scrolling ----------

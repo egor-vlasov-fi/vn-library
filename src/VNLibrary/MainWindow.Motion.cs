@@ -33,7 +33,9 @@ public partial class MainWindow
         if (!DebugNoFx("cache"))
         {
             // Composite a cached bitmap of the page while it fades, then drop the cache so live content stays crisp.
-            var cache = new BitmapCache { RenderAtScale = 1, SnapsToDevicePixels = true };
+            // v1.44.2 at the page's real pixel density: RenderAtScale 1 cached the 1920×1080 layout and stretched it 2× on a 4K TV
+            // (measured on the LG: the whole page went soft for the fade, then snapped sharp)
+            var cache = new BitmapCache { RenderAtScale = CacheScale(el, inTvScale: _tv), SnapsToDevicePixels = true };
             el.CacheMode = cache;
             fade.Completed += (_, _) => { if (ReferenceEquals(el.CacheMode, cache)) el.CacheMode = null; };
         }

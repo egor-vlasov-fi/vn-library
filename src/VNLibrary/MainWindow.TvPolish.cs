@@ -309,6 +309,10 @@ public partial class MainWindow
             if (row is not null && PickList.IsAncestorOf(f!) && tag != "pshow") Add("Y", "", "Details", () => HandlePickerPad(NavCommand.Details));
             Add("B", "Esc", "Close picker", () => ClosePicker("footer"));
         }
+        else if (FramingActive) // v1.44.2 framing a profile picture
+        {
+            foreach (var (hp, hk, ht, hr) in FramerHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
         else if (TvSheetOpen)
         {
             string choose = (f as Button) is { } fb && TvSheetRows.IsAncestorOf(fb) ? System.Windows.Automation.AutomationProperties.GetName(fb) : "";
@@ -386,7 +390,7 @@ public partial class MainWindow
             if (!pad && CurrentTvTab != TvTab.Discover) Add("", "Ctrl+Tab", TvTabName(TvTabOrder[TvTabIndex(CurrentTvTab) + 1]), Cmd(NavCommand.NextTab)); // v1.27 the next tab
             // (Controller: the tabs show LB / RB on the tab each one goes to, so the footer doesn't repeat them.)
             if (!pad && qrow is not null && tag != "qremove") Add("", "Del", "Remove", () => RemoveFromPlayNext(qrow.Id, "footer", refocus: true, tag));
-            string back = tag switch
+            string back = _profTrip is { } trip && ProfTripHere(trip) && ProfTripTop(trip, f) ? "My Profile" : tag switch // v1.44.2 opened from My Profile
             {
                 // v1.26: B in an opened collection goes back to its My Collections tile (TvBack), so say so.
                 "cover" or "allgames" or "noresultsclear" when _tvPage == LibraryPage.Library && (_vm.HasActiveCollection || _tvColSub) => "My Collections",

@@ -134,6 +134,13 @@ public sealed class AppSettings
     /// Favorite VN's artwork, or the built-in backdrop without one). <see cref="ProfileBackgroundLabel"/> says where it came from.</summary>
     public string? ProfileBackground { get; set; }
     public string? ProfileBackgroundLabel { get; set; }
+    /// <summary>v1.44.2 the chosen background's framing (<see cref="ProfileFraming"/>: Fill / Fit, zoom, position); null = Fill, centred.</summary>
+    public string? ProfileBackgroundFraming { get; set; }
+    /// <summary>v1.44.2 the avatar's original picture (a copy in the profile folder), so framing it again never crops the cropped copy;
+    /// null = only the round copy (<see cref="ProfileAvatar"/>) exists (avatars chosen before v1.44.2).</summary>
+    public string? ProfileAvatarSource { get; set; }
+    /// <summary>v1.44.2 the avatar's framing of <see cref="ProfileAvatarSource"/>; null = Fill, centred.</summary>
+    public string? ProfileAvatarFraming { get; set; }
     /// <summary>v1.36 TV Library sort (<see cref="TvSort.LibraryModes"/>); null = never chosen: the Library's own order (preview sidecar only).</summary>
     public string? TvLibrarySort { get; set; }
     /// <summary>v1.36 TV Want to read sort (<see cref="TvSort.WantModes"/>); null = Recently saved (preview sidecar only).</summary>
