@@ -39,6 +39,7 @@ public partial class MainWindow
     {
         if (!PhoneInbox.Connected) return;
         if (await PhoneInbox.CheckAsync() is { } r) ReportPhoneSync(r, quietWhenNothing: true);
+        await CheckGamePhoneAsync(); // v1.45 Game Shelf's own changes (own endpoints)
     }
 
     private async Task SyncPhoneAsync(string how, bool quietWhenNothing = false)
@@ -46,6 +47,7 @@ public partial class MainWindow
         var r = await PhoneInbox.SyncAsync(how);
         if (r is null) return;
         ReportPhoneSync(r, quietWhenNothing);
+        if (r.Error is null) await SyncGamePhoneAsync(how, force: true); // v1.45
     }
 
     private void ReportPhoneSync(InboxSyncResult r, bool quietWhenNothing)

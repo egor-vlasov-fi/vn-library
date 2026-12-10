@@ -86,7 +86,8 @@ public partial class MainWindow
     {
         try
         {
-            S.Store.SavePlayNext(_queue.Items);
+            if (GamesActive) { if (!SaveGameShelf($"Play Next {why}")) return false; } // v1.45 Game Shelf's own queue
+            else S.Store.SavePlayNext(_queue.Items);
             Log.Info($"Play Next saved ({why}): {string.Join(" → ", _queue.Items.Select(i => $"'{i.Title}'"))}");
             return true;
         }

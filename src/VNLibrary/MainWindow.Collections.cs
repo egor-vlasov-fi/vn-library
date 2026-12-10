@@ -38,7 +38,11 @@ public partial class MainWindow
 
     private void SaveCollections()
     {
-        try { S.Store.SaveCollections(_vm.Collections.Items, _vm.ActiveCollectionId); }
+        try
+        {
+            if (GamesActive) { SaveGameShelf("collections"); return; } // v1.45 Game Shelf's own collections
+            S.Store.SaveCollections(_vm.Collections.Items, _vm.ActiveCollectionId);
+        }
         catch (Exception ex) { Log.Error("Could not save collections", ex); _vm.SetStatus("Couldn't save your collections. Details are in the log.", error: true); }
     }
 

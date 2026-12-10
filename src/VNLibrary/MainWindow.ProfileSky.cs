@@ -52,12 +52,12 @@ public partial class MainWindow
         var models = _vm.Entries.Select(e => e.Model).ToList();
         long? Play(LibraryEntry m) => byId.TryGetValue(m.Id, out var vm) ? vm.EffectivePlaySeconds : m.PlayTimeSeconds;
         DateTime? Last(LibraryEntry m) => byId.TryGetValue(m.Id, out var vm) ? vm.EffectiveLastPlayedUtc : m.LastPlayedUtc;
-        var stats = ProfileStats.Compute(models, Wishlist.Items(), Play);
+        var stats = GamesActive ? GameProfileStats(models, Play) : ProfileStats.Compute(models, Wishlist.Items(), Play); // v1.45 each shelf its own numbers
         EntryViewModel? fav = null; long favSecs = 0;
-        if (ProfileStats.FavoriteEdition(models, S.Settings.ProfileFavorite, Last) is { } fe && byId.TryGetValue(fe.Id, out var fvm))
+        if (ProfileStats.FavoriteEdition(models, ProfileFavoriteKey, Last) is { } fe && byId.TryGetValue(fe.Id, out var fvm))
         {
             fav = fvm;
-            favSecs = ProfileStats.WorkPlaySeconds(models.Where(m => string.Equals(ProfileStats.WorkKey(m), S.Settings.ProfileFavorite, StringComparison.OrdinalIgnoreCase)), Play);
+            favSecs = ProfileStats.WorkPlaySeconds(models.Where(m => string.Equals(ProfileStats.WorkKey(m), ProfileFavoriteKey, StringComparison.OrdinalIgnoreCase)), Play);
         }
         var recent = ProfileStats.RecentlyPlayed(models, Last).Where(p => byId.ContainsKey(p.Entry.Id)).Select(p => (byId[p.Entry.Id], p.Last)).ToList();
         return new ProfileModel(ProfileDisplayName, stats, fav, favSecs, recent, PhoneInbox.Restorable().Count, models.Count(m => m.Favorite), _queue.Items.Count);
@@ -166,7 +166,7 @@ public partial class MainWindow
         // top bar: where you are, and Close (the mouse's way out; B / Esc / right click also go back)
         var top = new Grid { Margin = new Thickness(0, 0, 0, 18) };
         var crumb = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var brand = ProfLine("VN Library", 34, "AccentBrush", FontWeights.SemiBold, display: true);
+        var brand = ProfLine(Core.Games.ShelfNames.Name(_shelf), 34, "AccentBrush", FontWeights.SemiBold, display: true);
         crumb.Children.Add(brand);
         var bar = new Border { Width = 1.5, Height = 30, Margin = new Thickness(24, 2, 24, 0) }; bar.SetResourceReference(Border.BackgroundProperty, "T_8CF4ECE7");
         crumb.Children.Add(bar);
@@ -200,7 +200,7 @@ public partial class MainWindow
         var pen = new TextBlock { Style = (Style)FindResource("Icon"), Text = "\uE70F", FontSize = 20, Margin = new Thickness(0, 1, 14, 0), VerticalAlignment = VerticalAlignment.Center };
         editRow.Children.Add(pen);
         editRow.Children.Add(new TextBlock { Text = "Edit profile", FontSize = 23, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        var edit = ProfTile("edit", editRow, "Edit profile", "Name, avatar, Favorite VN and background", () => OpenEditProfileSheet());
+        var edit = ProfTile("edit", editRow, "Edit profile", $"Name, avatar, {FavoriteLabel} and background", () => OpenEditProfileSheet());
         edit.Height = 62; edit.HorizontalAlignment = HorizontalAlignment.Left; edit.HorizontalContentAlignment = HorizontalAlignment.Center; edit.Margin = new Thickness(0, 14, 0, 0);
         edit.SetResourceReference(BackgroundProperty, "T_B3150F11");
         who.Children.Add(edit);
@@ -213,7 +213,9 @@ public partial class MainWindow
         strip.SetResourceReference(Border.BackgroundProperty, "ProfStripBrush"); strip.SetResourceReference(Border.BorderBrushProperty, "T_4DF4ECE7");
         var cols = new Grid();
         string play = m.Stats.PlaySeconds > 0 ? PlayTimeText.Duration(TimeSpan.FromSeconds(m.Stats.PlaySeconds)) : "0 min";
-        var cells = new[] { (m.Stats.Completed.ToString(), "Completed"), (m.Stats.Reading.ToString(), "Reading"), (m.Stats.WantToRead.ToString(), "Want to read"), (play, "Playtime") };
+        var cells = GamesActive // v1.45 Game Shelf: games, played, Want to play, play time
+            ? new[] { (m.Stats.Editions.ToString(), "Games"), (m.Stats.Completed.ToString(), "Played"), (m.Stats.WantToRead.ToString(), "Want to play"), (play, "Playtime") }
+            : new[] { (m.Stats.Completed.ToString(), "Completed"), (m.Stats.Reading.ToString(), "Reading"), (m.Stats.WantToRead.ToString(), "Want to read"), (play, "Playtime") };
         for (int i = 0; i < cells.Length; i++)
         {
             cols.ColumnDefinitions.Add(new ColumnDefinition());
@@ -265,13 +267,13 @@ public partial class MainWindow
             art = empty;
         }
         if (art is Image img) RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-        var poster = ProfTile("fav", art, fav is null ? "Favorite VN: not chosen. Choose one" : $"Favorite VN: {fav.Title}",
-            fav is null ? "Choose your Favorite VN" : "Details", fav is null ? () => OpenFavoriteSheet(back: null) : () => OpenProfileEntry(fav, "fav"));
+        var poster = ProfTile("fav", art, fav is null ? $"{FavoriteLabel}: not chosen. Choose one" : $"{FavoriteLabel}: {fav.Title}",
+            fav is null ? $"Choose your {FavoriteLabel}" : "Details", fav is null ? () => OpenFavoriteSheet(back: null) : () => OpenProfileEntry(fav, "fav"));
         double pk = _profDense ? 0.78 : 1; poster.Width = Math.Round(176 * pk); poster.Height = Math.Round(246 * pk); poster.VerticalAlignment = VerticalAlignment.Center;
         g.Children.Add(poster);
         // the text sits on a soft, feathered backing (the art behind it can be bright)
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(ProfLine("Favorite VN", 22, "T_FFEADFD9"));
+        text.Children.Add(ProfLine(FavoriteLabel, 22, "T_FFEADFD9"));
         var title = ProfLine(fav?.Title ?? "Not chosen yet", (fav is null ? 36 : 46) * pk, weight: FontWeights.SemiBold, display: true, wrap: true);
         title.MaxHeight = 128 * pk; title.Margin = new Thickness(0, 4, 0, 6);
         text.Children.Add(title);
@@ -402,6 +404,15 @@ public partial class MainWindow
             if (_tvPage != LibraryPage.Continue) TvSwitch(LibraryPage.Continue, "My Profile › Play Next");
             Dispatcher.BeginInvoke(() => SetTvQueueOpen(true, "My Profile", focus: true), DispatcherPriority.Loaded);
         })));
+        if (GamesActive) // v1.45 Game Shelf's own Want to play; B at its top level comes back to this tile
+            tiles.Children.Add(SkyTile("gwant", "Want to play", m.Stats.WantToRead, "Want to play", () =>
+            {
+                CloseProfile("Want to play", refocus: false, quiet: true);
+                GoTvTab(TvTab.Want, "My Profile › Want to play");
+                _gsFromProfile = true;
+                QueueTvHints();
+            }));
+        else
         tiles.Children.Add(SkyTile("want", "Want to read", m.Stats.WantToRead, "Want to read",
             () => StartProfTrip("want", "Want to read", () => OpenWishlist(null, "My Profile › Want to read"))));
         Grid.SetRow(tiles, 1); col.Children.Add(tiles);
@@ -414,7 +425,7 @@ public partial class MainWindow
         var link = ProfTile("removed", linkRow, m.Removed > 0 ? $"Recently removed, {m.Removed}" : "Recently removed", "Titles removed from Want to read in the last 30 days, with Restore", () => OpenRemovedSheet(null));
         link.Background = Brushes.Transparent; link.BorderBrush = Brushes.Transparent; link.Height = 54; link.HorizontalAlignment = HorizontalAlignment.Left;
         link.HorizontalContentAlignment = HorizontalAlignment.Left; link.Margin = new Thickness(-8, _profDense ? 8 : 16, 0, 0);
-        Grid.SetRow(link, 2); col.Children.Add(link);
+        if (!GamesActive) { Grid.SetRow(link, 2); col.Children.Add(link); } // Recently removed is Want to read's history
         return col;
     }
 
@@ -514,7 +525,7 @@ public partial class MainWindow
         int ver = ++_profBgVer;
         var paths = S.Paths; var shots = S.Screenshots;
         string? custom = S.Settings.ProfileBackground is { Length: > 0 } rel ? System.IO.Path.Combine(paths.Root, rel) : null;
-        LibraryEntry? fav = custom is null ? ProfileStats.FavoriteEdition(_vm.Entries.Select(e => e.Model), S.Settings.ProfileFavorite, e => e.LastPlayedUtc) : null;
+        LibraryEntry? fav = custom is null ? ProfileStats.FavoriteEdition(_vm.Entries.Select(e => e.Model), ProfileFavoriteKey, e => e.LastPlayedUtc) : null;
         string dir = ProfileCacheDir;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var framing = BgFramingInUse; // v1.44.2 the colours of the part that shows
@@ -619,6 +630,7 @@ public partial class MainWindow
     {
         var from = _profFrom; // v1.44.1 closing My Profile later still goes back to what opened it
         CloseProfile("Details", refocus: false, quiet: true);
+        if (GamesActive) { OpenGsDetailsForEntry(vm, null, "My Profile", back: () => OpenProfile(from ?? TvProfileButton, "back from Details", focusKey: key)); return; } // v1.45
         _detailsFromProfile = true;
         OpenTvDetails(vm, "cover", "My Profile");
         _tvDetailsReturn = () => OpenProfile(from ?? TvProfileButton, "back from Details", focusKey: key);
@@ -651,7 +663,7 @@ public partial class MainWindow
         {
             new(null, false, "Display name", false, "Edit display name", EditProfileName) { Glyph = "\uE70F", Note = ProfileDisplayName, Opens = true, Key = "name" },
             new(null, false, "Avatar", false, "Choose avatar", OpenAvatarSheet) { Glyph = "\uE77B", Note = string.IsNullOrWhiteSpace(S.Settings.ProfileAvatar) ? "Your initial" : "A picture", Opens = true, Key = "avatar" },
-            new(null, false, "Favorite VN", false, "Choose Favorite VN", () => OpenFavoriteSheet(back: () => OpenEditProfileSheet("fav"))) { Glyph = "\uE734", Note = m.Favorite?.Title ?? "Not chosen", Opens = true, Key = "fav" },
+            new(null, false, FavoriteLabel, false, $"Choose {FavoriteLabel}", () => OpenFavoriteSheet(back: () => OpenEditProfileSheet("fav"))) { Glyph = "\uE734", Note = m.Favorite?.Title ?? "Not chosen", Opens = true, Key = "fav" },
             new(null, false, "Background", false, "Choose background", () => OpenBackgroundSheet()) { Glyph = "\uE91B", Note = BackgroundNote(m), Opens = true, Key = "bg" },
         };
         OpenTvSheet("Edit profile", "Kept on this PC only; nothing is uploaded.", rows, (FrameworkElement?)ProfAnchor("edit") ?? _profCard!, "edit profile", focusKey: focusKey, onCancel: () => FocusProfile("edit"), width: TvMenuWidth + 160);
@@ -659,32 +671,32 @@ public partial class MainWindow
 
     private string BackgroundNote(ProfileModel m) =>
         S.Settings.ProfileBackground is { Length: > 0 } ? S.Settings.ProfileBackgroundLabel ?? "A picture you chose"
-        : m.Favorite is { } f ? $"Automatic: {f.Title}" : "Automatic (built-in until you choose a Favorite VN)";
+        : m.Favorite is { } f ? $"Automatic: {f.Title}" : $"Automatic (built-in until you choose a {FavoriteLabel})";
 
     private void OpenFavoriteSheet(Action? back)
     {
-        var current = S.Settings.ProfileFavorite;
+        var current = ProfileFavoriteKey;
         var works = _vm.Entries.GroupBy(e => ProfileStats.WorkKey(e.Model), StringComparer.OrdinalIgnoreCase)
             .Select(g => (Key: g.Key, Vm: g.OrderBy(e => e.Model.IsDemo).ThenByDescending(e => e.EffectiveLastPlayedUtc ?? DateTime.MinValue).First()))
             .OrderByDescending(w => w.Vm.EffectiveLastPlayedUtc ?? w.Vm.Model.AddedUtc).Take(80).ToList();
-        var rows = works.Select(w => new SheetRow(null, false, w.Vm.Title, string.Equals(w.Key, current, StringComparison.OrdinalIgnoreCase), $"Favorite VN: {w.Vm.Title}",
+        var rows = works.Select(w => new SheetRow(null, false, w.Vm.Title, string.Equals(w.Key, current, StringComparison.OrdinalIgnoreCase), $"{FavoriteLabel}: {w.Vm.Title}",
             () => SetProfileFavorite(w.Key, w.Vm.Title)) { SavedText = "Favorite", Key = w.Key }).ToList();
         if (rows.Count == 0) rows.Add(new SheetRow(null, false, "Your library is empty", false, "No titles", () => { }) { Enabled = false });
         if (!string.IsNullOrWhiteSpace(current))
-            rows.Add(new SheetRow(null, false, "Clear Favorite VN", false, "Clear Favorite VN", () => SetProfileFavorite(null, null)) { Glyph = "\uE894", Key = "clear" });
-        OpenTvSheet("Favorite VN", "Shown beside your name. Its artwork is the automatic background.", rows, (FrameworkElement?)ProfAnchor("edit") ?? _profCard!, "profile favorite",
+            rows.Add(new SheetRow(null, false, $"Clear {FavoriteLabel}", false, $"Clear {FavoriteLabel}", () => SetProfileFavorite(null, null)) { Glyph = "\uE894", Key = "clear" });
+        OpenTvSheet(FavoriteLabel, "Shown beside your name. Its artwork is the automatic background.", rows, (FrameworkElement?)ProfAnchor("edit") ?? _profCard!, "profile favorite",
             back: back, focusKey: current, onCancel: () => FocusProfile(back is null ? "fav" : "edit"), width: TvMenuWidth + 160); // v1.44.2 from the empty tile: back on it
     }
 
     private void SetProfileFavorite(string? key, string? title)
     {
-        S.Settings.ProfileFavorite = key;
+        ProfileFavoriteKey = key;
         S.SaveSettings();
-        Log.Info($"My Profile: Favorite VN → {(key is null ? "none" : $"{key} '{title}'")}");
-        _vm.SetStatus(key is null ? "Favorite VN cleared." : $"Favorite VN: {title}.");
+        Log.Info($"My Profile: {FavoriteLabel} → {(key is null ? "none" : $"{key} '{title}'")}");
+        _vm.SetStatus(key is null ? $"{FavoriteLabel} cleared." : $"{FavoriteLabel}: {title}.");
         if (!ProfileOpen) return;
         BuildProfile();
-        RefreshProfileBackdrop(show: true, "Favorite VN changed");
+        RefreshProfileBackdrop(show: true, $"{FavoriteLabel} changed");
         Dispatcher.BeginInvoke(() => FocusProfile("fav"), DispatcherPriority.Loaded);
     }
 

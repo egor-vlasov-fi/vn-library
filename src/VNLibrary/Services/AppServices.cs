@@ -25,6 +25,12 @@ public sealed class AppServices
             => Task.FromException<System.Net.Http.HttpResponseMessage>(new System.Net.Http.HttpRequestException("No connection (VNLIBRARY_DEBUG_OFFLINE)"));
     }
     private VndbClient? _vndb;
+    /// <summary>v1.45 Game Shelf's own file (games.json) and catalog cache.</summary>
+    public Core.Games.GameShelfStore Games => _games ??= new Core.Games.GameShelfStore(Paths);
+    private Core.Games.GameShelfStore? _games;
+    /// <summary>v1.45 Game Shelf's catalog (Steam, GOG, Wikidata / Wikipedia); created on first use (no network at startup).</summary>
+    public Core.Games.GameCatalog Catalog => _catalog ??= new Core.Games.GameCatalog(OfflineHandler.When());
+    private Core.Games.GameCatalog? _catalog;
     /// <summary>Downloaded VNDB screenshots, kept between sessions.</summary>
     public ScreenshotCache Screenshots => _screenshots ??= new ScreenshotCache(Paths.Root);
     private ScreenshotCache? _screenshots;

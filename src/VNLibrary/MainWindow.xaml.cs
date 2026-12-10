@@ -194,6 +194,7 @@ public partial class MainWindow : Window
         InitPersonal();   // v1.26 tags, saved filters, smart collections (before collections: the shown one may be a smart rule)
         InitBookmarks();  // v1.26
         InitCollections();
+        InitGameShelf(); // v1.45 Game Shelf (games.json; shown in TV Mode with the header switch)
         _vm.UpdateSharedTitles();
         // Text size changes apply live: re-fit the banner title, the About excerpt and the languages line.
         TextScale.Changed += OnTextScaleChanged;
@@ -1863,7 +1864,9 @@ public partial class MainWindow : Window
     {
         try
         {
-            S.Store.Save(_vm.Entries.Select(e => e.Model));
+            // v1.45 VN Library entries to library.json (whichever shelf is shown), Game Shelf's to games.json
+            S.Store.Save(VnModels);
+            if (_gameShelfLoaded && GamesActive) return SaveGameShelf("library");
             return true;
         }
         catch (Exception ex)
@@ -1876,7 +1879,8 @@ public partial class MainWindow : Window
 
     private void SaveWindowState()
     {
-        S.Settings.LastSelectedEntry = _vm.Selected?.Id;
+        S.Settings.LastSelectedEntry = GamesActive ? _shelfMem[Core.Games.Shelf.Vn].Selected : _vm.Selected?.Id; // v1.45
+        if (GamesActive) S.Settings.GameLastSelectedEntry = _vm.Selected?.Id;
         S.Settings.WindowMaximized = WindowState == WindowState.Maximized;
         S.Settings.PosterWidth = _vm.PosterWidth;
         S.Settings.ShowContinueBanner = _vm.ShowContinueBanner;

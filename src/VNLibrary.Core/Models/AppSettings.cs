@@ -141,6 +141,14 @@ public sealed class AppSettings
     public string? ProfileAvatarSource { get; set; }
     /// <summary>v1.44.2 the avatar's framing of <see cref="ProfileAvatarSource"/>; null = Fill, centred.</summary>
     public string? ProfileAvatarFraming { get; set; }
+    /// <summary>v1.45 which shelf TV Mode shows: "vn" (VN Library, default) or "games" (Game Shelf). Preview sidecar only.</summary>
+    public string? ActiveShelf { get; set; }
+    /// <summary>v1.45 Game Shelf's TV page last shown (Library, Collections, Continue, WantToRead = Want to play, Discover). Preview sidecar only.</summary>
+    public string? GameTvLastPage { get; set; }
+    /// <summary>v1.45 the Game Shelf game selected last. Preview sidecar only.</summary>
+    public Guid? GameLastSelectedEntry { get; set; }
+    /// <summary>v1.45 My Profile's Favorite Game (a work key like <see cref="ProfileFavorite"/>, among Game Shelf games). Preview sidecar only.</summary>
+    public string? ProfileFavoriteGame { get; set; }
     /// <summary>v1.36 TV Library sort (<see cref="TvSort.LibraryModes"/>); null = never chosen: the Library's own order (preview sidecar only).</summary>
     public string? TvLibrarySort { get; set; }
     /// <summary>v1.36 TV Want to read sort (<see cref="TvSort.WantModes"/>); null = Recently saved (preview sidecar only).</summary>

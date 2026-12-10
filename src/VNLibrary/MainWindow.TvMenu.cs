@@ -88,6 +88,8 @@ public partial class MainWindow
             rows.RemoveAll(r => r.Key == "playnext");
             rows.InsertRange(asMore ? 1 : 2, qrows);
         }
+        TrimGameMenuRows(rows); // v1.45 Game Shelf: no VN-only rows
+        if (GamesActive) rows.Insert(Math.Min(rows.Count, asMore ? 1 : 2), new(null, false, FindMeta(vm.Id)?.CatalogId is null ? "Match to catalog…" : "Change catalog match…", false, "Match to catalog", () => StartGsMatch(vm, "game menu")) { Glyph = MenuGlyphs.Search, Key = "match" });
         string sub = vm.Edition is { Length: > 0 } ed ? ed : "";
         OpenTvSheet(vm.Title, sub, rows, anchor, "game menu", back: _tvGameMenuParent, focusKey: focusKey, onCancel: restore, width: TvMenuWidth);
     }
@@ -115,6 +117,7 @@ public partial class MainWindow
             new(null, false, "Open screenshot folder", false, "Open screenshot folder", () => OpenShotsFolder(vm)) { Glyph = "", Key = "shots" },
             new(null, false, "Technical details", false, "Technical details", () => { ShowDetails(vm); _tvOverlayReturn = () => OpenTvGameMore(vm, anchor, part, rowId, "tech"); }) { Glyph = "", Key = "tech" },
         };
+        TrimGameMenuRows(rows); // v1.45
         OpenTvSheet("Artwork & more", vm.Title, rows, anchor, "game menu: more", back: () => OpenTvGameSheet(vm, anchor, part, rowId, "more"), focusKey: focusKey,
             onCancel: restore, width: TvMenuWidth);
     }

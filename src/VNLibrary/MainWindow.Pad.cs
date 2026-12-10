@@ -172,6 +172,24 @@ public partial class MainWindow : IPadHost
         return IntPtr.Zero;
     }
 
+    /// <summary>v1.45 verification: sets the text of a TextBox found by x:Name or automation name (owned dialogs first).</summary>
+    private void DebugSetText(string name, string value)
+    {
+        TextBox? found = null;
+        void Walk(DependencyObject d)
+        {
+            if (found is not null) return;
+            if (d is TextBox tb && (tb.Name == name || System.Windows.Automation.AutomationProperties.GetName(tb) == name)) { found = tb; return; }
+            int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(d);
+            for (int i = 0; i < n; i++) Walk(System.Windows.Media.VisualTreeHelper.GetChild(d, i));
+        }
+        foreach (var w in OwnedWindows.OfType<Window>().Where(w => w.IsVisible).Reverse()) Walk(w);
+        Walk(this);
+        if (found is null) { Log.Warn($"Debug settext: '{name}' not found"); return; }
+        found.Text = value;
+        Log.Info($"Debug settext: '{name}' = '{value}'");
+    }
+
     private void DebugByName(string text)
     {
         int colon = text.IndexOf(':');
@@ -186,6 +204,9 @@ public partial class MainWindow : IPadHost
         if (verb == "lstick" && DebugHooks && name.Split(',') is [var lx, var ly, var lms] && float.TryParse(lx, System.Globalization.CultureInfo.InvariantCulture, out var fx)
             && float.TryParse(ly, System.Globalization.CultureInfo.InvariantCulture, out var fy) && int.TryParse(lms, out var ims)) { _pad.SimulateLeftAnalog(fx, fy, ims); return; } // v1.44.2 verification: the analog left stick
         if (verb == "key" && DebugHooks && Enum.TryParse<Key>(name, out var dk)) { DebugKey(dk); return; } // v1.43 verification: a key through WPF's keyboard input
+        if (verb == "settext" && DebugHooks && name.IndexOf('=') is int eq and > 0) { DebugSetText(name[..eq], name[(eq + 1)..]); return; } // v1.45 verification: a text field's text (dialogs included)
+        if (verb == "pickexe" && DebugHooks) { Views.EditEntryWindow.DebugPickExe = name.Length == 0 ? null : name; Log.Info($"Debug: next executable pick = {name}"); return; } // v1.45 verification
+        if (verb == "where") { Log.Info($"Debug where ({name}): focus {PadNavigator.DescribeFocus(this)}"); return; } // v1.45 verification: where focus is now
         if (verb == "demo" && DebugHooks) { _ = ClassifyDemosAsync("debug hook", force: true); return; } // v1.39 verification: check every edition again
 #if DEBUG
         if (verb == "fx") { DebugFx(name); return; } // v1.38.2 measurement only: render tier, effects off by kind
@@ -196,7 +217,7 @@ public partial class MainWindow : IPadHost
         void Walk(DependencyObject d)
         {
             if (found is not null) return;
-            if (d is FrameworkElement fe && fe.IsVisible && (Match(System.Windows.Automation.AutomationProperties.GetName(fe)) || fe.Name == name)) { found = fe; return; }
+            if (d is FrameworkElement fe && fe.IsVisible && (Match(System.Windows.Automation.AutomationProperties.GetName(fe)) || fe.Name == name || (fe.Tag is string tg && tg.Length > 3 && tg == name))) { found = fe; return; } // v1.45 or a unique Tag
             int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(d);
             for (int i = 0; i < n; i++) Walk(System.Windows.Media.VisualTreeHelper.GetChild(d, i));
         }
@@ -813,6 +834,9 @@ public partial class MainWindow : IPadHost
     {
         if (!_tv) return;
         if (NoteOverlay.Visibility == Visibility.Visible) { Log.Info("Return: the note editor is open; focus left in it"); return; }
+        // v1.45 Game Shelf: back where Play was pressed (Game Details, or the Want to play / Discover page)
+        if (GsDetailsOpen) { FocusGdAction("gda-play"); Log.Info($"Return: Game Details still open; focus {PadNavigator.DescribeFocus(this)}"); return; }
+        if (GsPageShown) { GsRestoreFocus(null); Log.Info($"Return: Game Shelf page; focus {PadNavigator.DescribeFocus(this)}"); return; }
         ShowTvPage(ctx.TvPage);
         var k = ctx.TvFocus;
         if (k is { Id: Guid id, Part: var p } && !p.StartsWith('q')) FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == id), p);

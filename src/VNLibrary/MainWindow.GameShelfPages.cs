@@ -1,0 +1,445 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using VNLibrary.Core;
+using VNLibrary.Core.Games;
+using VNLibrary.Core.Input;
+using VNLibrary.Services;
+using VNLibrary.ViewModels;
+
+namespace VNLibrary;
+
+/// <summary>
+/// v1.45 Game Shelf's Want to play and Discover tabs: one page in TvPages (the header and footer stay). Want to play shows the saved
+/// games (installed or not); Discover searches the game catalog (no ranking yet) with Details and Save to Want to play. Posters use
+/// the rail card style; covers load from the catalog cache off the UI thread. Controller, mouse and keyboard work the same way:
+/// D-pad / arrows move, A / Enter / click opens Details, X (menu key) the poster's actions, B / Esc goes back up.
+/// </summary>
+public partial class MainWindow
+{
+    /// <summary>A poster on a Game Shelf page.</summary>
+    private sealed class GsCard : ObservableObject
+    {
+        public required string Id { get; init; }
+        public required string Title { get; init; }
+        public int? Year { get; init; }
+        public string? Note { get; init; }
+        public string? CoverUrl { get; set; }
+        public GameHit? Hit { get; init; }
+        private ImageSource? _cover;
+        public ImageSource? Cover { get => _cover; set => Set(ref _cover, value); }
+        public string Line => string.Join(" · ", new[] { Year?.ToString(), Badge }.Where(x => !string.IsNullOrEmpty(x)));
+        public string? Badge { get; set; }
+        public string Label => Year is int y ? $"{Title} ({y})" : Title;
+    }
+
+    private const double GsCardW = 208, GsCardH = 312, GsGap = 30;
+    private TvTab? _gsTab;
+    private Grid? _gsRoot;
+    private TextBlock? _gsTitle, _gsNote;
+    private StackPanel? _gsBar;
+    private TextBox? _gsSearch;
+    private WrapPanel? _gsGrid;
+    private ScrollViewer? _gsScroll;
+    private List<GameHit> _gsResults = new();
+    private string _gsQuery = "";
+    private bool _gsBusy;
+    private CancellationTokenSource? _gsCts;
+    private readonly Dictionary<TvTab, string?> _gsFocusId = new();
+    private readonly Dictionary<string, GsCard> _gsCards = new();
+    /// <summary>The Want to play page was opened from My Profile's tile: B at its top level goes back there.</summary>
+    private bool _gsFromProfile;
+
+    private bool GsPageShown => _gsTab is not null && _gsRoot is { Visibility: Visibility.Visible };
+    private string GsWantTabText() => _gdoc.Want.Count == 0 ? "Want to play" : $"Want to play ({_gdoc.Want.Count})";
+
+    private void EnsureGsPage()
+    {
+        if (_gsRoot is not null) return;
+        _gsRoot = new Grid { Visibility = Visibility.Collapsed };
+        AutomationProperties.SetName(_gsRoot, "Game Shelf page");
+        _gsRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _gsRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _gsRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var head = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+        _gsTitle = new TextBlock { FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 46, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        _gsTitle.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
+        _gsNote = new TextBlock { FontSize = 21, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
+        _gsNote.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
+        head.Children.Add(_gsTitle); head.Children.Add(_gsNote);
+        _gsRoot.Children.Add(head);
+        _gsBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 6) };
+        Grid.SetRow(_gsBar, 1); _gsRoot.Children.Add(_gsBar);
+        _gsSearch = new TextBox { Style = (Style)FindResource("TvSearch"), Tag = "gssearch", Width = 620, FontSize = 23, Padding = new Thickness(56, 0, 16, 0) };
+        AutomationProperties.SetName(_gsSearch, "Search the game catalog");
+        _gsScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(-24, 6, -24, 0) };
+        _gsGrid = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 16, 24, 40) };
+        _gsScroll.Content = _gsGrid;
+        Grid.SetRow(_gsScroll, 2); _gsRoot.Children.Add(_gsScroll);
+        TvPages.Children.Add(_gsRoot);
+        Grid.SetRowSpan(_gsRoot, Math.Max(1, TvPages.RowDefinitions.Count));
+        Grid.SetColumnSpan(_gsRoot, Math.Max(1, TvPages.ColumnDefinitions.Count));
+        Panel.SetZIndex(_gsRoot, Panel.GetZIndex(TvDiscoverPage));
+    }
+
+    /// <summary>Shows Want to play or Discover (Game Shelf).</summary>
+    private void ShowGsPage(TvTab tab, string how)
+    {
+        EnsureGsPage();
+        var from = CurrentTvTab;
+        if (TvDetailsOpen) CloseTvDetails("page changed", refocus: false, animate: false);
+        if (TvCollectionsOpen) CloseTvCollectionsPage(refocus: false);
+        if (DiscoverOpen) HideDiscoverPage();
+        if (_tvPage != LibraryPage.Library) { _tvPage = LibraryPage.Library; } // the VN pages under it stay quiet (Want to read never loads)
+        _tvColSub = false;
+        if (_gsTab is { } prev && GsFocusedCard() is { } fc) _gsFocusId[prev] = fc.Id;
+        _gsTab = tab;
+        _gsRoot!.Visibility = Visibility.Visible;
+        BuildGsPage();
+        UpdateTvEmptyStates();
+        UpdateTvTabs();
+        if (from != CurrentTvTab)
+        {
+            Log.Info($"TV Mode: Game Shelf {TvTabName(CurrentTvTab)} ({how})");
+            if (Animate) PageEntrance(TvPages, dir: Math.Sign(TvTabIndex(CurrentTvTab) - TvTabIndex(from)));
+        }
+        Dispatcher.BeginInvoke(() => { if (GsPageShown && !GsDetailsOpen && !OverlayOpen) GsRestoreFocus(null); }, DispatcherPriority.Loaded);
+    }
+
+    private void HideGsPage()
+    {
+        if (_gsTab is { } t && GsFocusedCard() is { } fc) _gsFocusId[t] = fc.Id;
+        _gsTab = null;
+        _gsFromProfile = false;
+        if (_gsRoot is not null) _gsRoot.Visibility = Visibility.Collapsed;
+    }
+
+    private GsCard? GsFocusedCard() => (PadNavigator.FocusOf(this) as FrameworkElement)?.DataContext as GsCard;
+
+    private void BuildGsPage()
+    {
+        if (_gsRoot is null || _gsTab is null) return;
+        _gsBar!.Children.Clear();
+        _gsGrid!.Children.Clear();
+        if (_gsTab == TvTab.Want)
+        {
+            _gsTitle!.Text = "Want to play";
+            int linked = _gdoc.Want.Count(w => GameShelfRules.EntryFor(w, GameVms.Select(v => v.Model), _gdoc.Meta) is not null);
+            _gsNote!.Text = _gdoc.Want.Count == 0
+                ? "Nothing saved yet. Find games on Discover and save them here: no installation needed."
+                : $"{_gdoc.Want.Count} saved · {linked} installed. A opens Details, where a saved game can be linked to its executable.";
+            _gsBar.Children.Add(GsBarButton("Search the catalog", MenuGlyphs.Search, "gsfind", () => { GoTvTab(TvTab.Discover, "Want to play › Search"); FocusGsSearch(); }, primary: _gdoc.Want.Count == 0));
+            _gsBar.Children.Add(GsBarButton("Add by hand…", MenuGlyphs.Edit, "gsmanual", () => AddManualWantGame("Want to play")));
+            foreach (var w in _gdoc.Want)
+            {
+                var entry = GameShelfRules.EntryFor(w, GameVms.Select(v => v.Model), _gdoc.Meta);
+                var card = GsCardFor(w.Id, w.Title, w.Year, w.Note, w.CoverUrl, null, w.CoverFile);
+                card.Badge = entry is not null ? "Installed" : w.Origin == "phone" ? "From phone" : null;
+                _gsGrid.Children.Add(BuildGsCard(card));
+            }
+        }
+        else
+        {
+            _gsTitle!.Text = "Discover games";
+            _gsNote!.Text = _gsBusy ? $"Searching for “{_gsQuery}”…"
+                : _gsQuery.Length == 0 ? "Search the game catalog: Steam, GOG, and Wikipedia / Wikidata for older PC games. Save what you find to Want to play."
+                : _gsResults.Count == 0 && S.Catalog.LastSearchUnreachable ? "The game catalog couldn't be reached (no connection?). Saved games and their details still work; you can add a game by hand."
+                : _gsResults.Count == 0 ? $"Nothing found for “{_gsQuery}”. Try another spelling, or add the game by hand."
+                : $"{_gsResults.Count} result{(_gsResults.Count == 1 ? "" : "s")} for “{_gsQuery}”. Games that share a title show their year.";
+            var host = new Grid { Width = 620, Height = 62, Margin = new Thickness(0, 0, 14, 0) };
+            if (_gsSearch!.Parent is Panel old) old.Children.Remove(_gsSearch);
+            _gsSearch.Text = _gsQuery;
+            host.Children.Add(_gsSearch);
+            var icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = MenuGlyphs.Search, FontSize = 22, Margin = new Thickness(20, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            icon.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            host.Children.Add(icon);
+            _gsBar.Children.Add(host);
+            _gsBar.Children.Add(GsBarButton("Search", MenuGlyphs.Search, "gsgo", () => RunGsSearch(_gsSearch.Text, "Search button"), primary: true));
+            _gsBar.Children.Add(GsBarButton("Add by hand…", MenuGlyphs.Edit, "gsmanual", () => AddManualWantGame("Discover")));
+            if (_gsQuery.Length == 0 && _gdoc.RecentSearches.Count > 0)
+                foreach (var r in _gdoc.RecentSearches.Take(4))
+                {
+                    var q = r;
+                    _gsBar.Children.Add(GsBarButton(q, "", "gsrecent", () => RunGsSearch(q, "recent search"), quiet: true));
+                }
+            foreach (var h in _gsResults)
+            {
+                var card = GsCardFor(h.Id, h.Title, h.Year, h.Note, h.CoverUrl, h, CachedCoverFile(h.Id));
+                card.Badge = GameEntryFor(h.Id) is not null || h.AlsoIds.Any(a => GameEntryFor(a) is not null) ? "In library" : GameWant(h.Id) is not null ? "Saved" : null;
+                _gsGrid.Children.Add(BuildGsCard(card));
+            }
+        }
+    }
+
+    private Button GsBarButton(string text, string glyph, string tag, Action run, bool primary = false, bool quiet = false)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var ic = new TextBlock { Style = (Style)FindResource("Icon"), Text = glyph, FontSize = 19, Margin = new Thickness(0, 1, 11, 0), VerticalAlignment = VerticalAlignment.Center };
+        ic.SetBinding(TextBlock.ForegroundProperty, new Binding("Foreground") { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Button), 1) });
+        row.Children.Add(ic);
+        row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+        var b = new Button { Style = (Style)FindResource(primary ? "TvAccentButton" : quiet ? "TvQuietButton" : "TvButton"), Tag = tag, Content = row, Height = 62, FontSize = 21, Padding = new Thickness(24, 0, 26, 0), Margin = new Thickness(0, 0, 14, 0) };
+        AutomationProperties.SetName(b, text);
+        b.Click += (_, _) => run();
+        return b;
+    }
+
+    private GsCard GsCardFor(string id, string title, int? year, string? note, string? coverUrl, GameHit? hit, string? coverFile)
+    {
+        var card = new GsCard { Id = id, Title = title, Year = year, Note = note, CoverUrl = coverUrl, Hit = hit };
+        LoadGsCover(card, coverFile);
+        return card;
+    }
+
+    /// <summary>The cached cover, else downloaded into the game's cache folder; decoded off the UI thread.</summary>
+    private void LoadGsCover(GsCard card, string? coverFile)
+    {
+        var root = S.Paths.Root; var store = S.Games; var catalog = S.Catalog;
+        var file = coverFile is not null ? S.Paths.ResolveArt(coverFile) : null;
+        var hit = card.Hit; var id = card.Id; var url = card.CoverUrl;
+        _ = Task.Run(async () =>
+        {
+            if (file is null || !File.Exists(file))
+            {
+                var dir = store.CacheDir(id);
+                file = Directory.Exists(dir) ? Directory.EnumerateFiles(dir, "cover.*").FirstOrDefault() : null;
+                if (file is null)
+                {
+                    url ??= hit is not null ? await catalog.CoverUrlAsync(hit).ConfigureAwait(false) : null;
+                    if (url is null) return null;
+                    var f = Path.Combine(dir, "cover" + GameCatalog.Ext(url));
+                    if (!await catalog.DownloadFileAsync(url, f).ConfigureAwait(false)) return null;
+                    file = f;
+                }
+            }
+            return Art.LoadCover(file, 420);
+        }).ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully && t.Result is { } bmp) card.Cover = bmp;
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    private FrameworkElement BuildGsCard(GsCard c)
+    {
+        var face = new Grid { Background = DiscoverFaceBrush };
+        face.Children.Add(new TextBlock
+        {
+            Text = c.Title, FontSize = 19, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.WordEllipsis, TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12), MaxHeight = GsCardH - 40, Foreground = (Brush)FindResource("T_FFEADFD9"),
+        });
+        var soft = new Image { Stretch = Stretch.UniformToFill, Opacity = 0.5 };
+        RenderOptions.SetBitmapScalingMode(soft, BitmapScalingMode.Linear);
+        soft.SetBinding(Image.SourceProperty, new Binding(nameof(GsCard.Cover)) { Source = c, Converter = TinyCover.Converter });
+        var cover = new Image { Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapScalingMode(cover, BitmapScalingMode.HighQuality);
+        cover.SetBinding(Image.SourceProperty, new Binding(nameof(GsCard.Cover)) { Source = c });
+        face.Children.Add(soft); face.Children.Add(cover);
+        if (c.Badge is { } badge)
+            face.Children.Add(new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(7), Padding = new Thickness(8, 3, 9, 4), CornerRadius = new CornerRadius(9),
+                Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x12, 0x0D, 0x0F)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
+                Child = new TextBlock { Text = badge, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White }, IsHitTestVisible = false,
+            });
+        var b = new Button { Style = (Style)FindResource("TvRailCard"), Width = GsCardW, Height = GsCardH, Tag = "gscard", DataContext = c, Content = face };
+        AutomationProperties.SetName(b, $"{c.Title}{(c.Year is int y ? $", {y}" : "")}{(c.Badge is { } bd ? $", {bd}" : "")}");
+        b.Click += (_, _) => OpenGsDetailsForCard(c, b, "poster");
+        b.GotFocus += (_, _) => { if (_gsTab is { } t) _gsFocusId[t] = c.Id; GsRevealCard(b); QueueTvHints(); };
+        var title = new TextBlock { Text = c.Title, FontSize = 19, Margin = new Thickness(-8, 10, -8, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, IsHitTestVisible = false, ToolTip = c.Title };
+        title.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
+        var line = new TextBlock { Text = c.Line, FontSize = 16, Margin = new Thickness(-8, 2, -8, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, IsHitTestVisible = false };
+        line.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
+        return new StackPanel { Width = GsCardW, Margin = new Thickness(0, 0, GsGap, GsGap), Children = { b, title, line } };
+    }
+
+    private void GsRevealCard(FrameworkElement b)
+    {
+        if (_gsScroll is null) return;
+        try
+        {
+            var top = b.TranslatePoint(new Point(0, 0), _gsGrid!).Y;
+            double pad = 40, view = _gsScroll.ViewportHeight, at = _gsScroll.VerticalOffset;
+            double bottom = top + b.ActualHeight + 70;
+            if (top - pad < at) _gsScroll.ScrollToVerticalOffset(Math.Max(0, top - pad));
+            else if (bottom + pad > at + view) _gsScroll.ScrollToVerticalOffset(bottom + pad - view);
+        }
+        catch (InvalidOperationException) { }
+    }
+
+    private List<Button> GsCardButtons() => _gsGrid?.Children.OfType<StackPanel>().Select(p => p.Children.OfType<Button>().FirstOrDefault()).OfType<Button>().ToList() ?? new();
+
+    /// <summary>Back on the page: the card focused last (by id), else the first card, else the search box / first bar button.</summary>
+    private void GsRestoreFocus(string? part)
+    {
+        if (!GsPageShown) return;
+        _gsRoot!.UpdateLayout();
+        var cards = GsCardButtons();
+        var id = _gsTab is { } t ? _gsFocusId.GetValueOrDefault(t) : null;
+        FrameworkElement? target = cards.FirstOrDefault(b => (b.DataContext as GsCard)?.Id == id) ?? (part is "gssearch" or "gsgo" ? null : cards.FirstOrDefault());
+        target ??= _gsTab == TvTab.Discover ? _gsSearch : _gsBar!.Children.OfType<Button>().FirstOrDefault();
+        if (target is null) return;
+        PadNavigator.SetFocus(target);
+        if (target.Tag is "gscard") GsRevealCard(target);
+        QueueTvHints();
+    }
+
+    private void FocusGsSearch()
+    {
+        Dispatcher.BeginInvoke(() => { if (GsPageShown && _gsSearch is { IsVisible: true }) { PadNavigator.SetFocus(_gsSearch); QueueTvHints(); } }, DispatcherPriority.Loaded);
+    }
+
+    // ---------- search ----------
+
+    private async void RunGsSearch(string? text, string how)
+    {
+        var q = (text ?? "").Trim();
+        if (q.Length < 2) { _vm.SetStatus("Type at least two letters to search."); FocusGsSearch(); return; }
+        _gsCts?.Cancel();
+        var cts = _gsCts = new CancellationTokenSource();
+        _gsQuery = q; _gsBusy = true; _gsResults = new();
+        _gdoc.RecentSearches.RemoveAll(r => string.Equals(r, q, StringComparison.OrdinalIgnoreCase));
+        _gdoc.RecentSearches.Insert(0, q);
+        if (_gdoc.RecentSearches.Count > 8) _gdoc.RecentSearches.RemoveRange(8, _gdoc.RecentSearches.Count - 8);
+        if (GsPageShown && _gsTab == TvTab.Discover) BuildGsPage();
+        Log.Info($"Game Shelf: search '{q}' ({how})");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        List<GameHit> hits;
+        try { hits = await S.Catalog.SearchAsync(q, cts.Token); }
+        catch (OperationCanceledException) { return; }
+        if (cts.IsCancellationRequested) return;
+        _gsBusy = false; _gsResults = hits;
+        SaveGameShelf("recent searches");
+        Log.Info($"Game Shelf: '{q}' → {hits.Count} result(s) in {sw.ElapsedMilliseconds} ms: {string.Join(" | ", hits.Take(6).Select(h => $"{h.Id} {h.Label}"))}");
+        if (!GsPageShown || _gsTab != TvTab.Discover) return;
+        _gsFocusId[TvTab.Discover] = null;
+        BuildGsPage();
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!GsPageShown || OverlayOpen || GsDetailsOpen) return;
+            if (GsCardButtons().FirstOrDefault() is { } first) { PadNavigator.SetFocus(first); GsRevealCard(first); }
+            else FocusGsSearch();
+            QueueTvHints();
+        }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>A game no catalog knows (or one to describe yourself): a title, kept on Want to play as entered.</summary>
+    private void AddManualWantGame(string how)
+    {
+        AskName("Game title", _gsTab == TvTab.Discover ? _gsQuery : "", "Save", title =>
+        {
+            var id = GameIds.NewManual();
+            var info = S.Games.ManualInfo(id, title, null, null);
+            S.Games.WriteInfo(info);
+            SaveWantGame(null, info, $"by hand ({how})");
+            if (GsPageShown) { _gsFocusId[TvTab.Want] = id; if (_gsTab == TvTab.Want) BuildGsPage(); else GoTvTab(TvTab.Want, "added by hand"); }
+            Dispatcher.BeginInvoke(() => GsRestoreFocus(null), DispatcherPriority.Loaded);
+        }, () => FocusGsSearch(), maxLength: 120);
+    }
+
+    // ---------- input ----------
+
+    private void HandleGsPagePad(NavCommand cmd)
+    {
+        var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        bool inPage = f is not null && _gsRoot!.IsAncestorOf(f) && f.IsVisible;
+        if (cmd is NavCommand.PrevTab or NavCommand.NextTab) { StepTvTab(cmd == NavCommand.NextTab ? 1 : -1, cmd == NavCommand.NextTab ? "RB" : "LB"); return; }
+        if (!inPage) { GsRestoreFocus(null); return; }
+        switch (cmd)
+        {
+            case NavCommand.Accept when f is TextBox:
+                AskName("Search games", _gsSearch!.Text, "Search", q => { _gsSearch.Text = q; RunGsSearch(q, "keyboard on screen"); }, FocusGsSearch, maxLength: 120, freeText: true);
+                break;
+            case NavCommand.Accept:
+                PadNavigator.Activate(f!);
+                break;
+            case NavCommand.Details when f!.DataContext is GsCard dc:
+                OpenGsDetailsForCard(dc, f, "Y");
+                break;
+            case NavCommand.Menu when f!.DataContext is GsCard mc:
+                OpenGsCardSheet(mc, f);
+                break;
+            case NavCommand.Back:
+                GsPageBack(f!);
+                break;
+            case NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right:
+                var moved = PadNavigator.Move(_gsRoot!, cmd, null, (_, _) => { }, rowFirst: true);
+                if (moved is null && cmd == NavCommand.Up) { var tab = TvTabButton(CurrentTvTab); PadNavigator.SetFocus(tab); OnTvFocus(tab); }
+                else if (moved is not null && moved.Tag is "gscard") GsRevealCard(moved);
+                break;
+        }
+        QueueTvHints();
+    }
+
+    /// <summary>B: a poster → the search box (Discover) or the page's first button; the bar → the header tab (or My Profile).</summary>
+    private void GsPageBack(FrameworkElement f)
+    {
+        if (f.Tag is "gscard" && _gsTab == TvTab.Discover) { PadNavigator.SetFocus(_gsSearch!); return; }
+        if (_gsFromProfile && _gsTab == TvTab.Want) { GsBackToProfile("B"); return; }
+        if (f.Tag is "gscard" && _gsBar!.Children.OfType<Button>().FirstOrDefault() is { } first) { PadNavigator.SetFocus(first); _gsScroll?.ScrollToVerticalOffset(0); return; }
+        var tab = TvTabButton(CurrentTvTab);
+        PadNavigator.SetFocus(tab); OnTvFocus(tab);
+    }
+
+    /// <summary>Keys inside the catalog search box: Enter searches, Down goes to the results, Esc / Up leave the box.</summary>
+    private bool GsSearchKey(TextBox box, Key key)
+    {
+        if (!ReferenceEquals(box, _gsSearch) || !GsPageShown) return false;
+        switch (key)
+        {
+            case Key.Enter: RunGsSearch(box.Text, "Enter"); return true;
+            case Key.Down: if (GsCardButtons().FirstOrDefault() is { } c) { PadNavigator.SetFocus(c); GsRevealCard(c); } else if (_gsBar!.Children.OfType<Button>().FirstOrDefault() is { } b) PadNavigator.SetFocus(b); QueueTvHints(); return true;
+            case Key.Escape: { var tab = TvTabButton(CurrentTvTab); PadNavigator.SetFocus(tab); OnTvFocus(tab); QueueTvHints(); return true; }
+            case Key.Up: HandleTvPad(NavCommand.Up); return true;
+            case Key.Right when box.CaretIndex == box.Text.Length: HandleTvPad(NavCommand.Right); return true;
+            default: return false;
+        }
+    }
+
+    private IEnumerable<(string Pad, string Key, string Text, Action Run)> GsPageHints(FrameworkElement? f)
+    {
+        Action Cmd(NavCommand c) => () => HandleTvPad(c);
+        if (f is TextBox) { yield return ("A", "Enter", "Search", Cmd(NavCommand.Accept)); yield return ("", "↓", "Results", () => GsSearchKey(_gsSearch!, Key.Down)); }
+        else if (f?.DataContext is GsCard) { yield return ("A", "Enter", "Details", Cmd(NavCommand.Accept)); yield return ("X", "Menu", "Actions", Cmd(NavCommand.Menu)); }
+        else yield return ("A", "Enter", "Choose", Cmd(NavCommand.Accept));
+        yield return ("LB", "Ctrl+Shift+Tab", "", Cmd(NavCommand.PrevTab));
+        yield return ("RB", "Ctrl+Tab", "", Cmd(NavCommand.NextTab));
+        yield return ("B", "Esc", _gsFromProfile && _gsTab == TvTab.Want ? "My Profile" : "Back", Cmd(NavCommand.Back));
+    }
+
+    /// <summary>X on a poster: its main actions without opening Details.</summary>
+    private void OpenGsCardSheet(GsCard c, FrameworkElement anchor)
+    {
+        var saved = GameWant(c.Id) is not null;
+        var entry = GameEntryFor(c.Id) ?? c.Hit?.AlsoIds.Select(GameEntryFor).FirstOrDefault(x => x is not null);
+        var rows = new List<SheetRow>();
+        if (entry is not null) rows.Add(new(null, false, "Play", false, $"Play {entry.Title}", () => Launch(entry, "Game Shelf poster menu")) { Glyph = MenuGlyphs.Play, Primary = true, Key = "play" });
+        rows.Add(new(null, false, "Details", false, $"Details of {c.Title}", () => OpenGsDetailsForCard(c, anchor, "poster menu")) { Glyph = MenuGlyphs.Details, Primary = entry is null, Key = "details" });
+        rows.Add(saved
+            ? new SheetRow(null, false, "Remove from Want to play", false, $"Remove {c.Title} from Want to play", () => { RemoveWantGame(c.Id, "poster menu"); RebuildGsKeepFocus(); }) { Glyph = MenuGlyphs.Remove, Key = "save" }
+            : new SheetRow(null, false, "Save to Want to play", false, $"Save {c.Title} to Want to play", () => { _ = SaveWantFromCard(c); }) { Glyph = MenuGlyphs.Save, Key = "save" });
+        if (entry is null) rows.Add(new(null, false, "Link a local copy…", false, $"Link a local copy of {c.Title}", () => _ = GsLinkExecutable(c.Id, c.Hit, "poster menu")) { Glyph = MenuGlyphs.LinkLocal, Note = "Choose its executable", Key = "link" });
+        OpenTvSheet(c.Label, c.Note ?? "", rows, anchor, "game poster");
+    }
+
+    private async Task SaveWantFromCard(GsCard c)
+    {
+        GameInfo? info = c.Hit is not null || GameIds.IsManual(c.Id) ? null : await GameInfoAsync(c.Id);
+        SaveWantGame(c.Hit, info, "poster menu");
+        RebuildGsKeepFocus();
+    }
+
+    /// <summary>After a change: the page again, on the same poster.</summary>
+    private void RebuildGsKeepFocus()
+    {
+        if (!GsPageShown) return;
+        if (GsFocusedCard() is { } fc && _gsTab is { } t) _gsFocusId[t] = fc.Id;
+        BuildGsPage();
+        UpdateWishlistButtons();
+        Dispatcher.BeginInvoke(() => { if (GsPageShown && !OverlayOpen && !GsDetailsOpen) GsRestoreFocus(null); }, DispatcherPriority.Loaded);
+    }
+}

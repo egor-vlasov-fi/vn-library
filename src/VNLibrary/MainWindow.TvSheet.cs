@@ -247,7 +247,10 @@ public partial class MainWindow
             if (choose is not null && PadNavigator.FocusOf(this) is FrameworkElement now && !ReferenceEquals(now, focusBefore) && now.IsVisible
                 && TvRoot.IsAncestorOf(now) && !TvSheet.IsAncestorOf(now)) { QueueTvHints(); return; }
             if (restore is not null) { restore(); QueueTvHints(); return; }
-            if (anchor is { IsVisible: true } && !OverlayOpen) { PadNavigator.SetFocus(anchor); if (TvDetails.IsAncestorOf(anchor)) TvDetailsReveal(anchor); }
+            // v1.45: a sheet opened from a Series poster goes back to that poster (the open shelf counts as an overlay, so before
+            // this focus fell to the window and the next D-pad press had to find the poster again).
+            bool anchorInSeries = SeriesOpen && anchor is not null && _seriesRoot!.IsAncestorOf(anchor);
+            if (anchor is { IsVisible: true } && (!OverlayOpen || anchorInSeries)) { PadNavigator.SetFocus(anchor); if (TvDetails.IsAncestorOf(anchor)) TvDetailsReveal(anchor); }
             else EnsureTvFocus();
             QueueTvHints();
         }, DispatcherPriority.Loaded);

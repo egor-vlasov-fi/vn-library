@@ -38,6 +38,7 @@ public partial class MainWindow
 
     private void OpenTvDetails(EntryViewModel vm, string part, string how)
     {
+        if (GamesActive && _tv) { OpenGsDetailsForEntry(vm, PadNavigator.FocusOf(this) as FrameworkElement, how); return; } // v1.45 Game Shelf Details
         var sw = System.Diagnostics.Stopwatch.StartNew();
         Cue(UiCue.Confirm, $"Details opened ({how})"); // v1.28
         bool first = !_tvDetailsOpenedOnce;

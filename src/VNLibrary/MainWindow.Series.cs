@@ -500,16 +500,16 @@ public partial class MainWindow
         bool saved = Wishlist.Contains(p.Id);
         var rows = new List<SheetRow>
         {
-            new(null, false, p.Current ? "Back to its Details" : "Details", false, $"Series: Details of {p.Title}", () => OpenSeriesPartDetails(p)) { Glyph = "", Primary = owned.Count == 0, Key = "details" },
+            new(null, false, p.Current ? "Back to its Details" : "Details", false, $"Series: Details of {p.Title}", () => OpenSeriesPartDetails(p)) { Glyph = MenuGlyphs.Details, Primary = owned.Count == 0, Key = "details" },
         };
         foreach (var e in owned.OrderBy(x => x.Model.IsDemo ? 0 : 1)) // inserted at the top: full editions end up first
-            rows.Insert(0, new(null, false, (e.Model.IsDemo ? "Play demo" : "Play") + (owned.Count > 1 ? $"  ·  {e.Edition}" : ""), false, $"Series: Play {e.Title} ({e.Edition})", () => { CloseSeries("play", refocus: false); Launch(e, "Series shelf"); }) { Glyph = "", Primary = true, Key = "play" });
+            rows.Insert(0, new(null, false, (e.Model.IsDemo ? "Play demo" : "Play") + (owned.Count > 1 ? $"  ·  {e.Edition}" : ""), false, $"Series: Play {e.Title} ({e.Edition})", () => { CloseSeries("play", refocus: false); Launch(e, "Series shelf"); }) { Glyph = MenuGlyphs.Play, Primary = true, Key = "play" });
         if (saved)
-            rows.Add(new(null, false, "Remove from Want to read", false, $"Series: Remove {p.Title} from Want to read", () => SeriesToggleSaved(p, false)) { Glyph = "", Key = "save" });
+            rows.Add(new(null, false, "Remove from Want to read", false, $"Series: Remove {p.Title} from Want to read", () => SeriesToggleSaved(p, false)) { Glyph = MenuGlyphs.Remove, Key = "save" });
         else
-            rows.Add(new(null, false, "Save to Want to read", false, $"Series: Save {p.Title} to Want to read", () => SeriesToggleSaved(p, true)) { Glyph = "", Key = "save" });
+            rows.Add(new(null, false, "Save to Want to read", false, $"Series: Save {p.Title} to Want to read", () => SeriesToggleSaved(p, true)) { Glyph = MenuGlyphs.Save, Key = "save" });
         if (fullOwned == 0)
-            rows.Add(new(null, false, "Link a local copy…", false, $"Series: Link a local copy of {p.Title}", () => SeriesLinkLocal(p)) { Glyph = "", Key = "link", Note = "Choose its executable" });
+            rows.Add(new(null, false, "Link a local copy…", false, $"Series: Link a local copy of {p.Title}", () => SeriesLinkLocal(p)) { Glyph = MenuGlyphs.LinkLocal, Key = "link", Note = "Choose its executable" });
         string state = string.Join(" · ", new[] { p.Current ? "Current part" : null, fullOwned > 0 ? "In your library" : owned.Count > 0 ? "Demo in library" : null, saved ? "In Want to read" : null, fullOwned == 0 && !saved ? "Not in your library" : null }.Where(x => x is not null));
         OpenTvSheet(p.Title, state, rows, anchor, "series part");
     }
@@ -632,7 +632,7 @@ public partial class MainWindow
     private Button SeriesButton(string vnId, string title, string how)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(new TextBlock { Style = (Style)FindResource("Icon"), Text = "", FontSize = 19, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 12, 0) });
+        row.Children.Add(new TextBlock { Style = (Style)FindResource("Icon"), Text = MenuGlyphs.Series, FontSize = 19, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 12, 0) });
         row.Children.Add(new TextBlock { Text = "Series", FontSize = 21, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(new TextBlock { Text = "→", FontSize = 20, Margin = new Thickness(12, -2, 0, 0), VerticalAlignment = VerticalAlignment.Center });
         var b = new Button { Style = (Style)FindResource("TvQuietButton"), Tag = "ddseries", Content = row, Height = 52, Padding = new Thickness(18, 0, 18, 0), Margin = new Thickness(0, 0, 14, DdLinkRowGap) };

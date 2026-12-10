@@ -43,7 +43,8 @@ public partial class MainWindow
     private Guid? _tvColLast;
 
     private TvTab CurrentTvTab =>
-        DiscoverOpen ? TvTab.Discover
+        GsPageShown ? _gsTab!.Value // v1.45 Game Shelf's Want to play / Discover
+        : DiscoverOpen ? TvTab.Discover
         : TvCollectionsOpen || (_tvPage == LibraryPage.Library && (_tvColSub || _vm.HasActiveCollection)) ? TvTab.Collections
         : _tvPage switch { LibraryPage.Continue => TvTab.Continue, LibraryPage.WantToRead => TvTab.Want, _ => TvTab.Library };
 
@@ -56,6 +57,7 @@ public partial class MainWindow
     {
         TvTab.Collections => "My Collections", TvTab.Continue => "Continue", TvTab.Want => "Want to read", TvTab.Discover => "Discover", _ => "Library",
     };
+    private string TvTabTitle(TvTab t) => GamesActive && t == TvTab.Want ? "Want to play" : TvTabName(t); // v1.45
 
     private static int TvTabIndex(TvTab t) => Array.IndexOf(TvTabOrder, t);
 
@@ -76,6 +78,9 @@ public partial class MainWindow
         var from = CurrentTvTab;
         var swTab = System.Diagnostics.Stopwatch.StartNew(); // v1.30 hitch measurement
         if (TvDetailsOpen) CloseTvDetails("page changed", refocus: false, animate: false);
+        if (GsDetailsOpen) CloseGsDetails("page changed", refocus: false); // v1.45
+        if (GamesActive && tab is TvTab.Want or TvTab.Discover) { ShowGsPage(tab, how); WatchTvFrames($"{TvTabName(from)} → {TvTabName(CurrentTvTab)} ({how})", swTab); return; } // v1.45 Game Shelf's own pages
+        if (GsPageShown) { HideGsPage(); _tvPage = LibraryPage.Library; }
         switch (tab)
         {
             case TvTab.Collections:
@@ -123,7 +128,7 @@ public partial class MainWindow
     {
         var cur = CurrentTvTab;
         foreach (var t in TvTabOrder) TvTabButton(t).Tag = t == cur ? "active" : "";
-        if (_tv && !TvWelcomeOpen) RememberTvPage(cur switch { TvTab.Collections => "Collections", TvTab.Discover => "Discover", _ => _tvPage.ToString() }); // where I left off
+        if (_tv && !TvWelcomeOpen) RememberTvPage(cur switch { TvTab.Collections => "Collections", TvTab.Discover => "Discover", TvTab.Want when GsPageShown => "WantToRead", _ => _tvPage.ToString() }); // where I left off
         UpdateTvGlyphs();
     }
 
@@ -143,7 +148,7 @@ public partial class MainWindow
             lb.Visibility = lb.Content is null ? Visibility.Collapsed : Visibility.Visible;
             rb.Content = _tvPadPrompts && next ? PadGlyph("RB") : null;
             rb.Visibility = rb.Content is null ? Visibility.Collapsed : Visibility.Visible;
-            b.ToolTip = TvTabName(t) + (prev ? (_tvPadPrompts ? " (LB)" : " (Ctrl+Shift+Tab)") : next ? (_tvPadPrompts ? " (RB)" : " (Ctrl+Tab)") : "");
+            b.ToolTip = TvTabTitle(t) + (prev ? (_tvPadPrompts ? " (LB)" : " (Ctrl+Shift+Tab)") : next ? (_tvPadPrompts ? " (RB)" : " (Ctrl+Tab)") : "");
         }
         FitTvHeader();
     }

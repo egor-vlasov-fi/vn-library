@@ -17,6 +17,7 @@ public partial class MainWindow
     private List<FrameworkElement> TvHeaderRow()
     {
         var row = new List<FrameworkElement>();
+        if (TvShelfSwitch.IsVisible) row.Add(TvShelfSwitch); // v1.45
         foreach (var t in TvTabOrder) { var b = TvTabButton(t); if (b.IsVisible && b.IsEnabled) row.Add(b); }
         foreach (var b in new FrameworkElement[] { TvProfileButton, TvSettingsButton, TvWindowButton, TvDesktopButton }) // v1.43 avatar first
             if (b.IsVisible && b.IsEnabled) row.Add(b);
@@ -24,7 +25,7 @@ public partial class MainWindow
     }
 
     /// <summary>Something covers the five pages (a sheet, a viewer, Settings, Details…): the header row isn't reachable.</summary>
-    private bool TvPageCovered => TvVsOpen || SeriesOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvRefineOpen || TvDdOpen || TvSheetOpen || TvDetailsOpen || ShuffleOpen
+    private bool TvPageCovered => TvVsOpen || SeriesOpen || GsDetailsOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvRefineOpen || TvDdOpen || TvSheetOpen || TvDetailsOpen || ShuffleOpen
         || NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible || DescriptionOverlay.Visibility == Visibility.Visible
         || ViewerOverlay.Visibility == Visibility.Visible || PickerOverlay.Visibility == Visibility.Visible || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 

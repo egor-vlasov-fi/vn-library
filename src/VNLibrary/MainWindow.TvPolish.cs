@@ -224,6 +224,14 @@ public partial class MainWindow
             Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
             Add("B", "Esc", "Close", () => CloseShuffle("footer"));
         }
+        else if (GsDetailsOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem)) // v1.45 Game Details
+        {
+            foreach (var (hp, hk, ht, hr) in GsDetailsHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
+        else if (GsPageShown && !TvSheetOpen && f is not null && _gsRoot!.IsAncestorOf(f)) // v1.45 Want to play / Discover games
+        {
+            foreach (var (hp, hk, ht, hr) in GsPageHints(f)) { if (!pad && hk.Length == 0) continue; if (ht.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
         else if (SeriesOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem))
         {
             // v1.38 Series shelf

@@ -72,7 +72,7 @@ public partial class MainWindow
         string text = n == 0 ? "Want to read" : $"Want to read ({n})";
         WishlistButtonText.Text = text;
         TvWishlistButtonText.Text = text;
-        TvTabWishlistText.Text = text;   // v1.22 TV tab
+        TvTabWishlistText.Text = GamesActive ? GsWantTabText() : text;   // v1.22 TV tab (v1.45 Game Shelf: Want to play)
         FitTvHeader();                   // v1.27 a longer count can push the header
         NavWishlistText.Text = text;     // v1.22 Desktop top bar
     }

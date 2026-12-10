@@ -184,14 +184,14 @@ public partial class MainWindow
         {
             new(null, false, "Automatic", !custom, "Background: automatic", () => SetProfileBackground(null, null, "automatic"))
             {
-                SavedText = "Chosen", Key = "auto", Sub = fav is { } f ? $"Artwork of {f.Title}" : "Built-in until you choose a Favorite VN",
+                SavedText = "Chosen", Key = "auto", Sub = fav is { } f ? $"Artwork of {f.Title}" : $"Built-in until you choose a {FavoriteLabel}",
                 Thumb = fav is null ? null : FavoriteArtSource(fav.Model, paths, shots), ThumbShape = SheetThumb.Wide,
             },
         };
         if (fav is not null)
         {
             string work = ProfileStats.WorkKey(fav.Model), title = fav.Title;
-            rows.Add(new SheetRow(null, false, "Screenshots from Favorite VN", false, $"Screenshots from your Favorite VN, {title}",
+            rows.Add(new SheetRow(null, false, $"Screenshots from {FavoriteLabel}", false, $"Screenshots from your {FavoriteLabel}, {title}",
                 () => OpenBgTitleShots(work, title, back: () => OpenBackgroundSheet("favshots"))) { Glyph = "", Opens = true, Key = "favshots", Sub = title });
         }
         rows.Add(new SheetRow(null, false, "Screenshots from other titles…", false, "Screenshots from other titles", () => OpenBgTitlesSheet(null)) { Glyph = "", Opens = true, Key = "titles" });
@@ -199,7 +199,7 @@ public partial class MainWindow
         rows.Add(new SheetRow(null, false, "Search Google Images", false, "Search Google Images", () => { if (fav is not null) OpenImageSearch(fav.Title); })
         {
             Glyph = "", Stay = true, Key = "google", Enabled = fav is not null,
-            Sub = fav is null ? "Choose a Favorite VN first, or open a title's screenshots" : $"“{ImageSearch.Query(fav.Title)}” opens in your browser",
+            Sub = fav is null ? $"Choose a {FavoriteLabel} first, or open a title's screenshots" : $"“{ImageSearch.Query(fav.Title)}” opens in your browser",
         });
         if (custom) rows.Insert(1, new SheetRow(null, false, "Adjust framing…", false, "Adjust the framing of your background", AdjustBackground) // v1.44.2
             { Glyph = "\uE7A8", Opens = true, Key = "adjust", Sub = S.Settings.ProfileBackgroundLabel ?? "Your picture", Note = FramingNote(BgFramingInUse) });
@@ -373,7 +373,7 @@ public partial class MainWindow
         S.Settings.ProfileBackgroundFraming = rel is null || framing is not { IsDefault: false } fset ? null : ProfileFraming.Serialize(fset); // v1.44.2
         S.SaveSettings();
         if (old != rel) DeleteOldAvatar(old, rel); // the same "only our own copies in profile\" rule as the avatar
-        Log.Info($"My Profile: background → {(rel is null ? "automatic" : $"{rel} ({label}), framing {S.Settings.ProfileBackgroundFraming ?? "default"}")} ({how}); Favorite VN unchanged ({S.Settings.ProfileFavorite ?? "none"})");
+        Log.Info($"My Profile: background → {(rel is null ? "automatic" : $"{rel} ({label}), framing {S.Settings.ProfileBackgroundFraming ?? "default"}")} ({how}); Favorite VN unchanged ({ProfileFavoriteKey ?? "none"})");
         _vm.SetStatus(rel is null ? "Background: automatic." : "Background saved.");
         if (!ProfileOpen) return;
         RefreshProfileBackdrop(show: true, "background changed");

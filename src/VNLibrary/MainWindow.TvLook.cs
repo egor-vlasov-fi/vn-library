@@ -161,8 +161,9 @@ public partial class MainWindow
     {
         // v1.29: nothing is remembered while TV Mode is still starting (its default page would overwrite "Where I left off"
         // before the welcome screen had read it).
-        if (_tvStarting || S.Settings.TvLastPage == v) return;
-        S.Settings.TvLastPage = v;
+        if (_tvStarting || _shelfSwitching) return;
+        if (GamesActive) { if (S.Settings.GameTvLastPage == v) return; S.Settings.GameTvLastPage = v; } // v1.45 each shelf its own
+        else { if (S.Settings.TvLastPage == v) return; S.Settings.TvLastPage = v; }
         _tvPageSave ??= new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (s, _) => { ((DispatcherTimer)s!).Stop(); S.SaveSettings(); }, Dispatcher);
         _tvPageSave.Stop(); _tvPageSave.Start(); // saved shortly after, not on every quick tab change
     }

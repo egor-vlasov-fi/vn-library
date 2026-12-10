@@ -508,9 +508,23 @@ public sealed class EntryViewModel : ObservableObject
 /// <summary>Rail destinations that change the center column. Settings opens its own window.</summary>
 public enum LibraryPage { Library, Continue, WantToRead }
 
+/// <summary>v1.45 the shown shelf's entries; <see cref="ReplaceAll"/> swaps shelves with one Reset instead of an event per item.</summary>
+public sealed class EntryCollection : ObservableCollection<EntryViewModel>
+{
+    public void ReplaceAll(IEnumerable<EntryViewModel> items)
+    {
+        CheckReentrancy();
+        Items.Clear();
+        foreach (var i in items) Items.Add(i);
+        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+        OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+    }
+}
+
 public sealed class MainViewModel : ObservableObject
 {
-    public ObservableCollection<EntryViewModel> Entries { get; } = new();
+    public EntryCollection Entries { get; } = new();
     public ICollectionView View { get; }
     /// <summary>v1.15 Continue tab: up to five recently played editions, newest first (see <see cref="RecentPlays"/>).</summary>
     public ObservableCollection<EntryViewModel> Recent { get; } = new();

@@ -132,6 +132,7 @@ public partial class MainWindow
         TvRoot.Visibility = Visibility.Visible;
         ApplyTvOverlayScale();
         InitTvPrompts();
+        if (_gameShelfLoaded) ApplyStartShelf(); // v1.45 the shelf TV Mode was left on
         RefreshTvLists(null);
         UpdateTvFilterBar();
         _tvClockTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(15), DispatcherPriority.Background, (_, _) => TvClock.Text = DateTime.Now.ToString("t"), Dispatcher);
@@ -159,6 +160,13 @@ public partial class MainWindow
     {
         if (!skipWelcome && S.Settings.TvWelcome) { ShowTvWelcome(); return; } // v1.26
         _tvStarting = false;
+        if (GamesActive && S.Settings.GameTvLastPage is { } gp) // v1.45 Game Shelf opens where it was left
+        {
+            GoTvTab(TabFromSetting(gp), "TV Mode start (Game Shelf)");
+            Dispatcher.BeginInvoke(() => { if (!GsPageShown && PadNavigator.FocusOf(this) is not FrameworkElement { IsVisible: true }) FocusTvGame(null, "cover"); }, DispatcherPriority.Loaded);
+            Log.Info($"TV Mode opened on Game Shelf ({gp})");
+            return;
+        }
         if (_tvRecent.Count > 0) { ShowTvPage(LibraryPage.Continue); FocusTvGame(_tvRecent[0], "rcover"); }
         else if (_vm.PlayNext.Count > 0) { ShowTvPage(LibraryPage.Continue); FocusTvGame(null, "qposter"); } // v1.18: nothing played yet, but games are queued
         else { ShowTvPage(LibraryPage.Library); FocusTvGame(null, "cover"); }
@@ -169,6 +177,9 @@ public partial class MainWindow
     {
         if (!_tv || _tvTransition) return;
         Log.Info($"TV Mode off ({origin})");
+        if (GsDetailsOpen) CloseGsDetails("leaving TV Mode", refocus: false); // v1.45
+        HideGsPage();
+        LeaveShelfForDesktop(); // v1.45 Desktop Mode shows VN Library
         SetSoundsHalted(true, "TV Mode off"); // v1.28 interface sounds stop with TV Mode
         ShowTvPointer("leaving TV Mode");
         ClosePicker("leaving TV Mode", refocus: false);
@@ -393,6 +404,13 @@ public partial class MainWindow
             foreach (var el in new UIElement[] { TvLibraryEmpty, TvNoResults, TvFilterBar, TvCollectionHead })
                 el.Visibility = Visibility.Collapsed;
         }
+        if (GsPageShown && _tv) // v1.45 Want to play / Discover games: a page of its own
+        {
+            foreach (UIElement el in TvPages.Children)
+                if (el is FrameworkElement { Name.Length: > 0 } && !ReferenceEquals(el, TvDetails) && el.Visibility != Visibility.Collapsed) el.Visibility = Visibility.Collapsed;
+            foreach (var el in new UIElement[] { TvLibraryEmpty, TvNoResults, TvFilterBar, TvCollectionHead, TvWantPage, TvWantEmpty, TvContinueScroll, TvContinueEmpty, TvLibraryScroll, TvLibCarousel })
+                el.Visibility = Visibility.Collapsed;
+        }
         LayoutTvQueue(); // v1.27 Play Next poster row
         UpdateTvTabs();  // v1.27 five tabs
         // v1.29: while Details rests on top, the page under it stays hidden from focus (it rises again when Details closes).
@@ -443,7 +461,7 @@ public partial class MainWindow
     }
 
     private void TvBrowse_Click(object sender, RoutedEventArgs e) => TvSwitch(LibraryPage.Library, "Browse Library");
-    private void TvAdd_Click(object sender, RoutedEventArgs e) => OpenAddMenu((FrameworkElement)sender);
+    private void TvAdd_Click(object sender, RoutedEventArgs e) { if (GamesActive) OpenGsAddSheet((FrameworkElement)sender); else OpenAddMenu((FrameworkElement)sender); } // v1.45
 
     private void TvPlay_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm) Launch(vm, "TV Mode Continue"); }
     private void TvCover_Click(object sender, RoutedEventArgs e) { if (RowEntry(sender) is { } vm) TvCoverAccept(vm, (FrameworkElement)sender); } // v1.24: launch menu (Settings)
@@ -465,7 +483,7 @@ public partial class MainWindow
 
     private bool OverlayOpen => NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible
         || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
-        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || SeriesOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
+        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || SeriesOpen || GsDetailsOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
         || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
     private (Guid? Id, string Part)? TvFocusKey()
@@ -645,6 +663,8 @@ public partial class MainWindow
 
     private void RestoreTvFocus((Guid? Id, string Part)? key)
     {
+        if (GsDetailsOpen) { FocusGdAction(null); return; } // v1.45 Game Shelf
+        if (GsPageShown) { GsRestoreFocus(null); return; }
         if (TvDetailsOpen && (DiscoverOpen || TvCollectionsOpen)) { PadNavigator.SetFocus(_tvReadMore ? TvDetailsAbout : TvDetailsPlay); return; } // v1.44.1 Details from My Profile
         if (DiscoverOpen) { FocusTvDiscover(); return; } // v1.27 Discover tab: where it was left
         if (TvCollectionsOpen) { FocusTvCollectionTile(_tvColLast); return; } // v1.27 My Collections tab: the last tile
@@ -691,6 +711,7 @@ public partial class MainWindow
         if (TvRefineOpen) { HandleTvRefinePad(cmd); return true; }         // v1.30 Discover Refine
         if (TvSheetOpen) { HandleTvSheetPad(cmd); return true; } // v1.21 status sheet
         if (SeriesOpen) { HandleSeriesPad(cmd); return true; }           // v1.38 Series shelf
+        if (GsDetailsOpen) { HandleGsDetailsPad(cmd); return true; }     // v1.45 Game Shelf Details
         if (ProfileOpen) { HandleProfilePad(cmd); return true; }         // v1.43 My Profile
         if (TvDdOpen) { HandleTvDdPad(cmd); return true; }               // v1.30 Discover details
         if (TvVsOpen) { HandleTvVsPad(cmd); return true; }               // v1.40 Want to read › Search VNDB
@@ -699,6 +720,7 @@ public partial class MainWindow
         // v1.44.1 Details over these tabs (opened from My Profile) gets the input, not the tab page under it
         if (TvCollectionsOpen && !inHeader && !TvDetailsOpen) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
         if (DiscoverOpen && !inHeader && !TvDetailsOpen) { HandleTvDiscoverPad(cmd); return true; }       // v1.27 Discover tab
+        if (GsPageShown && !inHeader && !TvDetailsOpen) { HandleGsPagePad(cmd); return true; }           // v1.45 Want to play / Discover games
         bool inTv = f is not null && TvRoot.IsAncestorOf(f) && f.IsVisible;
         if (TvDetailsOpen)
         {
@@ -799,9 +821,9 @@ public partial class MainWindow
         // v1.29: B in opened Play Next closes it (focus on its entry); with nothing played yet the entry is all there is
         if (TvQueueSection.IsAncestorOf(f) && _tvPage == LibraryPage.Continue) { SetTvQueueOpen(false, "B", focus: true); return; }
         if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle") { FocusTvGame(null, _tvRecent.Count > 0 ? "rcover" : "qposter"); return; }
-        if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort") { FocusTvGame(null, "cover"); return; }
+        if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort" or "gsadd") { FocusTvGame(null, "cover"); return; }
         if (f.Tag is "wsort") { FocusWantCard(null); return; } // v1.36
-        if (ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvProfileButton) || IsTvTabButton(f))
+        if (ReferenceEquals(f, TvShelfSwitch) || ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvProfileButton) || IsTvTabButton(f))
         {
             LeaveTvHeader("B"); // v1.30: never back onto a header button
             return;
@@ -831,6 +853,9 @@ public partial class MainWindow
         if (!_tv) return false;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (Keyboard.FocusedElement is TextBox wtb && WantSearchKey(wtb, key)) return true; // v1.40 Search saved / Search VNDB fields
+        if (Keyboard.FocusedElement is TextBox gtb && GsSearchKey(gtb, key)) return true; // v1.45 game catalog search
+        if (key == Key.F2 && !OskOpen && !TvSheetOpen) { SwitchShelf(GamesActive ? Core.Games.Shelf.Vn : Core.Games.Shelf.Games, "F2"); return true; } // v1.45
+        if (GsDetailsOpen && !TvSheetOpen && GsDetailsKey(e)) return true; // v1.45
         if (Keyboard.FocusedElement is TextBox tb && ReferenceEquals(tb, TvSearchBox))
         {
             // Typing searches; Enter or Down goes to the covers, Esc leaves the box, Up reaches the header.

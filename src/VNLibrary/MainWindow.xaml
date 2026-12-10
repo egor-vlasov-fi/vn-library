@@ -2172,9 +2172,27 @@
                     <StackPanel x:Name="TvHeaderLeft" Orientation="Horizontal" VerticalAlignment="Center">
                         <Image Source="Assets/app.ico" Width="40" Height="40" RenderOptions.BitmapScalingMode="HighQuality" />
                         <StackPanel x:Name="TvBrandText" Margin="16,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="VN Library" FontSize="28" FontWeight="SemiBold" />
+                            <TextBlock x:Name="TvBrandName" Text="VN Library" FontSize="28" FontWeight="SemiBold" />
                             <TextBlock Text="TV MODE" Style="{StaticResource Eyebrow}" FontSize="13" Foreground="{DynamicResource AccentBrush}" Margin="1,0,0,0" />
                         </StackPanel>
+                        <!-- v1.45 the shelf switch: VN Library | Game Shelf. A / Enter / F2 switches; a click on a name picks that shelf. -->
+                        <Button x:Name="TvShelfSwitch" Tag="shelf" Style="{StaticResource TvButton}" Height="56" Padding="5,0" Margin="22,0,0,0" VerticalAlignment="Center"
+                                AutomationProperties.Name="Shelf switch">
+                            <StackPanel Orientation="Horizontal">
+                                <Border x:Name="TvShelfVnPart" CornerRadius="21" Padding="16,7,18,8" Background="Transparent">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE736;" FontSize="18" Margin="0,2,9,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="VN Library" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="TvShelfGamesPart" CornerRadius="21" Padding="16,7,18,8" Margin="4,0,0,0" Background="Transparent">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE7FC;" FontSize="18" Margin="0,2,9,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Game Shelf" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Button>
                         <Rectangle x:Name="TvBrandRule" Width="1" Height="44" Fill="#2EFFFFFF" Margin="36,0,24,0" />
                         <!-- v1.27 five top-level pages; LB / RB step through them. The bumper glyph sits on the tab each bumper goes to. -->
                         <StackPanel x:Name="TvTabs" Orientation="Horizontal" VerticalAlignment="Center">
