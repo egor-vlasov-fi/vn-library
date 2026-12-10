@@ -135,6 +135,7 @@ public partial class MainWindow
                 : $"{_gdoc.Want.Count} saved · {linked} installed. A opens Details, where a saved game can be linked to its executable.";
             _gsBar.Children.Add(GsBarButton("Search the catalog", MenuGlyphs.Search, "gsfind", () => { GoTvTab(TvTab.Discover, "Want to play › Search"); FocusGsSearch(); }, primary: _gdoc.Want.Count == 0));
             _gsBar.Children.Add(GsBarButton("Add by hand…", MenuGlyphs.Edit, "gsmanual", () => AddManualWantGame("Want to play")));
+            _gsBar.Children.Add(GsBarButton(_gsSyncRunning ? "Syncing…" : "Sync from phone", MenuGlyphs.Phone, "gssync", () => _ = GameShelfSyncNowAsync("Want to play › Sync from phone"))); // v1.46
             foreach (var w in _gdoc.Want)
             {
                 var entry = GameShelfRules.EntryFor(w, GameVms.Select(v => v.Model), _gdoc.Meta);
@@ -152,9 +153,11 @@ public partial class MainWindow
                 : _gsResults.Count == 0 ? $"Nothing found for “{_gsQuery}”. Try another spelling, or add the game by hand."
                 : $"{_gsResults.Count} result{(_gsResults.Count == 1 ? "" : "s")} for “{_gsQuery}”. Games that share a title show their year.";
             var host = new Grid { Width = 620, Height = 62, Margin = new Thickness(0, 0, 14, 0) };
-            if (_gsSearch!.Parent is Panel old) old.Children.Remove(_gsSearch);
+            bool hadFocus = _gsSearch!.IsKeyboardFocusWithin; // v1.46 moving the box to the new bar drops its focus: give it back
+            if (_gsSearch.Parent is Panel old) old.Children.Remove(_gsSearch);
             _gsSearch.Text = _gsQuery;
             host.Children.Add(_gsSearch);
+            if (hadFocus) FocusGsSearch();
             var icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = MenuGlyphs.Search, FontSize = 22, Margin = new Thickness(20, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
             icon.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
             host.Children.Add(icon);
@@ -320,7 +323,10 @@ public partial class MainWindow
         BuildGsPage();
         Dispatcher.BeginInvoke(() =>
         {
-            if (!GsPageShown || OverlayOpen || GsDetailsOpen) return;
+            if (!GsPageShown || OverlayOpen || GsDetailsOpen || OskOpen) return;
+            // v1.46 results take focus only from the search bar (or nowhere): not from a card or button the user has moved to.
+            var now = PadNavigator.FocusOf(this) as FrameworkElement;
+            if (now is not null && _gsRoot!.IsAncestorOf(now) && now.IsVisible && now.Tag is not ("gssearch" or "gsgo")) return;
             if (GsCardButtons().FirstOrDefault() is { } first) { PadNavigator.SetFocus(first); GsRevealCard(first); }
             else FocusGsSearch();
             QueueTvHints();
@@ -352,7 +358,7 @@ public partial class MainWindow
         switch (cmd)
         {
             case NavCommand.Accept when f is TextBox:
-                AskName("Search games", _gsSearch!.Text, "Search", q => { _gsSearch.Text = q; RunGsSearch(q, "keyboard on screen"); }, FocusGsSearch, maxLength: 120, freeText: true);
+                AskName("Search games", _gsSearch!.Text, "Search", q => { _gsSearch.Text = q; FocusGsSearch(); RunGsSearch(q, "keyboard on screen"); }, FocusGsSearch, maxLength: 120, freeText: true);
                 break;
             case NavCommand.Accept:
                 PadNavigator.Activate(f!);
@@ -438,8 +444,20 @@ public partial class MainWindow
     {
         if (!GsPageShown) return;
         if (GsFocusedCard() is { } fc && _gsTab is { } t) _gsFocusId[t] = fc.Id;
+        // v1.46 a sync (or a cover filled in) rebuilds the page under the user: focus stays where it was. A header button
+        // (Sync from phone) or the keyboard keeps it; a bar button gets the same button back; a card the same card.
+        var before = PadNavigator.FocusOf(this) as FrameworkElement;
+        bool inPage = before is not null && _gsRoot!.IsAncestorOf(before);
+        string? barTag = inPage && before!.Tag is string tg && tg != "gscard" ? tg : null;
         BuildGsPage();
         UpdateWishlistButtons();
-        Dispatcher.BeginInvoke(() => { if (GsPageShown && !OverlayOpen && !GsDetailsOpen) GsRestoreFocus(null); }, DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!GsPageShown || OverlayOpen || GsDetailsOpen || OskOpen) return;
+            if (!inPage && PadNavigator.FocusOf(this) is FrameworkElement { IsVisible: true }) return; // focus was elsewhere: leave it
+            if (barTag is "gssearch" && _gsSearch is { IsVisible: true }) { PadNavigator.SetFocus(_gsSearch); QueueTvHints(); return; }
+            if (barTag is not null && _gsBar!.Children.OfType<Button>().FirstOrDefault(x => x.Tag as string == barTag) is { } same) { PadNavigator.SetFocus(same); QueueTvHints(); return; }
+            GsRestoreFocus(null);
+        }, DispatcherPriority.Loaded);
     }
 }

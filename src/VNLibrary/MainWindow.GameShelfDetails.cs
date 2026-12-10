@@ -365,9 +365,9 @@ public partial class MainWindow
             var target = vm;
             var cat = FindMeta(vm.Id)?.CatalogId;
             rows.Add(new SheetRow(null, false, vm.Title, false, $"Link to {vm.Title}", () => { _ = LinkWantToEntry(id, target, "Details › Link a game in your library").ContinueWith(_ => { if (GsDetailsOpen) { _gd = new GdSubject { Id = id, EntryId = target.Id }; RenderGsDetails(); } }, TaskScheduler.FromCurrentSynchronizationContext()); })
-                { Glyph = "", Note = cat is null ? (EditionLabels.IsGeneric(vm.Edition) ? "Not matched" : vm.Edition) : $"Has {GameIds.SourceName(cat)} details", Key = vm.Id.ToString() });
+                { Glyph = "", Sub = cat is null ? (EditionLabels.IsGeneric(vm.Edition) ? "Not matched" : vm.Edition) : $"Has {GameIds.SourceName(cat)} details", Key = vm.Id.ToString() });
         }
-        OpenTvSheet("Link a game in your library", "The saved game and the library game become one; nothing is added", rows, anchor, "game link entry", width: TvMenuWidth);
+        OpenTvSheet("Link a game in your library", "The saved game and the library game become one; nothing is added", rows, anchor, "game link entry", width: TvMenuWidth + 120); // v1.46 wider: long titles wrap less
     }
 
     /// <summary>Match a library game: search with its title (edition left out), pick a result, or enter details by hand.</summary>

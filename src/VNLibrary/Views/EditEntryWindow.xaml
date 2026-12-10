@@ -22,7 +22,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel>
                         <TextBlock Text="Title" Style="{StaticResource FieldLabel}" />
-                        <TextBox x:Name="TitleBox" />
+                        <TextBox x:Name="TitleBox" TextWrapping="Wrap" MaxLines="3" AcceptsReturn="False" VerticalContentAlignment="Top" /><!-- v1.46 a long title wraps instead of scrolling out of sight -->
                     </StackPanel>
                     <StackPanel Grid.Column="2">
                         <TextBlock Text="Edition" Style="{StaticResource FieldLabel}" />

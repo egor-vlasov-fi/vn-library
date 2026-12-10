@@ -73,7 +73,7 @@ public partial class MainWindow
     /// <summary>Back from the header to the page, where it was.</summary>
     private void LeaveTvHeader(string how)
     {
-        RestoreTvFocus(_tvFocus is { Part: "settings" or "desktop" or "window" or "profile" } ? null : _tvFocus);
+        RestoreTvFocus(_tvFocus is { Part: "settings" or "desktop" or "window" or "profile" or "phonesync" } ? null : _tvFocus);
         if (PadNavigator.FocusOf(this) is FrameworkElement f && InTvHeader(f)) FocusTvGame(null, "cover");
         Log.Info($"TV header: {how} → {PadNavigator.DescribeFocus(this)}");
         QueueTvHints();

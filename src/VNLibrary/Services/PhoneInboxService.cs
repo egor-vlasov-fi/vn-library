@@ -127,25 +127,31 @@ public static class PhoneInbox
     /// full sync runs. A Want to read list changed on this PC is shared with the phone (once it has been quiet for a few seconds).
     /// Returns the sync's result when one ran.
     /// </summary>
-    public static async Task<InboxSyncResult?> CheckAsync()
+    /// <remarks>v1.46 one /v1/health request for VN Library and Game Shelf both (before: one each); the answer carries what
+    /// Game Shelf needs and whether the check failed (the caller backs off), instead of hiding failures.</remarks>
+    public static async Task<PhoneCheck?> CheckAsync()
     {
         if (Syncing || Connection is not { } c) return null;
-        (int Open, int Changes)? waiting;
+        InboxHealth health;
         Syncing = true;
         try
         {
             using var api = new InboxHttpApi(c);
-            waiting = await api.WaitingAsync(CancellationToken.None);
-            if (waiting is not { Open: > 0 } and not { Changes: > 0 } && _wantDirtyUtc is { } d && DateTime.UtcNow - d > TimeSpan.FromSeconds(5))
+            health = await api.HealthAsync(CancellationToken.None);
+            if (health is { Open: 0, Changes: 0 } && _wantDirtyUtc is { } d && DateTime.UtcNow - d > TimeSpan.FromSeconds(5))
                 await ShareWantAsync(api, force: false);
         }
         catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
-            return null; // offline: the next check tries again (quietly)
+            return new PhoneCheck(null, null, ex); // offline or refused: the caller waits longer before the next check
         }
         finally { Syncing = false; }
-        return waiting is { Open: > 0 } or { Changes: > 0 } ? await SyncAsync("phone changes waiting") : null;
+        var synced = health.Open > 0 || health.Changes > 0 ? await SyncAsync("phone changes waiting") : null;
+        return new PhoneCheck(synced, health.GameOps, null);
     }
+
+    /// <summary>v1.46 a check's outcome: the VN sync it ran (if any), Game Shelf operations waiting (null: unknown or an old service), a failure.</summary>
+    public sealed record PhoneCheck(InboxSyncResult? Synced, int? GameOps, Exception? Failure);
 
     // ---------- v1.43 Recently removed (one history for the phone and this PC) ----------
 

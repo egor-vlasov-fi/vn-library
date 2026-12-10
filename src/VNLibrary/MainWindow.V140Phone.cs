@@ -25,9 +25,12 @@ public partial class MainWindow
         // v1.42 while VN Library runs: a cheap check every 45 s (adds or removals waiting → sync; Want to read changed here → the
         // phone gets the new list), so changes from the phone arrive without a restart
         Wishlist.Changed += PhoneInbox.WantChanged;
-        var check = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(45) };
-        check.Tick += (_, _) => _ = CheckPhoneAsync();
-        check.Start();
+        // v1.46 the check runs on a schedule that follows use (PhonePollPolicy: 5 s with the launcher in front, slower in the
+        // background, idle or during a game, backing off when offline or rate-limited) instead of a fixed 45 s
+        _phonePoll = new DispatcherTimer(DispatcherPriority.Background);
+        _phonePoll.Tick += (_, _) => { _phonePoll.Stop(); _ = CheckPhoneAsync(); };
+        Activated += (_, _) => { if (PhoneInbox.Connected && _phoneNextUtc - DateTime.UtcNow > TimeSpan.FromSeconds(3)) SchedulePhoneCheck(TimeSpan.FromSeconds(1), "window activated"); };
+        SchedulePhoneCheck(PhonePollPolicy.Background, "start-up"); // the start-up sync below runs first
         if (!PhoneInbox.Connected) return;
         // at start-up, quietly after the first screen is up (the network may still be connecting)
         var t = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(2.5) };
@@ -35,11 +38,45 @@ public partial class MainWindow
         t.Start();
     }
 
+    private DispatcherTimer? _phonePoll;
+    private DateTime _phoneNextUtc = DateTime.MaxValue;
+    private int _phoneFailures;
+    private TimeSpan? _phoneRetryAfter;
+    private bool _phoneChecking;
+    private TimeSpan _phoneLastInterval;
+
+    /// <summary>v1.46 the next phone check, after <paramref name="after"/> or what the policy says now.</summary>
+    private void SchedulePhoneCheck(TimeSpan? after = null, string? why = null)
+    {
+        if (_phonePoll is null) return;
+        var since = TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - WindowActivation.LastInputTick()));
+        bool game = S.ActiveSession is { HasEnded: false };
+        bool active = IsActive || (DebugHooks && Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_ASSUME_ACTIVE") == "1"); // verification: the isolated test window is never active
+        var next = after ?? PhonePollPolicy.Next(WindowState == WindowState.Minimized, game, active, since, _phoneFailures, _phoneRetryAfter);
+        _phonePoll.Stop();
+        _phonePoll.Interval = next;
+        _phoneNextUtc = DateTime.UtcNow + next;
+        _phonePoll.Start();
+        if (why is not null || next != _phoneLastInterval)
+            Log.Info($"Add from phone: next check in {next.TotalSeconds:0.#} s ({why ?? (_phoneRetryAfter is not null ? "rate-limited" : _phoneFailures > 0 ? $"{_phoneFailures} failed" : game ? "game running" : active ? "in use" : "background/idle")})");
+        _phoneLastInterval = next;
+    }
+
     private async Task CheckPhoneAsync()
     {
-        if (!PhoneInbox.Connected) return;
-        if (await PhoneInbox.CheckAsync() is { } r) ReportPhoneSync(r, quietWhenNothing: true);
-        await CheckGamePhoneAsync(); // v1.45 Game Shelf's own changes (own endpoints)
+        if (_phoneChecking) return;
+        _phoneChecking = true;
+        try
+        {
+            if (!PhoneInbox.Connected) return;
+            if (await PhoneInbox.CheckAsync() is not { } chk) return; // a sync is already running: just check again later
+            if (chk.Failure is InboxRateLimitedException rl) { _phoneFailures++; _phoneRetryAfter = rl.RetryAfter ?? TimeSpan.FromMinutes(1); }
+            else if (chk.Failure is not null) { _phoneFailures++; _phoneRetryAfter = null; if (_phoneFailures == 1) Log.Info($"Add from phone: check failed ({chk.Failure.Message}); backing off"); }
+            else { if (_phoneFailures > 0) Log.Info("Add from phone: the inbox answers again"); _phoneFailures = 0; _phoneRetryAfter = null; }
+            if (chk.Synced is { } r) ReportPhoneSync(r, quietWhenNothing: true);
+            if (chk.Failure is null) await CheckGamePhoneAsync(chk.GameOps); // v1.45 Game Shelf's own changes (own endpoints)
+        }
+        finally { _phoneChecking = false; SchedulePhoneCheck(); }
     }
 
     private async Task SyncPhoneAsync(string how, bool quietWhenNothing = false)

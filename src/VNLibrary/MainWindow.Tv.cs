@@ -61,7 +61,8 @@ public partial class MainWindow
         // TV Mode is sized for the couch at every resolution; the desktop Text size setting would push it off screen.
         TextScale.SetExclude(TvRoot, true);
         TvLibraryList.ItemsSource = _tvLibrary;
-        PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot)) && !TvControllerHost.IsAncestorOf(fe) && !TvDiscoverHost.IsAncestorOf(fe); // v1.24 (Pick something is outside TvRoot and uses the shared halo): the desktop form on the controller page uses the shared halo
+        PadNavigator.OwnsFocusVisual = fe => _tv && (TvRoot.IsAncestorOf(fe) || ReferenceEquals(fe, TvRoot)) && !TvControllerHost.IsAncestorOf(fe) && !TvDiscoverHost.IsAncestorOf(fe)
+            || _tv && _osk?.IsAncestorOf(fe) == true; // v1.46 the keyboard's keys draw their own ring (the halo doubled it, offset by the entrance); v1.24 (Pick something is outside TvRoot and uses the shared halo): the desktop form on the controller page uses the shared halo
         InitTvPolish();
         InitLighting(); // v1.38
         InitTvPointer();
@@ -673,7 +674,7 @@ public partial class MainWindow
             FocusQueue(key.Value.Id, qp); // v1.18: by row id, so a deleted game's row is found too
             return;
         }
-        if (_tvPage == LibraryPage.WantToRead && key is not { Part: "desktop" or "settings" or "window" })
+        if (_tvPage == LibraryPage.WantToRead && key is not { Part: "desktop" or "settings" or "window" or "phonesync" })
         {
             // v1.23: back to the shown work's poster (or its panel button it was on).
             if (key is { Part: "wsort" } && TvWantSortButton.IsVisible) { PadNavigator.SetFocus(TvWantSortButton); OnTvFocus(TvWantSortButton); return; } // v1.36
@@ -854,6 +855,7 @@ public partial class MainWindow
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (Keyboard.FocusedElement is TextBox wtb && WantSearchKey(wtb, key)) return true; // v1.40 Search saved / Search VNDB fields
         if (Keyboard.FocusedElement is TextBox gtb && GsSearchKey(gtb, key)) return true; // v1.45 game catalog search
+        if (key == Key.F5 && GamesActive && !OskOpen) { _ = GameShelfSyncNowAsync("F5"); return true; } // v1.46 Sync from phone
         if (key == Key.F2 && !OskOpen && !TvSheetOpen) { SwitchShelf(GamesActive ? Core.Games.Shelf.Vn : Core.Games.Shelf.Games, "F2"); return true; } // v1.45
         if (GsDetailsOpen && !TvSheetOpen && GsDetailsKey(e)) return true; // v1.45
         if (Keyboard.FocusedElement is TextBox tb && ReferenceEquals(tb, TvSearchBox))

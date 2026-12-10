@@ -130,7 +130,7 @@ public partial class MainWindow
         {
             mem.Tab = CurrentTvTab; mem.Known = true;
             // the page's focus, never a header button (Down from the header comes back to it)
-            mem.Focus = GsPageShown ? (null, "gspage") : TvFocusKey() is { } k && !InTvHeader(focusNow) && k.Part is not ("shelf" or "settings" or "desktop" or "window" or "profile") ? k : _tvFocus;
+            mem.Focus = GsPageShown ? (null, "gspage") : TvFocusKey() is { } k && !InTvHeader(focusNow) && k.Part is not ("shelf" or "settings" or "desktop" or "window" or "profile" or "phonesync") ? k : _tvFocus;
         }
         var next = _shelfMem[to];
         // decided before anything is swapped: the pages refreshed below would otherwise remember this shelf's tab as the other's
@@ -211,6 +211,7 @@ public partial class MainWindow
         TvTabWishlistText.Text = g ? "Want to play" : "Want to read";
         AutomationProperties.SetName(TvTabWishlist, g ? "TV Want to play" : "TV Want to read");
         AutomationProperties.SetName(TvAddButton, g ? "Add a game" : "Add a novel");
+        TvPhoneSyncButton.Visibility = g ? Visibility.Visible : Visibility.Collapsed; // v1.46
         if (_tv) FitTvHeader();
 
         static void SetShelfPart(Border part, bool on)

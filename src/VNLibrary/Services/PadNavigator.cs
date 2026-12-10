@@ -484,8 +484,12 @@ public sealed class PadNavigator
     }
 
     /// <summary>Focus a control (logical focus when its window isn't active, so it gets keyboard focus on activation).</summary>
+    /// <summary>v1.46 may refuse a focus move (the on-screen keyboard keeps focus on its keys while it is open).</summary>
+    public static Func<FrameworkElement, bool>? FocusGate { get; set; }
+
     public static void SetFocus(FrameworkElement e)
     {
+        if (FocusGate?.Invoke(e) == false) return;
         var w = Window.GetWindow(e);
         if (w is null || w.IsActive) { if (e.Focus() || w is null) return; } // v1.20: fall through when keyboard focus can't move
         FocusManager.SetFocusedElement(FocusManager.GetFocusScope(e) ?? w, e);

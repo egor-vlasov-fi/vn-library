@@ -83,10 +83,13 @@ public partial class MainWindow
         _tvSheetBack = back;
         _tvSheetOnCancel = onCancel;
         TvSheetTitle.Text = title;
+        TvSheetTitle.ToolTip = title;
+        TvSheetFullName.Visibility = Visibility.Collapsed;
         TvSheetSubtitle.Text = subtitle;
         TvSheetSubtitle.Visibility = subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvSheetRows.Children.Clear();
         _tvSheetShortcuts.Clear();
+        _sheetLabels.Clear();
         TvSheetScroll.ScrollToTop();
         Button? focus = null, keyed = null;
         bool firstHeading = true;
@@ -114,8 +117,10 @@ public partial class MainWindow
                 : r.ShowIcon ? new StatusIcon { Status = r.Icon, Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center }
                 : new Border { Width = 40, Height = 40 };
             grid.Children.Add(icon);
+            // v1.46 a long name wraps to a second line (the row grows); past two lines it ends in … and the full name shows under the list
             var label = new TextBlock { Text = r.Label, FontSize = 28, FontWeight = r.Saved || r.Primary ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(22, 0, 12, 2),
-                VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC"), TextTrimming = TextTrimming.CharacterEllipsis };
+                VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC"), TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap, LineHeight = 35, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, MaxHeight = 72 };
             if (r.Sub is { Length: > 0 } subText)
             {
                 // v1.44.1 two lines: the label keeps its full width, the detail (an artwork's title, a date) goes under it
@@ -125,14 +130,15 @@ public partial class MainWindow
                 lines.Children.Add(new TextBlock { Text = subText, FontSize = 21, Margin = new Thickness(0, 2, 0, 0), Foreground = (Brush)FindResource("T_FFEADFD9"), TextTrimming = TextTrimming.CharacterEllipsis });
                 Grid.SetColumn(lines, 1);
                 grid.Children.Add(lines);
-                row.Height = 100;
+                row.Height = double.NaN; row.MinHeight = 100; row.Padding = new Thickness(0, 10, 0, 10);
             }
             else
             {
                 Grid.SetColumn(label, 1);
                 grid.Children.Add(label);
             }
-            if (r.Thumb is not null || r.ThumbImage is not null) row.Height = r.ThumbShape == SheetThumb.Wide ? 100 : 104;
+            if (r.Thumb is not null || r.ThumbImage is not null) { row.Height = double.NaN; row.MinHeight = r.ThumbShape == SheetThumb.Wide ? 100 : 104; }
+            else if (r.Sub is not { Length: > 0 }) { row.Height = double.NaN; row.MinHeight = 78; row.Padding = new Thickness(0, 8, 0, 8); } // v1.46 grows for a second line
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (r.Note is { Length: > 0 } note)
                 right.Children.Add(new TextBlock { Text = note, FontSize = 22, Margin = new Thickness(0, 0, r.Opens || r.Saved ? 14 : 0, 1), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFEADFD9") });
@@ -170,6 +176,11 @@ public partial class MainWindow
             row.Click += (_, _) => { if (opens) choose(); else CloseTvSheet("chosen", choose); };
             System.Windows.Automation.AutomationProperties.SetName(row, r.AutomationName + (r.Saved ? $" ({r.SavedText.ToLowerInvariant()})" : ""));
             row.GotKeyboardFocus += (_, _) => row.BringIntoView(new Rect(0, -26, row.ActualWidth, row.ActualHeight + 52)); // v1.24: with its glow
+            var fullLabel = r.Label;
+            _sheetLabels[row] = (label, fullLabel);
+            row.GotFocus += (_, _) => ShowSheetFullName(label, fullLabel); // logical focus too (an inactive window)
+            row.LostFocus += (_, _) => ShowSheetFullName(null, null);
+            row.MouseEnter += (_, _) => ShowSheetFullName(label, fullLabel);
             TvSheetRows.Children.Add(row);
             if (r.Shortcut is { } shortcut && r.Enabled) _tvSheetShortcuts[shortcut.Pad] = row; // v1.25: the badge's button really works
             if (r.Saved && r.Enabled) focus ??= row;
@@ -179,8 +190,30 @@ public partial class MainWindow
         TvSheet.Visibility = Visibility.Visible;
         if (Animate && !quiet) PanelEntrance(TvSheetCard, wasOpen ? 120 : 150, wasOpen ? 6 : 14); // v1.25: same entrance as every TV panel (a sub-page: shorter)
         var first = keyed ?? focus ?? TvSheetRows.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled);
-        Dispatcher.BeginInvoke(() => { FitTvSheet(); if (first is not null) PadNavigator.SetFocus(first); QueueTvHints(); }, DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(() => { FitTvSheet(); if (first is not null) PadNavigator.SetFocus(first); if (first is not null && _sheetLabels.TryGetValue(first, out var fl)) ShowSheetFullName(fl.Label, fl.Full); else ShowSheetFullName(null, null); QueueTvHints(); }, DispatcherPriority.Loaded);
         Log.Info($"TV sheet '{name}' opened: {rows.Count(x => !x.Heading)} rows, saved {rows.FirstOrDefault(r => r.Saved)?.Label ?? "none"}; focus on {(keyed is not null ? $"'{focusKey}'" : focus is null ? "the first row" : "the saved row")}");
+    }
+
+    /// <summary>
+    /// v1.46 the full name under the list when the focused row's label (or else the sheet's title) is cut short: the predictable
+    /// fallback for an exceptionally long title. Nothing shows while everything fits.
+    /// </summary>
+    private readonly Dictionary<Button, (TextBlock Label, string Full)> _sheetLabels = new();
+
+    private void ShowSheetFullName(TextBlock? label, string? full)
+    {
+        string? text = label is not null && full is not null && IsCut(label) ? full : IsCut(TvSheetTitle) ? TvSheetTitle.Text : null;
+        TvSheetFullName.Text = text ?? "";
+        TvSheetFullName.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+
+        static bool IsCut(TextBlock t)
+        {
+            if (t.ActualWidth <= 0 || string.IsNullOrEmpty(t.Text)) return false;
+            var probe = new TextBlock { Text = t.Text, FontSize = t.FontSize, FontWeight = t.FontWeight, FontFamily = t.FontFamily, TextWrapping = TextWrapping.Wrap,
+                LineHeight = t.LineHeight, LineStackingStrategy = t.LineStackingStrategy };
+            probe.Measure(new Size(t.ActualWidth, double.PositiveInfinity));
+            return probe.DesiredSize.Height > t.ActualHeight + 1;
+        }
     }
 
     /// <summary>

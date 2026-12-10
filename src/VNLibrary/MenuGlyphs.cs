@@ -18,6 +18,7 @@ internal static class MenuGlyphs
     public const string Edit = "";
     public const string Picture = "";
     public const string Open = "";
+    public const string Phone = "\uE8EA";     // v1.46 Sync from phone
     public const string Shelf = "";      // Game Shelf
     public const string Book = "";       // VN Library
 }

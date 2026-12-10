@@ -2236,6 +2236,14 @@
                                    AutomationProperties.Name="TV location" />
                     </StackPanel>
                     <StackPanel x:Name="TvHeaderRight" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- v1.46 Game Shelf: Sync from phone (also F5, and on Want to play). Shown on Game Shelf only. -->
+                        <Button x:Name="TvPhoneSyncButton" Tag="phonesync" Style="{StaticResource TvButton}" Click="TvPhoneSync_Click" Height="56" FontSize="20" Padding="20,0" Margin="0,0,26,0"
+                                Visibility="Collapsed" AutomationProperties.Name="Sync from phone" ToolTip="Sync from phone (F5): games saved in the Mini App">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="TvPhoneSyncGlyph" Style="{StaticResource Icon}" Text="&#xE8EA;" FontSize="20" Margin="0,1,0,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                <TextBlock x:Name="TvPhoneSyncText" Text="Sync from phone" Margin="12,0,0,0" />
+                            </StackPanel>
+                        </Button>
                         <TextBlock x:Name="TvClock" FontSize="26" Foreground="{DynamicResource T_FFEADFD9}" VerticalAlignment="Center" Margin="0,0,30,0" />
                         <!-- v1.43 My Profile (local): the avatar, or the name's initial on the accent colour -->
                         <Button x:Name="TvProfileButton" Tag="profile" Style="{StaticResource TvAvatarButton}" Click="TvProfile_Click" Width="56" Height="56" Margin="0,0,22,0"
@@ -3669,7 +3677,9 @@
                             Background="{DynamicResource T_F51D1518}" BorderBrush="{DynamicResource T_40F2A488}" BorderThickness="1.5">
                         <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="8" Direction="270" Opacity="0.55" Color="Black" /></Border.Effect>
                         <StackPanel>
-                            <TextBlock x:Name="TvSheetTitle" FontSize="36" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            <!-- v1.46 a long title wraps (up to three lines, then …; the full name is its tooltip and the line under the rows) -->
+                            <TextBlock x:Name="TvSheetTitle" FontSize="36" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                       LineHeight="44" LineStackingStrategy="BlockLineHeight" MaxHeight="134" />
                             <TextBlock x:Name="TvSheetSubtitle" FontSize="21" Margin="0,6,0,22" TextWrapping="Wrap" Foreground="{DynamicResource T_FFEADFD9}" />
                             <!-- v1.44.1 a picture shown before a choice is applied (the avatar's round crop) -->
                             <ContentControl x:Name="TvSheetPreview" Visibility="Collapsed" Focusable="False" IsTabStop="False" Margin="0,0,0,24" HorizontalAlignment="Center" />
@@ -3678,6 +3688,9 @@
                                      scroller clips to its content area, so the room is the rows' own margin -->
                                 <StackPanel x:Name="TvSheetRows" Margin="26,26,26,16" AutomationProperties.Name="Choices" />
                             </ScrollViewer>
+                            <!-- v1.46 the focused row's (or the title's) full name when it is too long to show whole -->
+                            <TextBlock x:Name="TvSheetFullName" FontSize="21" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{DynamicResource T_FFEADFD9}" Visibility="Collapsed"
+                                       AutomationProperties.Name="Full name" />
                         </StackPanel>
                     </Border>
                 </Grid>

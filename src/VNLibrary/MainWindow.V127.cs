@@ -176,7 +176,7 @@ public partial class MainWindow
             if (room <= 0) return;
             if (Math.Abs(room - _tvHeaderRoom) < 1 && _tvHeaderGlyphs == GlyphKey()) return; // nothing changed
             _tvHeaderRoom = room; _tvHeaderGlyphs = GlyphKey();
-            UIElement[] steps = [TvBrandText, TvSettingsText, TvClock, TvDesktopText];
+            UIElement[] steps = [TvBrandText, TvSettingsText, TvClock, TvDesktopText, TvPhoneSyncText, TvWindowButton, TvDesktopButton]; // v1.46 then whole buttons with other routes: Window (≡ Menu anywhere), Desktop Mode (B › Exit TV Mode, F11); before, at 1080p Large it was cut off the edge // v1.46 the sync label goes last (its phone icon stays)
             foreach (var s in steps) s.Visibility = Visibility.Visible;
             TvBrandRule.Margin = new Thickness(36, 0, 24, 0);
             int hidden = 0;

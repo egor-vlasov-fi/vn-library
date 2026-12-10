@@ -293,6 +293,17 @@ public sealed class InboxHttpApi : IInboxApi, IDisposable
         catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
     }
 
+    /// <summary>v1.46 the whole /v1/health answer in one request (VN and Game Shelf); throws <see cref="InboxRateLimitedException"/> on 429.</summary>
+    public async Task<InboxHealth> HealthAsync(CancellationToken ct)
+    {
+        using var r = await _http.GetAsync("v1/health", ct);
+        if (r.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+            throw new InboxRateLimitedException(r.Headers.RetryAfter?.Delta ?? (r.Headers.RetryAfter?.Date is { } d ? d - DateTimeOffset.UtcNow : null));
+        Ensure(r);
+        var n = JsonNode.Parse(await r.Content.ReadAsStringAsync(ct));
+        return new InboxHealth(n?["open"]?.GetValue<int>() ?? 0, n?["changes"]?.GetValue<int>() ?? 0, n?["gameOps"]?.GetValue<int>());
+    }
+
     public async Task<(int Open, int Changes)?> WaitingAsync(CancellationToken ct)
     {
         using var r = await _http.GetAsync("v1/health", ct);

@@ -385,6 +385,7 @@ public partial class MainWindow
                 _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
                 "window" => "Window menu",
                 "profile" => "My Profile", // v1.43
+                "phonesync" or "gssync" => _gsSyncRunning ? null : "Sync from phone", // v1.46
                 _ when IsTvTabButton(f) => TvTabOrder.First(t => ReferenceEquals(TvTabButton(t), f)) is var ft && ft == CurrentTvTab ? null : $"Open {TvTabName(ft)}", // v1.27
                 _ => null,
             };

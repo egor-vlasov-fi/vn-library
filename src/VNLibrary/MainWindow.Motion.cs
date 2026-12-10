@@ -73,7 +73,10 @@ public partial class MainWindow
         el.BeginAnimation(OpacityProperty, fade);
         var (tt, st) = MotionTransforms(el);
         tt.BeginAnimation(TranslateTransform.XProperty, null);
-        tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, rise), 0, dur) { EasingFunction = MotionEase });
+        var rising = new DoubleAnimation(Motion.Offset(level, rise), 0, dur) { EasingFunction = MotionEase };
+        // v1.46 adorners (the controller halo) are placed by layout and don't follow a render transform: re-place them once the panel lands.
+        rising.Completed += (_, _) => System.Windows.Documents.AdornerLayer.GetAdornerLayer(el)?.Update();
+        tt.BeginAnimation(TranslateTransform.YProperty, rising);
         double s0 = Motion.EntranceScale(level);
         var sa = s0 >= 1 ? null : new DoubleAnimation(s0, 1, dur) { EasingFunction = MotionEase };
         st.BeginAnimation(ScaleTransform.ScaleXProperty, sa);
