@@ -110,6 +110,15 @@ public partial class MainWindow
     private void InitGamePhone()
     {
         GameWantChanged += () => _gameWantDirty = true;
+        // v1.47 IGDB through the phone inbox service (it holds IGDB's credentials); without a connection the keyless sources answer
+        S.Catalog.Remote = () => PhoneInbox.Connection;
+    }
+
+    /// <summary>v1.47 matched library games with their titles (for the phone's "In Game Shelf" and for never adding one twice).</summary>
+    private List<(GameEntryMeta Meta, string Title)> MatchedLibrary()
+    {
+        var titles = GameModels.ToDictionary(e => e.Id, e => e.Title);
+        return _gdoc.Meta.Where(m => m.CatalogId is not null && titles.ContainsKey(m.EntryId)).Select(m => (m, titles[m.EntryId])).ToList();
     }
 
     /// <summary>The regular check (v1.46: given the count from the shared /v1/health answer, no request of its own): a sync only
@@ -157,9 +166,10 @@ public partial class MainWindow
             }
             int applied = 0;
             var added = new List<string>();
+            var library = MatchedLibrary();
             foreach (var op in ops)
             {
-                var (result, note) = GameInboxRules.Apply(op, _gdoc.Want, DateTime.UtcNow);
+                var (result, note) = GameInboxRules.Apply(op, _gdoc.Want, DateTime.UtcNow, library); // v1.47 a game already here is "present"
                 if (result == "applied" && op.Action == "add" && GameWant(op.GameId) is { } w)
                 {
                     w.EntryId = GameEntryFor(w.Id)?.Id; // already in the library (matched): linked, never added twice
@@ -178,8 +188,8 @@ public partial class MainWindow
                 _vm.SetStatus(applied == 1 ? "Want to play: 1 change from your phone." : $"Want to play: {applied} changes from your phone.");
                 foreach (var id in added.Where(i => !GameIds.IsManual(i))) _ = FillPhoneWantAsync(id); // details and pictures cached for offline Details
             }
-            var snap = GameInboxRules.Snapshot(_gdoc.Want, w => GameShelfRules.EntryFor(w, GameModels, _gdoc.Meta) is not null, DateTime.UtcNow);
-            var sig = snap["items"]!.ToJsonString();
+            var snap = GameInboxRules.Snapshot(_gdoc.Want, w => GameShelfRules.EntryFor(w, GameModels, _gdoc.Meta) is not null, DateTime.UtcNow, MatchedLibrary());
+            var sig = snap["items"]!.ToJsonString() + snap["library"]?.ToJsonString();
             if (force || _gameWantDirty || sig != _gameSharedSig)
             {
                 if (await api.PutWantAsync(snap, CancellationToken.None)) { _gameSharedSig = sig; _gameWantDirty = false; Log.Info($"Game Shelf phone: Want to play shared ({_gdoc.Want.Count} game(s))"); }

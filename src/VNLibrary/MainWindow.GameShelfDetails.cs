@@ -118,7 +118,7 @@ public partial class MainWindow
     // ---------- open / close ----------
 
     private void OpenGsDetailsForCard(GsCard c, FrameworkElement? from, string how) =>
-        OpenGsDetails(new GdSubject { Id = c.Id, Hit = c.Hit, Card = c, EntryId = (GameEntryFor(c.Id) ?? c.Hit?.AlsoIds.Select(GameEntryFor).FirstOrDefault(x => x is not null))?.Id }, from, how);
+        OpenGsDetails(new GdSubject { Id = c.Id, Hit = c.Hit, Card = c, EntryId = GameEntryForHit(c.Id, c.Hit)?.Id }, from, how); // v1.47 any id, or title + year
 
     private void OpenGsDetailsForEntry(EntryViewModel vm, FrameworkElement? from, string how, Action? back = null) =>
         OpenGsDetails(new GdSubject { EntryId = vm.Id, Id = FindMeta(vm.Id)?.CatalogId }, from, how, back);
@@ -193,10 +193,12 @@ public partial class MainWindow
         if (year is int y && !(kindText?.StartsWith(y.ToString()) ?? false)) sub.Add(y.ToString()); // "2001 survival horror video game…" already says it
         if (kindText is { Length: > 0 } kind) sub.Add(kind);
         if (info?.Developer is { Length: > 0 } dev && !sub.Any(x => x.Contains(dev, StringComparison.OrdinalIgnoreCase))) sub.Add(dev);
+        if (info?.Platforms is { Count: > 0 } plats) sub.Add(string.Join(", ", plats.Take(6))); // v1.47 IGDB's platforms
         _gdSub!.Text = string.Join("  ·  ", sub);
         _gdSource!.Text = id is null ? "Not matched to the catalog yet: Match to catalog finds its details."
             : GameIds.IsManual(id) ? "Details entered by you."
-            : $"Details from {GameIds.SourceName(id)}{(info?.SteamAppId is int app && !id.StartsWith("steam:") ? $" (Steam store page {app})" : "")}{(info is not null ? $", saved on this PC {info.FetchedUtc.ToLocalTime():d MMM yyyy}" : "")}.";
+            : $"Details from {GameIds.SourceName(id)}{(info?.SourceUrl is { } su ? $" ({su.Replace("https://www.", "")})" : "")}{(info?.SteamAppId is int app && !id.StartsWith("steam:") ? $" (Steam store page {app})" : "")}{(info is not null ? $", saved on this PC {info.FetchedUtc.ToLocalTime():d MMM yyyy}" : "")}."
+              + (meta is not null && (meta.CoverManual || meta.DescriptionManual || meta.TitleManual) ? " Your own " + string.Join(", ", new[] { meta.TitleManual ? "title" : null, meta.DescriptionManual ? "description" : null, meta.CoverManual ? "cover" : null }.OfType<string>()) + " stays." : "");
         _gdLaunch!.Text = entry is null ? (want is not null ? "On Want to play · not installed" : "")
             : entry.Model.Source == EntrySource.Steam ? $"Launch: Steam (app {entry.Model.SteamAppId})"
             : $"Launch: {entry.Model.ExePath}{(string.IsNullOrWhiteSpace(entry.Model.Arguments) ? "" : $"  {entry.Model.Arguments}")}";
@@ -246,6 +248,8 @@ public partial class MainWindow
             Add(q >= 0 ? $"In Play Next (#{q + 1})" : "Add to Play Next", MenuGlyphs.Queue, "queue", () => { TogglePlayNext(entry, "Game Details"); RenderGsDetails(); });
             Add(entry.IsFavorite ? "Favorite" : "Add to favorites", entry.IsFavorite ? "" : "", "fav", () => { ToggleFavorite(entry); RenderGsDetails(); });
             Add(id is null ? "Match to catalog…" : "Change catalog match…", MenuGlyphs.Search, "match", () => StartGsMatch(entry, "Game Details"), primary: id is null);
+            if (id is not null && !GameIds.IsManual(id)) Add("Refresh details", "\uE72C", "refresh", () => _ = RefreshGd(id)); // v1.47 for library games too
+            if (_gdInfo?.SourceUrl is { } eu) Add("Open on IGDB", MenuGlyphs.Open, "igdb", () => WantOpenUrl(eu, "www.igdb.com"));
             Add("Game settings…", "", "settings", () => EditGame(entry, EditSection.Details, () => { if (GsDetailsOpen) RenderGsDetails(); }));
             Add("Artwork…", MenuGlyphs.Picture, "art", () => EditGame(entry, EditSection.Artwork, () => { if (GsDetailsOpen) RenderGsDetails(); }));
             if (want is not null) Add("Remove from Want to play", MenuGlyphs.Remove, "save", () => { RemoveWantGame(want.Id, "Game Details"); RenderGsDetails(); });
@@ -259,6 +263,7 @@ public partial class MainWindow
         if (want is not null) Add("Remove from Want to play", MenuGlyphs.Remove, "save", () => { RemoveWantGame(want.Id, "Game Details"); RenderGsDetails(); });
         if (GameIds.IsManual(id) || _gdInfo?.CoverFile is null) Add("Choose a cover…", MenuGlyphs.Picture, "cover", () => ChooseWantCover(id));
         if (!GameIds.IsManual(id)) Add("Refresh details", "", "refresh", () => _ = RefreshGd(id));
+        if (_gdInfo?.SourceUrl is { } u) Add("Open on IGDB", MenuGlyphs.Open, "igdb", () => WantOpenUrl(u, "www.igdb.com")); // v1.47 the visible source link
     }
 
     private void BuildGdShots(GameInfo? info)
@@ -310,9 +315,16 @@ public partial class MainWindow
     private async Task RefreshGd(string id)
     {
         _vm.SetStatus("Updating the game's details…");
+        var entry = GdEntry();
         var info = await GameInfoAsync(id, refresh: true);
         _gdInfo = info ?? _gdInfo;
-        _vm.SetStatus(info is null ? "The catalog couldn't be reached. The saved details stay." : $"Updated \"{info.Title}\".");
+        if (info is not null && entry is not null)
+        {
+            // v1.47 a library game takes the fresh details the same way as a match: launch, controller, play history and your own art stay
+            try { ApplyGameMatch(entry, info, "Refresh details"); }
+            catch (InvalidOperationException ex) { Log.Error("Game Shelf: refresh refused", ex); }
+        }
+        else _vm.SetStatus(info is null ? "The catalog couldn't be reached. The saved details stay." : $"Updated \"{info.Title}\".");
         if (GsDetailsOpen) RenderGsDetails();
     }
 

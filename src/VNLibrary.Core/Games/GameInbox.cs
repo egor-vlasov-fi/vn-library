@@ -82,12 +82,20 @@ public static class GameInboxRules
     /// "absent" (a removal of something not there), or "failed" with a note (not a game id this version understands).
     /// A removal never touches a library game: only the saved Want to play item goes.
     /// </summary>
-    public static (string Result, string? Note) Apply(GameInboxOp op, List<GameWantItem> want, DateTime nowUtc)
+    /// v1.47: an add of a game Game Shelf already has (matched library game, by any of its ids or by title and year) or that Want to
+    /// play already holds under another id is "present": nothing is added twice. <paramref name="library"/> gives the matched library
+    /// games and their titles.
+    public static (string Result, string? Note) Apply(GameInboxOp op, List<GameWantItem> want, DateTime nowUtc,
+        IReadOnlyCollection<(GameEntryMeta Meta, string Title)>? library = null)
     {
         var id = GameIds.Normalize(op.GameId);
         if (id is null) return ("failed", "Not a game this VN Library understands");
         switch (op.Action)
         {
+            case "add" when library is not null && GameShelfRules.LibraryGameFor(id, [], op.Title, op.Year, library.Select(l => l.Meta)) is { } has:
+                return ("present", $"Already in Game Shelf as \"{library.First(l => l.Meta == has).Title}\"");
+            case "add" when GameShelfRules.WantFor(id, [], op.Title, op.Year, want) is { } same && same.Id != id:
+                return ("present", $"Already on Want to play as \"{same.Title}\"");
             case "add":
                 var item = new GameWantItem
                 {
@@ -104,8 +112,16 @@ public static class GameInboxRules
 
     /// <summary>What the phone may know of Want to play: id, title, year, cover address, note, installed or not, saved date.
     /// Never a path, argument or setting.</summary>
-    public static JsonObject Snapshot(IEnumerable<GameWantItem> want, Func<GameWantItem, bool> installed, DateTime nowUtc) => new()
+    public static JsonObject Snapshot(IEnumerable<GameWantItem> want, Func<GameWantItem, bool> installed, DateTime nowUtc,
+        IEnumerable<(GameEntryMeta Meta, string Title)>? library = null) => new()
     {
+        // v1.47 matched library games by catalog id (no paths, no settings), so the phone shows them as "In Game Shelf" and never adds
+        // them a second time. Omitted when null (the service then keeps the list it has).
+        ["library"] = library is null ? null : new JsonArray(library.Where(l => l.Meta.CatalogId is not null).Select(l => (JsonNode)new JsonObject
+        {
+            ["gameId"] = GameIds.Normalize(l.Meta.CatalogId), ["also"] = new JsonArray(l.Meta.AlsoIds.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray()),
+            ["title"] = l.Meta.CatalogTitle ?? l.Title, ["year"] = l.Meta.Year,
+        }).ToArray()),
         ["generatedUtc"] = nowUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
         ["items"] = new JsonArray(want.Select(w => (JsonNode)new JsonObject
         {

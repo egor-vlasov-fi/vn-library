@@ -15,11 +15,12 @@ public static class ShelfNames
 
 /// <summary>
 /// v1.45 a catalog identity. One string so it can key files, lists and the phone protocol:
-/// <c>steam:2124490</c>, <c>gog:1141086411</c>, <c>wd:Q752835</c> (Wikidata work, described from Wikipedia), <c>manual:&lt;guid&gt;</c>.
+/// <c>steam:2124490</c>, <c>gog:1141086411</c>, <c>wd:Q752835</c> (Wikidata work, described from Wikipedia), <c>manual:&lt;guid&gt;</c>,
+/// v1.47 <c>igdb:481</c> (IGDB, through the phone inbox service: the primary catalog).
 /// </summary>
 public static class GameIds
 {
-    public const string Steam = "steam", Gog = "gog", Wikidata = "wd", Manual = "manual";
+    public const string Steam = "steam", Gog = "gog", Wikidata = "wd", Manual = "manual", Igdb = "igdb";
 
     public static string Of(string kind, string value) => $"{kind}:{value}";
     public static string NewManual() => Of(Manual, Guid.NewGuid().ToString("N"));
@@ -33,6 +34,7 @@ public static class GameIds
         var value = id[(c + 1)..];
         return kind switch
         {
+            Igdb when int.TryParse(value, out var ig) && ig > 0 => (kind, ig.ToString()),
             Steam when int.TryParse(value, out var n) && n > 0 => (kind, n.ToString()),
             Gog when long.TryParse(value, out var g) && g > 0 => (kind, g.ToString()),
             Wikidata when Regex.IsMatch(value, "^[Qq][0-9]+$") => (kind, value.ToUpperInvariant()),
@@ -51,7 +53,7 @@ public static class GameIds
     /// <summary>Where the metadata says it comes from, for the Details footer.</summary>
     public static string SourceName(string? id) => Split(id)?.Kind switch
     {
-        Steam => "Steam", Gog => "GOG", Wikidata => "Wikipedia / Wikidata", Manual => "Entered by you", _ => "Unknown",
+        Igdb => "IGDB", Steam => "Steam", Gog => "GOG", Wikidata => "Wikipedia / Wikidata", Manual => "Entered by you", _ => "Unknown",
     };
 }
 
@@ -92,6 +94,12 @@ public sealed class GameInfo
     public string? GogId { get; set; }
     public string? WikidataId { get; set; }
     public string? WikipediaTitle { get; set; }
+    /// <summary>v1.47 the platforms the catalog lists ("PS2", "PC", "Series X|S").</summary>
+    public List<string> Platforms { get; set; } = new();
+    /// <summary>v1.47 the game's page at its source (https://www.igdb.com/games/…), shown as a link in Details.</summary>
+    public string? SourceUrl { get; set; }
+    /// <summary>v1.47 other ids of the same game (its Steam / GOG apps from IGDB), so an older match or a phone save is recognised.</summary>
+    public List<string> AlsoIds { get; set; } = new();
     public bool OnPc { get; set; } = true;
     public DateTime FetchedUtc { get; set; } = DateTime.UtcNow;
 
@@ -129,6 +137,13 @@ public sealed class GameEntryMeta
     public bool DescriptionManual { get; set; }
     public bool TitleManual { get; set; }
     public DateTime? MatchedUtc { get; set; }
+    /// <summary>v1.47 the game's other ids: earlier matches (a Wikidata or Steam id before IGDB) and the catalog's store ids.</summary>
+    public List<string> AlsoIds { get; set; } = new();
+    /// <summary>v1.47 the matched catalog title (before an edition label), for recognising the same game under another id.</summary>
+    public string? CatalogTitle { get; set; }
+
+    /// <summary>Every id this library game is known by.</summary>
+    public IEnumerable<string> AllIds() => (CatalogId is null ? AlsoIds : AlsoIds.Prepend(CatalogId)).Select(GameIds.Normalize).OfType<string>().Distinct();
 }
 
 /// <summary>v1.45 title rules for matching local games to the catalog.</summary>

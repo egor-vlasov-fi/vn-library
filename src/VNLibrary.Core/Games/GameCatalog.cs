@@ -16,6 +16,9 @@ namespace VNLibrary.Core.Games;
 /// </list>
 /// IGDB and RAWG need credentials (401 without), PCGamingWiki refuses Cargo queries; none is required. A Wikidata work with a Steam
 /// id is described from Steam (the exact store game). Network work never runs on the UI thread; results are cached by the caller.
+/// <para>v1.47: IGDB is the primary catalog, reached through the phone inbox service (<see cref="Remote"/>), which keeps the Twitch
+/// credentials and the access token and caches IGDB's answers; the launcher never holds an IGDB secret. Without the service, or when
+/// it can't answer, search uses the keyless sources above. English Wikipedia's own (non-free) pictures are never imported.</para>
 /// </summary>
 public sealed class GameCatalog : IDisposable
 {
@@ -30,6 +33,79 @@ public sealed class GameCatalog : IDisposable
     }
 
     public void Dispose() => _http.Dispose();
+
+    // ---------- v1.47 IGDB through the phone inbox service ----------
+
+    /// <summary>The phone inbox connection (URL and the launcher's own token), or null when Add from phone isn't set up.</summary>
+    public Func<Inbox.InboxConnection?>? Remote { get; set; }
+    /// <summary>Who answered the last search: "IGDB", "fallback" (the service's keyless sources) or "local" (this PC's).</summary>
+    public string LastSource { get; private set; } = "local";
+    /// <summary>The service's IGDB state for the last search: ok, no_match, not_configured, invalid_credentials, unavailable; null = not asked.</summary>
+    public string? LastIgdbState { get; private set; }
+
+    /// <summary>IGDB's picture host: the only one remote catalog pictures are downloaded from.</summary>
+    public const string IgdbImages = "https://images.igdb.com/igdb/image/upload/";
+
+    private sealed class RemoteMissing(System.Net.HttpStatusCode code) : Exception($"the service answered {(int)code}") { public System.Net.HttpStatusCode Code { get; } = code; }
+
+    private async Task<JsonNode?> RemoteGet(string pathAndQuery, CancellationToken ct)
+    {
+        if (Remote?.Invoke() is not { } c) return null;
+        using var req = new HttpRequestMessage(HttpMethod.Get, c.Url.TrimEnd('/') + "/" + pathAndQuery);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", c.Token);
+        using var r = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        if (!r.IsSuccessStatusCode) throw new RemoteMissing(r.StatusCode);
+        return JsonNode.Parse(await r.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+    }
+
+    /// <summary>An IGDB search cover at the sharper size for this PC's screens (search answers carry the phone's small covers).</summary>
+    public static string? IgdbPicture(string? url) =>
+        url is not null && url.StartsWith(IgdbImages, StringComparison.Ordinal) ? url.Replace("/t_cover_big/", "/t_cover_big_2x/") : url;
+
+    /// <summary>The picture hosts the service hands out (the same list it allows itself): IGDB, Steam, GOG and Wikimedia Commons.</summary>
+    private static readonly string[] PictureHosts = [IgdbImages, "https://shared.akamai.steamstatic.com/", "https://cdn.akamai.steamstatic.com/",
+        "https://images.gog-statics.com/", "https://images-1.gog-statics.com/", "https://images-2.gog-statics.com/", "https://images-3.gog-statics.com/",
+        "https://images-4.gog-statics.com/", "https://upload.wikimedia.org/"];
+
+    private static string? RemotePicture(string? url) =>
+        FreeImage(url) is { Length: < 600 } f && PictureHosts.Any(h => f.StartsWith(h, StringComparison.Ordinal)) ? f : null;
+
+    /// <summary>Pure (tested): one search answer of the service into hits; unknown ids are skipped.</summary>
+    public static List<GameHit> ParseRemoteHits(JsonNode? d)
+    {
+        var hits = new List<GameHit>();
+        foreach (var x in d?["results"]?.AsArray() ?? [])
+        {
+            if (GameIds.Normalize(x?["id"]?.ToString()) is not { } id || x!["title"]?.ToString() is not { Length: > 0 } title) continue;
+            int? year = x["year"] is JsonValue yv && yv.TryGetValue<int>(out var y) ? y : null;
+            var also = (x["also"]?.AsArray() ?? []).Select(a => GameIds.Normalize(a?.ToString())).OfType<string>().ToList();
+            bool pc = x["pc"] is JsonValue pv && pv.TryGetValue<bool>(out var pb) && pb;
+            hits.Add(new GameHit(id, title, year, x["note"]?.ToString(), IgdbPicture(RemotePicture(x["cover"]?.ToString())), pc) { AlsoIds = also });
+        }
+        return hits;
+    }
+
+    /// <summary>Pure (tested): one Details answer of the service.</summary>
+    public static GameInfo? ParseRemoteInfo(JsonNode? d)
+    {
+        var g = d?["game"];
+        if (g is null || GameIds.Normalize(g["id"]?.ToString()) is not { } id) return null;
+        var info = new GameInfo
+        {
+            Id = id, Title = g["title"]?.ToString() ?? id, Year = g["year"] is JsonValue yv && yv.TryGetValue<int>(out var y) ? y : null,
+            Kind = g["kind"]?.ToString(), Developer = g["developer"]?.ToString(), Description = g["description"]?.ToString(),
+            CoverUrl = RemotePicture(g["coverLarge"]?.ToString()) ?? IgdbPicture(RemotePicture(g["cover"]?.ToString())),
+            OnPc = !(g["pc"] is JsonValue pv && pv.TryGetValue<bool>(out var pb) && !pb),
+            SourceUrl = g["url"]?.ToString() is { } u && u.StartsWith("https://www.igdb.com/", StringComparison.Ordinal) ? u : null,
+            Platforms = (g["platforms"]?.AsArray() ?? []).Select(p => p?.ToString()).OfType<string>().Take(12).ToList(),
+            AlsoIds = (g["also"]?.AsArray() ?? []).Select(a => GameIds.Normalize(a?.ToString())).OfType<string>().ToList(),
+        };
+        foreach (var sh in (g["shots"]?.AsArray() ?? []).Take(10)) if (RemotePicture(sh?.ToString()) is { } su) info.Shots.Add(new GameShot { Url = su });
+        return info;
+    }
+
+    /// <summary>v1.47 English Wikipedia's own uploads (/wikipedia/en/) are non-free: never imported. Commons pictures stay.</summary>
+    public static string? FreeImage(string? url) => url is not null && url.Contains("/wikipedia/en/", StringComparison.OrdinalIgnoreCase) ? null : url;
 
     private const string VideoGame = "Q7889", GameEdition = "Q60997816", Windows = "Q1406", MsDos = "Q47604", PcPlatform = "Q16338";
     private static readonly HashSet<string> PcPlatforms = [Windows, MsDos, PcPlatform, "Q3251801" /* Linux */, "Q14116" /* macOS */];
@@ -62,6 +138,28 @@ public sealed class GameCatalog : IDisposable
     {
         query = (query ?? "").Trim();
         if (query.Length < 2) return new();
+        // v1.47 IGDB first, through the service (which falls back to its own keyless search); this PC's keyless search when it can't answer
+        if (Remote?.Invoke() is not null)
+        {
+            try
+            {
+                var d = await RemoteGet($"v1/games/catalog/search?q={Uri.EscapeDataString(query)}", ct).ConfigureAwait(false);
+                var remote = ParseRemoteHits(d);
+                LastSource = d?["source"]?.ToString() == "IGDB" ? "IGDB" : "fallback";
+                LastIgdbState = d?["igdb"]?.ToString();
+                LastSearchUnreachable = false;
+                Log.Info($"Game catalog: '{query}' → {remote.Count} result(s) from the service ({LastSource}{(LastIgdbState is { } st && st != "ok" ? $", IGDB {st}" : "")})");
+                return remote;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or RemoteMissing or InvalidOperationException or FormatException)
+            {
+                Log.Warn($"Game catalog: the service's search failed ({ex.GetType().Name}: {ex.Message}); searching from this PC");
+                LastIgdbState = "unavailable";
+            }
+        }
+        else LastIgdbState = null;
+        LastSource = "local";
         // an edition is searched as its game ("Silent Hill 2 Enhanced Edition" → "Silent Hill 2"); the edition stays on the entry
         var q = GameTitles.SplitEdition(query).Base;
         var wd = SafeSearch(() => SearchWikidata(q, ct), "Wikidata");
@@ -175,7 +273,7 @@ public sealed class GameCatalog : IDisposable
     /// <summary>A poster for a search result without one (Wikidata works): its Steam art, else its Wikipedia box art. Two small requests.</summary>
     public async Task<string?> CoverUrlAsync(GameHit h, CancellationToken ct = default)
     {
-        if (h.CoverUrl is not null) return h.CoverUrl;
+        if (h.CoverUrl is not null) return FreeImage(h.CoverUrl);
         if (h.AlsoIds.Select(GameIds.Split).FirstOrDefault(p => p?.Kind == GameIds.Steam) is { } st) return SteamCover(int.Parse(st.Value));
         if (GameIds.Split(h.Id) is not { Kind: GameIds.Wikidata } wd) return null;
         try
@@ -183,7 +281,7 @@ public sealed class GameCatalog : IDisposable
             var e = (await Entities([wd.Value], ct, sitelinks: true).ConfigureAwait(false)).GetValueOrDefault(wd.Value);
             if (e?["sitelinks"]?["enwiki"]?["title"]?.ToString() is not { } wp) return null;
             var sum = await GetJson($"https://en.wikipedia.org/api/rest_v1/page/summary/{Uri.EscapeDataString(wp.Replace(' ', '_'))}", ct).ConfigureAwait(false);
-            return CleanWikiUrl(sum?["originalimage"]?["source"]?.ToString());
+            return FreeImage(CleanWikiUrl(sum?["originalimage"]?["source"]?.ToString()));
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) { return null; }
     }
@@ -202,10 +300,11 @@ public sealed class GameCatalog : IDisposable
                 GameIds.Steam => await FetchSteam(int.Parse(p.Value.Value), ct).ConfigureAwait(false),
                 GameIds.Gog => await FetchGog(p.Value.Value, ct).ConfigureAwait(false),
                 GameIds.Wikidata => await FetchWikidata(p.Value.Value, ct).ConfigureAwait(false),
+                GameIds.Igdb => ParseRemoteInfo(await RemoteGet($"v1/games/catalog/game?id={Uri.EscapeDataString(id)}", ct).ConfigureAwait(false)),
                 _ => null,
             };
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException or RemoteMissing)
         {
             Log.Warn($"Game catalog: details of {id} failed ({ex.GetType().Name}: {ex.Message})");
             return null;
@@ -300,7 +399,7 @@ public sealed class GameCatalog : IDisposable
         info.WikipediaTitle = wp;
         var page = Uri.EscapeDataString(wp.Replace(' ', '_'));
         var sum = await GetJson($"https://en.wikipedia.org/api/rest_v1/page/summary/{page}", ct).ConfigureAwait(false);
-        info.CoverUrl = CleanWikiUrl(sum?["originalimage"]?["source"]?.ToString());
+        info.CoverUrl = FreeImage(CleanWikiUrl(sum?["originalimage"]?["source"]?.ToString()));
         var ex = await GetJson($"https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&titles={Uri.EscapeDataString(wp)}", ct).ConfigureAwait(false);
         var text = ex?["query"]?["pages"]?.AsObject().Select(kv => kv.Value?["extract"]?.ToString()).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
         info.Description = GameTitles.PlainText(text ?? sum?["extract"]?.ToString(), 2400);
@@ -313,7 +412,7 @@ public sealed class GameCatalog : IDisposable
             var name = file.StartsWith("File:", StringComparison.OrdinalIgnoreCase) ? file[5..] : file;
             if (coverName is not null && string.Equals(name.Replace(' ', '_'), coverName.Replace(' ', '_'), StringComparison.OrdinalIgnoreCase)) continue;
             if (name.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) || name.Contains("logo", StringComparison.OrdinalIgnoreCase)) continue;
-            var src = m["srcset"]?.AsArray().LastOrDefault()?["src"]?.ToString() ?? m["original"]?["source"]?.ToString();
+            var src = FreeImage(m["srcset"]?.AsArray().LastOrDefault()?["src"]?.ToString() ?? m["original"]?["source"]?.ToString());
             if (src is null) continue;
             info.Shots.Add(new GameShot { Url = CleanWikiUrl(src.StartsWith("//") ? "https:" + src : src)! });
             if (info.Shots.Count >= 6) break;
@@ -384,7 +483,8 @@ public sealed class GameCatalog : IDisposable
         string Rel(string full) => Path.GetRelativePath(dataRoot, full);
         if (info.CoverUrl is { } cu)
         {
-            var f = Path.Combine(dir, "cover" + Ext(cu));
+            // v1.47 IGDB's large cover gets its own name: the small search-result cover already cached as cover.jpg isn't kept instead
+            var f = Path.Combine(dir, (cu.Contains("/t_1080p/", StringComparison.Ordinal) ? "cover-hd" : "cover") + Ext(cu));
             if (File.Exists(f) || await Download(cu, f, ct).ConfigureAwait(false)
                 || (info.SteamAppId is int app && _steamHeader.GetValueOrDefault(app) is { } h && await Download(h, f = Path.Combine(dir, "cover" + Ext(h)), ct).ConfigureAwait(false)))
             { info.CoverFile = Rel(f); n++; }

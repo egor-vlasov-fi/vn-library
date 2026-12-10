@@ -148,10 +148,11 @@ public partial class MainWindow
         {
             _gsTitle!.Text = "Discover games";
             _gsNote!.Text = _gsBusy ? $"Searching for “{_gsQuery}”…"
-                : _gsQuery.Length == 0 ? "Search the game catalog: Steam, GOG, and Wikipedia / Wikidata for older PC games. Save what you find to Want to play."
+                : _gsQuery.Length == 0 ? (PhoneInbox.Connected ? "Search the IGDB game catalog (through your phone inbox service). Save what you find to Want to play."
+                    : "Search the game catalog: Steam, GOG, and Wikidata for older PC games (IGDB needs Add from phone). Save what you find to Want to play.")
                 : _gsResults.Count == 0 && S.Catalog.LastSearchUnreachable ? "The game catalog couldn't be reached (no connection?). Saved games and their details still work; you can add a game by hand."
                 : _gsResults.Count == 0 ? $"Nothing found for “{_gsQuery}”. Try another spelling, or add the game by hand."
-                : $"{_gsResults.Count} result{(_gsResults.Count == 1 ? "" : "s")} for “{_gsQuery}”. Games that share a title show their year.";
+                : $"{_gsResults.Count} result{(_gsResults.Count == 1 ? "" : "s")} for “{_gsQuery}”{GsSourceNote()}. Games that share a title show their year.";
             var host = new Grid { Width = 620, Height = 62, Margin = new Thickness(0, 0, 14, 0) };
             bool hadFocus = _gsSearch!.IsKeyboardFocusWithin; // v1.46 moving the box to the new bar drops its focus: give it back
             if (_gsSearch.Parent is Panel old) old.Children.Remove(_gsSearch);
@@ -173,11 +174,26 @@ public partial class MainWindow
             foreach (var h in _gsResults)
             {
                 var card = GsCardFor(h.Id, h.Title, h.Year, h.Note, h.CoverUrl, h, CachedCoverFile(h.Id));
-                card.Badge = GameEntryFor(h.Id) is not null || h.AlsoIds.Any(a => GameEntryFor(a) is not null) ? "In library" : GameWant(h.Id) is not null ? "Saved" : null;
+                card.Badge = GameEntryForHit(h.Id, h) is not null ? "In library" // v1.47 by any id, or title + year
+                    : (GameWant(h.Id) ?? GameShelfRules.WantFor(h.Id, h.AlsoIds, h.Title, h.Year, _gdoc.Want)) is not null ? "Saved" : null;
                 _gsGrid.Children.Add(BuildGsCard(card));
             }
         }
     }
+
+    /// <summary>v1.47 which catalog answered: IGDB, or the keyless sources (and why).</summary>
+    private string GsSourceNote() => S.Catalog.LastSource switch
+    {
+        "IGDB" => " from IGDB",
+        _ => S.Catalog.LastIgdbState switch
+        {
+            "no_match" => " (IGDB has no match: Steam, GOG and Wikidata)",
+            "not_configured" => " (IGDB isn't set up on the phone inbox service: Steam, GOG and Wikidata)",
+            "invalid_credentials" => " (IGDB refused the service's credentials: Steam, GOG and Wikidata)",
+            "unavailable" => " (IGDB couldn't be reached: Steam, GOG and Wikidata)",
+            _ => " from Steam, GOG and Wikidata",
+        },
+    };
 
     private Button GsBarButton(string text, string glyph, string tag, Action run, bool primary = false, bool quiet = false)
     {

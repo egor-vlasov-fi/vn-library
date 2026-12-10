@@ -255,7 +255,17 @@ public partial class MainWindow
     private EntryViewModel? GameEntryFor(string catalogId)
     {
         var id = GameIds.Normalize(catalogId);
-        var m = _gdoc.Meta.FirstOrDefault(x => GameIds.Normalize(x.CatalogId) == id);
+        // v1.47 a library game is also found by its other ids (an earlier Wikidata / Steam match, the store ids IGDB lists)
+        var m = _gdoc.Meta.FirstOrDefault(x => GameIds.Normalize(x.CatalogId) == id) ?? _gdoc.Meta.FirstOrDefault(x => id is not null && x.AlsoIds.Contains(id));
+        return m is null ? null : GameVms.FirstOrDefault(v => v.Id == m.EntryId);
+    }
+
+    /// <summary>v1.47 the library game a catalog result already is: by any id, else by catalog title and year (never the remake for the original).</summary>
+    private EntryViewModel? GameEntryForHit(string id, GameHit? hit)
+    {
+        if (GameEntryFor(id) is { } byId) return byId;
+        var vmIds = GameVms.Select(v => v.Id).ToHashSet();
+        var m = GameShelfRules.LibraryGameFor(id, hit?.AlsoIds ?? [], hit?.Title, hit?.Year, _gdoc.Meta.Where(x => vmIds.Contains(x.EntryId)));
         return m is null ? null : GameVms.FirstOrDefault(v => v.Id == m.EntryId);
     }
 
@@ -299,14 +309,20 @@ public partial class MainWindow
     {
         var e = vm.Model;
         var m = MetaOf(e.Id);
-        var before = (e.ExePath, e.Arguments, e.WorkingDirectory, e.Source, e.SteamAppId);
         var (_, editionInTitle) = GameTitles.SplitEdition(e.Title);
         if (editionInTitle is not null && EditionLabels.IsGeneric(e.Edition)) e.Edition = editionInTitle;
+        // v1.47 launch, controller, play history and the user's own artwork / text: compared before and after (never changed by a match)
+        var kept = GameShelfRules.Kept(e, m);
+        var undo = (e.Title, e.Description, e.CoverFile, m.CatalogId, m.Year, m.MatchedUtc, m.CatalogTitle, Also: m.AlsoIds.ToList());
         var cover = m.CoverManual ? null : ImportGameCover(e.Id, info);
         GameShelfRules.ApplyMatch(e, m, info, cover, keepTitle: false);
-        if (e.ExePath != before.ExePath || e.Arguments != before.Arguments || e.WorkingDirectory != before.WorkingDirectory || e.Source != before.Source || e.SteamAppId != before.SteamAppId)
-            throw new InvalidOperationException("a catalog match changed launch settings"); // never: GameShelfRules.ApplyMatch doesn't touch them
-        foreach (var w in _gdoc.Want.Where(w => w.Id == m.CatalogId)) w.EntryId ??= e.Id;
+        if (GameShelfRules.Kept(e, m) != kept)
+        {
+            (e.Title, e.Description, e.CoverFile, m.CatalogId, m.Year, m.MatchedUtc, m.CatalogTitle, m.AlsoIds) = undo;
+            throw new InvalidOperationException("a catalog match changed launch settings, play history or your own artwork"); // never: ApplyMatch doesn't touch them
+        }
+        foreach (var w in _gdoc.Want.Where(w => w.Id == m.CatalogId || m.AlsoIds.Contains(w.Id))) w.EntryId ??= e.Id;
+        _gameWantDirty = true; // v1.47 the phone's list of matched library games changed
         vm.Refresh();
         SaveLibrary();
         Log.Info($"Game Shelf: '{e.Title}' [{e.Edition}] matched to {m.CatalogId} '{info.Title}' ({info.Year}) ({how}); launch kept: {e.Source} {e.ExePath ?? e.SteamAppId?.ToString()}");

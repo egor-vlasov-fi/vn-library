@@ -86,13 +86,39 @@ public sealed class GameShelfStore
 /// <summary>v1.45 pure Game Shelf rules (tested): linking, duplicates, statistics.</summary>
 public static class GameShelfRules
 {
-    /// <summary>The library entry a Want item already is: its link, else an entry matched to the same catalog id.</summary>
+    /// <summary>The library entry a Want item already is: its link, else an entry matched to the same catalog id (v1.47: or one of
+    /// the entry's other ids, or the same title and year).</summary>
     public static Guid? EntryFor(GameWantItem w, IEnumerable<LibraryEntry> entries, IEnumerable<GameEntryMeta> meta)
     {
         var ids = entries.Select(e => e.Id).ToHashSet();
         if (w.EntryId is Guid g && ids.Contains(g)) return g;
-        var id = GameIds.Normalize(w.Id);
-        return meta.FirstOrDefault(m => ids.Contains(m.EntryId) && GameIds.Normalize(m.CatalogId) == id)?.EntryId;
+        return LibraryGameFor(w.Id, [], w.Title, w.Year, meta.Where(m => ids.Contains(m.EntryId)))?.EntryId;
+    }
+
+    /// <summary>
+    /// v1.47 one game under two catalog ids: the same title (edition left out) and the same known year. Without both years: never,
+    /// so Silent Hill 2 (2001) and Silent Hill 2 (2024), the remake, stay two games.
+    /// </summary>
+    public static bool SameGame(string? t1, int? y1, string? t2, int? y2) =>
+        y1 is int a && y2 is int b && a == b && !string.IsNullOrWhiteSpace(t1) && !string.IsNullOrWhiteSpace(t2)
+        && GameTitles.Normalize(GameTitles.SplitEdition(t1).Base) == GameTitles.Normalize(GameTitles.SplitEdition(t2).Base);
+
+    /// <summary>v1.47 the matched library game this catalog game is: by id (its own or any other id either side knows), else by
+    /// catalog title and year.</summary>
+    public static GameEntryMeta? LibraryGameFor(string? id, IEnumerable<string> also, string? title, int? year, IEnumerable<GameEntryMeta> meta)
+    {
+        var ids = also.Prepend(id ?? "").Select(GameIds.Normalize).OfType<string>().ToHashSet();
+        var list = meta.Where(m => m.CatalogId is not null).ToList();
+        return list.FirstOrDefault(m => m.AllIds().Any(ids.Contains))
+            ?? list.FirstOrDefault(m => SameGame(title, year, m.CatalogTitle, m.Year));
+    }
+
+    /// <summary>v1.47 the Want to play item this catalog game already is (by id, else by title and year).</summary>
+    public static GameWantItem? WantFor(string? id, IEnumerable<string> also, string? title, int? year, IEnumerable<GameWantItem> want)
+    {
+        var ids = also.Prepend(id ?? "").Select(GameIds.Normalize).OfType<string>().ToHashSet();
+        var list = want.ToList();
+        return list.FirstOrDefault(w => ids.Contains(w.Id)) ?? list.FirstOrDefault(w => SameGame(title, year, w.Title, w.Year));
     }
 
     /// <summary>Saving a game twice keeps one item (the first save's date); a link set later is kept.</summary>
@@ -116,13 +142,29 @@ public static class GameShelfRules
     /// </summary>
     public static void ApplyMatch(LibraryEntry e, GameEntryMeta m, GameInfo info, string? coverFile, bool keepTitle)
     {
-        m.CatalogId = GameIds.Normalize(info.Id);
+        // v1.47 the earlier match stays known (a phone save under the old id is still this game), with the catalog's store ids
+        var id = GameIds.Normalize(info.Id);
+        m.AlsoIds = m.AllIds().Concat(info.AlsoIds.Select(GameIds.Normalize).OfType<string>()).Where(x => x != id).Distinct().Take(20).ToList();
+        m.CatalogTitle = info.Title;
+        m.CatalogId = id;
         m.MatchedUtc = DateTime.UtcNow;
         m.Year = info.Year ?? m.Year;
         if (!keepTitle && !m.TitleManual && !string.IsNullOrWhiteSpace(info.Title)) e.Title = info.Title;
         if (!m.DescriptionManual) e.Description = info.Description ?? "";
         if (!m.CoverManual && coverFile is not null) e.CoverFile = coverFile;
     }
+
+    /// <summary>
+    /// v1.47 everything a match, rematch or refresh must leave as it is: launch settings (executable, arguments, working directory,
+    /// tracked executable, Steam app), controller settings, play history and the user's own artwork (banner, background, and the cover
+    /// when it was chosen by hand). Compared before and after; a difference refuses the match.
+    /// </summary>
+    public static string Kept(LibraryEntry e, GameEntryMeta m) => string.Join("\u001f",
+        e.Source, e.ExePath, e.Arguments, e.WorkingDirectory, e.TrackedExeOverride, e.SteamAppId, e.SteamInstallDir,
+        e.SteamControllerMode, e.SteamInputDisabledConfirmed, e.RemapperEnabled, e.CaptureWithVnLibrary,
+        e.LastPlayedUtc?.Ticks, e.PlayTimeSeconds, e.LastSessionSeconds, e.AddedUtc.Ticks, e.Favorite, e.Pinned,
+        e.BannerFile, e.BackgroundFile, e.BannerOrigin, m.CoverManual ? e.CoverFile : "", m.DescriptionManual ? e.Description : "",
+        m.TitleManual ? e.Title : "", e.Edition);
 
     public sealed record Stats(int Games, int Played, long Seconds, int Favorites, int Want, int Installed);
 
