@@ -21,4 +21,5 @@ internal static class MenuGlyphs
     public const string Phone = "\uE8EA";     // v1.46 Sync from phone
     public const string Shelf = "";      // Game Shelf
     public const string Book = "";       // VN Library
+    public const string Back = "";      // v1.49 Back to Details (Series)
 }

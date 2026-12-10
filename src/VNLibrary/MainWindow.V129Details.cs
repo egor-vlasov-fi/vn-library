@@ -669,6 +669,8 @@ public partial class MainWindow
         public string Label { get; } = label;
         public bool HasLabel => Label.Length > 0;
         internal bool Requested;
+        /// <summary>v1.49 the picture is VNDB's small thumbnail (about 136 px), standing in until the full screenshot is on this PC.</summary>
+        internal bool Standin;
         private bool _isCurrent;
         /// <summary>v1.32 Gallery View: the thumbnail shown large (an accent bar; focus is the ring).</summary>
         public bool IsCurrent { get => _isCurrent; set => Set(ref _isCurrent, value); }
@@ -792,37 +794,41 @@ public partial class MainWindow
         var gallery = vm.Gallery.ToList();
         var personal = vm.Personal.ToList();
         var shots = S.Screenshots;
+        int cell = TvDevicePixels(FrameW, 240, 1280); // v1.49 the cell's own pixels: decoded no wider than the file (never enlarged by the decoder)
         Task.Run(async () =>
         {
-            var pics = new List<(TvShot Frame, BitmapSource? Bmp)>();
+            var pics = new List<(TvShot Frame, BitmapSource? Bmp, bool Standin)>();
             foreach (var f in want)
             {
                 if (v != _tvShotsVersion) break;
                 BitmapSource? b = null;
+                bool standin = false;
                 try
                 {
-                    if (f.Personal) { if (f.Index < personal.Count && System.IO.File.Exists(personal[f.Index].Path)) b = Art.Load(personal[f.Index].Path, 640); }
+                    if (f.Personal) { if (f.Index < personal.Count && System.IO.File.Exists(personal[f.Index].Path)) b = Art.LoadUpTo(personal[f.Index].Path, cell); }
                     else if (f.Index < gallery.Count)
                     {
                         var g = gallery[f.Index];
                         string? p = shots.TryGet(g.Url);
-                        if (p is null && g.Thumbnail is { } tu) p = shots.TryGet(tu) ?? await shots.GetAsync(tu);
-                        if (p is not null && System.IO.File.Exists(p)) b = Art.Load(p, 640);
+                        // VNDB's thumbnail only stands in (the strip stays light: no full download for the strip itself); the cell
+                        // gets the full screenshot once it is on this PC (shown large, or an earlier visit)
+                        if (p is null && g.Thumbnail is { } tu) { p = shots.TryGet(tu) ?? await shots.GetAsync(tu); standin = p is not null; }
+                        if (p is not null && System.IO.File.Exists(p)) b = Art.LoadUpTo(p, cell);
                     }
                 }
                 catch (Exception ex) { Log.Warn($"Details frame {f.Index + 1} failed: {ex.Message}"); }
-                pics.Add((f, b));
+                pics.Add((f, b, standin));
             }
             return pics;
         }).ContinueWith(t =>
         {
             if (t.IsFaulted) return;
-            foreach (var (f, b) in t.Result) KeepDetailsThumb(vm.Id, f.Personal, f.Index, b); // v1.38.1 for the next open
+            foreach (var (f, b, standin) in t.Result) if (!standin) KeepDetailsThumb(vm.Id, f.Personal, f.Index, b); // v1.38.1 for the next open (v1.49 never a stand-in)
             if (v != _tvShotsVersion || !TvDetailsOpen || !ReferenceEquals(TvDetails.DataContext, vm)) return;
             AfterTvDetailsSettled(() =>
             {
                 if (v != _tvShotsVersion) return;
-                foreach (var (f, b) in t.Result) f.Image = b;
+                foreach (var (f, b, standin) in t.Result) { f.Image = b; f.Standin = standin && b is not null; }
                 int missing = t.Result.Count(r => r.Bmp is null);
                 if (missing > 0) Log.Info($"TV Mode: {missing} of {t.Result.Count} filmstrip pictures unavailable (offline or missing files)");
             });

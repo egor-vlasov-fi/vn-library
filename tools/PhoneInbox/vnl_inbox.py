@@ -80,6 +80,8 @@ Game Shelf (v1.45; kept apart from the VN queue so launchers before 1.45 never s
   PUT  /v1/games/want         {"generatedUtc", "items": [{gameId, title, year, coverUrl, note, installed, addedUtc}]}
   GET  /app/api/games/search?q=   game catalog search (v1.47: IGDB, else Steam, GOG, Wikidata / Wikipedia) with each game's state
   GET  /v1/games/catalog/search?q= | /v1/games/catalog/game?id=   v1.47 the same catalog for the launcher (bearer token)
+  GET  /v1/games/catalog/series?id=igdb:<n>   v1.49 the game's series from IGDB's collections and its explicit remake / remaster /
+                                  port / expanded-edition links (never guessed from titles); 404 on services before 1.49
   GET  /app/api/games/game?id=    one game: cover, year, description, screenshots
   POST /app/api/games/add | /app/api/games/remove   {"gameId", "title"?, "opId"?}   (the opposite action undoes a waiting one)
   GET  /app/api/games/want | queue | pulse?ids=
@@ -1926,6 +1928,103 @@ class IgdbCatalog:
                 "thumbs": [u for u in (igdb_img(s, "screenshot_big") for s in shot_ids) if u],
                 "also": self._also(g), "url": self._url(g), "source": "IGDB"}
 
+    SERIES_FIELDS = ("id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,"
+                     "expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,"
+                     "external_games.external_game_source,external_games.uid")
+    SERIES_MAX = 200
+
+    @staticmethod
+    def _ids(v) -> list[int]:
+        v = v if isinstance(v, list) else [v] if v is not None else []
+        return [x if isinstance(x, int) else x.get("id") for x in v if isinstance(x, int) or (isinstance(x, dict) and isinstance(x.get("id"), int))]
+
+    def series(self, igdb_id: int) -> dict | None:
+        """v1.49 the game's series: the members of its IGDB collections (Silent Hill: collection 63) plus the games IGDB links to it
+        explicitly (parent_game, remakes, remasters, expanded_games, ports, standalone_expansions, and the same links of its parent).
+        Every card says what it is: "Remake" of which game and year, "Original" when a listed remake / remaster / port points at it.
+        Nothing is matched by title. None = IGDB doesn't know the id; "games": [] = no other titles (a standalone game)."""
+        gid = int(igdb_id)
+        rows = self.client.post("games", f"fields {self.SERIES_FIELDS},collections.name; where id = {gid}; limit 1;")
+        g = next((r for r in rows if isinstance(r, dict) and r.get("id") == gid), None)
+        if not g:
+            return None
+        cols = [c for c in g.get("collections") or [] if isinstance(c, dict) and isinstance(c.get("id"), int)][:3]
+        found: dict[int, dict] = {gid: g}
+        if cols:
+            ids = ",".join(str(c["id"]) for c in cols)
+            for r in self.client.post("games", f"fields {self.SERIES_FIELDS}; where collections = ({ids}) & version_parent = null; "
+                                               f"sort first_release_date asc; limit {self.SERIES_MAX};"):
+                if isinstance(r, dict) and isinstance(r.get("id"), int):
+                    found.setdefault(r["id"], r)
+        # explicit links of the game (and of its parent: a remake's siblings), fetched when the collection didn't list them
+        linked = {i for f in IGDB_RELATION_FIELDS for i in self._ids(g.get(f))}
+        parent = self._ids(g.get("parent_game"))
+        missing = [i for i in linked if i not in found]
+        if missing:
+            for r in self.client.post("games", f"fields {self.SERIES_FIELDS}; where id = ({','.join(map(str, sorted(missing)[:50]))}); limit 50;"):
+                if isinstance(r, dict) and isinstance(r.get("id"), int):
+                    found.setdefault(r["id"], r)
+        if parent and parent[0] in found:
+            sib = [i for f in IGDB_RELATION_FIELDS[1:] for i in self._ids(found[parent[0]].get(f)) if i not in found]
+            if sib:
+                for r in self.client.post("games", f"fields {self.SERIES_FIELDS}; where id = ({','.join(map(str, sorted(sib)[:50]))}); limit 50;"):
+                    if isinstance(r, dict) and isinstance(r.get("id"), int):
+                        found.setdefault(r["id"], r)
+
+        def status(r) -> str | None:
+            st = (r.get("game_status") or {}).get("status") if isinstance(r.get("game_status"), dict) else None
+            return st.strip().lower() if isinstance(st, str) else None
+
+        def kept(r) -> bool:
+            if r["id"] == gid:
+                return True
+            return (r.get("game_type", 0) in IGDB_SERIES_TYPES and r.get("version_parent") is None
+                    and status(r) not in IGDB_SERIES_DROP_STATUS and isinstance(r.get("name"), str))
+
+        keep = {i: r for i, r in found.items() if kept(r)}
+        # parents named on remake / remaster / port cards, when the parent itself isn't listed
+        pids = {self._ids(r.get("parent_game"))[0] for r in keep.values() if self._ids(r.get("parent_game"))}
+        names = {i: (r.get("name"), self._year(r)) for i, r in found.items() if isinstance(r.get("name"), str)}
+        need = sorted(p for p in pids if p not in names)
+        if need:
+            for r in self.client.post("games", f"fields id,name,first_release_date; where id = ({','.join(map(str, need[:50]))}); limit 50;"):
+                if isinstance(r, dict) and isinstance(r.get("id"), int) and isinstance(r.get("name"), str):
+                    names[r["id"]] = (r["name"], self._year(r))
+        now = time.time()
+        out = []
+        for i, r in keep.items():
+            t = r.get("game_type", 0)
+            of = None
+            if t != 0 and (p := self._ids(r.get("parent_game"))) and p[0] in names:
+                of = {"id": f"igdb:{p[0]}", "title": str(names[p[0]][0])[:200], "year": names[p[0]][1]}
+            derived = [x for f in ("remakes", "remasters", "expanded_games", "ports") for x in self._ids(r.get(f)) if x in keep]
+            label = IGDB_SERIES_LABEL.get(t) or ("Original" if derived else None)
+            st = status(r)
+            rel = r.get("first_release_date")
+            upcoming = not isinstance(rel, (int, float)) or rel > now
+            out.append({"id": f"igdb:{i}", "title": str(r.get("name") or f"IGDB game {i}")[:200], "year": self._year(r), "label": label, "of": of,
+                        "status": "upcoming" if upcoming and st in (None, "alpha", "beta") else st or "released",
+                        "cover": igdb_img((r.get("cover") or {}).get("image_id"), "cover_big"), "pc": self._pc(r),
+                        "platforms": self._platforms(r)[:6], "also": self._also(r), "url": self._url(r), "current": i == gid,
+                        "_t": t, "_d": rel if isinstance(rel, (int, float)) else float("inf")})
+        out.sort(key=lambda x: (x["_d"], IGDB_TYPE_RANK.get(x["_t"], 3), x["title"].lower(), x["id"]))
+        for x in out:
+            x.pop("_t"); x.pop("_d")
+        if len(out) < 2:
+            out = []
+        name = " / ".join(str(c.get("name")) for c in cols if isinstance(c.get("name"), str))[:120] or None
+        return {"id": f"igdb:{gid}", "series": {"name": name or (out[0]["title"] if out else None), "collections": [c["id"] for c in cols]} if out else None,
+                "games": out, "source": "IGDB"}
+
+
+# v1.49 Series: which IGDB game types are separate titles of a series (main games, standalone expansions, remakes, remasters,
+# expanded editions, ports, forks). DLC, expansions that need the base game, bundles (their games are listed on their own), mods,
+# episodes, seasons, packs and updates are left out; so are retail editions (version_parent) and cancelled / rumored entries.
+IGDB_SERIES_TYPES = {0, 4, 8, 9, 10, 11, 12}
+IGDB_SERIES_LABEL = {4: "Standalone expansion", 8: "Remake", 9: "Remaster", 10: "Expanded edition", 11: "Port", 12: "Fork"}
+IGDB_SERIES_DROP_STATUS = {"cancelled", "rumored"}
+IGDB_RELATION_FIELDS = ("parent_game", "remakes", "remasters", "expanded_games", "ports", "standalone_expansions")
+
 
 def wiki_free(u: str | None) -> str | None:
     """v1.47 English Wikipedia's own uploads (/wikipedia/en/) are non-free (fair use for the article only): never imported.
@@ -2367,6 +2466,43 @@ class GamesApp:
                 "year": (s or {}).get("year") or (lib or {}).get("year") or info.get("year"), "kind": (s or {}).get("note") or info.get("note"),
                 "description": None, "cover": (s or {}).get("coverUrl") or info.get("cover"), "shots": [], "source": "saved", "offline": True}
 
+    def catalog_series(self, gid: str) -> dict | None:
+        """v1.49 cached like Details (memory, then SQLite, 7 days)."""
+        d = self._stored("igdb:series:" + gid, self.DETAILS_TTL)
+        if d is not None:
+            return d
+        if not (self.igdb and self.igdb.client.configured):
+            raise IgdbError("not_configured", "IGDB is not set up on this service")
+        try:
+            d = self.igdb.series(int(gid[5:]))
+            self.igdb_state = "ok"
+        except IgdbError as e:
+            self._igdb_failed(e, "series")
+            raise
+        if d is not None:
+            self._store("igdb:series:" + gid, d)
+        return d
+
+    def series(self, raw: str) -> tuple[int, dict]:
+        """v1.49 GET /v1/games/catalog/series?id=igdb:<n>. Other ids have no IGDB series: an empty answer, not an error."""
+        gid = game_id(raw)
+        if not gid:
+            return 400, {"error": "Not a game id."}
+        if not gid.startswith("igdb:"):
+            return 200, {"id": gid, "series": None, "games": [], "source": None}
+        try:
+            d = self.catalog_series(gid)
+        except IgdbError as e:
+            if e.kind == "not_configured":
+                return 503, {"error": "IGDB isn't set up on this service yet, so series can't be fetched."}
+            return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
+        except Exception as e:
+            log.warning("Game catalog series failed: %s", type(e).__name__)
+            return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
+        if d is None:
+            return 404, {"error": "The catalog doesn't know this game any more."}
+        return 200, d
+
     def op(self, action: str, body: dict) -> tuple[int, dict]:
         gid = game_id(body.get("gameId"))
         if not gid:
@@ -2612,6 +2748,8 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             if path in ("/v1/games/catalog/search", "/v1/games/catalog/game"):  # v1.47 the launcher's catalog (same as the Mini App's)
                 arg = (urllib.parse.parse_qs(u.query).get("q" if path.endswith("search") else "id") or [""])[0]
                 return self._send(*(games.search(arg) if path.endswith("search") else games.details(arg)))
+            if path == "/v1/games/catalog/series":  # v1.49 Game Shelf Series (launchers before 1.49 never ask)
+                return self._send(*games.series((urllib.parse.parse_qs(u.query).get("id") or [""])[0]))
             if path == "/v1/changes":  # v1.42: removals from the phone (never listed in /v1/items, so older launchers can't take them for adds)
                 with store._lock:
                     store.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('changes_client_utc',?)", (now_utc(),))

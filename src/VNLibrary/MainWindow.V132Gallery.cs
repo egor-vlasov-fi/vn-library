@@ -41,6 +41,12 @@ public partial class MainWindow
         TvDetailsShots.ItemTemplate = _tvGallery ? (DataTemplate)FindResource("TvGalleryThumb") : _legacyShotTemplate;
         TvDetailsStripClip.Margin = _tvGallery ? new Thickness(-26, 0, -26, 0) : new Thickness(-72, 0, -72, 0);
         Canvas.SetTop(TvDetailsShots, _tvGallery ? 16 : 22);
+        // v1.49 a larger cover beside the title. Only the title row takes the cover's extra width (into the gap before the screenshots),
+        // so the title keeps its room and the synopsis, the actions and the screenshots stay exactly where they were
+        double layoutH = 1080 / Math.Max(0.5, S.Settings.TvUiScale);
+        var (pw, ph) = DetailsPoster.Library(layoutH);
+        TvDetailsPoster.Width = pw; TvDetailsPoster.Height = ph;
+        TvDetailsHead.Margin = new Thickness(0, 0, -DetailsPoster.LibraryExtraWidth(layoutH), 0);
         TvDetailsTop.Width = _tvGallery ? 640 : 820;
         TvDetailsReadHost.Width = _tvGallery ? 600 : 760;
         TvDetailsTitle.FontSize = _tvGallery ? 60 : 64;
@@ -138,17 +144,31 @@ public partial class MainWindow
         var shots = S.Screenshots;
         bool mine = shot.Personal;
         int at = shot.Index;
+        // v1.49 decoded at the frame's own device pixels and never wider than the file. Before, a fixed 1920-pixel decode made the
+        // decoder enlarge a smaller screenshot (Tsui no Sora Remake: 1600×1200 → 1920×1440) before the frame scaled it again.
+        int frameW = TvDevicePixels(TvGalleryFrame.Parent is FrameworkElement fp && fp.ActualWidth > 0 ? fp.ActualWidth : 1060, 960, 3840);
+        var standin = shot.Image as BitmapSource;
+        bool upgradeCell = shot.Standin;
+        int cell = TvDevicePixels(FrameW, 240, 1280);
+        var src = !mine && at < gallery.Count ? gallery[at] : null;
         Task.Run(async () =>
         {
             string? path = null;
             if (mine) path = at < personal.Count && System.IO.File.Exists(personal[at].Path) ? personal[at].Path : null;
             else if (at < gallery.Count) path = shots.TryGet(gallery[at].Url) ?? await shots.GetAsync(gallery[at].Url);
-            return path is not null ? Art.Load(path, 1920) : null;
+            var big = path is not null ? Art.LoadUpTo(path, frameW) : null;
+            // the strip cell's stand-in (VNDB's thumbnail) gives way to the full screenshot now that it is on this PC
+            var small = big is not null && upgradeCell ? Art.LoadUpTo(path, cell) : null;
+            return (Big: big, Small: small, File: path is not null ? Art.PixelSize(path) : null);
         }).ContinueWith(t =>
         {
-            if (t.IsCompletedSuccessfully && t.Result is BitmapSource kept) KeepDetailsLarge(vm.Id, mine, at, kept); // v1.38.1 for the next open
+            if (t.IsCompletedSuccessfully && t.Result.Big is BitmapSource kept) KeepDetailsLarge(vm.Id, mine, at, kept); // v1.38.1 for the next open
+            if (t.IsCompletedSuccessfully && t.Result.Small is BitmapSource cellBmp) { shot.Image = cellBmp; shot.Standin = false; KeepDetailsThumb(vm.Id, mine, at, cellBmp); }
+            if (t.IsCompletedSuccessfully && t.Result.Big is BitmapSource shown)
+                Log.Info($"TV Gallery: {(mine ? "mine" : "VNDB")} {at + 1}/{(mine ? personal.Count : gallery.Count)}{(src is not null ? $" {src.Url} (VNDB {src.Width}x{src.Height})" : "")}: file {t.Result.File?.Width}x{t.Result.File?.Height},"
+                    + $" decoded {shown.PixelWidth}x{shown.PixelHeight} for a {frameW}-pixel-wide frame{(standin is not null ? $"; stand-in first {standin.PixelWidth}x{standin.PixelHeight}" : "")}{(t.Result.Small is not null ? "; strip cell upgraded from the VNDB thumbnail" : "")}");
             if (v != _galVersion || !TvDetailsOpen || !_tvGallery) return; // another picture (or title) by now
-            if (t.IsCompletedSuccessfully && t.Result is BitmapSource bmp)
+            if (t.IsCompletedSuccessfully && t.Result.Big is BitmapSource bmp)
             {
                 // v1.38.1 not in the middle of the opening slide (a 1920 px upload there was a visible hitch)
                 AfterTvDetailsSettled(() => { if (v == _galVersion && TvDetailsOpen && _tvGallery) TvGalleryPreview.Source = bmp; });
@@ -162,6 +182,13 @@ public partial class MainWindow
             }
             Log.Info($"TV Gallery: screenshot {at + 1} ({(mine ? "mine" : "VNDB")}) {(t.IsFaulted ? "failed: " + t.Exception?.GetBaseException().Message : "unavailable")}; {(TvGalleryPreview.Source is null ? "note shown" : "thumbnail kept")}");
         }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    /// <summary>v1.49 a layout width in device pixels (display DPI and the TV layout's scale), for decode sizes.</summary>
+    private int TvDevicePixels(double layoutWidth, int min, int max)
+    {
+        double s = VisualTreeHelperDpi() * (_tv ? TvScale.ScaleX : 1);
+        return (int)Math.Clamp(Math.Round(layoutWidth * s), min, max);
     }
 
     /// <summary>

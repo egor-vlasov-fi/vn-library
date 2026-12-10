@@ -37,9 +37,9 @@ public partial class MainWindow
         TvDdPosterHost.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (!on) { TvDdPosterImg.Source = TvDdPosterSoft.Source = null; return; }
         double layoutH = 1080 / Math.Max(0.5, S.Settings.TvUiScale);
-        double h = layoutH >= 1000 ? 225 : 186;
+        var (pw, h) = DetailsPoster.Want(layoutH); // v1.49 a little larger (was 150×225 / 124×186)
         TvDdPosterHost.Height = h;
-        TvDdPosterHost.Width = Math.Round(h * Wishlist.PosterAspect);
+        TvDdPosterHost.Width = pw;
         TvDdPosterHost.Margin = new Thickness(0, 6, layoutH >= 1000 ? 28 : 22, 0);
         var cover = r!.Cover;
         var item = Wishlist.Get(r.Result.Vn.Id);

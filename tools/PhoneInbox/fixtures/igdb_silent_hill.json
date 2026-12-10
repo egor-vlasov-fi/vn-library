@@ -1,5 +1,5 @@
 {
- "_about": "Real IGDB v4 answers recorded 2026-12-10 (POST /v4/games) for the v1.47 tests: search texts and three games' details. IGDB data, used under IGDB's terms for testing only.",
+ "_about": "Real IGDB v4 answers recorded 2026-12-10 (POST /v4/games) for the v1.47 tests: search texts and three games' details. IGDB data, used under IGDB's terms for testing only. v1.49: \"queries\" holds exact /v4/games request bodies of IgdbCatalog.series (Silent Hill 4, Silent Hill 2, the 2024 remake, Half-Life 2, Return of the Obra Dinn, Outer Wilds), recorded live 2026-12-10.",
  "search": {
   "Silent Hill 2": [
    {
@@ -856,5 +856,2606 @@
    "url": "https://www.igdb.com/games/silent-hill-2--1",
    "game_type": 8
   }
+ },
+ "queries": {
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid,collections.name; where id = 483; limit 1;": [
+   {
+    "id": 483,
+    "cover": {
+     "id": 134732,
+     "image_id": "co2vyk"
+    },
+    "external_games": [
+     {
+      "id": 2070553,
+      "uid": "1141086411",
+      "external_game_source": 5
+     },
+     {
+      "id": 245826,
+      "uid": "5804",
+      "external_game_source": 14
+     },
+     {
+      "id": 151251,
+      "uid": "6328",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1087430400,
+    "name": "Silent Hill 4: The Room",
+    "platforms": [
+     {
+      "id": 11,
+      "abbreviation": "XBOX",
+      "name": "Xbox"
+     },
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "silent-hill-4-the-room",
+    "url": "https://www.igdb.com/games/silent-hill-4-the-room",
+    "collections": [
+     {
+      "id": 63,
+      "name": "Silent Hill"
+     }
+    ],
+    "game_type": 0
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid; where collections = (63) & version_parent = null; sort first_release_date asc; limit 200;": [
+   {
+    "id": 480,
+    "cover": {
+     "id": 134726,
+     "image_id": "co2vye"
+    },
+    "external_games": [
+     {
+      "id": 246614,
+      "uid": "3947",
+      "external_game_source": 14
+     },
+     {
+      "id": 153089,
+      "uid": "4312",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 919814400,
+    "name": "Silent Hill",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 7,
+      "abbreviation": "PS1",
+      "name": "PlayStation"
+     },
+     {
+      "id": 38,
+      "abbreviation": "PSP",
+      "name": "PlayStation Portable"
+     }
+    ],
+    "slug": "silent-hill",
+    "url": "https://www.igdb.com/games/silent-hill",
+    "remakes": [
+     349441
+    ],
+    "game_type": 0
+   },
+   {
+    "id": 77257,
+    "cover": {
+     "id": 442145,
+     "image_id": "co9h5t"
+    },
+    "external_games": [
+     {
+      "id": 370631,
+      "uid": "17845",
+      "external_game_source": 14
+     },
+     {
+      "id": 139308,
+      "uid": "19493",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 985132800,
+    "name": "Silent Hill: Play Novel",
+    "platforms": [
+     {
+      "id": 24,
+      "abbreviation": "GBA",
+      "name": "Game Boy Advance"
+     }
+    ],
+    "slug": "silent-hill-play-novel",
+    "url": "https://www.igdb.com/games/silent-hill-play-novel",
+    "game_type": 0
+   },
+   {
+    "id": 481,
+    "cover": {
+     "id": 134728,
+     "image_id": "co2vyg"
+    },
+    "external_games": [
+     {
+      "id": 246201,
+      "uid": "9891",
+      "external_game_source": 14
+     },
+     {
+      "id": 147196,
+      "uid": "10780",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1001289600,
+    "name": "Silent Hill 2",
+    "platforms": [
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "silent-hill-2",
+    "url": "https://www.igdb.com/games/silent-hill-2",
+    "remakes": [
+     222341
+    ],
+    "expanded_games": [
+     22066
+    ],
+    "game_type": 0
+   },
+   {
+    "id": 22066,
+    "cover": {
+     "id": 181961,
+     "image_id": "co3weh"
+    },
+    "external_games": [
+     {
+      "id": 762679,
+      "uid": "568",
+      "external_game_source": 14
+     },
+     {
+      "id": 196508,
+      "uid": "614",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1008720000,
+    "name": "Silent Hill 2: Restless Dreams",
+    "parent_game": 481,
+    "platforms": [
+     {
+      "id": 11,
+      "abbreviation": "XBOX",
+      "name": "Xbox"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "silent-hill-2-restless-dreams--1",
+    "url": "https://www.igdb.com/games/silent-hill-2-restless-dreams--1",
+    "remasters": [
+     222485
+    ],
+    "game_type": 10
+   },
+   {
+    "id": 482,
+    "cover": {
+     "id": 166773,
+     "image_id": "co3kol"
+    },
+    "external_games": [
+     {
+      "id": 246985,
+      "uid": "9522",
+      "external_game_source": 14
+     },
+     {
+      "id": 147566,
+      "uid": "10369",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1053648000,
+    "name": "Silent Hill 3",
+    "platforms": [
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "silent-hill-3",
+    "url": "https://www.igdb.com/games/silent-hill-3",
+    "remasters": [
+     222486
+    ],
+    "game_type": 0
+   },
+   {
+    "id": 483,
+    "cover": {
+     "id": 134732,
+     "image_id": "co2vyk"
+    },
+    "external_games": [
+     {
+      "id": 2070553,
+      "uid": "1141086411",
+      "external_game_source": 5
+     },
+     {
+      "id": 245826,
+      "uid": "5804",
+      "external_game_source": 14
+     },
+     {
+      "id": 151251,
+      "uid": "6328",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1087430400,
+    "name": "Silent Hill 4: The Room",
+    "platforms": [
+     {
+      "id": 11,
+      "abbreviation": "XBOX",
+      "name": "Xbox"
+     },
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "silent-hill-4-the-room",
+    "url": "https://www.igdb.com/games/silent-hill-4-the-room",
+    "game_type": 0
+   },
+   {
+    "id": 134261,
+    "cover": {
+     "id": 103902,
+     "image_id": "co2866"
+    },
+    "external_games": [
+     {
+      "id": 1971989,
+      "uid": "1676490041",
+      "external_game_source": 14
+     }
+    ],
+    "first_release_date": 1152057600,
+    "name": "Silent Hill: Mobile DX",
+    "platforms": [
+     {
+      "id": 55,
+      "abbreviation": "Mobile",
+      "name": "Legacy Mobile Device"
+     }
+    ],
+    "slug": "silent-hill-mobile-dx",
+    "url": "https://www.igdb.com/games/silent-hill-mobile-dx",
+    "game_type": 0
+   },
+   {
+    "id": 12075,
+    "cover": {
+     "id": 134733,
+     "image_id": "co2vyl"
+    },
+    "external_games": [
+     {
+      "id": 1708873,
+      "uid": "22910",
+      "external_game_source": 14
+     },
+     {
+      "id": 134111,
+      "uid": "25331",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1185321600,
+    "name": "Silent Hill: The Arcade",
+    "platforms": [
+     {
+      "id": 52,
+      "abbreviation": "Arcade",
+      "name": "Arcade"
+     }
+    ],
+    "slug": "silent-hill-the-arcade",
+    "url": "https://www.igdb.com/games/silent-hill-the-arcade",
+    "game_type": 0
+   },
+   {
+    "id": 59007,
+    "cover": {
+     "id": 134740,
+     "image_id": "co2vys"
+    },
+    "external_games": [
+     {
+      "id": 1904265,
+      "uid": "495626",
+      "external_game_source": 14
+     },
+     {
+      "id": 108863,
+      "uid": "52398",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1193875200,
+    "name": "Silent Hill: Orphan",
+    "platforms": [
+     {
+      "id": 55,
+      "abbreviation": "Mobile",
+      "name": "Legacy Mobile Device"
+     }
+    ],
+    "slug": "silent-hill-orphan",
+    "url": "https://www.igdb.com/games/silent-hill-orphan",
+    "game_type": 0
+   },
+   {
+    "id": 484,
+    "cover": {
+     "id": 134738,
+     "image_id": "co2vyq"
+    },
+    "external_games": [
+     {
+      "id": 247800,
+      "uid": "13206",
+      "external_game_source": 14
+     },
+     {
+      "id": 143914,
+      "uid": "14392",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1194307200,
+    "name": "Silent Hill: Origins",
+    "platforms": [
+     {
+      "id": 38,
+      "abbreviation": "PSP",
+      "name": "PlayStation Portable"
+     },
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "silent-hill-origins",
+    "url": "https://www.igdb.com/games/silent-hill-origins",
+    "game_type": 0
+   },
+   {
+    "id": 69187,
+    "cover": {
+     "id": 134739,
+     "image_id": "co2vyr"
+    },
+    "external_games": [
+     {
+      "id": 1878238,
+      "uid": "22907",
+      "external_game_source": 14
+     },
+     {
+      "id": 134110,
+      "uid": "25332",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1198022400,
+    "name": "Silent Hill: The Escape",
+    "platforms": [
+     {
+      "id": 39,
+      "abbreviation": "iOS",
+      "name": "iOS"
+     },
+     {
+      "id": 55,
+      "abbreviation": "Mobile",
+      "name": "Legacy Mobile Device"
+     }
+    ],
+    "slug": "silent-hill-the-escape",
+    "url": "https://www.igdb.com/games/silent-hill-the-escape",
+    "game_type": 0
+   },
+   {
+    "id": 485,
+    "cover": {
+     "id": 134735,
+     "image_id": "co2vyn"
+    },
+    "external_games": [
+     {
+      "id": 245492,
+      "uid": "18864",
+      "external_game_source": 14
+     },
+     {
+      "id": 138287,
+      "uid": "20636",
+      "external_game_source": 3
+     },
+     {
+      "id": 2443070,
+      "uid": "C0DL78795NQ5",
+      "external_game_source": 11
+     },
+     {
+      "id": 214133,
+      "uid": "xbox36066acd000-77fe-1000-9115-d8024b4e07e5",
+      "external_game_source": 11
+     },
+     {
+      "id": 14556,
+      "uid": "19000",
+      "external_game_source": 1
+     },
+     {
+      "id": 2161921,
+      "uid": "66acd000-77fe-1000-9115-d8024b4e07e5",
+      "external_game_source": 31
+     }
+    ],
+    "first_release_date": 1222732800,
+    "name": "Silent Hill: Homecoming",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "silent-hill-homecoming",
+    "url": "https://www.igdb.com/games/silent-hill-homecoming",
+    "game_type": 0
+   },
+   {
+    "id": 486,
+    "cover": {
+     "id": 134737,
+     "image_id": "co2vyp"
+    },
+    "external_games": [
+     {
+      "id": 245864,
+      "uid": "23238",
+      "external_game_source": 14
+     },
+     {
+      "id": 133802,
+      "uid": "25707",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1260230400,
+    "name": "Silent Hill: Shattered Memories",
+    "platforms": [
+     {
+      "id": 5,
+      "abbreviation": "Wii",
+      "name": "Wii"
+     },
+     {
+      "id": 38,
+      "abbreviation": "PSP",
+      "name": "PlayStation Portable"
+     },
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "silent-hill-shattered-memories",
+    "url": "https://www.igdb.com/games/silent-hill-shattered-memories",
+    "game_type": 0
+   },
+   {
+    "id": 487,
+    "cover": {
+     "id": 134736,
+     "image_id": "co2vyo"
+    },
+    "external_games": [
+     {
+      "id": 245814,
+      "uid": "27626",
+      "external_game_source": 14
+     },
+     {
+      "id": 129195,
+      "uid": "30645",
+      "external_game_source": 3
+     },
+     {
+      "id": 214131,
+      "uid": "xbox36066acd000-77fe-1000-9115-d8024b4e0823",
+      "external_game_source": 11
+     },
+     {
+      "id": 2161920,
+      "uid": "66acd000-77fe-1000-9115-d8024b4e0823",
+      "external_game_source": 31
+     },
+     {
+      "id": 1930680,
+      "uid": "B003O6HDHA",
+      "external_game_source": 20
+     },
+     {
+      "id": 1932886,
+      "uid": "B00974WQAM",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1331596800,
+    "name": "Silent Hill: Downpour",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "silent-hill-downpour",
+    "url": "https://www.igdb.com/games/silent-hill-downpour",
+    "game_type": 0
+   },
+   {
+    "id": 21600,
+    "cover": {
+     "id": 103844,
+     "image_id": "co284k"
+    },
+    "external_games": [
+     {
+      "id": 124794,
+      "uid": "35510",
+      "external_game_source": 3
+     },
+     {
+      "id": 2082160,
+      "uid": "C1NL49GLS561",
+      "external_game_source": 11
+     },
+     {
+      "id": 214132,
+      "uid": "xbox36066acd000-77fe-1000-9115-d8024b4e0845",
+      "external_game_source": 11
+     },
+     {
+      "id": 2161919,
+      "uid": "66acd000-77fe-1000-9115-d8024b4e0845",
+      "external_game_source": 31
+     },
+     {
+      "id": 1938303,
+      "uid": "B005G170L0",
+      "external_game_source": 20
+     },
+     {
+      "id": 1933957,
+      "uid": "B0058H230U",
+      "external_game_source": 20
+     },
+     {
+      "id": 1933219,
+      "uid": "B005JA47FU",
+      "external_game_source": 20
+     },
+     {
+      "id": 1929986,
+      "uid": "B005EZ5GNW",
+      "external_game_source": 20
+     },
+     {
+      "id": 1929629,
+      "uid": "B0050SXAIG",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1332201600,
+    "name": "Silent Hill HD Collection",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "silent-hill-hd-collection",
+    "url": "https://www.igdb.com/games/silent-hill-hd-collection",
+    "game_type": 3
+   },
+   {
+    "id": 222485,
+    "cover": {
+     "id": 275499,
+     "image_id": "co5wkr"
+    },
+    "external_games": [
+     {
+      "id": 2614729,
+      "uid": "359204424",
+      "external_game_source": 14
+     }
+    ],
+    "first_release_date": 1332201600,
+    "name": "Silent Hill 2",
+    "parent_game": 22066,
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "silent-hill-2--2",
+    "url": "https://www.igdb.com/games/silent-hill-2--2",
+    "game_type": 9
+   },
+   {
+    "id": 222486,
+    "cover": {
+     "id": 275498,
+     "image_id": "co5wkq"
+    },
+    "external_games": [
+     {
+      "id": 2614728,
+      "uid": "1459558487",
+      "external_game_source": 14
+     }
+    ],
+    "first_release_date": 1332201600,
+    "name": "Silent Hill 3",
+    "parent_game": 482,
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "silent-hill-3--1",
+    "url": "https://www.igdb.com/games/silent-hill-3--1",
+    "game_type": 9
+   },
+   {
+    "id": 9714,
+    "cover": {
+     "id": 134741,
+     "image_id": "co2vyt"
+    },
+    "external_games": [
+     {
+      "id": 124795,
+      "uid": "35509",
+      "external_game_source": 3
+     },
+     {
+      "id": 1932537,
+      "uid": "B00A882Q0Q",
+      "external_game_source": 20
+     },
+     {
+      "id": 249978,
+      "uid": "31858",
+      "external_game_source": 14
+     }
+    ],
+    "first_release_date": 1350345600,
+    "name": "Silent Hill: Book of Memories",
+    "platforms": [
+     {
+      "id": 46,
+      "abbreviation": "Vita",
+      "name": "PlayStation Vita"
+     }
+    ],
+    "slug": "silent-hill-book-of-memories",
+    "url": "https://www.igdb.com/games/silent-hill-book-of-memories",
+    "game_type": 0
+   },
+   {
+    "id": 11654,
+    "cover": {
+     "id": 134744,
+     "image_id": "co2vyw"
+    },
+    "external_games": [
+     {
+      "id": 1977364,
+      "uid": "686628174",
+      "external_game_source": 14
+     }
+    ],
+    "first_release_date": 1407801600,
+    "name": "P.T.",
+    "platforms": [
+     {
+      "id": 48,
+      "abbreviation": "PS4",
+      "name": "PlayStation 4"
+     }
+    ],
+    "slug": "pt",
+    "url": "https://www.igdb.com/games/pt",
+    "game_status": {
+     "id": 8,
+     "status": "Delisted"
+    },
+    "game_type": 0
+   },
+   {
+    "id": 274880,
+    "cover": {
+     "id": 341333,
+     "image_id": "co7bdh"
+    },
+    "external_games": [
+     {
+      "id": 2858868,
+      "uid": "400137153",
+      "external_game_source": 14
+     }
+    ],
+    "first_release_date": 1698710400,
+    "name": "Silent Hill: Ascension",
+    "platforms": [
+     {
+      "id": 82,
+      "abbreviation": "browser",
+      "name": "Web browser"
+     },
+     {
+      "id": 34,
+      "abbreviation": "Android",
+      "name": "Android"
+     },
+     {
+      "id": 39,
+      "abbreviation": "iOS",
+      "name": "iOS"
+     }
+    ],
+    "slug": "silent-hill-ascension--4",
+    "url": "https://www.igdb.com/games/silent-hill-ascension--4",
+    "game_type": 0
+   },
+   {
+    "id": 218744,
+    "cover": {
+     "id": 359314,
+     "image_id": "co7p8y"
+    },
+    "external_games": [
+     {
+      "id": 2883615,
+      "uid": "987334443",
+      "external_game_source": 14
+     },
+     {
+      "id": 2883953,
+      "uid": "10003164",
+      "external_game_source": 36
+     }
+    ],
+    "first_release_date": 1706659200,
+    "name": "Silent Hill: The Short Message",
+    "platforms": [
+     {
+      "id": 167,
+      "abbreviation": "PS5",
+      "name": "PlayStation 5"
+     }
+    ],
+    "slug": "silent-hill-the-short-message",
+    "url": "https://www.igdb.com/games/silent-hill-the-short-message",
+    "game_type": 0
+   },
+   {
+    "id": 222341,
+    "cover": {
+     "id": 507111,
+     "image_id": "coavaf"
+    },
+    "external_games": [
+     {
+      "id": 3022243,
+      "uid": "2051029707",
+      "external_game_source": 5
+     },
+     {
+      "id": 3094524,
+      "uid": "250649084",
+      "external_game_source": 14
+     },
+     {
+      "id": 3023660,
+      "uid": "bcb73a1b859148bca65ea315eb4e028c",
+      "external_game_source": 26
+     },
+     {
+      "id": 3023658,
+      "uid": "b7d5dbee1d8d4516a2184e24fc7722bb",
+      "external_game_source": 26
+     },
+     {
+      "id": 2919995,
+      "uid": "10005529",
+      "external_game_source": 36
+     },
+     {
+      "id": 2615213,
+      "uid": "2124490",
+      "external_game_source": 1
+     },
+     {
+      "id": 2859941,
+      "uid": "B0CMHTRBH9",
+      "external_game_source": 20
+     },
+     {
+      "id": 2859926,
+      "uid": "B0CMHHNV2H",
+      "external_game_source": 20
+     },
+     {
+      "id": 2862020,
+      "uid": "B0CMHR5PTL",
+      "external_game_source": 20
+     },
+     {
+      "id": 2861998,
+      "uid": "B0CMHKNK31",
+      "external_game_source": 20
+     },
+     {
+      "id": 2859994,
+      "uid": "B0CMC3C3Z9",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1728345600,
+    "name": "Silent Hill 2",
+    "parent_game": 481,
+    "platforms": [
+     {
+      "id": 169,
+      "abbreviation": "Series X|S",
+      "name": "Xbox Series X|S"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 167,
+      "abbreviation": "PS5",
+      "name": "PlayStation 5"
+     }
+    ],
+    "slug": "silent-hill-2--1",
+    "url": "https://www.igdb.com/games/silent-hill-2--1",
+    "game_type": 8
+   },
+   {
+    "id": 222343,
+    "cover": {
+     "id": 462604,
+     "image_id": "co9wy4"
+    },
+    "external_games": [
+     {
+      "id": 3125943,
+      "uid": "1901861030",
+      "external_game_source": 5
+     },
+     {
+      "id": 2614191,
+      "uid": "848400095",
+      "external_game_source": 14
+     },
+     {
+      "id": 3240217,
+      "uid": "edcc0de88e6a4f4db8b25442c5906512",
+      "external_game_source": 26
+     },
+     {
+      "id": 3017683,
+      "uid": "492de10eba6f43e49983f702584acca7",
+      "external_game_source": 26
+     },
+     {
+      "id": 3069608,
+      "uid": "10010242",
+      "external_game_source": 36
+     },
+     {
+      "id": 2992060,
+      "uid": "2947440",
+      "external_game_source": 1
+     },
+     {
+      "id": 3219811,
+      "uid": "B0F1C14LY8",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1758758400,
+    "name": "Silent Hill f",
+    "platforms": [
+     {
+      "id": 169,
+      "abbreviation": "Series X|S",
+      "name": "Xbox Series X|S"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 167,
+      "abbreviation": "PS5",
+      "name": "PlayStation 5"
+     }
+    ],
+    "slug": "silent-hill-f",
+    "url": "https://www.igdb.com/games/silent-hill-f",
+    "game_type": 0
+   },
+   {
+    "id": 222342,
+    "cover": {
+     "id": 567392,
+     "image_id": "coc5sw"
+    },
+    "external_games": [
+     {
+      "id": 3236106,
+      "uid": "1777950599",
+      "external_game_source": 5
+     },
+     {
+      "id": 2614190,
+      "uid": "1960720223",
+      "external_game_source": 14
+     },
+     {
+      "id": 3238156,
+      "uid": "ae5300b102b04e2984dc41170400a09d",
+      "external_game_source": 26
+     },
+     {
+      "id": 3214155,
+      "uid": "10016947",
+      "external_game_source": 36
+     },
+     {
+      "id": 3145262,
+      "uid": "1636440",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1790208000,
+    "name": "Silent Hill: Townfall",
+    "platforms": [
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 167,
+      "abbreviation": "PS5",
+      "name": "PlayStation 5"
+     }
+    ],
+    "slug": "silent-hill-townfall",
+    "url": "https://www.igdb.com/games/silent-hill-townfall",
+    "game_type": 0
+   },
+   {
+    "id": 7611,
+    "cover": {
+     "id": 103899,
+     "image_id": "co2863"
+    },
+    "external_games": [
+     {
+      "id": 113756,
+      "uid": "47365",
+      "external_game_source": 3
+     }
+    ],
+    "name": "Silent Hills",
+    "platforms": [
+     {
+      "id": 48,
+      "abbreviation": "PS4",
+      "name": "PlayStation 4"
+     }
+    ],
+    "slug": "silent-hills",
+    "url": "https://www.igdb.com/games/silent-hills",
+    "game_status": {
+     "id": 6,
+     "status": "Cancelled"
+    },
+    "game_type": 0
+   },
+   {
+    "id": 282697,
+    "cover": {
+     "id": 388916,
+     "image_id": "co8c38"
+    },
+    "name": "Silent Hill 5",
+    "slug": "silent-hill-5",
+    "url": "https://www.igdb.com/games/silent-hill-5",
+    "game_status": {
+     "id": 6,
+     "status": "Cancelled"
+    },
+    "game_type": 0
+   },
+   {
+    "id": 282700,
+    "cover": {
+     "id": 433161,
+     "image_id": "co9a89"
+    },
+    "name": "Silent Hill: Cold Heart",
+    "platforms": [
+     {
+      "id": 5,
+      "abbreviation": "Wii",
+      "name": "Wii"
+     }
+    ],
+    "slug": "silent-hill-cold-heart",
+    "url": "https://www.igdb.com/games/silent-hill-cold-heart",
+    "game_status": {
+     "id": 6,
+     "status": "Cancelled"
+    },
+    "game_type": 0
+   },
+   {
+    "id": 349441,
+    "cover": {
+     "id": 545986,
+     "image_id": "cobpaa"
+    },
+    "external_games": [
+     {
+      "id": 3094510,
+      "uid": "1439512675",
+      "external_game_source": 14
+     }
+    ],
+    "name": "Silent Hill",
+    "parent_game": 480,
+    "slug": "silent-hill--1",
+    "url": "https://www.igdb.com/games/silent-hill--1",
+    "game_type": 8
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid,collections.name; where id = 481; limit 1;": [
+   {
+    "id": 481,
+    "cover": {
+     "id": 134728,
+     "image_id": "co2vyg"
+    },
+    "external_games": [
+     {
+      "id": 246201,
+      "uid": "9891",
+      "external_game_source": 14
+     },
+     {
+      "id": 147196,
+      "uid": "10780",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1001289600,
+    "name": "Silent Hill 2",
+    "platforms": [
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "silent-hill-2",
+    "url": "https://www.igdb.com/games/silent-hill-2",
+    "remakes": [
+     222341
+    ],
+    "expanded_games": [
+     22066
+    ],
+    "collections": [
+     {
+      "id": 63,
+      "name": "Silent Hill"
+     }
+    ],
+    "game_type": 0
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid,collections.name; where id = 222341; limit 1;": [
+   {
+    "id": 222341,
+    "cover": {
+     "id": 507111,
+     "image_id": "coavaf"
+    },
+    "external_games": [
+     {
+      "id": 3022243,
+      "uid": "2051029707",
+      "external_game_source": 5
+     },
+     {
+      "id": 3094524,
+      "uid": "250649084",
+      "external_game_source": 14
+     },
+     {
+      "id": 3023660,
+      "uid": "bcb73a1b859148bca65ea315eb4e028c",
+      "external_game_source": 26
+     },
+     {
+      "id": 3023658,
+      "uid": "b7d5dbee1d8d4516a2184e24fc7722bb",
+      "external_game_source": 26
+     },
+     {
+      "id": 2919995,
+      "uid": "10005529",
+      "external_game_source": 36
+     },
+     {
+      "id": 2615213,
+      "uid": "2124490",
+      "external_game_source": 1
+     },
+     {
+      "id": 2859941,
+      "uid": "B0CMHTRBH9",
+      "external_game_source": 20
+     },
+     {
+      "id": 2859926,
+      "uid": "B0CMHHNV2H",
+      "external_game_source": 20
+     },
+     {
+      "id": 2862020,
+      "uid": "B0CMHR5PTL",
+      "external_game_source": 20
+     },
+     {
+      "id": 2861998,
+      "uid": "B0CMHKNK31",
+      "external_game_source": 20
+     },
+     {
+      "id": 2859994,
+      "uid": "B0CMC3C3Z9",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1728345600,
+    "name": "Silent Hill 2",
+    "parent_game": 481,
+    "platforms": [
+     {
+      "id": 169,
+      "abbreviation": "Series X|S",
+      "name": "Xbox Series X|S"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 167,
+      "abbreviation": "PS5",
+      "name": "PlayStation 5"
+     }
+    ],
+    "slug": "silent-hill-2--1",
+    "url": "https://www.igdb.com/games/silent-hill-2--1",
+    "collections": [
+     {
+      "id": 63,
+      "name": "Silent Hill"
+     }
+    ],
+    "game_type": 8
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid,collections.name; where id = 233; limit 1;": [
+   {
+    "id": 233,
+    "cover": {
+     "id": 77288,
+     "image_id": "co1nmw"
+    },
+    "external_games": [
+     {
+      "id": 190217,
+      "uid": "UCYzliE_HvVqnLl4tYazImNw",
+      "external_game_source": 10
+     },
+     {
+      "id": 245454,
+      "uid": "1420",
+      "external_game_source": 14
+     },
+     {
+      "id": 155609,
+      "uid": "1539",
+      "external_game_source": 3
+     },
+     {
+      "id": 15164,
+      "uid": "220",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1100563200,
+    "name": "Half-Life 2",
+    "platforms": [
+     {
+      "id": 11,
+      "abbreviation": "XBOX",
+      "name": "Xbox"
+     },
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 34,
+      "abbreviation": "Android",
+      "name": "Android"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "half-life-2",
+    "standalone_expansions": [
+     338,
+     247,
+     237522
+    ],
+    "url": "https://www.igdb.com/games/half-life-2",
+    "ports": [
+     77081
+    ],
+    "collections": [
+     {
+      "id": 35,
+      "name": "Half-Life"
+     }
+    ],
+    "game_type": 0
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid; where collections = (35) & version_parent = null; sort first_release_date asc; limit 200;": [
+   {
+    "id": 231,
+    "cover": {
+     "id": 562978,
+     "image_id": "coc2ea"
+    },
+    "external_games": [
+     {
+      "id": 188800,
+      "uid": "UC1KWUKZ0S7-utVLBsX-h4mA",
+      "external_game_source": 10
+     },
+     {
+      "id": 245229,
+      "uid": "2755",
+      "external_game_source": 14
+     },
+     {
+      "id": 154294,
+      "uid": "2980",
+      "external_game_source": 3
+     },
+     {
+      "id": 15169,
+      "uid": "70",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 911433600,
+    "name": "Half-Life",
+    "platforms": [
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     }
+    ],
+    "slug": "half-life",
+    "standalone_expansions": [
+     2549,
+     232,
+     6738
+    ],
+    "url": "https://www.igdb.com/games/half-life",
+    "remakes": [
+     6739
+    ],
+    "remasters": [
+     6744
+    ],
+    "ports": [
+     228891,
+     401474
+    ],
+    "game_type": 0
+   },
+   {
+    "id": 93071,
+    "cover": {
+     "id": 564610,
+     "image_id": "coc3nm"
+    },
+    "external_games": [
+     {
+      "id": 1872444,
+      "uid": "11840",
+      "external_game_source": 14
+     },
+     {
+      "id": 145262,
+      "uid": "12896",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 918777600,
+    "name": "Half-Life: Uplink",
+    "platforms": [
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "half-life-uplink",
+    "url": "https://www.igdb.com/games/half-life-uplink",
+    "game_status": {
+     "id": 4,
+     "status": "Early Access"
+    },
+    "game_type": 0
+   },
+   {
+    "id": 232,
+    "cover": {
+     "id": 373354,
+     "image_id": "co802y"
+    },
+    "external_games": [
+     {
+      "id": 245844,
+      "uid": "15141",
+      "external_game_source": 14
+     },
+     {
+      "id": 142002,
+      "uid": "16508",
+      "external_game_source": 3
+     },
+     {
+      "id": 15171,
+      "uid": "50",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 942192000,
+    "name": "Half-Life: Opposing Force",
+    "parent_game": 231,
+    "platforms": [
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     }
+    ],
+    "slug": "half-life-opposing-force",
+    "url": "https://www.igdb.com/games/half-life-opposing-force",
+    "game_type": 4
+   },
+   {
+    "id": 2549,
+    "cover": {
+     "id": 373355,
+     "image_id": "co802z"
+    },
+    "external_games": [
+     {
+      "id": 248533,
+      "uid": "7157",
+      "external_game_source": 14
+     },
+     {
+      "id": 149906,
+      "uid": "7814",
+      "external_game_source": 3
+     },
+     {
+      "id": 15165,
+      "uid": "130",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 992304000,
+    "name": "Half-Life: Blue Shift",
+    "parent_game": 231,
+    "platforms": [
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     }
+    ],
+    "slug": "half-life-blue-shift",
+    "url": "https://www.igdb.com/games/half-life-blue-shift",
+    "game_type": 4
+   },
+   {
+    "id": 401474,
+    "cover": {
+     "id": 562552,
+     "image_id": "coc22g"
+    },
+    "first_release_date": 1005436800,
+    "name": "Half-Life",
+    "parent_game": 231,
+    "platforms": [
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "half-life--2",
+    "url": "https://www.igdb.com/games/half-life--2",
+    "game_type": 11
+   },
+   {
+    "id": 6738,
+    "cover": {
+     "id": 351143,
+     "image_id": "co7ixz"
+    },
+    "external_games": [
+     {
+      "id": 251084,
+      "uid": "20576",
+      "external_game_source": 14
+     },
+     {
+      "id": 136512,
+      "uid": "22690",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1005696000,
+    "name": "Half-Life: Decay",
+    "parent_game": 231,
+    "platforms": [
+     {
+      "id": 8,
+      "abbreviation": "PS2",
+      "name": "PlayStation 2"
+     }
+    ],
+    "slug": "half-life-decay",
+    "url": "https://www.igdb.com/games/half-life-decay",
+    "game_type": 4
+   },
+   {
+    "id": 6744,
+    "cover": {
+     "id": 563976,
+     "image_id": "coc360"
+    },
+    "external_games": [
+     {
+      "id": 2158838,
+      "uid": "26811455",
+      "external_game_source": 14
+     },
+     {
+      "id": 15162,
+      "uid": "280",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1086048000,
+    "name": "Half-Life: Source",
+    "parent_game": 231,
+    "platforms": [
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     }
+    ],
+    "slug": "half-life-source",
+    "url": "https://www.igdb.com/games/half-life-source",
+    "game_status": {
+     "id": 8,
+     "status": "Delisted"
+    },
+    "game_type": 9
+   },
+   {
+    "id": 233,
+    "cover": {
+     "id": 77288,
+     "image_id": "co1nmw"
+    },
+    "external_games": [
+     {
+      "id": 190217,
+      "uid": "UCYzliE_HvVqnLl4tYazImNw",
+      "external_game_source": 10
+     },
+     {
+      "id": 245454,
+      "uid": "1420",
+      "external_game_source": 14
+     },
+     {
+      "id": 155609,
+      "uid": "1539",
+      "external_game_source": 3
+     },
+     {
+      "id": 15164,
+      "uid": "220",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1100563200,
+    "name": "Half-Life 2",
+    "platforms": [
+     {
+      "id": 11,
+      "abbreviation": "XBOX",
+      "name": "Xbox"
+     },
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 34,
+      "abbreviation": "Android",
+      "name": "Android"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "half-life-2",
+    "standalone_expansions": [
+     338,
+     247,
+     237522
+    ],
+    "url": "https://www.igdb.com/games/half-life-2",
+    "ports": [
+     77081
+    ],
+    "game_type": 0
+   },
+   {
+    "id": 9471,
+    "cover": {
+     "id": 122980,
+     "image_id": "co2mw4"
+    },
+    "external_games": [
+     {
+      "id": 248490,
+      "uid": "13502",
+      "external_game_source": 14
+     },
+     {
+      "id": 143622,
+      "uid": "14714",
+      "external_game_source": 3
+     },
+     {
+      "id": 15160,
+      "uid": "320",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1101772800,
+    "name": "Half-Life 2: Deathmatch",
+    "platforms": [
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     }
+    ],
+    "slug": "half-life-2-deathmatch",
+    "url": "https://www.igdb.com/games/half-life-2-deathmatch",
+    "game_type": 0
+   },
+   {
+    "id": 400309,
+    "cover": {
+     "id": 564851,
+     "image_id": "coc3ub"
+    },
+    "first_release_date": 1127692800,
+    "name": "Half-Life 1 Anthology",
+    "platforms": [
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     }
+    ],
+    "slug": "half-life-1-anthology",
+    "url": "https://www.igdb.com/games/half-life-1-anthology",
+    "game_type": 3
+   },
+   {
+    "id": 10395,
+    "cover": {
+     "id": 100769,
+     "image_id": "co25r5"
+    },
+    "external_games": [
+     {
+      "id": 248483,
+      "uid": "2760",
+      "external_game_source": 14
+     },
+     {
+      "id": 154266,
+      "uid": "3015",
+      "external_game_source": 3
+     },
+     {
+      "id": 15159,
+      "uid": "340",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1130371200,
+    "name": "Half-Life 2: Lost Coast",
+    "platforms": [
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     }
+    ],
+    "slug": "half-life-2-lost-coast",
+    "url": "https://www.igdb.com/games/half-life-2-lost-coast",
+    "game_type": 0
+   },
+   {
+    "id": 19348,
+    "cover": {
+     "id": 563848,
+     "image_id": "coc32g"
+    },
+    "external_games": [
+     {
+      "id": 128030,
+      "uid": "31910",
+      "external_game_source": 3
+     },
+     {
+      "id": 15158,
+      "uid": "360",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1146441600,
+    "name": "Half-Life Deathmatch: Source",
+    "parent_game": 9073,
+    "platforms": [
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     }
+    ],
+    "slug": "half-life-deathmatch-source",
+    "url": "https://www.igdb.com/games/half-life-deathmatch-source",
+    "game_type": 11
+   },
+   {
+    "id": 338,
+    "cover": {
+     "id": 435663,
+     "image_id": "co9c5r"
+    },
+    "external_games": [
+     {
+      "id": 247048,
+      "uid": "13158",
+      "external_game_source": 14
+     },
+     {
+      "id": 143966,
+      "uid": "14328",
+      "external_game_source": 3
+     },
+     {
+      "id": 15157,
+      "uid": "380",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1149120000,
+    "name": "Half-Life 2: Episode One",
+    "parent_game": 233,
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "half-life-2-episode-one",
+    "url": "https://www.igdb.com/games/half-life-2-episode-one",
+    "game_status": {
+     "id": 8,
+     "status": "Delisted"
+    },
+    "game_type": 4
+   },
+   {
+    "id": 247,
+    "cover": {
+     "id": 122978,
+     "image_id": "co2mw2"
+    },
+    "external_games": [
+     {
+      "id": 189618,
+      "uid": "UCn8Y0yM6zQaqOZbqQeHvFJw",
+      "external_game_source": 10
+     },
+     {
+      "id": 245615,
+      "uid": "8694",
+      "external_game_source": 14
+     },
+     {
+      "id": 148385,
+      "uid": "9480",
+      "external_game_source": 3
+     },
+     {
+      "id": 15155,
+      "uid": "420",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1191888000,
+    "name": "Half-Life 2: Episode Two",
+    "parent_game": 233,
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "half-life-2-episode-two",
+    "url": "https://www.igdb.com/games/half-life-2-episode-two",
+    "game_status": {
+     "id": 8,
+     "status": "Delisted"
+    },
+    "game_type": 4
+   },
+   {
+    "id": 339,
+    "cover": {
+     "id": 137915,
+     "image_id": "co2yez"
+    },
+    "external_games": [
+     {
+      "id": 140882,
+      "uid": "17729",
+      "external_game_source": 3
+     },
+     {
+      "id": 214249,
+      "uid": "xbox36066acd000-77fe-1000-9115-d8024541080f",
+      "external_game_source": 11
+     },
+     {
+      "id": 2162165,
+      "uid": "66acd000-77fe-1000-9115-d8024541080f",
+      "external_game_source": 31
+     },
+     {
+      "id": 3232882,
+      "uid": "B000PE0HBI",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1191974400,
+    "name": "The Orange Box",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "the-orange-box",
+    "url": "https://www.igdb.com/games/the-orange-box",
+    "game_type": 3
+   },
+   {
+    "id": 126098,
+    "cover": {
+     "id": 383452,
+     "image_id": "co87vg"
+    },
+    "external_games": [
+     {
+      "id": 1916645,
+      "uid": "515195",
+      "external_game_source": 14
+     },
+     {
+      "id": 1858005,
+      "uid": "76068",
+      "external_game_source": 3
+     },
+     {
+      "id": 1836952,
+      "uid": "546560",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1584921600,
+    "name": "Half-Life: Alyx",
+    "platforms": [
+     {
+      "id": 163,
+      "abbreviation": "Steam VR",
+      "name": "SteamVR"
+     }
+    ],
+    "slug": "half-life-alyx",
+    "url": "https://www.igdb.com/games/half-life-alyx",
+    "game_type": 0
+   },
+   {
+    "id": 77080,
+    "cover": {
+     "id": 338384,
+     "image_id": "co793k"
+    },
+    "external_games": [
+     {
+      "id": 137927,
+      "uid": "21035",
+      "external_game_source": 3
+     }
+    ],
+    "name": "Half-Life 2: Episode Three",
+    "platforms": [
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     }
+    ],
+    "slug": "half-life-2-episode-three",
+    "url": "https://www.igdb.com/games/half-life-2-episode-three",
+    "game_status": {
+     "id": 6,
+     "status": "Cancelled"
+    },
+    "game_type": 0
+   },
+   {
+    "id": 252806,
+    "cover": {
+     "id": 565218,
+     "image_id": "coc44i"
+    },
+    "name": "Half-Life: Hostile Takeover",
+    "parent_game": 231,
+    "platforms": [
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     }
+    ],
+    "slug": "half-life-hostile-takeover",
+    "url": "https://www.igdb.com/games/half-life-hostile-takeover",
+    "game_status": {
+     "id": 6,
+     "status": "Cancelled"
+    },
+    "game_type": 2
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid; where id = (77081,237522); limit 50;": [
+   {
+    "id": 77081,
+    "cover": {
+     "id": 382056,
+     "image_id": "co86so"
+    },
+    "external_games": [
+     {
+      "id": 136486,
+      "uid": "22721",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1151452800,
+    "name": "Half-Life 2: Survivor",
+    "parent_game": 233,
+    "platforms": [
+     {
+      "id": 52,
+      "abbreviation": "Arcade",
+      "name": "Arcade"
+     }
+    ],
+    "slug": "half-life-2-survivor",
+    "url": "https://www.igdb.com/games/half-life-2-survivor",
+    "game_type": 11
+   },
+   {
+    "id": 237522,
+    "cover": {
+     "id": 360552,
+     "image_id": "co7q7c"
+    },
+    "name": "Return to Ravenholm",
+    "parent_game": 233,
+    "platforms": [
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     }
+    ],
+    "slug": "return-to-ravenholm",
+    "url": "https://www.igdb.com/games/return-to-ravenholm",
+    "game_status": {
+     "id": 6,
+     "status": "Cancelled"
+    },
+    "game_type": 4
+   }
+  ],
+  "fields id,name,first_release_date; where id = (9073); limit 50;": [
+   {
+    "id": 9073,
+    "first_release_date": 993945600,
+    "name": "Deathmatch Classic"
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid,collections.name; where id = 9643; limit 1;": [
+   {
+    "id": 9643,
+    "cover": {
+     "id": 103077,
+     "image_id": "co27j9"
+    },
+    "external_games": [
+     {
+      "id": 2070103,
+      "uid": "1108393852",
+      "external_game_source": 5
+     },
+     {
+      "id": 1192804,
+      "uid": "460501",
+      "external_game_source": 14
+     },
+     {
+      "id": 114665,
+      "uid": "46427",
+      "external_game_source": 3
+     },
+     {
+      "id": 2136696,
+      "uid": "12658",
+      "external_game_source": 30
+     },
+     {
+      "id": 2174752,
+      "uid": "234733",
+      "external_game_source": 36
+     },
+     {
+      "id": 2081907,
+      "uid": "9N185QL77D27",
+      "external_game_source": 11
+     },
+     {
+      "id": 1601063,
+      "uid": "653530",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1539820800,
+    "name": "Return of the Obra Dinn",
+    "platforms": [
+     {
+      "id": 48,
+      "abbreviation": "PS4",
+      "name": "PlayStation 4"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     },
+     {
+      "id": 49,
+      "abbreviation": "XONE",
+      "name": "Xbox One"
+     },
+     {
+      "id": 130,
+      "abbreviation": "Switch",
+      "name": "Nintendo Switch"
+     }
+    ],
+    "slug": "return-of-the-obra-dinn",
+    "url": "https://www.igdb.com/games/return-of-the-obra-dinn",
+    "game_type": 0
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid,collections.name; where id = 11737; limit 1;": [
+   {
+    "id": 11737,
+    "cover": {
+     "id": 286788,
+     "image_id": "co65ac"
+    },
+    "external_games": [
+     {
+      "id": 1902707,
+      "uid": "489335",
+      "external_game_source": 14
+     },
+     {
+      "id": 111832,
+      "uid": "49344",
+      "external_game_source": 3
+     },
+     {
+      "id": 2118690,
+      "uid": "d5e3beaf-bdc6-4983-a70d-584444b0f92b",
+      "external_game_source": 26
+     },
+     {
+      "id": 2628481,
+      "uid": "5a1f3f34df1f4c21850b997aa08da19e",
+      "external_game_source": 26
+     },
+     {
+      "id": 2175778,
+      "uid": "229826",
+      "external_game_source": 36
+     },
+     {
+      "id": 2082214,
+      "uid": "C596FKDKMQN7",
+      "external_game_source": 11
+     },
+     {
+      "id": 323909,
+      "uid": "753640",
+      "external_game_source": 1
+     },
+     {
+      "id": 1931605,
+      "uid": "B07SH7MWDW",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1559001600,
+    "name": "Outer Wilds",
+    "platforms": [
+     {
+      "id": 169,
+      "abbreviation": "Series X|S",
+      "name": "Xbox Series X|S"
+     },
+     {
+      "id": 48,
+      "abbreviation": "PS4",
+      "name": "PlayStation 4"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 167,
+      "abbreviation": "PS5",
+      "name": "PlayStation 5"
+     },
+     {
+      "id": 49,
+      "abbreviation": "XONE",
+      "name": "Xbox One"
+     },
+     {
+      "id": 130,
+      "abbreviation": "Switch",
+      "name": "Nintendo Switch"
+     }
+    ],
+    "slug": "outer-wilds",
+    "url": "https://www.igdb.com/games/outer-wilds",
+    "collections": [
+     {
+      "id": 6980,
+      "name": "Outer Wilds"
+     }
+    ],
+    "game_type": 0
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid; where collections = (6980) & version_parent = null; sort first_release_date asc; limit 200;": [
+   {
+    "id": 11737,
+    "cover": {
+     "id": 286788,
+     "image_id": "co65ac"
+    },
+    "external_games": [
+     {
+      "id": 1902707,
+      "uid": "489335",
+      "external_game_source": 14
+     },
+     {
+      "id": 111832,
+      "uid": "49344",
+      "external_game_source": 3
+     },
+     {
+      "id": 2118690,
+      "uid": "d5e3beaf-bdc6-4983-a70d-584444b0f92b",
+      "external_game_source": 26
+     },
+     {
+      "id": 2628481,
+      "uid": "5a1f3f34df1f4c21850b997aa08da19e",
+      "external_game_source": 26
+     },
+     {
+      "id": 2175778,
+      "uid": "229826",
+      "external_game_source": 36
+     },
+     {
+      "id": 2082214,
+      "uid": "C596FKDKMQN7",
+      "external_game_source": 11
+     },
+     {
+      "id": 323909,
+      "uid": "753640",
+      "external_game_source": 1
+     },
+     {
+      "id": 1931605,
+      "uid": "B07SH7MWDW",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1559001600,
+    "name": "Outer Wilds",
+    "platforms": [
+     {
+      "id": 169,
+      "abbreviation": "Series X|S",
+      "name": "Xbox Series X|S"
+     },
+     {
+      "id": 48,
+      "abbreviation": "PS4",
+      "name": "PlayStation 4"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 167,
+      "abbreviation": "PS5",
+      "name": "PlayStation 5"
+     },
+     {
+      "id": 49,
+      "abbreviation": "XONE",
+      "name": "Xbox One"
+     },
+     {
+      "id": 130,
+      "abbreviation": "Switch",
+      "name": "Nintendo Switch"
+     }
+    ],
+    "slug": "outer-wilds",
+    "url": "https://www.igdb.com/games/outer-wilds",
+    "game_type": 0
+   },
+   {
+    "id": 146761,
+    "cover": {
+     "id": 181861,
+     "image_id": "co3wbp"
+    },
+    "external_games": [
+     {
+      "id": 2625871,
+      "uid": "379b9688bb1048f3a56d52b13800f4df",
+      "external_game_source": 26
+     },
+     {
+      "id": 2682475,
+      "uid": "9N9MB73Q36FQ",
+      "external_game_source": 11
+     },
+     {
+      "id": 2080448,
+      "uid": "1622100",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1632787200,
+    "name": "Outer Wilds: Echoes of the Eye",
+    "parent_game": 11737,
+    "platforms": [
+     {
+      "id": 169,
+      "abbreviation": "Series X|S",
+      "name": "Xbox Series X|S"
+     },
+     {
+      "id": 48,
+      "abbreviation": "PS4",
+      "name": "PlayStation 4"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 167,
+      "abbreviation": "PS5",
+      "name": "PlayStation 5"
+     },
+     {
+      "id": 49,
+      "abbreviation": "XONE",
+      "name": "Xbox One"
+     },
+     {
+      "id": 130,
+      "abbreviation": "Switch",
+      "name": "Nintendo Switch"
+     }
+    ],
+    "slug": "outer-wilds-echoes-of-the-eye",
+    "url": "https://www.igdb.com/games/outer-wilds-echoes-of-the-eye",
+    "game_type": 2
+   }
+  ]
  }
 }

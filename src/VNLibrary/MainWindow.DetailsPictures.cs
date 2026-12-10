@@ -91,15 +91,16 @@ public partial class MainWindow
             var got = new List<(int Index, BitmapSource? Bmp)>();
             foreach (int i in thumbs)
             {
-                string? p = mine ? (System.IO.File.Exists(personal[i].Path) ? personal[i].Path : null)
-                                 : shots.TryGet(gallery[i].Url) ?? (gallery[i].Thumbnail is { } tu ? shots.TryGet(tu) ?? await shots.GetAsync(tu) : null);
-                got.Add((i, p is not null && System.IO.File.Exists(p) ? Art.Load(p, 640) : null));
+                // v1.49 only a picture worth keeping: the user's file or VNDB's full screenshot. A 136-pixel VNDB thumbnail is a
+                // stand-in the open shows itself; kept here, it was reused for the next opens even after the full picture was on this PC.
+                string? p = mine ? (System.IO.File.Exists(personal[i].Path) ? personal[i].Path : null) : shots.TryGet(gallery[i].Url);
+                got.Add((i, p is not null && System.IO.File.Exists(p) ? Art.LoadUpTo(p, 640) : null));
             }
             BitmapSource? big = null;
             if (large)
             {
                 string? p = mine ? (System.IO.File.Exists(personal[0].Path) ? personal[0].Path : null) : shots.TryGet(gallery[0].Url) ?? await shots.GetAsync(gallery[0].Url);
-                if (p is not null) big = Art.Load(p, 1920);
+                if (p is not null) big = Art.LoadUpTo(p, 3840); // v1.49 the file's own pixels (up to 4K): never enlarged by the decoder
             }
             return (got, big);
         }).ContinueWith(t =>

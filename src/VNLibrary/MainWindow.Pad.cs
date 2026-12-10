@@ -208,6 +208,13 @@ public partial class MainWindow : IPadHost
         if (verb == "settext" && DebugHooks && name.IndexOf('=') is int eq and > 0) { DebugSetText(name[..eq], name[(eq + 1)..]); return; } // v1.45 verification: a text field's text (dialogs included)
         if (verb == "pickexe" && DebugHooks) { Views.EditEntryWindow.DebugPickExe = name.Length == 0 ? null : name; Log.Info($"Debug: next executable pick = {name}"); return; } // v1.45 verification
         if (verb == "gdentry" && DebugHooks && GamesActive && GameVms.FirstOrDefault(v => v.Title == name) is { } gdvm) { OpenGsDetailsForEntry(gdvm, null, "debug hook"); return; } // v1.47 verification: a library game's Details
+        if (verb == "rect" && FindName(name) is FrameworkElement rel && rel.IsVisible) // v1.49 measurement: an element's bounds in the window's device pixels
+        {
+            var dpiR = VisualTreeHelper.GetDpi(this);
+            var r = rel.TransformToAncestor(this).TransformBounds(new Rect(0, 0, rel.ActualWidth, rel.ActualHeight));
+            Log.Info($"Debug rect ({name}): {r.X * dpiR.DpiScaleX:0},{r.Y * dpiR.DpiScaleY:0},{r.Width * dpiR.DpiScaleX:0},{r.Height * dpiR.DpiScaleY:0}{(rel is System.Windows.Controls.Image { Source: System.Windows.Media.Imaging.BitmapSource rbs } ? $" source {rbs.PixelWidth}x{rbs.PixelHeight}" : "")}");
+            return;
+        }
         if (verb == "where") { Log.Info($"Debug where ({name}): focus {PadNavigator.DescribeFocus(this)}"); return; } // v1.45 verification: where focus is now
         if (verb == "demo" && DebugHooks) { _ = ClassifyDemosAsync("debug hook", force: true); return; } // v1.39 verification: check every edition again
 #if DEBUG

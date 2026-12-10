@@ -34,6 +34,8 @@ public partial class MainWindow
         public GameHit? Hit;
         public Guid? EntryId;
         public GsCard? Card;
+        /// <summary>v1.49 opened from Series: what it is ("Remake of Silent Hill 2 (2001)").</summary>
+        public string? Relation;
     }
 
     private Grid? _gdRoot, _gdBigHost, _gdPage, _gdCols, _gdBackHost, _gdReadHost;
@@ -275,11 +277,13 @@ public partial class MainWindow
         CueAction(UiCue.Confirm, "Game Details opened", () => { });
         Log.Info($"Game Details: {s.Id ?? "(no catalog id)"} {(s.EntryId is Guid g ? $"entry {g} " : "")}'{GdTitle()}' ({how})");
         _ = FillGsDetailsAsync(++_gdVer);
+        _ = LoadGdSeriesAsync(_gdVer, GdId()); // v1.49
     }
 
     private void CloseGsDetails(string how, bool refocus = true)
     {
         if (!GsDetailsOpen) return;
+        EndGdSeries(); // v1.49 Series and the member opened from it close with the page
         _gdRoot!.Visibility = Visibility.Collapsed;
         _gdGlow!.Source = null; _gdCover!.Source = null; _gdShots!.Children.Clear(); _gdBackImg!.Source = null; _gdBoxImg!.Source = null; _gdBackFor = null;
         _gdBackHost!.Opacity = 0;
@@ -350,6 +354,7 @@ public partial class MainWindow
         if (info?.Platforms is { Count: > 0 } plats) sub.Add(plats.Contains("PC") ? "PC" + (plats.Count > 1 ? $" + {plats.Count - 1} more" : "") : string.Join(", ", plats.Take(3)));
         if (sub.Count < 2 && (info?.Kind ?? want?.Note ?? _gd.Hit?.Note) is { Length: > 0 } kind && !(year is int yy && kind.StartsWith(yy.ToString()))) sub.Add(kind);
         if (entry is not null && !EditionLabels.IsGeneric(entry.Edition) && !(year is int ye && entry.Edition == ye.ToString())) sub.Insert(0, entry.Edition);
+        if (_gd.Relation is { Length: > 0 } rel) sub.Insert(year is null ? 0 : 1, rel); // v1.49 from Series: "Remake of Silent Hill 2 (2001)"
         _gdSub!.Text = string.Join("  ·  ", sub);
         _gdLaunch!.Text = GdStatusLine(entry, want);
         _gdSource!.Text = id is null ? "Not matched to the catalog yet: More actions › Match to catalog finds its details."
@@ -438,6 +443,7 @@ public partial class MainWindow
             return b;
         }
         if (GdPrimary(entry, id, want) is { } p) Add(p.Text, p.Glyph, p.Key, p.Run, primary: true);
+        if (GdSeriesOffered(id) is { } series) Add($"Series  ·  {series.Games.Count} titles", MenuGlyphs.Series, "series", () => OpenGdSeries("Series button")); // v1.49
         Add("Read more", "", "read", () => OpenGdRead("Read more"));
         if (entry is not null || id is not null) Add("More actions", "", "more", () => OpenGdMoreSheet("More actions"));
         Dispatcher.BeginInvoke(() =>
@@ -874,7 +880,7 @@ public partial class MainWindow
 
     private void FocusGdAction(string? tag)
     {
-        if (!GsDetailsOpen || TvSheetOpen || OskOpen || OwnedWindows.OfType<Window>().Any(w => w.IsVisible)) return;
+        if (!GsDetailsOpen || GdSeriesOpen || TvSheetOpen || OskOpen || OwnedWindows.OfType<Window>().Any(w => w.IsVisible)) return;
         var all = PadNavigator.Collect(_gdRoot!, null).Where(x => x.IsVisible).ToList();
         var target = all.FirstOrDefault(x => x.Tag as string == tag) ?? _gdActions!.Children.OfType<Button>().FirstOrDefault(b => b.IsVisible);
         if (target is null) return;
@@ -884,6 +890,7 @@ public partial class MainWindow
 
     private void HandleGsDetailsPad(NavCommand cmd)
     {
+        if (GdSeriesOpen) { HandleGdSeriesPad(cmd); return; } // v1.49
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inside = f is not null && _gdRoot!.IsAncestorOf(f) && f.IsVisible;
         if (GdBigOpen)
@@ -909,6 +916,7 @@ public partial class MainWindow
         }
         switch (cmd)
         {
+            case NavCommand.Back when GdInSeriesMember: ReturnToGdSeries("B"); return; // v1.49 a series title → Series, same card
             case NavCommand.Back: CloseGsDetails("B"); return;
             case NavCommand.PrevTab or NavCommand.NextTab:
                 CloseGsDetails("page changed", refocus: false);
@@ -992,10 +1000,16 @@ public partial class MainWindow
             yield break;
         }
         if (GdReadOpen) { yield return ("B", "Esc", "Close", Cmd(NavCommand.Back)); yield break; }
+        if (GdSeriesOpen)
+        {
+            yield return ("A", "Enter", "Details", Cmd(NavCommand.Accept));
+            yield return ("B", "Esc", "Back", Cmd(NavCommand.Back));
+            yield break;
+        }
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         yield return ("A", "Enter", f?.Tag is "gdshot" ? "View" : "Choose", Cmd(NavCommand.Accept));
         yield return ("X", "Menu", "More actions", Cmd(NavCommand.Menu));
         yield return ("Y", "I", "Read more", Cmd(NavCommand.Details));
-        yield return ("B", "Esc", _gdBack is not null ? "My Profile" : "Back", Cmd(NavCommand.Back));
+        yield return ("B", "Esc", GdInSeriesMember ? "Series" : _gdBack is not null ? "My Profile" : "Back", Cmd(NavCommand.Back));
     }
 }

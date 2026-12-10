@@ -36,7 +36,11 @@ public partial class MainWindow
         public ImageSource? Cover { get => _cover; set => Set(ref _cover, value); }
         /// <summary>v1.48 the cover's edge colours (top, bottom), for wide art drawn whole in a portrait tile.</summary>
         public (Color Top, Color Bottom)? Edges { get; set; }
-        public string Line => string.Join(" · ", new[] { Year?.ToString(), Badge }.Where(x => !string.IsNullOrEmpty(x)));
+        /// <summary>v1.49 a Series card's own second line ("2024 · Remake"); else year · badge.</summary>
+        public string? LineText { get; init; }
+        public string Line => LineText ?? string.Join(" · ", new[] { Year?.ToString(), Badge }.Where(x => !string.IsNullOrEmpty(x)));
+        /// <summary>v1.49 extra words for screen readers (a Series card's relation).</summary>
+        public string? Spoken { get; init; }
         public string? Badge { get; set; }
         public string Label => Year is int y ? $"{Title} ({y})" : Title;
     }
@@ -249,7 +253,7 @@ public partial class MainWindow
         }
     }
 
-    private FrameworkElement BuildGsCard(GsCard c)
+    private FrameworkElement BuildGsCard(GsCard c, string tag = "gscard", Action<GsCard, Button>? open = null, Action<GsCard, Button>? focused = null)
     {
         var face = new Grid { Background = DiscoverFaceBrush };
         face.Children.Add(new TextBlock
@@ -289,10 +293,11 @@ public partial class MainWindow
                 Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x12, 0x0D, 0x0F)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
                 Child = new TextBlock { Text = badge, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White }, IsHitTestVisible = false,
             });
-        var b = new Button { Style = (Style)FindResource("TvRailCard"), Width = GsCardW, Height = GsCardH, Tag = "gscard", DataContext = c, Content = face };
-        AutomationProperties.SetName(b, $"{c.Title}{(c.Year is int y ? $", {y}" : "")}{(c.Badge is { } bd ? $", {bd}" : "")}");
-        b.Click += (_, _) => OpenGsDetailsForCard(c, b, "poster");
-        b.GotFocus += (_, _) => { if (_gsTab is { } t) _gsFocusId[t] = c.Id; GsRevealCard(b); QueueTvHints(); };
+        var b = new Button { Style = (Style)FindResource("TvRailCard"), Width = GsCardW, Height = GsCardH, Tag = tag, DataContext = c, Content = face };
+        AutomationProperties.SetName(b, $"{c.Title}{(c.Year is int y ? $", {y}" : "")}{(c.Spoken is { } sp ? $", {sp}" : "")}{(c.Badge is { } bd ? $", {bd}" : "")}");
+        if (open is not null) b.Click += (_, _) => open(c, b); else b.Click += (_, _) => OpenGsDetailsForCard(c, b, "poster");
+        if (focused is not null) b.GotFocus += (_, _) => { focused(c, b); QueueTvHints(); };
+        else b.GotFocus += (_, _) => { if (_gsTab is { } t) _gsFocusId[t] = c.Id; GsRevealCard(b); QueueTvHints(); };
         var title = new TextBlock { Text = c.Title, FontSize = 19, Margin = new Thickness(-8, 10, -8, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, IsHitTestVisible = false, ToolTip = c.Title };
         title.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
         var line = new TextBlock { Text = c.Line, FontSize = 16, Margin = new Thickness(-8, 2, -8, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, IsHitTestVisible = false };

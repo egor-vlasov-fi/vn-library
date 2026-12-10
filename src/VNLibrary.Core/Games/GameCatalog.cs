@@ -311,6 +311,40 @@ public sealed class GameCatalog : IDisposable
         }
     }
 
+    // ---------- v1.49 Series ----------
+
+    /// <summary>A series card's cover: IGDB's picture host only, at the sharper size.</summary>
+    public static string? SeriesPicture(string? url) =>
+        url is { Length: < 600 } u && u.StartsWith(IgdbImages, StringComparison.Ordinal) ? IgdbPicture(u) : null;
+
+    /// <summary>
+    /// v1.49 the game's series through the phone inbox service (IGDB). State: "ok" (a series, or none for a standalone game),
+    /// "no_service" (Add from phone isn't set up), "not_igdb" (other catalogs have no series), "unsupported" (a service before 1.49),
+    /// "unavailable" (no connection, IGDB down or not set up there). Only "ok" answers are worth caching.
+    /// </summary>
+    public async Task<(GameSeries? Series, string State)> SeriesAsync(string id, CancellationToken ct = default)
+    {
+        if (GameIds.Split(id) is not { Kind: GameIds.Igdb }) return (null, "not_igdb");
+        if (Remote?.Invoke() is null) return (null, "no_service");
+        try
+        {
+            var d = await RemoteGet($"v1/games/catalog/series?id={Uri.EscapeDataString(id)}", ct).ConfigureAwait(false);
+            var s = GameSeriesRules.Parse(d, id);
+            return s is null ? (null, "unavailable") : (s, "ok");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (RemoteMissing rm) when (rm.Code == HttpStatusCode.NotFound)
+        {
+            Log.Info($"Game catalog: no series for {id} from the service (404: a service before 1.49, or an unknown game)");
+            return (null, "unsupported");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException or RemoteMissing)
+        {
+            Log.Warn($"Game catalog: series of {id} failed ({ex.GetType().Name}: {ex.Message})");
+            return (null, "unavailable");
+        }
+    }
+
     public static string SteamCover(int appId) => $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg";
 
     private async Task<GameInfo?> FetchSteam(int appId, CancellationToken ct)
