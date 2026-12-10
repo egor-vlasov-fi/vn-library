@@ -60,6 +60,8 @@ class FakeIgdb:
                     owner.queries.append(body)
                     if self.headers.get("Client-ID") != CLIENT or self.headers.get("Authorization") != f"Bearer {TOKEN}":
                         return self._send(401, {"message": "Authorization Failure"})
+                    if body in owner.data.get("queries", {}):  # v1.49 recorded answers to exact request bodies (Series)
+                        return self._send(200, owner.data["queries"][body])
                     m = re.match(r'search "([^"]*)"', body)
                     if m:
                         found = {k.lower(): r for k, r in owner.data["search"].items()}
