@@ -304,3 +304,12 @@ img { display: block; }
 #gate p { color: var(--muted); margin: 0; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* v1.45 shelf switch (VN Library | Game Shelf) */
+.shelfbar { display: flex; gap: 4px; margin: 10px 14px 0; padding: 4px; border-radius: 14px; background: rgba(255,255,255,.06); }
+.shelf { flex: 1; border: 0; border-radius: 10px; padding: 9px 0; font: inherit; font-weight: 600; font-size: 15px; color: var(--muted, #a9a9b8); background: transparent; }
+.shelf[aria-selected="true"] { background: var(--accent, #7c6cf2); color: #fff; }
+.pill.installed { background: rgba(80, 200, 140, .18); color: #8fe3b6; }
+.shots { display: flex; gap: 10px; overflow-x: auto; padding: 4px 0 10px; scroll-snap-type: x mandatory; }
+.shots img { height: 120px; border-radius: 10px; scroll-snap-align: start; flex: none; opacity: 0; transition: opacity .2s; }
+.shots img.ok { opacity: 1; }
