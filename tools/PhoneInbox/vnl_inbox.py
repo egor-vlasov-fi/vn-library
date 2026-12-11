@@ -82,6 +82,8 @@ Game Shelf (v1.45; kept apart from the VN queue so launchers before 1.45 never s
   GET  /v1/games/catalog/search?q= | /v1/games/catalog/game?id=   v1.47 the same catalog for the launcher (bearer token)
   GET  /v1/games/catalog/series?id=igdb:<n>   v1.49 the game's series from IGDB's collections and its explicit remake / remaster /
                                   port / expanded-edition links (never guessed from titles); 404 on services before 1.49
+  GET  /v1/games/catalog/resolve?id=steam:<appid>|gog:<id>   v1.50 the IGDB game a store id is, from IGDB's own external-game
+                                  mapping only: {"status": "ok"|"none"|"ambiguous", "igdb": "igdb:<n>"|null, "candidates"}; 404 before 1.50
   GET  /app/api/games/game?id=    one game: cover, year, description, screenshots
   POST /app/api/games/add | /app/api/games/remove   {"gameId", "title"?, "opId"?}   (the opposite action undoes a waiting one)
   GET  /app/api/games/want | queue | pulse?ids=
@@ -1928,6 +1930,30 @@ class IgdbCatalog:
                 "thumbs": [u for u in (igdb_img(s, "screenshot_big") for s in shot_ids) if u],
                 "also": self._also(g), "url": self._url(g), "source": "IGDB"}
 
+    EXTERNAL_SOURCES = {"steam": 1, "gog": 5}
+
+    def resolve_external(self, kind: str, uid: str) -> dict:
+        """v1.50 the IGDB game a Steam app (or GOG product) is, from IGDB's explicit external_games mapping only (never by title).
+        One game = "ok". Several: editions whose version_parent is another candidate are the same release, so they fold into it;
+        anything still left over is "ambiguous" (the candidates are listed, none is chosen). No mapping = "none"."""
+        src = self.EXTERNAL_SOURCES[kind]
+        if not uid.isdigit():
+            return {"status": "none", "igdb": None, "candidates": []}
+        rows = self.client.post("external_games", f'fields game,uid,external_game_source; where external_game_source = {src} & uid = "{int(uid)}"; limit 20;')
+        ids = sorted({r["game"] for r in rows if isinstance(r, dict) and isinstance(r.get("game"), int) and str(r.get("uid")) == str(int(uid))})
+        if not ids:
+            return {"status": "none", "igdb": None, "candidates": []}
+        games = self.client.post("games", f"fields id,name,first_release_date,game_type,version_parent; where id = ({','.join(map(str, ids))}); limit 20;")
+        games = [g for g in games if isinstance(g, dict) and g.get("id") in ids]
+        known = {g["id"] for g in games}
+        left = [g for g in games if (self._ids(g.get("version_parent")) or [None])[0] not in known]
+        cands = [{"id": f"igdb:{g['id']}", "title": str(g.get("name") or "")[:200], "year": self._year(g)} for g in (left or games)]
+        if len(left) == 1:
+            return {"status": "ok", "igdb": f"igdb:{left[0]['id']}", "title": cands[0]["title"], "year": cands[0]["year"], "candidates": cands}
+        if not games:
+            return {"status": "none", "igdb": None, "candidates": []}
+        return {"status": "ambiguous", "igdb": None, "candidates": cands}
+
     SERIES_FIELDS = ("id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,"
                      "expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,"
                      "external_games.external_game_source,external_games.uid")
@@ -2483,6 +2509,34 @@ class GamesApp:
             self._store("igdb:series:" + gid, d)
         return d
 
+    def resolve_route(self, raw: str) -> tuple[int, dict]:
+        """v1.50 GET /v1/games/catalog/resolve?id=steam:<appid> (or gog:<id>): the IGDB game it is, by IGDB's external-game mapping.
+        Cached like Details (memory, then SQLite, 7 days); errors are never cached."""
+        gid = game_id(raw)
+        if not gid:
+            return 400, {"error": "Not a game id."}
+        kind, uid = gid.split(":", 1)
+        if kind == "igdb":
+            return 200, {"id": gid, "status": "ok", "igdb": gid, "candidates": [], "source": "IGDB"}
+        if kind not in IgdbCatalog.EXTERNAL_SOURCES:
+            return 200, {"id": gid, "status": "none", "igdb": None, "candidates": [], "source": None}
+        key = "igdb:ext:" + gid
+        d = self._stored(key, self.DETAILS_TTL)
+        if d is None:
+            if not (self.igdb and self.igdb.client.configured):
+                return 503, {"error": "IGDB isn't set up on this service yet, so this game can't be looked up."}
+            try:
+                d = self.igdb.resolve_external(kind, uid)
+                self.igdb_state = "ok"
+            except IgdbError as e:
+                self._igdb_failed(e, "resolve")
+                return (503 if e.kind == "not_configured" else 502), {"error": "The game catalog couldn't be reached. Try again in a moment."}
+            except Exception as e:
+                log.warning("Game catalog resolve failed: %s", type(e).__name__)
+                return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
+            self._store(key, d)
+        return 200, {"id": gid, **d, "source": "IGDB"}
+
     def series(self, raw: str) -> tuple[int, dict]:
         """v1.49 GET /v1/games/catalog/series?id=igdb:<n>. Other ids have no IGDB series: an empty answer, not an error."""
         gid = game_id(raw)
@@ -2750,6 +2804,8 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return self._send(*(games.search(arg) if path.endswith("search") else games.details(arg)))
             if path == "/v1/games/catalog/series":  # v1.49 Game Shelf Series (launchers before 1.49 never ask)
                 return self._send(*games.series((urllib.parse.parse_qs(u.query).get("id") or [""])[0]))
+            if path == "/v1/games/catalog/resolve":  # v1.50 a Steam / GOG id → its IGDB game (launchers before 1.50 never ask)
+                return self._send(*games.resolve_route((urllib.parse.parse_qs(u.query).get("id") or [""])[0]))
             if path == "/v1/changes":  # v1.42: removals from the phone (never listed in /v1/items, so older launchers can't take them for adds)
                 with store._lock:
                     store.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('changes_client_utc',?)", (now_utc(),))
