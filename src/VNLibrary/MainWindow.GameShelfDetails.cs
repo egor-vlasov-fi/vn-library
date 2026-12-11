@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -169,6 +169,12 @@ public partial class MainWindow
         _gdShotCount = new TextBlock { FontSize = 23, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         _gdShotCount.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
         shotsHead.Children.Add(_gdShotsHead); shotsHead.Children.Add(_gdShotCount);
+        // v1.53 My Artwork beside the screenshots heading (a library game's kept pictures)
+        _gdMyArt = new Button { Style = (Style)FindResource("TvButton"), Tag = "gda-myart", Height = 46, FontSize = 19, Padding = new Thickness(16, 0, 16, 0), HorizontalAlignment = HorizontalAlignment.Center,
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { new TextBlock { Text = "My Artwork" } } } };
+        AutomationProperties.SetName(_gdMyArt, "My Artwork (game details)");
+        _gdMyArt.Click += (_, _) => { if (GdEntry() is { } ge) OpenMyArtwork(ge, _gdMyArt, () => Dispatcher.BeginInvoke(() => { UpdateMyArtCounts(ge); if (_gdMyArt.IsVisible) PadNavigator.SetFocus(_gdMyArt); }, DispatcherPriority.Loaded)); };
+        shotsHead.Children.Add(_gdMyArt);
         right.Children.Add(shotsHead);
         // the large screenshot: the whole frame (its own aspect ratio), the box around it filled with the frame's edge colours
         _gdBox = new Border { CornerRadius = new CornerRadius(14), ClipToBounds = true, BorderThickness = new Thickness(1.5), Background = new SolidColorBrush(Color.FromArgb(0x66, 0x0B, 0x08, 0x09)) };
@@ -378,7 +384,13 @@ public partial class MainWindow
         _gdTextScroll!.ScrollToVerticalOffset(0);
         _gdIgdb!.Visibility = info?.SourceUrl is not null ? Visibility.Visible : Visibility.Collapsed;
         // cover: the library game's own, else the cached catalog cover, else the poster's
-        if (entry?.Model.EffectiveCoverFile is { } ecf) { if (entry.Cover is { } ec) SetGdCover(ec); LoadGdPicture(ecf, 700, bmp => { if (bmp is not null) SetGdCover(bmp); }); } // the file itself: a new cover may still be decoding in the view model
+        if (entry?.Model.CoverFraming is { } gcf && entry.Model.CoverFile is { } gcfile) // v1.53 the framed poster, as on the card
+        {
+            if (entry.Cover is { } ec0) SetGdCover(ec0);
+            var gp = S.Paths.ResolveArt(gcfile);
+            _ = Task.Run(() => Art.LoadPosterCrop(gp, gcf, 700)).ContinueWith(t => { if (t.Result is { } b && GdEntry() == entry) SetGdCover(b); }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+        else if (entry?.Model.EffectiveCoverFile is { } ecf) { if (entry.Cover is { } ec) SetGdCover(ec); LoadGdPicture(ecf, 700, bmp => { if (bmp is not null) SetGdCover(bmp); }); } // the file itself: a new cover may still be decoding in the view model
         else if (_gd.Card?.Cover is { } cc && info?.CoverFile is null) SetGdCover(cc);
         else LoadGdPicture(info?.CoverFile ?? want?.CoverFile ?? (id is not null ? CachedCoverFile(id) : null), 700, bmp => SetGdCover(bmp));
         BuildGdActions(entry, id, want);
@@ -526,14 +538,18 @@ public partial class MainWindow
             }
             Row(id is null ? "Match to catalog…" : "Change catalog match…", MenuGlyphs.Search, "match", () => StartGsMatch(entry, "Game Details"), "Details, cover, screenshots");
             if (id is not null && !GameIds.IsManual(id)) Row("Refresh details", "", "refresh", () => _ = RefreshGd(id));
+            if (view is null && entry.Model.SteamAppId is int) Row("Refresh artwork", "", "refreshart", () => { _ = RefreshGameArtwork(entry, "More actions"); Back(); }, "Steam cover, hero and screenshots again; your choices stay"); // v1.53
             if (view is null)
             {
                 Row("Game settings…", "", "settings", () => EditGame(entry, EditSection.Details, () => { if (GsDetailsOpen) RenderGsDetails(); }), "Launch, title, description");
                 Row("Artwork…", MenuGlyphs.Picture, "art", () => EditGame(entry, EditSection.Artwork, () => { if (GsDetailsOpen) RenderGsDetails(); }), "Cover, background, framing");
-                Row("Find a background…", MenuGlyphs.Search, "findbg", () => OpenBgFind(entry, anchor, Back), "Wallhaven, SteamGridDB, Google", opens: true); // v1.50
+                Row("Find a background…", MenuGlyphs.Search, "findbg", () => OpenBgFind(entry, anchor, Back), "Wallhaven, SteamGridDB, Wallpaper Abyss", opens: true); // v1.50
                 if (!string.IsNullOrEmpty(entry.Model.BackgroundFile))
                     Row("Use automatic background", "", "autobg", () => { ResetBgToAutomatic(entry); Back(); }, "Removes the custom background"); // v1.52
                 Row("Wallpaper rotation…", "", "rotation", () => OpenRotationSheet(entry, anchor, () => OpenGdMoreSheet("back from Wallpaper rotation", "rotation")), S.Rotations.SetOf(entry.Id) is { } rs ? $"Plays “{rs.Name}”" : "Named sets of wallpapers", opens: true); // v1.52
+                Row("Find a poster…", "", "findposter", () => OpenPosterFind(entry, anchor, Back), "Steam, IGDB, SteamGridDB, fan art, a file", opens: true); // v1.53
+                Row("My Artwork…", "\uE8B9", "myart", () => OpenMyArtwork(entry, anchor, () => OpenGdMoreSheet("back from My Artwork", "myart")), MyArtCount(entry) is var mc && mc > 0 ? $"{mc} kept" : "Pictures you keep for this game", opens: true); // v1.53
+                if (CurrentBackgroundOf(entry) is { } cbg) Row("Save current background to My Artwork", MenuGlyphs.Save, "savecur", () => SaveCurrentBackgroundToMyArtwork(entry, () => OpenGdMoreSheet("back from Save current background", "savecur")), $"Keeps {cbg.What}"); // v1.53
             }
             else
             {
@@ -635,6 +651,7 @@ public partial class MainWindow
         _gdShotFiles = info?.Shots.Select(s => s.File).OfType<string>().Where(f => S.Paths.ResolveArt(f) is { } p && File.Exists(p)).ToList() ?? new();
         int n = _gdShotFiles.Count;
         _gdShotsHead!.Text = info is null ? "Screenshots" : $"{GameIds.SourceName(info.Id)} screenshots";
+        if (_gdMyArt is not null) { _gdMyArt.Visibility = GdEntry() is { } me && SteamViewGame(me.Id) is null ? Visibility.Visible : Visibility.Collapsed; UpdateMyArtCounts(GdEntry()); } // v1.53
         for (int i = 0; i < n; i++)
         {
             int idx = i;
@@ -801,7 +818,7 @@ public partial class MainWindow
             var (nw, nh) = t.Result.native is { } px ? (px.Width, px.Height) : (bmp.PixelWidth, bmp.PixelHeight);
             bool covers = GameArtRules.BackdropCovers(nw, nh, pageW, pageH, maxEnlarge: 2.2);
             _gdWallpaper!.Visibility = wholeWallpaper ? Visibility.Visible : Visibility.Collapsed;
-            _gdWallpaper.ForceFit = framing?.Fit == ArtFit.Fit ? null : ArtFit.Fill; // v1.52 the saved framing, as in the scene
+            _gdWallpaper.ForceFit = framing?.Fit is ArtFit.Fit or ArtFit.Extend ? null : ArtFit.Fill; // v1.52 the saved framing, as in the scene
             _gdWallpaper.SoftEdges = true;
             _gdWallpaper.Framing = framing;
             _gdWallpaper.Source = wholeWallpaper ? bmp : null;
@@ -965,6 +982,7 @@ public partial class MainWindow
             switch (cmd)
             {
                 case NavCommand.Back or NavCommand.Accept: CloseGdBig(cmd.ToString()); break;
+                case NavCommand.Menu: OpenGdShotActions("X"); break; // v1.53 Set as background / Add to rotation
                 case NavCommand.Left: StepGdBig(-1, "Left"); break;
                 case NavCommand.Right: StepGdBig(1, "Right"); break;
             }
@@ -1051,6 +1069,7 @@ public partial class MainWindow
             case Key.PageDown when GdReadOpen: _gdReadScroll!.ScrollToVerticalOffset(_gdReadScroll.VerticalOffset + 300); return true;
             case Key.PageUp when GdReadOpen: _gdReadScroll!.ScrollToVerticalOffset(Math.Max(0, _gdReadScroll.VerticalOffset - 300)); return true;
             case Key.Left when GdBigOpen: StepGdBig(-1, "Left key"); return true;
+            case Key.B when GdBigOpen: OpenGdShotActions("B key"); return true; // v1.53
             case Key.Right when GdBigOpen: StepGdBig(1, "Right key"); return true;
             case Key.Home when GdBigOpen: StepGdBig(-_gdShotIdx, "Home"); return true;
             case Key.End when GdBigOpen: StepGdBig(_gdShotFiles.Count - 1 - _gdShotIdx, "End"); return true;
@@ -1065,6 +1084,7 @@ public partial class MainWindow
         {
             yield return ("", "←", "Previous", () => StepGdBig(-1, "hint"));
             yield return ("", "→", "Next", () => StepGdBig(1, "hint"));
+            if (GdEntry() is not null && SteamViewGame(GdEntry()!.Id) is null) yield return ("X", "B", "Use as background…", () => OpenGdShotActions("hint")); // v1.53
             yield return ("B", "Esc", "Close picture", Cmd(NavCommand.Back));
             yield break;
         }

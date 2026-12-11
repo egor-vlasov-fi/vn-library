@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text.Json;
 using VNLibrary.Core.Storage;
 
@@ -166,4 +166,11 @@ public sealed class WallpaperSetStore
     public static readonly int[] Intervals = [0, 60, 300, 900, 1800, 3600];
     public static string IntervalName(int s) => s switch { <= 0 => "Off", < 60 => $"{s} s", 60 => "1 minute", < 3600 => $"{s / 60} minutes", 3600 => "1 hour", _ => $"{s / 3600} hours" };
     public static string EffectName(RotationEffect e) => e switch { RotationEffect.Instant => "Instant", RotationEffect.Slide => "Gentle slide", _ => "Crossfade" };
+    /// <summary>v1.53 what each effect does, in a few words (shown under the Effect row).</summary>
+    public static string EffectHelp(RotationEffect e) => e switch
+    {
+        RotationEffect.Instant => "Switches to the next picture at once",
+        RotationEffect.Slide => "Next picture drifts in from the right while it fades in (1.1 s)",
+        _ => "Next picture fades in over the current one (0.9 s)",
+    };
 }

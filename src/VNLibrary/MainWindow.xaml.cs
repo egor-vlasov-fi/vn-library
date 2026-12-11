@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -134,7 +134,7 @@ public partial class MainWindow : Window
                     UpdateGallery(selectionChanged: true);
                     HiddenNotice.Visibility = Visibility.Collapsed;
                     QueueBackToSelected();
-                    UpdateTvArt();
+                    UpdateTvArtForSelection();
                     break;
                 case nameof(MainViewModel.Featured):
                             break;
@@ -1120,6 +1120,14 @@ public partial class MainWindow : Window
         var shots = entry.Vndb?.Screenshots?.ToList();
         var bgFraming = preview ? BgPreviewFraming.GetValueOrDefault(entry.Id) : rotation ? rot.Framing : entry.BackgroundFraming; // v1.52 the framing being tried / the set picture's
         var choice = HeroArt.Pick(background, Size(background), bgFraming, banner, Size(banner), entry.BannerFraming, shots, cover, Size(cover), explicitBanner);
+        // v1.53 a Game Shelf card with no background, set or banner: its automatic background (a clean Steam screenshot first, then
+        // Steam's hero, then the catalog's screenshots), instead of only its poster's colours
+        if (choice.Display != HeroDisplay.Wide && GameAutoShots.TryGetValue(entry.Id, out var auto) && auto.Length > 0)
+        {
+            string? pick = null;
+            foreach (var p in auto.Take(5)) { if (!File.Exists(p)) continue; pick ??= p; if (Art.GameUi(p) is not { HasUi: true }) { pick = p; break; } }
+            if (pick is not null && Size(pick) is { } ps) return new HeroArtChoice(HeroArtKind.Screenshot, HeroDisplay.Wide, pick, null, ps, null);
+        }
         if (choice.Kind == HeroArtKind.Screenshot)
         {
             // v1.21: an automatic screenshot backdrop should be clean. Prefer the first candidate without game UI (text box,

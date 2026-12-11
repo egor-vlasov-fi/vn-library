@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -83,7 +83,8 @@ public partial class MainWindow
         {
             if (t.IsFaulted || v != _tvArtVersion || !_tv || !GsPageShown) return;
             var (bmp, soft, (l, m, r), what) = t.Result;
-            TvArtFootScrim.Opacity = 0.75;
+            ApplyTvDim(); // v1.53
+            SetTvContrastTint(bmp is null && soft is null ? null : m);
             TvArtGradient.Background = new LinearGradientBrush(new GradientStopCollection
             {
                 new(ThemeService.Map(Dk(l)), 0), new(ThemeService.Map(Dk(m)), 0.55), new(ThemeService.Map(Dk(r)), 1),

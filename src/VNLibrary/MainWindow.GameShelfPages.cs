@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -91,6 +91,7 @@ public partial class MainWindow
         _gsScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(-24, 6, -24, 0) };
         _gsGrid = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 16, 24, 40) };
         _gsScroll.Content = _gsGrid;
+        EnableMouseDragScroll(_gsScroll, "Game Shelf page", vertical: true); // v1.53 Want to play / Discover grids
         Grid.SetRow(_gsScroll, 2); _gsRoot.Children.Add(_gsScroll);
         TvPages.Children.Add(_gsRoot);
         Grid.SetRowSpan(_gsRoot, Math.Max(1, TvPages.RowDefinitions.Count));
@@ -316,7 +317,7 @@ public partial class MainWindow
             if (File.Exists(none)) return null;
             int? app = GsSteamAppOf(id, alsoIds, store.ReadInfo(id));
             if (app is not int appId) return null;
-            if (await catalog.DownloadFileAsync(GameCatalog.SteamCover(appId), file).ConfigureAwait(false))
+            if (await DownloadSteamCapsuleAsync(catalog, appId, file).ConfigureAwait(false)) // v1.53 the real (hashed) path for new apps
             {
                 var (w, h) = Art.PixelSize(file) ?? (0, 0);
                 if (GameArtRules.IsPortraitVariant(w, h, GsCardW, GsCardH))

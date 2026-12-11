@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -147,8 +147,20 @@ public sealed class FramedImage : FrameworkElement
     /// exposed sides feathered into them over a short seam.</summary>
     private void DrawSoftEdges(DrawingContext dc, BitmapSource src, FrameRect r, double w, double h, bool fl, bool fr, bool ft, bool fb)
     {
-        if (!ReferenceEquals(_edgeFor, src)) { _edges = EdgeStrips(src); _edgeFor = src; }
+        if (!ReferenceEquals(_edgeFor, src)) { _edges = EdgeStrips(src); _edgeFor = src; _blur = null; }
         double seam = Math.Clamp(Math.Min(w, h) * 0.035, 12, 64);
+        // v1.53 Soft extension with much of the frame open: a blurred copy of the whole picture covers the frame behind (no
+        // stretched edge smear); the strips below still continue the nearest edge and the sharp picture fades in over a short seam
+        double open = Math.Max(Math.Max(r.X, w - r.X - r.Width) / w, Math.Max(r.Y, h - r.Y - r.Height) / h);
+        if ((Framing?.Fit == ArtFit.Extend) && open > 0.12)
+        {
+            _blur ??= Blurred(src);
+            if (_blur is { } bl)
+            {
+                double k = Math.Max(w / bl.Width, h / bl.Height) * 1.06;
+                dc.DrawImage(bl, new Rect((w - bl.Width * k) / 2, (h - bl.Height * k) / 2, bl.Width * k, bl.Height * k));
+            }
+        }
         // the bands reach a little under the picture so the fade has colour behind it
         if (ft && _edges.Top is { } t) dc.DrawImage(t, new Rect(Math.Min(0, r.X), 0, Math.Max(w, r.Width), r.Y + seam));
         if (fb && _edges.Bottom is { } b) dc.DrawImage(b, new Rect(Math.Min(0, r.X), r.Y + r.Height - seam, Math.Max(w, r.Width), h - r.Y - r.Height + seam));
@@ -159,6 +171,21 @@ public sealed class FramedImage : FrameworkElement
         if (ft || fb) { dc.PushOpacityMask(Feather(new Point(0, r.Y), new Point(0, r.Y + r.Height), ft, fb, Math.Min(0.2, seam / Math.Max(1, r.Height)))); masks++; }
         dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
         for (int i = 0; i < masks; i++) dc.Pop();
+    }
+
+    private ImageSource? _blur;
+
+    /// <summary>v1.53 the whole picture reduced to ~40 px wide: drawn large with smooth scaling it is a soft, blurred copy.</summary>
+    private static ImageSource? Blurred(BitmapSource src)
+    {
+        try
+        {
+            double k = 40.0 / Math.Max(1, src.PixelWidth);
+            var small = new TransformedBitmap(src, new ScaleTransform(k, k));
+            var bmp = new WriteableBitmap(small); bmp.Freeze();
+            return bmp;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException) { return null; }
     }
 
     /// <summary>Each edge (4 % of the picture) reduced to a few pixels: drawn large with smooth scaling it is a soft continuation of that edge.</summary>

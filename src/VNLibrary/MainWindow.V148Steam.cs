@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -336,8 +336,7 @@ public partial class MainWindow
                     if (File.Exists(file)) return file;
                     if (fixture) return null;
                     Directory.CreateDirectory(dir);
-                    var url = $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg";
-                    return await catalog.DownloadFileAsync(url, file, token).ConfigureAwait(false) ? file : null;
+                    return await DownloadSteamCapsuleAsync(catalog, appId, file, token).ConfigureAwait(false) ? file : null; // v1.53
                 }
                 finally { _steamCoverGate.Release(); }
             });

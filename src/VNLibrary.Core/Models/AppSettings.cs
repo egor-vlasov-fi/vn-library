@@ -92,6 +92,11 @@ public sealed class AppSettings
     /// </summary>
     public bool TvCinematicLighting { get; set; }
     /// <summary>
+    /// v1.53 TV Mode › Dim wallpapers: one uniform dimming layer over the whole background (on, the default, as before) or the
+    /// wallpaper at its own brightness (off; tabs, the clock and captions keep their own compact backings). Preview sidecar only.
+    /// </summary>
+    public bool TvWallpaperDim { get; set; } = true;
+    /// <summary>
     /// v1.39 Settings → Appearance "Hide NSFW artwork": off by default (covers and screenshots VNDB flags are shown like any other
     /// artwork); on, they are hidden everywhere (the pre-v1.39 rule). A saved choice is always kept. Preview sidecar only.
     /// </summary>

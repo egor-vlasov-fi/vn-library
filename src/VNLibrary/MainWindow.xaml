@@ -1,4 +1,4 @@
-<Window x:Class="VNLibrary.MainWindow"
+﻿<Window x:Class="VNLibrary.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:svc="clr-namespace:VNLibrary.Services"
@@ -466,16 +466,19 @@
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
         <!-- Header tabs: text with an accent underline on the open page -->
+        <!-- v1.53 each tab sits on its own compact chip tinted from the title's artwork (TvChipBrush), so it stays readable on bright
+             wallpapers without a strip behind the whole header; the active tab is a solid accent chip, controller focus the white ring -->
         <Style x:Key="TvTab" TargetType="Button" BasedOn="{StaticResource TvButton}">
-            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Background" Value="{DynamicResource TvChipBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource T_FFEADFD9}" />
             <Setter Property="FontSize" Value="24" />
             <Setter Property="Padding" Value="16,0" />
             <Style.Triggers>
                 <Trigger Property="Tag" Value="active">
-                    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-                    <Setter Property="Background" Value="{DynamicResource T_33F2A488}" />
+                    <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource TvTabActiveBrush}" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -1007,6 +1010,10 @@
         </Style>
 
         <!-- Readability gradients over the artwork -->
+        <!-- v1.53 local contrast backings (MainWindow.V153Look.cs retints them from the active title's palette) -->
+        <SolidColorBrush x:Key="TvChipBrush" Color="#8C150F11" />
+        <SolidColorBrush x:Key="TvCaptionBrush" Color="#9E0B0809" />
+        <SolidColorBrush x:Key="TvTabActiveBrush" Color="#E6F2A488" />
         <LinearGradientBrush x:Key="HeroLeftShade" StartPoint="0,0" EndPoint="1,0">
             <GradientStop Color="{Binding Color, Source={StaticResource T_F2150F11}}" Offset="0" />
             <GradientStop Color="{Binding Color, Source={StaticResource T_CC150F11}}" Offset="0.22" />
@@ -2098,12 +2105,14 @@
                      screen is drawn); the rest of the screen is the picture's colour gradient, with feathered edges -->
                 <c:FramedImage x:Name="TvArtA" Opacity="0" ForceFit="Fill" MaxUpscale="0" />
                 <c:FramedImage x:Name="TvArtB" Opacity="0" ForceFit="Fill" MaxUpscale="0" />
-                <Border Background="{StaticResource HeroLeftShade}" />
-                <Border Background="{StaticResource HeroBottomShade}" />
+                <!-- v1.53 one dimming layer (TV Mode › Dim wallpapers): the side / top shades and the footer backing are no longer
+                     drawn over the wallpaper (they stacked into uneven dimming and a visible edge above the footer); kept collapsed -->
+                <Border x:Name="TvArtLeftShade" Background="{StaticResource HeroLeftShade}" Visibility="Collapsed" />
+                <Border x:Name="TvArtTopShade" Background="{StaticResource HeroBottomShade}" Visibility="Collapsed" />
                 <Border x:Name="TvArtDim" Background="{DynamicResource T_8C150F11}" />
                 <!-- v1.21: a restrained backing along the bottom edge, under the footer, so a game's own menu bar in a screenshot
                      (SAVE / LOAD / CONFIG…) doesn't read as launcher controls; stronger when the artwork is a screenshot -->
-                <Border x:Name="TvArtFootScrim" VerticalAlignment="Bottom" Height="250" Opacity="0.75">
+                <Border x:Name="TvArtFootScrim" VerticalAlignment="Bottom" Height="250" Opacity="0.75" Visibility="Collapsed">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                             <GradientStop Color="#00100A0C" Offset="0" />
@@ -2203,10 +2212,13 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel x:Name="TvHeaderLeft" Orientation="Horizontal" VerticalAlignment="Center">
                         <Image Source="Assets/app.ico" Width="40" Height="40" RenderOptions.BitmapScalingMode="HighQuality" />
-                        <StackPanel x:Name="TvBrandText" Margin="16,0,0,0" VerticalAlignment="Center">
+                        <Border CornerRadius="14" Padding="12,0,14,1" Margin="10,0,0,0" VerticalAlignment="Center" Background="{DynamicResource TvChipBrush}"
+                                Visibility="{Binding Visibility, ElementName=TvBrandText}">
+                        <StackPanel x:Name="TvBrandText" VerticalAlignment="Center">
                             <TextBlock x:Name="TvBrandName" Text="VN Library" FontSize="28" FontWeight="SemiBold" />
                             <TextBlock Text="TV MODE" Style="{StaticResource Eyebrow}" FontSize="13" Foreground="{DynamicResource AccentBrush}" Margin="1,0,0,0" />
                         </StackPanel>
+                        </Border>
                         <!-- v1.45 the shelf switch: VN Library | Game Shelf. A / Enter / F2 switches; a click on a name picks that shelf. -->
                         <Button x:Name="TvShelfSwitch" Tag="shelf" Style="{StaticResource TvButton}" Height="56" Padding="5,0" Margin="22,0,0,0" VerticalAlignment="Center"
                                 AutomationProperties.Name="Shelf switch">
@@ -2264,8 +2276,12 @@
                                 </StackPanel>
                             </Button>
                         </StackPanel>
-                        <TextBlock x:Name="TvDetailsCrumb" FontSize="25" VerticalAlignment="Center" Margin="14,0,0,0" Foreground="{DynamicResource T_FFEADFD9}" Visibility="Collapsed"
-                                   AutomationProperties.Name="TV location" />
+                        <!-- v1.53 the location crumb on its own chip (bright wallpapers); the chip follows the crumb's visibility -->
+                        <Border CornerRadius="14" Padding="14,3,14,5" Margin="14,0,0,0" VerticalAlignment="Center" Background="{DynamicResource TvChipBrush}"
+                                Visibility="{Binding Visibility, ElementName=TvDetailsCrumb}">
+                            <TextBlock x:Name="TvDetailsCrumb" FontSize="25" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" Visibility="Collapsed"
+                                       AutomationProperties.Name="TV location" />
+                        </Border>
                     </StackPanel>
                     <StackPanel x:Name="TvHeaderRight" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <!-- v1.46 Game Shelf: Sync from phone (also F5, and on Want to play). Shown on Game Shelf only. -->
@@ -2276,7 +2292,11 @@
                                 <TextBlock x:Name="TvPhoneSyncText" Text="Sync from phone" Margin="12,0,0,0" />
                             </StackPanel>
                         </Button>
-                        <TextBlock x:Name="TvClock" FontSize="26" Foreground="{DynamicResource T_FFEADFD9}" VerticalAlignment="Center" Margin="0,0,30,0" />
+                        <!-- v1.53 the clock on its own compact chip (readable on bright wallpapers with dimming off) -->
+                        <Border x:Name="TvClockChip" CornerRadius="14" Padding="14,4,14,6" Margin="0,0,24,0" VerticalAlignment="Center" Background="{DynamicResource TvChipBrush}"
+                                Visibility="{Binding Visibility, ElementName=TvClock}">
+                            <TextBlock x:Name="TvClock" FontSize="26" Foreground="{DynamicResource T_FFF8F1EC}" VerticalAlignment="Center" />
+                        </Border>
                         <!-- v1.43 My Profile (local): the avatar, or the name's initial on the accent colour -->
                         <Button x:Name="TvProfileButton" Tag="profile" Style="{StaticResource TvAvatarButton}" Click="TvProfile_Click" Width="56" Height="56" Margin="0,0,22,0"
                                 VerticalAlignment="Center" AutomationProperties.Name="My Profile" ToolTip="My Profile">
@@ -2654,10 +2674,12 @@
                                         <Border Margin="-14,12,-14,0" Padding="10,8,10,10" CornerRadius="14" Background="{DynamicResource T_CC150F11}" AutomationProperties.Name="Cover caption">
                                             <Grid>
                                                 <Grid.RowDefinitions>
-                                                    <RowDefinition Height="Auto" SharedSizeGroup="TvCapTitle" />
-                                                    <RowDefinition Height="Auto" SharedSizeGroup="TvCapEdition" />
-                                                    <RowDefinition Height="Auto" SharedSizeGroup="TvCapStatus" />
-                                                    <RowDefinition Height="Auto" SharedSizeGroup="TvCapPlay" />
+                                                    <!-- v1.53 compact captions: each card's dark block is only as tall as its own lines (a title-only card
+                                                         such as GTA V no longer carries empty rows); posters still line up, they sit at the top of each card -->
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
                                                 </Grid.RowDefinitions>
                                                 <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifSubheadingFont}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"
                                                            LineHeight="28" LineStackingStrategy="BlockLineHeight" TextAlignment="Center" TextWrapping="Wrap" MaxHeight="56" TextTrimming="WordEllipsis"
@@ -3248,6 +3270,14 @@
                                                 <ContentControl x:Name="TvShotTabVndbRb" Focusable="False" IsTabStop="False" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
                                             </StackPanel>
                                         </RadioButton>
+                                        <!-- v1.53 My Artwork beside the screenshot sources: the title's kept pictures -->
+                                        <Button x:Name="TvMyArtTab" Tag="dtabart" Style="{StaticResource TvButton}" Click="TvMyArtTab_Click" Margin="16,0,0,0" Height="50" FontSize="21" Padding="18,0"
+                                                AutomationProperties.Name="My Artwork (details)">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="My Artwork" />
+                                                <TextBlock x:Name="TvMyArtCount" Margin="9,0,0,0" Opacity="0.7" />
+                                            </StackPanel>
+                                        </Button>
                                     </StackPanel>
                                     <!-- v1.29: next to the tabs, over the dark side (never on bright art at the right edge) -->
                                     <TextBlock x:Name="TvDetailsShotsCount" VerticalAlignment="Center" FontSize="24" FontWeight="SemiBold" Margin="30,0,0,0" Foreground="{DynamicResource T_FFF8F1EC}" Focusable="False" />
@@ -3738,11 +3768,12 @@
                             <!-- v1.46 a long title wraps (up to three lines, then …; the full name is its tooltip and the line under the rows) -->
                             <TextBlock x:Name="TvSheetTitle" FontSize="36" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                        LineHeight="44" LineStackingStrategy="BlockLineHeight" MaxHeight="134" />
-                            <TextBlock x:Name="TvSheetSubtitle" FontSize="21" Margin="0,6,0,22" TextWrapping="Wrap" Foreground="{DynamicResource T_FFEADFD9}" />
+                            <TextBlock x:Name="TvSheetSubtitle" FontSize="21" Margin="0,6,0,28" TextWrapping="Wrap" LineHeight="30" LineStackingStrategy="BlockLineHeight" Foreground="{DynamicResource T_FFEADFD9}" />
                             <!-- v1.44.1 a picture shown before a choice is applied (the avatar's round crop) -->
                             <ContentControl x:Name="TvSheetPreview" Visibility="Collapsed" Focusable="False" IsTabStop="False" Margin="0,0,0,24" HorizontalAlignment="Center" />
                             <!-- v1.22: long pages (game menu → More) scroll; the focused row is kept in view -->
-                            <ScrollViewer x:Name="TvSheetScroll" MaxHeight="720" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False" Margin="-26,-26,-26,-16"><!-- v1.24: room for the whole focus glow (it reaches ~22 px outside a row); the
+                            <!-- v1.53 a clear gap between a wrapped subtitle and the first (possibly clipped) row of a scrolled list -->
+                            <ScrollViewer x:Name="TvSheetScroll" MaxHeight="720" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False" Margin="-26,-12,-26,-16"><!-- v1.24: room for the whole focus glow (it reaches ~22 px outside a row); the
                                      scroller clips to its content area, so the room is the rows' own margin -->
                                 <StackPanel x:Name="TvSheetRows" Margin="26,26,26,16" AutomationProperties.Name="Choices" />
                             </ScrollViewer>

@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -147,6 +147,7 @@ public partial class MainWindow
         _tvClockTimer.Start();
         ApplyTvAccent(); // v1.26
         ApplyTvOled();   // v1.38
+        EnableDragScrollEverywhere(); // v1.53
         UpdateTvArt();
         UpdateTvScale();
         Log.Info($"TV Mode on ({origin}) on {info.szDevice} {info.rcMonitor.Right - info.rcMonitor.Left}x{info.rcMonitor.Bottom - info.rcMonitor.Top} at {info.rcMonitor.Left},{info.rcMonitor.Top}, scale {VisualTreeHelperDpi():0.##}; desktop window {_tvDesktop.Value.Bounds} {_tvDesktop.Value.State}; motion {TvMotion} (setting {S.Settings.TvMotion}, Windows animations {(SystemParameters.ClientAreaAnimation ? "on" : "off")})");
@@ -730,6 +731,7 @@ public partial class MainWindow
     /// <summary>Controller commands in TV Mode (menus, message boxes, dialogs and the note editor are handled before this).</summary>
     private bool HandleTvPad(NavCommand cmd)
     {
+        if (!OskOpen && !TvSheetOpen && HandlePosterEditPad(cmd)) return true; // v1.53 poster editor
         if (!OskOpen && !TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search
         if (!OskOpen && !TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results (keyboard too)
         if (_tvTransition) return true;
@@ -898,6 +900,7 @@ public partial class MainWindow
         if (Keyboard.FocusedElement is TextBox gtb && GsSearchKey(gtb, key)) return true; // v1.45 game catalog search
         if (key == Key.F5 && GamesActive && !OskOpen) { _ = GameShelfSyncNowAsync("F5"); return true; } // v1.46 Sync from phone
         if (key == Key.F2 && !OskOpen && !TvSheetOpen) { SwitchShelf(GamesActive ? Core.Games.Shelf.Vn : Core.Games.Shelf.Games, "F2"); return true; } // v1.45
+        if (!OskOpen && !TvSheetOpen && PosterEditKey(key)) return true; // v1.53 poster editor
         if (!OskOpen && !TvSheetOpen && HandleBgFramingKey(key)) return true; // v1.52 + / − / F / R while framing a background
         if (GsDetailsOpen && !TvSheetOpen && GsDetailsKey(e)) return true; // v1.45
         if (Keyboard.FocusedElement is TextBox tb && ReferenceEquals(tb, TvSearchBox))
@@ -986,9 +989,13 @@ public partial class MainWindow
         {
             if (t.IsFaulted || v != _tvArtVersion || !_tv) return;
             var (choice, bmp, (l, m, r), ui) = t.Result;
+            // v1.53 Want to read: a saved work with no cached picture yet gets its first suitable VNDB screenshot now (it used to wait
+            // for Update from VNDB or Details, so the page stayed blank behind the cards); the answer applies only if it is still focused
+            if (wantArt is { } wa2 && bmp is null && wa2.Item.BackgroundArt is null && _wantArtAsked.Add(wa2.Item.VnId)) _ = CacheWantArtAsync(wa2.Item);
             SetTvArtSoft(null); // v1.50 the blurred-cover layer is only for Game Shelf posters
-            TvArtFootScrim.Opacity = ui ? 1 : 0.75;
-            if (ui) Log.Info($"TV Mode: backdrop for '{entry?.Title}' shows game UI at the bottom; stronger backing under the footer (artwork unchanged)");
+            ApplyTvDim(); // v1.53 one dimming layer (the v1.21 footer backing is gone; the footer has its own)
+            SetTvContrastTint(bmp is null && choice is null ? null : m);
+            if (ui) Log.Info($"TV Mode: backdrop for '{entry?.Title}' shows game UI at the bottom (artwork unchanged; dimming {(WallpaperDimOn ? "on" : "off")})");
             TvArtGradient.Background = new LinearGradientBrush(new GradientStopCollection
             {
                 new(ThemeService.Map(Darken(l)), 0), new(ThemeService.Map(Darken(m)), 0.55), new(ThemeService.Map(Darken(r)), 1),
@@ -1000,11 +1007,15 @@ public partial class MainWindow
             back.BlendExposedEdges = false;
             // v1.52 a background the user framed keeps its own Fill/Fit, zoom and position; uncovered edges get the soft edge fill
             bool custom = choice?.Kind == HeroArtKind.Background;
-            back.ForceFit = custom && choice!.Framing?.Fit == ArtFit.Fit ? null : ArtFit.Fill;
+            back.ForceFit = custom && choice!.Framing?.Fit is ArtFit.Fit or ArtFit.Extend ? null : ArtFit.Fill;
             back.SoftEdges = custom;
             back.Source = bmp;
             back.Framing = choice?.Framing;
-            if (effect is RotationEffect eff && bmp is not null && front.Source is not null && front.Opacity > 0.5) RotateTvArt(back, front, eff); // v1.52 no dip between pictures
+            if (effect is RotationEffect eff && bmp is not null && front.Source is not null && front.Opacity > 0.5)
+            {
+                RotateTvArt(back, front, eff); // v1.52 no dip between pictures
+                Log.Info($"Wallpaper rotation: scene for '{entry?.Title}' changed with {Core.Models.WallpaperSetStore.EffectName(eff)}"); // v1.53 the effect that actually ran
+            }
             else { CrossFade(back, bmp is null ? 0 : 1); CrossFade(front, 0); }
             _tvArtFrontA = !_tvArtFrontA;
             if (bmp is not null)

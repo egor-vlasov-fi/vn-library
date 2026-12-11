@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -32,6 +32,7 @@ public partial class MainWindow
     private (Guid Id, RotationEffect Effect)? _tvArtEffect;
     private Button? _bgPvRotate;
     private bool _rotPrimed;
+    private Guid? _rotLastTitle;
 
     private WallpaperSetStore Rot => S.Rotations;
 
@@ -64,8 +65,19 @@ public partial class MainWindow
         if (entryId == _rotSubject) return;
         _rotSubject = entryId;
         _rotTimer?.Stop();
-        if (entryId is not Guid id || Rot.SetOf(id) is not { } set) return;
-        if (set.ChangeOnOpen && !RotationPaused) Advance(id, set, "opened", transition: false); // the scene is about to load it anyway
+        // v1.53 "On poster focus": the scene settling on a title after it showed another title is a return, and advances the set once.
+        // A page without a title (Want to read, an empty filter) neither leaves nor returns; redraws of the same title, layout changes
+        // and overlays don't reach here (same subject); titles only passed over while a direction is held never become the subject
+        // (the scene waits until the selection rests, see UpdateTvArtForSelection).
+        if (entryId is not Guid id) return;
+        bool returned = _rotLastTitle != id;
+        _rotLastTitle = id;
+        if (Rot.SetOf(id) is not { } set) return;
+        if (set.ChangeOnOpen && returned && !RotationPaused)
+        {
+            Advance(id, set, "poster focus", transition: false); // the scene is about to load it
+            _tvArtEffect = (id, set.Effect); // with the set's own effect (v1.52 always used the plain 300 ms cross-fade here)
+        }
         if (set.IntervalSeconds > 0 && set.Entries.Count(Rot.Available) > 1)
         {
             _rotTimer ??= new DispatcherTimer(DispatcherPriority.Background);
@@ -289,10 +301,10 @@ public partial class MainWindow
             if (_rotSubject is Guid sid && Rot.SetOf(sid) == set) { _rotSubject = null; NoteRotationSubject(sid); }
             Again("timer");
         }) { Key = "timer", Stay = true, Glyph = "", Note = "While the title is shown" });
-        rows.Add(new(null, false, "Change when opened", set.ChangeOnOpen, "Change when opened", () => { set.ChangeOnOpen = !set.ChangeOnOpen; Rot.Save(); Again("open"); })
-            { Key = "open", Stay = true, SavedText = "On", Glyph = "", Note = "A new picture each time the title is opened" });
+        rows.Add(new(null, false, "Change on poster focus", set.ChangeOnOpen, "Change on poster focus", () => { set.ChangeOnOpen = !set.ChangeOnOpen; Rot.Save(); Log.Info($"Wallpaper rotation: “{set.Name}” change on poster focus → {(set.ChangeOnOpen ? "on" : "off")}"); Again("open"); })
+            { Key = "open", Stay = true, SavedText = "On", Glyph = "", Note = "Next picture each time you come back to this title" });
         rows.Add(new(null, false, $"Effect: {WallpaperSetStore.EffectName(set.Effect)}", false, "Effect", () => { set.Effect = (RotationEffect)(((int)set.Effect + 1) % 3); Rot.Save(); Log.Info($"Wallpaper rotation: “{set.Name}” effect → {WallpaperSetStore.EffectName(set.Effect)}"); Again("effect"); })
-            { Key = "effect", Stay = true, Glyph = "", Note = $"A: {WallpaperSetStore.EffectName((RotationEffect)(((int)set.Effect + 1) % 3))}" });
+            { Key = "effect", Stay = true, Glyph = "", Sub = WallpaperSetStore.EffectHelp(set.Effect), Note = $"A: {WallpaperSetStore.EffectName((RotationEffect)(((int)set.Effect + 1) % 3))}" });
         rows.Add(new(null, false, "Set", false, "", () => { }) { Heading = true });
         bool usedHere = Rot.SetOf(vm.Id) == set;
         rows.Add(new(null, false, usedHere ? $"Stop using for {vm.Title}" : $"Use for {vm.Title}", false, usedHere ? "Stop using for this title" : "Use for this title", () => { Assign(vm.Id, usedHere ? null : set, "set page"); Again("assign"); })
@@ -328,7 +340,7 @@ public partial class MainWindow
         set.Entries.Remove(e);
         foreach (var (card, cur) in Rot.Doc.Current.ToList()) if (cur == e.Id) Rot.Doc.Current.Remove(card);
         Rot.Save();
-        Rot.CollectGarbage(AllCards().Select(v => v.Model.BackgroundFile));
+        CollectArtPool(); // v1.53 covers and My Artwork count as used too
         foreach (var card in Rot.Doc.Assigned.Where(kv => kv.Value == set.Id).Select(kv => kv.Key).ToList()) RefreshRotationShown(card);
         Log.Info($"Wallpaper rotation: picture removed from “{set.Name}” ({set.Entries.Count} left)");
         if (_vm.Selected is { } sel && Rot.SetOf(sel.Id) == set) { _heroKey = null; UpdateTvArt(); }
@@ -340,7 +352,7 @@ public partial class MainWindow
         foreach (var card in Rot.Doc.Assigned.Where(kv => kv.Value == set.Id).Select(kv => kv.Key).ToList()) { Rot.Doc.Assigned.Remove(card); Rot.Doc.Current.Remove(card); RotationShown.TryRemove(card, out _); }
         Rot.Doc.Sets.Remove(set);
         Rot.Save();
-        Rot.CollectGarbage(AllCards().Select(v => v.Model.BackgroundFile));
+        CollectArtPool(); // v1.53 covers and My Artwork count as used too
         Log.Info($"Wallpaper rotation: set “{set.Name}” deleted");
         _heroKey = null; UpdateTvArt();
         then();

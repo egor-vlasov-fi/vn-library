@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
@@ -72,6 +72,26 @@ public static class Art
     /// v1.24 covers: like <see cref="Load"/>, but a thin light scan border on any edge (<see cref="Core.Models.EdgeTrim"/>) is left
     /// out, so a dark rounded poster has no light seam along its edges. Only the outer 1–2 decoded lines; the file is untouched.
     /// </summary>
+    /// <summary>v1.53 the 2:3 part of a picture the poster editor framed (<see cref="PosterCrop"/>), decoded about <paramref name="width"/> wide.</summary>
+    public static BitmapSource? LoadPosterCrop(string? path, ArtFraming framing, int width)
+    {
+        if (path is null || PixelSize(path) is not { } px) return null;
+        try
+        {
+            var (x, y, w, h) = Core.Models.PosterCrop.SourceRect(px.Width, px.Height, framing);
+            if (w <= 0 || h <= 0) return null;
+            int decode = (int)Math.Min(px.Width, Math.Ceiling(px.Width * (double)width / Math.Max(1, w)));
+            var src = Load(path, decode);
+            if (src is null) return null;
+            double k = src.PixelWidth / (double)px.Width;
+            var rect = new Int32Rect((int)(x * k), (int)(y * k), Math.Max(1, Math.Min(src.PixelWidth - (int)(x * k), (int)(w * k))), Math.Max(1, Math.Min(src.PixelHeight - (int)(y * k), (int)(h * k))));
+            var crop = new CroppedBitmap(src, rect);
+            crop.Freeze();
+            return crop;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.IO.IOException) { Log.Warn($"Poster crop of {Path.GetFileName(path)} failed ({ex.Message}); the whole cover is used"); return null; }
+    }
+
     public static BitmapSource? LoadCover(string? path, int decodeWidth)
     {
         var src = Load(path, decodeWidth);

@@ -1,4 +1,4 @@
-using System.Collections.Specialized;
+﻿using System.Collections.Specialized;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -66,6 +66,7 @@ public partial class MainWindow
     }
 
     private int _libCarouselStart;
+    private long _libCarLastMove;
     private int _libCarouselCount;
     private bool LibCarouselNeedsRebuild => _libCarDirty || _libCarouselCount != _tvLibrary.Count;
 
@@ -167,12 +168,17 @@ public partial class MainWindow
         int relative = index - _libCarouselStart;
         bool recenter = (_libCarouselStart > 0 && relative < 4)
             || (_libCarouselStart + LibCar.Items.Count < n && relative >= LibCar.Items.Count - 4);
+        // v1.53 held or reversed input (moves under 260 ms apart) glides briefly, so the cover keeps up with the controller
+        long nowTick = Environment.TickCount64;
+        bool rapid = moved && nowTick - _libCarLastMove < 470 && !Services.PadNavigator.V152Queue; // the previous glide (460 ms) still in flight, the hold delay (400 ms) included
+        if (moved) _libCarLastMove = nowTick;
         if (recenter) RebuildLibCarousel(index);
         else
         {
             LibCar.Index = relative;
-            if (moved) LibCar.Place(animate: true);
+            if (moved) LibCar.Place(animate: true, rapid: rapid);
         }
+        if (moved) CarouselLag.Moved(LibCar, rapid);
         var p = LibCar.Items[LibCar.Index];
         p.Focusable = true;
         PadNavigator.SetFocus(p);

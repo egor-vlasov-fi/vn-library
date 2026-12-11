@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -377,6 +377,51 @@ public sealed class GameCatalog : IDisposable
 
     public static string SteamCover(int appId) => $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg";
 
+    /// <summary>v1.53 a Steam app's store artwork as Steam lists it (IStoreBrowseService/GetItems, no key): the 2:3 library capsule,
+    /// the library hero and the full-size screenshots.</summary>
+    public sealed record SteamAssets(string? Capsule, string? Hero, IReadOnlyList<string> Screenshots);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, SteamAssets?> _steamAssets = new();
+
+    /// <summary>
+    /// v1.53 apps published since 2025 keep their art under a hashed folder (…/apps/3768760/1159a69…/library_600x900_2x.jpg), so the
+    /// plain <see cref="SteamCover"/> URL is a 404 for them (007 First Light, Assassin's Creed Black Flag Resynced): the card got no
+    /// cover ("OF") and Details a landscape header cropped to a poster. The real file names come from Steam's own store API.
+    /// <paramref name="refresh"/> asks again (a remembered miss included). Null: Steam couldn't be asked.
+    /// </summary>
+    public async Task<SteamAssets?> SteamAssetsAsync(int appId, CancellationToken ct = default, bool refresh = false)
+    {
+        if (!refresh && _steamAssets.TryGetValue(appId, out var known)) return known;
+        try
+        {
+            var input = "{\"ids\":[{\"appid\":" + appId + "}],\"context\":{\"language\":\"english\",\"country_code\":\"US\"},\"data_request\":{\"include_assets\":true,\"include_screenshots\":true}}";
+            var d = await GetJson($"{SteamBrowseApi}?input_json={Uri.EscapeDataString(input)}", ct).ConfigureAwait(false);
+            var item = d?["response"]?["store_items"]?.AsArray().FirstOrDefault(x => x?["appid"]?.ToString() == appId.ToString());
+            if (item is null) { _steamAssets[appId] = null; return null; }
+            var a = ParseSteamAssets(item);
+            _steamAssets[appId] = a;
+            return a;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException)
+        {
+            Log.Warn($"Game catalog: Steam assets for {appId} unavailable ({ex.GetType().Name})");
+            return null;
+        }
+    }
+
+    public string SteamBrowseApi { get; init; } = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1";
+
+    /// <summary>v1.53 the URLs from one GetItems store item (tested with the live answers for 3768760, 3751950 and 214490).</summary>
+    public static SteamAssets ParseSteamAssets(JsonNode item)
+    {
+        const string cdn = "https://shared.akamai.steamstatic.com/store_item_assets/";
+        var fmt = item["assets"]?["asset_url_format"]?.ToString();
+        string? Asset(string key) => fmt is { Length: > 0 } && item["assets"]?[key]?.ToString() is { Length: > 0 } f ? cdn + fmt.Replace("${FILENAME}", f) : null;
+        var shots = new List<string>();
+        foreach (var s in item["screenshots"]?["all_ages_screenshots"]?.AsArray() ?? [])
+            if (s?["filename"]?.ToString() is { Length: > 0 } fn) shots.Add(cdn + fn);
+        return new SteamAssets(Asset("library_capsule_2x") ?? Asset("library_capsule"), Asset("library_hero"), shots);
+    }
+
     private async Task<GameInfo?> FetchSteam(int appId, CancellationToken ct)
     {
         var d = await GetJson($"https://store.steampowered.com/api/appdetails?appids={appId}&l=english", ct).ConfigureAwait(false);
@@ -393,6 +438,8 @@ public sealed class GameCatalog : IDisposable
             CoverUrl = SteamCover(appId),
             OnPc = true,
         };
+        // v1.53 the capsule where Steam really keeps it (hashed folder for new apps); the plain URL stays for older apps
+        if (await SteamAssetsAsync(appId, ct).ConfigureAwait(false) is { Capsule: { } cap }) info.CoverUrl = cap;
         var shortText = GameTitles.PlainText(data["short_description"]?.ToString(), 600);
         var about = GameTitles.PlainText(data["about_the_game"]?.ToString(), 2000);
         info.Description = about.Length > shortText.Length + 40 ? about : shortText;

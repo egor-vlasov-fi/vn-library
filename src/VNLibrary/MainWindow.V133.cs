@@ -155,8 +155,7 @@ public partial class MainWindow
         _dArtId = r?.Result.Vn.Id;
         // Drop the previous picture now (a short fade), so nothing from another title lingers.
         foreach (var layer in new[] { TvArtA, TvArtB }) FadeArt(layer, 0, 160);
-        TvArtFootScrim.Opacity = 0.75;
-        TvArtDim.SetResourceReference(Border.BackgroundProperty, "T_8C150F11");
+        ApplyTvDim(); // v1.53 (Discover's blurred cover below keeps its own stronger dim: it is a colour field, not a wallpaper)
         SetDiscoverGradient(null);
         if (r is null) { Log.Info("TV Discover backdrop: no suggestion selected → neutral dark"); return true; }
         string id = r.Result.Vn.Id, title = r.Title;

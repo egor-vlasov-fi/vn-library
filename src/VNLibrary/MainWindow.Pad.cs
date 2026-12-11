@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -212,6 +212,17 @@ public partial class MainWindow : IPadHost
         if (colon < 0) return;
         string verb = text[..colon], name = text[(colon + 1)..];
         if (verb == "refbounds") { LogRefBounds(); return; } // v1.38
+        if (verb == "padhold") { _pad.SimulateHold(name); return; }
+        if (verb == "carlag") { CarouselLag.Report(name); return; } // v1.53
+        if (verb == "xf" && FindName(name) is FrameworkElement xe) // v1.53 verification: transforms and offsets of an element and its ancestors
+        {
+            var parts = new List<string>();
+            for (DependencyObject? d = xe; d is not null && !ReferenceEquals(d, TvRoot); d = System.Windows.Media.VisualTreeHelper.GetParent(d))
+                if (d is FrameworkElement fe && (fe.RenderTransform is { } rt && !rt.Value.IsIdentity || fe.Opacity < 1 || fe.Name.Length > 0))
+                    parts.Add($"{(fe.Name.Length > 0 ? fe.Name : fe.GetType().Name)}[rt {fe.RenderTransform?.Value.OffsetX:0},{fe.RenderTransform?.Value.OffsetY:0} o{fe.Opacity:0.00} at {fe.TranslatePoint(new Point(), TvRoot).Y:0}]");
+            Log.Info($"Debug xf ({name}): {string.Join(" < ", parts)}");
+            return;
+        } // v1.53 latency: a held direction through the real input path
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
         if (verb == "dd" && DebugHooks) { _ = DebugOpenDiscoverDetails(name); return; } // v1.39 verification: Discover Details of one VNDB work
         if (verb == "steamimport" && DebugHooks && name == "menu") { Log.Info("Debug: Add › Import from Steam (the menu item's handler)"); ImportSteam_Click(this, new RoutedEventArgs()); return; } // v1.50 verification
@@ -320,10 +331,12 @@ public partial class MainWindow : IPadHost
     {
         if (cmd is NavCommand.FramePrev or NavCommand.FrameNext) { HandleStickFrame(cmd); return true; } // v1.35 left stick: screenshots (see StickBrowsesFrames)
         if (OskOpen) { HandleOskPad(cmd); return true; } // v1.25 on-screen keyboard
+        if (!TvSheetOpen && HandlePosterEditPad(cmd)) return true; // v1.53 poster editor
         if (!TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search
         if (!TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results
         if (FrameEditorOpen) { HandleFramePad(cmd); return true; } // v1.31 artwork framing (above the viewer it came from)
         if (_tv && HandleWelcomePad(cmd)) return true;    // v1.26 welcome screen: Start (≡) starts, it doesn't open the Window menu
+        if (cmd == NavCommand.Window && TvSheetOpen && SteamPickMenuImport("Menu button")) return true; // v1.53 ≡ = Import in the Steam picker
         if (cmd == NavCommand.Window)
         {
             // v1.20 Menu ≡: the Window menu (minimize / maximize / exit), from anywhere but the note editor (it is typing).

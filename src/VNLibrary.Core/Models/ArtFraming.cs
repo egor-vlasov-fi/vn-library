@@ -7,6 +7,11 @@ public enum ArtFit
     Fill = 0,
     /// <summary>Show the entire image inside the frame (aspect ratio kept); the rest is letterboxed.</summary>
     Fit = 1,
+    /// <summary>
+    /// v1.53 Soft extension: drawn like Fill, but it may be moved past its own edges (up to <see cref="ArtFramingMath.MaxExposed"/> of
+    /// the frame left open); the open side is a soft, blurred continuation of the same picture with a short blend at the seam.
+    /// </summary>
+    Extend = 2,
 }
 
 /// <summary>
@@ -28,10 +33,11 @@ public sealed record ArtFraming(double FocusX = 0.5, double FocusY = 0.5, ArtFit
     public ArtFraming Centered() => this with { FocusX = 0.5, FocusY = 0.5 };
 
     /// <summary>Finite values in range (hand-edited or corrupt JSON can't break rendering).</summary>
-    public ArtFraming Normalize() => new(Clean(FocusX), Clean(FocusY), Enum.IsDefined(Fit) ? Fit : ArtFit.Fill,
+    public ArtFraming Normalize() => new(Clean(FocusX, Fit), Clean(FocusY, Fit), Enum.IsDefined(Fit) ? Fit : ArtFit.Fill,
         double.IsFinite(Zoom) && Zoom > 0 ? Math.Clamp(Zoom, 1, MaxZoom) : 1); // files saved before v1.31 have no zoom (0 → 1)
 
-    private static double Clean(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, 1) : 0.5;
+    // v1.53 Extend may put a point of the picture outside [0, 1] at the frame's centre (the picture moved past its edge)
+    private static double Clean(double v, ArtFit fit) => double.IsFinite(v) ? Math.Clamp(v, fit == ArtFit.Extend ? -1.0 : 0, fit == ArtFit.Extend ? 2.0 : 1) : 0.5;
 }
 
 public readonly record struct FrameRect(double X, double Y, double Width, double Height);
@@ -50,7 +56,19 @@ public static class ArtFramingMath
         double s = f.Fit == ArtFit.Fit ? Math.Min(frameW / imageW, frameH / imageH) : Math.Max(frameW / imageW, frameH / imageH) * f.Zoom;
         double w = imageW * s, h = imageH * s;
         if (f.Fit == ArtFit.Fit) return new FrameRect((frameW - w) / 2, (frameH - h) / 2, w, h);
+        if (f.Fit == ArtFit.Extend) return new FrameRect(ExtendOffset(frameW, w, f.FocusX), ExtendOffset(frameH, h, f.FocusY), w, h);
         return new FrameRect(Offset(frameW, w, f.FocusX), Offset(frameH, h, f.FocusY), w, h);
+    }
+
+    /// <summary>v1.53 Soft extension: at most this share of the frame may be left open on one side.</summary>
+    public const double MaxExposed = 0.6;
+
+    /// <summary>v1.53 the Fill offset without its cover clamp, limited so the picture still covers at least 40 % of the frame.</summary>
+    public static double ExtendOffset(double frame, double drawn, double focus)
+    {
+        double desired = frame / 2 - focus * drawn;
+        double min = frame - drawn - MaxExposed * frame, max = MaxExposed * frame;
+        return double.IsFinite(desired) ? Math.Clamp(desired, Math.Min(min, max), max) : (frame - drawn) / 2;
     }
 
     /// <summary>
@@ -234,6 +252,7 @@ public static class ArtFramingMath
     public static bool CanPan(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing)
     {
         if ((framing?.Fit ?? ArtFit.Fill) == ArtFit.Fit) return false;
+        if (framing?.Fit == ArtFit.Extend) return imageW > 0 && imageH > 0 && frameW > 0 && frameH > 0; // v1.53 always movable
         var r = Layout(imageW, imageH, frameW, frameH, framing);
         return r.Width > frameW + 0.5 || r.Height > frameH + 0.5;
     }

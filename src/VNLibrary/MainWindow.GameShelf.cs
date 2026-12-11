@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -64,6 +64,7 @@ public partial class MainWindow
         _gsAddButton.Height = 58; _gsAddButton.Margin = new Thickness(16, 0, 0, 0);
         TvFilterBar.Children.Add(_gsAddButton);
         _gameShelfLoaded = true;
+        Dispatcher.BeginInvoke(QueueGameAutoArt, DispatcherPriority.ApplicationIdle); // v1.53 automatic backgrounds
         InitSteamView(); // v1.48 Steam games: Off / Installed / All owned
         InitGamePhone(); // v1.45 Want to play from the phone
         UpdateShelfChrome();

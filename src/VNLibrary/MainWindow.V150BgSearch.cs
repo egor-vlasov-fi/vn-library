@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -51,6 +51,12 @@ public partial class MainWindow
     private sealed class BgFind
     {
         public required EntryViewModel Vm;
+        /// <summary>v1.53 the preview shows a My Artwork picture (or was just kept there): Apply uses its stored file, no second copy.</summary>
+        public MyArtworkItem? FromMyArt;
+        /// <summary>v1.53 Find a poster: portrait results by default, poster sizes, the edition's own covers first, results open the poster editor.</summary>
+        public bool Poster;
+        public BgShape Shape = BgShape.Landscape;
+        public (int W, int H) Min = (0, 0);
         public required FrameworkElement Anchor;
         public required Action Back;
         public required bool Vn;
@@ -108,7 +114,15 @@ public partial class MainWindow
     private ScrollViewer? _bgScroll, _bgChooserScroll;
     private TextBlock? _bgTitle, _bgNote, _bgChooserTitle, _bgChooserNote;
     private StackPanel? _bgFooter, _bgChooserFooter;
-    private Button? _bgFootBack, _bgFootChange, _bgFootMore, _bgFootGoogle, _bgChooserBack;
+    private Button? _bgFootBack, _bgFootChange, _bgFootMore, _bgFootGoogle, _bgChooserBack, _bgFootSize1440, _bgFootSizeAny;
+
+    /// <summary>v1.53 an empty result at 4K (or 1440p): the same text and sources again at a smaller size.</summary>
+    private void RetryBgSize(BgFind f, BgSize size)
+    {
+        Log.Info($"Find a background: no results at {BackgroundSearchRules.SizeName(f.Size)} → {BackgroundSearchRules.SizeName(size)} ('{f.Query}', {BgSourcesText(f)})");
+        f.Size = size;
+        _ = RunBgSearch(append: false);
+    }
     private int _bgCardsShown;
     private FrameworkElement? _bgLastGridFocus;
     private readonly SemaphoreSlim _bgThumbGate = new(4);
@@ -125,19 +139,32 @@ public partial class MainWindow
         steamGridDbApi: DebugEnv("VNLIBRARY_DEBUG_STEAMGRIDDB_API") is { Length: > 0 } g ? g : null)
     {
         SteamGridDbKey = () => DebugEnv("VNLIBRARY_DEBUG_STEAMGRIDDB_KEY") is { Length: > 0 } k ? k : SgdbKeys.Read(),
+        AlphaCodersKey = () => DebugEnv("VNLIBRARY_DEBUG_ALPHACODERS_KEY") is { Length: > 0 } k ? k : AcKeys.Read(), // v1.53
+        AlphaCodersApi = DebugEnv("VNLIBRARY_DEBUG_ALPHACODERS_API") is { Length: > 0 } ac ? ac : "https://api.alphacoders.com/4.0",
     };
+    private AlphaCodersKeyStore AcKeys => new(S.Paths.Root);
+    private bool AcKeyAvailable => DebugEnv("VNLIBRARY_DEBUG_ALPHACODERS_KEY") is { Length: > 0 } || AcKeys.HasKey;
+    /// <summary>v1.53 Google Images is hidden from the picker and the results for now (existing pictures and their source links stay
+    /// usable). Set to true to bring the row, the results button and the web panel back; nothing else changed.</summary>
+    internal const bool GoogleImagesEnabled = false;
     private string BgCacheDir => Path.Combine(S.Paths.Root, "cache", "bgsearch");
-    private static readonly BgSource[] BgNativeSources = [BgSource.Wallhaven, BgSource.Danbooru, BgSource.SteamGridDb];
+    private static readonly BgSource[] BgNativeSources = [BgSource.Wallhaven, BgSource.Danbooru, BgSource.SteamGridDb, BgSource.AlphaCoders]; // v1.53 + Wallpaper Abyss
 
     /// <summary>Opens Find a background… for a library title (VN edition or Game Shelf card).</summary>
-    private void OpenBgFind(EntryViewModel vm, FrameworkElement anchor, Action back)
+    private void OpenBgFind(EntryViewModel vm, FrameworkElement anchor, Action back) => OpenBgFind(vm, anchor, back, poster: false);
+
+    /// <summary>v1.53 Find a poster…: the same picker, for the card's poster.</summary>
+    private void OpenPosterFind(EntryViewModel vm, FrameworkElement anchor, Action back) => OpenBgFind(vm, anchor, back, poster: true);
+
+    private void OpenBgFind(EntryViewModel vm, FrameworkElement anchor, Action back, bool poster)
     {
         CleanBgPreviews(null);
-        var q = ImageSearch.ShortTitle(vm.Title) is { Length: > 0 } st ? st : vm.Title;
         bool vn = !GamesActive;
+        var q = ImageSearch.SearchTitle(vm.Title, vn) is { Length: > 0 } st ? st : vm.Title; // v1.53 the full title ("Alien: Isolation", not "Alien")
         var srcs = _bgLastSources.TryGetValue(vn, out var last) ? new HashSet<BgSource>(last)
             : vn ? [BgSource.Wallhaven, BgSource.Danbooru] : SgdbKeyAvailable ? [BgSource.Wallhaven, BgSource.SteamGridDb] : [BgSource.Wallhaven];
-        _bgFind = new BgFind { Vm = vm, Anchor = anchor, Back = back, Vn = vn, Query = q, DefaultQuery = q, Sources = srcs };
+        if (poster) srcs = vn ? [BgSource.Danbooru, BgSource.Wallhaven] : SgdbKeyAvailable ? [BgSource.SteamGridDb, BgSource.Wallhaven] : [BgSource.Wallhaven];
+        _bgFind = new BgFind { Vm = vm, Anchor = anchor, Back = back, Vn = vn, Query = q, DefaultQuery = q, Sources = srcs, Poster = poster, Shape = poster ? BgShape.Portrait : BgShape.Landscape, Min = poster ? (600, 900) : (0, 0) };
         Log.Info($"Find a background: opened for '{vm}' ({vm.Id}), query '{_bgFind.Query}', sources {BgSourcesText(_bgFind)}{(SteamAppOf(vm) is int a ? $", Steam AppID {a}" : "")}");
         RenderBgFind("go");
     }
@@ -145,7 +172,7 @@ public partial class MainWindow
     /// <summary>The title's confirmed Steam AppID (a Steam-linked card or edition), used for SteamGridDB instead of a text match.</summary>
     private static int? SteamAppOf(EntryViewModel vm) => vm.Model.SteamAppId is int a && a > 0 ? a : null;
 
-    private static string BgSourceLabel(BgSource s) => s switch { BgSource.Wallhaven => "Wallhaven", BgSource.Danbooru => "Danbooru", BgSource.SteamGridDb => "SteamGridDB", BgSource.Web => "Web", BgSource.Link => "Link", BgSource.File => "File", _ => s.ToString() };
+    private static string BgSourceLabel(BgSource s) => s switch { BgSource.Wallhaven => "Wallhaven", BgSource.Danbooru => "Danbooru", BgSource.SteamGridDb => "SteamGridDB", BgSource.AlphaCoders => "Wallpaper Abyss", BgSource.Web => "Web", BgSource.Link => "Link", BgSource.File => "File", _ => s.ToString() };
 
     private static string BgSourcesText(BgFind f) => string.Join(", ", BgNativeSources.Where(f.Sources.Contains).Select(BgSourceLabel));
 
@@ -170,15 +197,34 @@ public partial class MainWindow
                 { Glyph = MenuGlyphs.Edit, Key = "q", Note = "Edit · used by every source" },
             new(null, false, $"Sources: {BgSourcesText(f)}", false, "Sources", () => RenderBgSources(f, null))
                 { Glyph = "", Key = "src", Opens = true, Note = sgdbNeedsKey ? "SteamGridDB needs setup" : f.Sources.Count == 1 ? "One source · choose more" : $"{f.Sources.Count} sources together" },
-            new(null, false, $"Size: {BackgroundSearchRules.SizeName(f.Size)}", false, "Size", () => { f.Size = BackgroundSearchRules.NextSize(f.Size); Again("size"); })
-                { Glyph = "", Key = "size", Stay = true, Note = $"{BgSizeNote(f.Size)} · A: {BackgroundSearchRules.SizeName(BackgroundSearchRules.NextSize(f.Size))}" },
-            new(null, false, "Search", false, "Search for backgrounds", () => _ = RunBgSearch(append: false)) { Glyph = MenuGlyphs.Search, Primary = true, Key = "go", Note = "The chosen sources together · originals on preview" },
         };
+        // v1.53 shape and minimum size are separate; posters have their own sizes (never the landscape 1440p / 4K rule)
+        rows.Add(new(null, false, $"Shape: {ShapeRules.Name(f.Shape)}", false, "Shape", () => { f.Shape = ShapeRules.Next(f.Shape); Again("shape"); })
+            { Glyph = "", Key = "shape", Stay = true, Note = $"A: {ShapeRules.Name(ShapeRules.Next(f.Shape))}" });
+        if (f.Poster)
+            rows.Add(new(null, false, $"Minimum size: {ShapeRules.MinName(f.Min)}", false, "Minimum size", () => OpenPosterMinSheet(f))
+                { Glyph = "", Key = "size", Opens = true, Note = "Any, 600×900, 800×1200, 1080×1620 or your own" });
+        else
+            rows.Add(new(null, false, $"Size: {BackgroundSearchRules.SizeName(f.Size)}", false, "Size", () => { f.Size = BackgroundSearchRules.NextSize(f.Size); Again("size"); })
+                { Glyph = "", Key = "size", Stay = true, Note = $"{BgSizeNote(f.Size)} · A: {BackgroundSearchRules.SizeName(BackgroundSearchRules.NextSize(f.Size))}" });
+        rows.Add(new(null, false, "Search", false, f.Poster ? "Search for posters" : "Search for backgrounds", () => _ = RunBgSearch(append: false))
+            { Glyph = MenuGlyphs.Search, Primary = true, Key = "go", Note = f.Poster ? "This edition's own covers first · then the chosen sources" : "The chosen sources together · originals on preview" });
         if (f.Hits.Count > 0 || f.Prov.Count > 0)
             rows.Add(new(null, false, "Back to results", false, "Back to results", () => ShowBgResultsPage(f)) { Glyph = "", Key = "results", Note = $"{f.Hits.Count} result{(f.Hits.Count == 1 ? "" : "s")} kept" });
-        rows.Add(new(null, false, "Search Google Images", false, "Search Google Images", () => { f.WebFrom = "sheet"; OpenBgWeb(f, "google"); }) { Glyph = MenuGlyphs.Open, Key = "google", Note = $"“{BgGoogleQuery(f)}” · in the launcher" });
+        // v1.53 a broader search only when asked for ("Alien: Isolation" → "Alien"), never instead of the full title
+        if (ImageSearch.BroaderTitle(f.DefaultQuery, f.Vn) is { } broad && !string.Equals(broad, f.Query, StringComparison.OrdinalIgnoreCase))
+            rows.Add(new(null, false, $"Broader search: “{broad}”", false, "Broader search", () =>
+            {
+                f.Query = broad; ResetBgSgdbGame(f); f.WebQuery = null; foreach (var p in f.Prov.Values) p.Tag = null;
+                Log.Info($"Find a background: broader search text '{broad}' (chosen)");
+                _ = RunBgSearch(append: false);
+            }) { Glyph = MenuGlyphs.Search, Key = "broad", Note = "Fewer words: more results, some of other titles" });
+        if (GoogleImagesEnabled)
+#pragma warning disable CS0162 // kept for re-enabling Google Images
+            rows.Add(new(null, false, "Search Google Images", false, "Search Google Images", () => { f.WebFrom = "sheet"; OpenBgWeb(f, "google"); }) { Glyph = MenuGlyphs.Open, Key = "google", Note = $"“{BgGoogleQuery(f)}” · in the launcher" });
+#pragma warning restore CS0162
         rows.Add(new(null, false, "Import image…", false, "Import image", () => RenderBgImport(f, null)) { Glyph = MenuGlyphs.Picture, Key = "import", Opens = true, Note = "Paste a link or choose a file" });
-        OpenTvSheet("Find a background", f.Vm.Title, rows, f.Anchor, "find background", focusKey: focusKey, onCancel: () => { _bgFind = null; f.Cts?.Cancel(); CancelBgProviders(f); f.Back(); },
+        OpenTvSheet(f.Poster ? "Find a poster" : "Find a background", f.Vm.Title, rows, f.Anchor, "find background", focusKey: focusKey, onCancel: () => { _bgFind = null; f.Cts?.Cancel(); CancelBgProviders(f); f.Back(); },
             width: Math.Clamp(TvLayoutWidth() - 240, 640, 1000), hintColumn: true);
     }
 
@@ -189,6 +235,7 @@ public partial class MainWindow
         {
             BgSource.Wallhaven => "Wallpapers, safe for work",
             BgSource.Danbooru => "Fan art, rating General",
+            BgSource.AlphaCoders => AcKeyAvailable ? "Wallpapers (Alpha Coders), best rated first" : "Wallpapers (Alpha Coders) · needs your API key",
             _ => SgdbKeyAvailable ? (SteamAppOf(f.Vm) is int a ? $"Game banners · Steam AppID {a}" : "Game banners · by title") : "Game banners · needs your API key",
         };
         var rows = new List<SheetRow>();
@@ -204,12 +251,16 @@ public partial class MainWindow
                 RenderBgSources(f, s.ToString());
             }) { Key = s.ToString(), Stay = true, SavedText = "On", Glyph = s switch { BgSource.Wallhaven => "", BgSource.Danbooru => "", _ => "" }, Note = Note(s) });
         }
+        if (f.Sources.Contains(BgSource.AlphaCoders) && !AcKeyAvailable)
+            rows.Add(new(null, false, "Set up Wallpaper Abyss…", false, "Set up Wallpaper Abyss in Settings", () =>
+                OpenTvSettingsAt("integrations", "ackey", f.Anchor, "Find a background › Set up Wallpaper Abyss", () => { if (_bgFind == f) RenderBgSources(f, "AlphaCoders"); }))
+                { Glyph = "", Key = "acsetup", Note = "Settings › Integrations" });
         if (f.Sources.Contains(BgSource.SteamGridDb) && !SgdbKeyAvailable)
             rows.Add(new(null, false, "Set up SteamGridDB…", false, "Set up SteamGridDB in Settings", () =>
                 OpenTvSettingsAt("integrations", "sgdbkey", f.Anchor, "Find a background › Set up SteamGridDB", () => { if (_bgFind == f) RenderBgSources(f, "SteamGridDb"); }))
                 { Glyph = "", Key = "setup", Note = "Settings › Integrations" });
         rows.Add(new(null, false, "Done", false, "Done", () => RenderBgFind("go")) { Glyph = "", Primary = true, Key = "done", Stay = true, Note = BgSourcesText(f) });
-        OpenTvSheet("Sources", "Search one, two or all three together", rows, f.Anchor, "find background sources", back: () => RenderBgFind("src"), focusKey: focusKey,
+        OpenTvSheet("Sources", "Search one or several together", rows, f.Anchor, "find background sources", back: () => RenderBgFind("src"), focusKey: focusKey,
             onCancel: () => RenderBgFind("src"), width: Math.Clamp(TvLayoutWidth() - 240, 640, 1000), hintColumn: true);
     }
 
@@ -258,7 +309,8 @@ public partial class MainWindow
             CancelBgProviders(f); f.Prov.Clear(); f.Hits.Clear(); f.SearchVer++;
             if (!f.SgdbPickedByUser) { f.Choices = null; f.SgdbGameName = null; f.SgdbGameYear = null; }
             rebuild = true;
-            Log.Info($"Find a background: search '{f.Query}' {BackgroundSearchRules.SizeName(f.Size)} on {BgSourcesText(f)}");
+            Log.Info($"Find a {(f.Poster ? "poster" : "background")}: search '{f.Query}' {(f.Poster ? ShapeRules.MinName(f.Min) : BackgroundSearchRules.SizeName(f.Size))}, {ShapeRules.Name(f.Shape)} on {BgSourcesText(f)}");
+            if (f.Poster) _ = AddOfficialPosters(f); // v1.53 the edition's own covers first
         }
         else if (!append && only is BgSource os)
         {
@@ -279,7 +331,7 @@ public partial class MainWindow
         var cts = p.Cts = CancellationTokenSource.CreateLinkedTokenSource(f.Cts!.Token);
         p.State = "searching";
         UpdateBgResultsChrome(f);
-        var client = BgClient; var q = f.Query; var size = f.Size; var page = p.Page; var tag = p.Tag;
+        var client = BgClient; var q = f.Query; var size = f.Poster ? BgSize.Any : f.Size; var page = p.Page; var tag = p.Tag; var shape = f.Shape; bool poster = f.Poster;
         int? app = SgdbByApp(f), game = f.SgdbGameId;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         BgSearchResult r;
@@ -289,8 +341,9 @@ public partial class MainWindow
             r = await Task.Run(async () =>
             {
                 if (delay > 0) await Task.Delay(delay, cts.Token).ConfigureAwait(false);
-                return src == BgSource.SteamGridDb ? await client.SearchSteamGridDbAsync(q, app, game, size, page, cts.Token).ConfigureAwait(false)
-                    : await client.SearchAsync(src, q, size, page, tag, cts.Token).ConfigureAwait(false);
+                return src == BgSource.SteamGridDb ? (poster ? await client.SearchSteamGridDbGridsAsync(q, app, game, page, cts.Token).ConfigureAwait(false) : await client.SearchSteamGridDbAsync(q, app, game, size, page, cts.Token).ConfigureAwait(false))
+                    : src == BgSource.AlphaCoders ? await client.SearchAlphaCodersAsync(q, size, page, cts.Token).ConfigureAwait(false) // v1.53
+                    : await client.SearchAsync(src, q, size, page, tag, cts.Token, shape).ConfigureAwait(false);
             });
         }
         catch (OperationCanceledException) { return; }
@@ -303,7 +356,11 @@ public partial class MainWindow
             if (r.Game is { } g && !f.SgdbPickedByUser) { f.SgdbGameName = g.Name; f.SgdbGameYear = g.Year; }
         }
         int before = f.Hits.Count;
-        foreach (var h in r.Hits) if (!f.Hits.Any(x => x.Source == h.Source && x.Id == h.Id)) f.Hits.Add(h);
+        // v1.53 the shape and (for posters) the minimum size, on the sizes the source states; the preview checks the real file again
+        var kept = r.Hits.Where(h => h.Width <= 0 || (ShapeRules.Is(h.Width, h.Height, f.Shape) && (!f.Poster || ShapeRules.MeetsMin(h.Width, h.Height, f.Min)))).ToList();
+        p.SizeFiltered += r.Hits.Count - kept.Count;
+        if (kept.Count == 0 && r.Hits.Count > 0 && p.State == "ok" && !append) p.State = "none";
+        foreach (var h in kept) if (!f.Hits.Any(x => x.Source == h.Source && x.Id == h.Id)) f.Hits.Add(h);
         p.Found += f.Hits.Count - before;
         Log.Info($"Find a background: {src} '{q}'{(src != BgSource.SteamGridDb ? "" : app is int a ? $" (Steam AppID {a})" : game is int gi ? $" (SteamGridDB game {gi})" : "")} {BackgroundSearchRules.SizeName(size)} page {page}{(p.Tag is null || src == BgSource.SteamGridDb ? "" : $" (tag {p.Tag})")}: {r.State}, {f.Hits.Count - before} new result(s){(r.SizeFiltered > 0 ? $", {r.SizeFiltered} smaller than the size" : "")}{(r.Choices is { } chs ? $", {chs.Count} game(s){(r.State == "choose" ? " to choose from" : "")}" : "")}, more {r.More}, {p.Ms} ms");
         if (src == BgSource.SteamGridDb && r.State == "choose" && f.Sources.Count == 1 && !append && f.View == "results" && BgResultsOpen && !BgPreviewOpen)
@@ -372,7 +429,11 @@ public partial class MainWindow
         _bgFootChange = BgFooterButton("Change game", "bgchange", "", () => { if (_bgFind is { } f) _ = OpenBgChooserAsync(f, "Change game"); });
         _bgFootMore = BgFooterButton("More results", "bgmore", "", () => _ = RunBgSearch(append: true));
         _bgFootGoogle = BgFooterButton("Google Images", "bggoogle", MenuGlyphs.Open, () => { if (_bgFind is { } f) OpenBgWebFromResults(f); });
-        _bgFooter.Children.Add(_bgFootBack); _bgFooter.Children.Add(_bgFootChange); _bgFooter.Children.Add(_bgFootMore); _bgFooter.Children.Add(_bgFootGoogle);
+        _bgFootGoogle.Visibility = GoogleImagesEnabled ? Visibility.Visible : Visibility.Collapsed; // v1.53 hidden for now
+        // v1.53 nothing at this size: one press searches again at a smaller size, same text and sources
+        _bgFootSize1440 = BgFooterButton("Try 1440p", "bgsize1440", "", () => { if (_bgFind is { } f) RetryBgSize(f, BgSize.P1440); });
+        _bgFootSizeAny = BgFooterButton("Try any size", "bgsizeany", "", () => { if (_bgFind is { } f) RetryBgSize(f, BgSize.Any); });
+        _bgFooter.Children.Add(_bgFootBack); _bgFooter.Children.Add(_bgFootSize1440); _bgFooter.Children.Add(_bgFootSizeAny); _bgFooter.Children.Add(_bgFootChange); _bgFooter.Children.Add(_bgFootMore); _bgFooter.Children.Add(_bgFootGoogle);
         var c = BgPageShell("SteamGridDB game chooser");
         _bgChooserPage = c.Page; _bgChooserTitle = c.Title; _bgChooserNote = c.Note; _bgChooserScroll = c.Scroll; _bgChooserGrid = c.Grid; _bgChooserFooter = c.Footer;
         _bgChooserPage.Visibility = Visibility.Collapsed;
@@ -411,7 +472,8 @@ public partial class MainWindow
             "nokey" => $"{n}: needs your API key (Settings › Integrations)",
             "badkey" => $"{n}: the key was refused (Settings › Integrations)",
             "choose" => $"{n}: {f.Choices?.Count ?? 0} games match, choose one",
-            "error" => $"{n}: unreadable answer",
+            "error" => $"{n}: the answer couldn't be read (a problem on their side)", // v1.53 told apart from no matches and size-filtered
+            "empty" => $"{n}: sent an empty answer twice (a problem on their side), try again",
             _ => n,
         };
     }
@@ -423,7 +485,10 @@ public partial class MainWindow
         _bgTitle!.Text = $"Backgrounds for “{f.Query}”";
         var parts = BgNativeSources.Where(f.Prov.ContainsKey).Select(s => BgProvText(f, f.Prov[s]));
         _bgNote!.Text = $"{BackgroundSearchRules.SizeName(f.Size)} · {string.Join(" · ", parts)}{game}"
-            + (f.Hits.Count > 0 ? ". Sizes are the originals'; A previews full screen." : f.Prov.Values.All(p => p.State != "searching") ? ". Try other words, another size or source, or Google Images. Your background is unchanged." : "");
+            + (f.Hits.Count > 0 ? ". Sizes are the originals'; A previews full screen." : f.Prov.Values.All(p => p.State != "searching") ? ". Try other words, another size or source. Your background is unchanged." : "");
+        bool done = f.Hits.Count == 0 && f.Prov.Count > 0 && f.Prov.Values.All(p => p.State != "searching");
+        _bgFootSize1440!.Visibility = done && f.Size == BgSize.P2160 ? Visibility.Visible : Visibility.Collapsed;
+        _bgFootSizeAny!.Visibility = done && f.Size != BgSize.Any ? Visibility.Visible : Visibility.Collapsed;
         var sg = f.Prov.GetValueOrDefault(BgSource.SteamGridDb);
         bool canChange = f.Sources.Contains(BgSource.SteamGridDb) && SgdbKeyAvailable && (f.Choices is { Count: > 1 } || sg?.State is "ok" or "none");
         _bgFootChange!.Visibility = canChange ? Visibility.Visible : Visibility.Collapsed;

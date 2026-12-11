@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -44,6 +44,7 @@ public partial class MainWindow
         bool first = !_tvDetailsOpenedOnce;
         _tvDetailsOpenedOnce = true;
         UpdateTvDetailsSeries(vm); // v1.38
+        UpdateMyArtCounts(vm); // v1.53
         _tvDetailsFinishClose?.Invoke();
         if (TvDetailsOpen) CloseTvDetails("replaced", refocus: false, animate: false);
         _tvDetailsReturn = null; // v1.24: set again by the game menu when it opened Details
@@ -262,6 +263,7 @@ public partial class MainWindow
             _tvReadMore = false;
             ResetReadMoreVisuals();
             ShowTvDetailsCrumb(false);
+            _tvHeaderRoom = 0; FitTvHeader(); // v1.53 the tabs are back: fit the header for them (the fit made in Details left it overflowing)
             UpdateTvEmptyStates();
             TvRoot.UpdateLayout();
             if (refocus && menuReturn is not null && from is { } mf && mf.Page == _tvPage)
@@ -412,7 +414,7 @@ public partial class MainWindow
             // v1.52 a chosen wallpaper covers the page with its own framing (Fill or Fit, zoom, position), as in the Library scene and the preview
             bool customBg = r.Kind == HeroArtKind.Background;
             _tvDetailsWholeWallpaper = customBg;
-            TvDetailsWide.ForceFit = customBg && r.Framing?.Fit == ArtFit.Fit ? null : ArtFit.Fill;
+            TvDetailsWide.ForceFit = customBg && r.Framing?.Fit is ArtFit.Fit or ArtFit.Extend ? null : ArtFit.Fill;
             TvDetailsWide.MaxUpscale = customBg ? 0 : 3.2; TvDetailsWide.MaxOverflow = customBg ? 0 : 2.2;
             TvDetailsWide.SoftEdges = customBg;
             TvDetailsWide.BlendExposedEdges = false;

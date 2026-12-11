@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -414,6 +414,7 @@ public partial class MainWindow
             QueueTvHints();
             return;
         }
+        if (cmd == NavCommand.Back && SteamPickConfirmExit("B")) { QueueTvHints(); return; } // v1.53 a pending selection isn't dropped silently
         var rows = TvSheetRows.Children.OfType<Button>().Where(b => b.IsEnabled && b.IsVisible).ToList();
         var f = PadNavigator.FocusOf(this) as Button;
         int i = f is null ? -1 : rows.IndexOf(f);

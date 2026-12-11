@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -57,6 +57,7 @@ public partial class MainWindow
         _seriesOverflow.Children.Add(_seriesMoreRight);
         card.Children.Add(_seriesOverflow);
         _seriesScroll.ScrollChanged += (_, _) => UpdateSeriesOverflow();
+        _seriesScroll.GotKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(UpdateSeriesOverflow, DispatcherPriority.Loaded); // v1.53 focus moves without a scroll too
         EnableMouseDragScroll(_seriesScroll, "Series");
     }
 
@@ -82,8 +83,17 @@ public partial class MainWindow
                 else if (x0 + b.ActualWidth * 0.5 < at) left++;
             }
         }
-        _seriesMoreRight!.Visibility = right > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _seriesMoreLeft!.Visibility = left > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // v1.53 a marker never sits on the focused card (at 4K the right one covered the ring's corner): while the focused card
+        // reaches under it, it steps aside; the count shows again once focus moves on
+        bool coverR = false, coverL = false;
+        if (over && Services.PadNavigator.FocusOf(this) is Button fb && SeriesButtons().Contains(fb) && fb.IsLoaded)
+        {
+            double fx0 = fb.TranslatePoint(new Point(0, 0), _seriesRows).X + _seriesRows.Margin.Left - at, fx1 = fx0 + fb.ActualWidth;
+            double mw = Math.Max(_seriesMoreRight!.ActualWidth, 150) + 40;
+            coverR = fx1 > view - mw; coverL = fx0 < mw;
+        }
+        _seriesMoreRight!.Visibility = right > 0 && !coverR ? Visibility.Visible : Visibility.Collapsed;
+        _seriesMoreLeft!.Visibility = left > 0 && !coverL ? Visibility.Visible : Visibility.Collapsed;
         _seriesMoreRightText!.Text = $"{right} more";
         _seriesMoreLeftText!.Text = $"{left} more";
         AutomationProperties.SetItemStatus(_seriesMoreRight, $"{right} more");
@@ -94,33 +104,38 @@ public partial class MainWindow
     /// pointer while held, and ends in a short flick that slows down within about half a second. A click without a drag reaches the card;
     /// a release after a drag is swallowed, so it never opens one.
     /// </summary>
-    private void EnableMouseDragScroll(ScrollViewer sv, string name)
+    private void EnableMouseDragScroll(ScrollViewer sv, string name, bool vertical = false)
     {
+        // v1.53 either axis: Series and the horizontal strips drag sideways, the poster grids (Library, Want to read / play,
+        // My Collections, Discover results, Continue, Game Shelf pages) up and down
         Point? down = null; double startOffset = 0; bool dragging = false;
         var samples = new List<(long T, double X)>();
         DispatcherTimer? flick = null; double velocity = 0; long lastTick = 0;
+        double Off() => vertical ? sv.VerticalOffset : sv.HorizontalOffset;
+        double Max() => vertical ? Math.Max(0, sv.ExtentHeight - sv.ViewportHeight) : Math.Max(0, sv.ExtentWidth - sv.ViewportWidth);
+        void To(double v) { if (vertical) sv.ScrollToVerticalOffset(v); else sv.ScrollToHorizontalOffset(v); }
         void StopFlick() { flick?.Stop(); velocity = 0; }
         sv.PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (e.StylusDevice is not null) return; // pen and touch: the system's own handling
             StopFlick();
-            down = e.GetPosition(sv); startOffset = sv.HorizontalOffset; dragging = false; samples.Clear();
+            down = e.GetPosition(sv); startOffset = Off(); dragging = false; samples.Clear();
         };
         sv.PreviewMouseMove += (_, e) =>
         {
             if (down is not { } d || e.LeftButton != MouseButtonState.Pressed && !(DebugHooks && DebugMouseHeld) || e.StylusDevice is not null) return;
             var p = e.GetPosition(sv);
-            double dx = p.X - d.X, dy = p.Y - d.Y;
+            double along = vertical ? p.Y - d.Y : p.X - d.X, across = vertical ? p.X - d.X : p.Y - d.Y;
             if (!dragging)
             {
-                if (Math.Abs(dx) < 8 || Math.Abs(dx) < Math.Abs(dy)) return;
+                if (Math.Abs(along) < 8 || Math.Abs(along) < Math.Abs(across) || Max() <= 0) return;
                 dragging = true;
                 sv.CaptureMouse(); // the card under the pointer loses its press: no click at release
-                Log.Info($"{name}: mouse drag started at {sv.HorizontalOffset:0}");
+                Log.Info($"{name}: mouse drag started at {Off():0}");
             }
-            sv.ScrollToHorizontalOffset(Math.Clamp(startOffset - dx, 0, Math.Max(0, sv.ExtentWidth - sv.ViewportWidth)));
+            To(Math.Clamp(startOffset - along, 0, Max()));
             long now = Environment.TickCount64;
-            samples.Add((now, p.X));
+            samples.Add((now, vertical ? p.Y : p.X));
             samples.RemoveAll(s => now - s.T > 90);
             e.Handled = true;
         };
@@ -129,12 +144,12 @@ public partial class MainWindow
             bool was = dragging;
             bool pressed = down is not null;
             down = null; dragging = false;
-            if (!was) { if (pressed && DebugHooks) Log.Info($"{name}: press without a drag passed on to '{((e.OriginalSource as FrameworkElement)?.DataContext is Views.DiscoverRow r ? r.Result.Vn.Id : e.OriginalSource?.GetType().Name)}' (not handled)"); return; }
+            if (!was) { if (pressed && DebugHooks) Log.Info($"{name}: press without a drag passed on to '{((e.OriginalSource as FrameworkElement)?.DataContext is Views.DiscoverRow r ? r.Result.Vn.Id : (e.OriginalSource as FrameworkElement)?.DataContext is VNLibrary.ViewModels.EntryViewModel ev ? ev.Title : e.OriginalSource?.GetType().Name)}' (not handled)"); return; }
             e.Handled = true; // never a click after a drag
             sv.ReleaseMouseCapture();
             if (samples.Count >= 2 && samples[^1].T > samples[0].T)
                 velocity = Math.Clamp(-(samples[^1].X - samples[0].X) / (samples[^1].T - samples[0].T), -3.0, 3.0); // px per ms, capped
-            Log.Info($"{name}: mouse drag ended at {sv.HorizontalOffset:0}; flick {velocity:0.00} px/ms");
+            Log.Info($"{name}: mouse drag ended at {Off():0}; flick {velocity:0.00} px/ms");
             if (Math.Abs(velocity) < 0.15 || !Animate) { velocity = 0; return; }
             flick ??= new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
             lastTick = Environment.TickCount64;
@@ -145,10 +160,24 @@ public partial class MainWindow
         void OnFlick(object? s, EventArgs e)
         {
             long now = Environment.TickCount64; double dt = Math.Max(1, now - lastTick); lastTick = now;
-            double max = Math.Max(0, sv.ExtentWidth - sv.ViewportWidth), next = sv.HorizontalOffset + velocity * dt;
-            sv.ScrollToHorizontalOffset(Math.Clamp(next, 0, max));
+            double max = Max(), next = Off() + velocity * dt;
+            To(Math.Clamp(next, 0, max));
             velocity *= Math.Pow(0.993, dt); // about half a second to settle
             if (Math.Abs(velocity) < 0.03 || next <= 0 || next >= max) StopFlick();
         }
+    }
+
+    private bool _dragScrollHooked;
+
+    /// <summary>v1.53 mouse drag-scrolling on every scrollable poster surface (once; the pages keep their viewers).</summary>
+    private void EnableDragScrollEverywhere()
+    {
+        if (_dragScrollHooked) return;
+        _dragScrollHooked = true;
+        EnableMouseDragScroll(TvLibraryScroll, "Library grid", vertical: true);
+        EnableMouseDragScroll(TvWantScroll, "Want to read", vertical: true);
+        EnableMouseDragScroll(TvCollectionsScroll, "My Collections", vertical: true);
+        EnableMouseDragScroll(TvDiscoverScroll, "Discover results", vertical: true);
+        EnableMouseDragScroll(TvContinueScroll, "Continue", vertical: true);
     }
 }

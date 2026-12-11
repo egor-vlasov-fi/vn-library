@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -212,12 +212,16 @@ public partial class MainWindow
             Add("≡", "Enter", "Done", () => HandleOskPad(NavCommand.Window));
             Add("B", "Esc", OskKeepsOnBack ? "Close keyboard" : "Cancel", () => HandleOskPad(NavCommand.Back));
         }
+        else if (PosterEditOpen && !TvSheetOpen) // v1.53 poster editor
+        {
+            foreach (var (hp, hk, ht, hr) in PosterEditHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
         else if (BgPreviewOpen && !TvSheetOpen && _bgFind is { FramingMode: true } bgf) // v1.52 Adjust framing
         {
             Add("", "Arrows", "Move", () => { });
             Add("LB", "−", "Zoom out", () => HandleBgPreviewPad(NavCommand.PrevTab));
             Add("RB", "+", "Zoom in", () => HandleBgPreviewPad(NavCommand.NextTab));
-            Add("Y", "F", bgf.Framing.Fit == ArtFit.Fit ? "Fill" : "Fit whole image", () => HandleBgPreviewPad(NavCommand.Details));
+            Add("Y", "F", bgf.Framing.Fit switch { ArtFit.Fill => "Fit whole image", ArtFit.Fit => "Soft extend", _ => "Fill" }, () => HandleBgPreviewPad(NavCommand.Details)); // v1.53 three fits
             Add("X", "R", "Reset", () => HandleBgPreviewPad(NavCommand.Menu));
             Add("A", "Enter", "Done", () => HandleBgPreviewPad(NavCommand.Accept));
             Add("B", "Esc", "Cancel", () => HandleBgPreviewPad(NavCommand.Back));
@@ -355,6 +359,7 @@ public partial class MainWindow
             Add("A", "Enter", choose.Length is > 0 and <= 28 ? choose : "Choose", Cmd(NavCommand.Accept)); // v1.25: the real action when it's short
             if (_tvSheetShortcuts.ContainsKey("Y")) Add("Y", "I", "Details", Cmd(NavCommand.Details));
             if (_tvSheetShortcuts.ContainsKey("X")) Add("X", "Menu", "More actions", Cmd(NavCommand.Menu));
+            if (_tvSheetName == "steam import" && _steamPick is { Selected.Count: > 0 } sp) Add("≡", "", $"Import {sp.Selected.Count}", () => SteamPickMenuImport("hint")); // v1.53
             Add("B", "Esc", _tvSheetBack is null ? "Close" : "Back", () => HandleTvSheetPad(NavCommand.Back)); // v1.22: sub-pages go back
         }
         else if (DetailsOverlay.Visibility == Visibility.Visible || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
@@ -453,6 +458,9 @@ public partial class MainWindow
 
         // v1.32 Settings shows its hints inside its own surface (the page covers the footer row)
         var host = TvSettingsOpen && !TvControllerOpen && !TvSheetOpen ? TvSetHints : TvHints;
+        // v1.53 the footer (90 % opaque, above the pages) covered Settings' own hint row, so A / B there were barely visible; and in the
+        // background preview it added a second A / Y / B strip under the preview's toolbar. It steps aside in both cases.
+        TvFooter.Visibility = ReferenceEquals(host, TvSetHints) || BgPreviewOpen || PosterEditOpen ? Visibility.Hidden : Visibility.Visible;
         TvHints.Children.Clear(); TvSetHints.Children.Clear();
         foreach (var h in hints)
         {

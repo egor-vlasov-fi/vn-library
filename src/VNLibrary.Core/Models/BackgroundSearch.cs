@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -9,7 +9,35 @@ namespace VNLibrary.Core.Models;
 public enum BgSize { P1440 = 0, P2160 = 1, Any = 2 }
 
 /// <summary>v1.51 adds SteamGridDB Heroes (native), and images that come from the web panel, a pasted link or a local file.</summary>
-public enum BgSource { Wallhaven = 0, Danbooru = 1, SteamGridDb = 2, Web = 3, Link = 4, File = 5 }
+public enum BgSource { Wallhaven = 0, Danbooru = 1, SteamGridDb = 2, Web = 3, Link = 4, File = 5, AlphaCoders = 6, Official = 7 }
+
+/// <summary>v1.53 the picture's shape, separate from its minimum size (portrait posters aren't held to landscape 1440p/4K rules).</summary>
+public enum BgShape { Any = 0, Landscape = 1, Portrait = 2, Square = 3 }
+
+/// <summary>v1.53 shape and minimum-size rules (tested).</summary>
+public static class ShapeRules
+{
+    public static bool Is(int w, int h, BgShape s) => w > 0 && h > 0 && s switch
+    {
+        BgShape.Landscape => w > h * 1.05,
+        BgShape.Portrait => h > w * 1.05,
+        BgShape.Square => Math.Abs(w - h) <= Math.Max(w, h) * 0.05,
+        _ => true,
+    };
+    public static string Name(BgShape s) => s switch { BgShape.Landscape => "Landscape", BgShape.Portrait => "Portrait", BgShape.Square => "Square", _ => "Any shape" };
+    public static BgShape Next(BgShape s) => (BgShape)(((int)s + 1) % 4);
+    /// <summary>Poster minimum sizes (width × height); (0, 0) = any size.</summary>
+    public static readonly (int W, int H)[] PosterMins = [(0, 0), (600, 900), (800, 1200), (1080, 1620)];
+    public static string MinName((int W, int H) m) => m.W <= 0 || m.H <= 0 ? "Any size" : $"{m.W}×{m.H} or larger";
+    /// <summary>Both dimensions at least the minimum, compared in the picture's own orientation.</summary>
+    public static bool MeetsMin(int w, int h, (int W, int H) m) => m.W <= 0 || m.H <= 0 || (w >= m.W && h >= m.H);
+    /// <summary>"800x1200" or "800×1200" or "800 1200" → (800, 1200); null when it isn't two sensible numbers.</summary>
+    public static (int W, int H)? ParseMin(string? text)
+    {
+        var parts = System.Text.RegularExpressions.Regex.Matches(text ?? "", @"\d+").Select(m => int.Parse(m.Value)).ToList();
+        return parts.Count == 2 && parts[0] is >= 16 and <= 20000 && parts[1] is >= 16 and <= 20000 ? (parts[0], parts[1]) : null;
+    }
+}
 
 /// <summary>One search result: a thumbnail to show, the original (downloaded only to preview or apply) and where it comes from.</summary>
 public sealed record BgHit(BgSource Source, string Id, string ThumbUrl, string OriginalUrl, string PageUrl, int Width, int Height, string? Credit)
@@ -21,6 +49,8 @@ public sealed record BgHit(BgSource Source, string Id, string ThumbUrl, string O
         BgSource.Wallhaven => "wallhaven.cc",
         BgSource.Danbooru => "danbooru.donmai.us",
         BgSource.SteamGridDb => "steamgriddb.com",
+        BgSource.AlphaCoders => "wall.alphacoders.com",
+        BgSource.Official => Uri.TryCreate(PageUrl, UriKind.Absolute, out var ou) ? ou.Host.Replace("www.", "") : "official cover",
         BgSource.File => "local file",
         _ => Uri.TryCreate(PageUrl.Length > 0 ? PageUrl : OriginalUrl, UriKind.Absolute, out var u) && u.Host.Length > 0 ? u.Host : "web",
     };
@@ -59,8 +89,8 @@ public static class BackgroundSearchRules
     public static List<BgHit> Order(IEnumerable<BgHit> hits) =>
         hits.Select((h, i) => (h, i)).OrderBy(x => Math.Abs((double)x.h.Width / x.h.Height - 16.0 / 9) < 0.12 ? 0 : 1).ThenBy(x => x.i).Select(x => x.h).ToList();
 
-    public static string WallhavenQuery(string apiBase, string q, BgSize s, int page) =>
-        $"{apiBase.TrimEnd('/')}/search?q={Uri.EscapeDataString(q.Trim())}&categories=111&purity=100{(s == BgSize.Any ? "" : $"&atleast={Min(s).W}x{Min(s).H}")}&ratios=landscape&sorting=relevance&page={Math.Max(1, page)}";
+    public static string WallhavenQuery(string apiBase, string q, BgSize s, int page, BgShape shape = BgShape.Landscape) =>
+        $"{apiBase.TrimEnd('/')}/search?q={Uri.EscapeDataString(q.Trim())}&categories=111&purity=100{(s == BgSize.Any ? "" : $"&atleast={Min(s).W}x{Min(s).H}")}{shape switch { BgShape.Landscape => "&ratios=landscape", BgShape.Portrait => "&ratios=portrait", BgShape.Square => "&ratios=1x1", _ => "" }}&sorting=relevance&page={Math.Max(1, page)}";
 
     public static BgSearchResult ParseWallhaven(JsonNode? d, BgSize s)
     {
@@ -84,7 +114,7 @@ public static class BackgroundSearchRules
     /// <summary>A Danbooru tag from a title: "Sakura no Uta" → "sakura_no_uta" (used to look up the copyright tag).</summary>
     public static string TagWords(string title)
     {
-        var t = ImageSearch.ShortTitle(title).ToLowerInvariant();
+        var t = ImageSearch.SearchTitle(title, vn: true).ToLowerInvariant(); // v1.53 the colon's second half stays: "alien_isolation", not "alien"
         t = Regex.Replace(t, @"[^\p{L}\p{N}]+", "_").Trim('_');
         return t;
     }
@@ -227,6 +257,36 @@ public static class BackgroundSearchRules
         return new BgSearchResult(hits.Count == 0 && page <= 1 ? "none" : "ok", hits, arr.Count >= 50, SizeFiltered: small);
     }
 
+    /// <summary>
+    /// v1.53 Wallpaper Abyss (Alpha Coders) API 4.0 (api.alphacoders.com/api/instructions): GET /search, the key as <c>auth</c>,
+    /// desktop wallpapers only, best rated first, 30 per page, the size as width/height with operator=min. The key is never logged:
+    /// the URL with it is built only inside the client.
+    /// </summary>
+    public static string AlphaCodersQuery(string apiBase, string term, BgSize s, int page, string key) =>
+        $"{apiBase.TrimEnd('/')}/search?auth={Uri.EscapeDataString(key.Trim())}&term={Uri.EscapeDataString(term.Trim().Length > 128 ? term.Trim()[..128] : term.Trim())}&content_type=wallpaper&sort=highest_rated&page={Math.Max(1, page)}"
+        + (s == BgSize.Any ? "" : $"&width={Min(s).W}&height={Min(s).H}&operator=min");
+
+    public static BgSearchResult ParseAlphaCoders(JsonNode? d, BgSize s, int page)
+    {
+        if (d is null) return BgSearchResult.Fail("error");
+        if (d["success"]?.ToString() is "false" or "False")
+            return BgSearchResult.Fail(d["error"]?.ToString() switch { "invalid_auth" or "missing_auth" => "badkey", "rate_limit" => "rate_limited", "invalid_page" => "none", _ => "error" });
+        if (d["contents"] is not JsonArray arr) return BgSearchResult.Fail("error");
+        var hits = new List<BgHit>();
+        int small = 0;
+        foreach (var x in arr)
+        {
+            if (x is null) continue;
+            int w = Int(x["width"]), h = Int(x["height"]);
+            string? src = x["src"]?.ToString(), thumb = x["thumb_350"]?.ToString() ?? x["thumb"]?.ToString() ?? x["thumb_800"]?.ToString(), pageUrl = x["url_page"]?.ToString();
+            if (!Https(src) || !Https(thumb)) continue;
+            if (!Fits(w, h, s)) { small++; continue; }
+            string id = x["content_id"]?.ToString() ?? src!;
+            hits.Add(new BgHit(BgSource.AlphaCoders, id, thumb!, src!, Https(pageUrl) ? pageUrl! : $"https://wall.alphacoders.com/big.php?i={id}", w, h, null));
+        }
+        return new BgSearchResult(hits.Count == 0 && page <= 1 ? "none" : "ok", Order(hits), arr.Count >= 30, SizeFiltered: small);
+    }
+
     /// <summary>v1.52 a game's poster for the edition chooser: static 600×900 grids, nsfw and humor off.</summary>
     public static string SgdbPosterQuery(string apiBase, int gameId) =>
         $"{apiBase.TrimEnd('/')}/grids/game/{gameId}?dimensions=600x900&types=static&nsfw=false&humor=false";
@@ -286,6 +346,23 @@ public sealed class BackgroundSearchClient
     public string SteamGridDbApi { get; }
     /// <summary>v1.51 the user's SteamGridDB key (read when needed; null = SteamGridDB is skipped, the other sources still work).</summary>
     public Func<string?> SteamGridDbKey { get; set; } = () => null;
+    /// <summary>v1.53 the Wallpaper Abyss (Alpha Coders) key (Settings › Integrations); none: the source answers "nokey".</summary>
+    public Func<string?> AlphaCodersKey { get; set; } = () => null;
+    public string AlphaCodersApi { get; init; } = "https://api.alphacoders.com/4.0";
+
+    /// <summary>v1.53 Wallpaper Abyss search; failures are told apart (no key, refused key, rate limit, offline, unreadable/empty).</summary>
+    public async Task<BgSearchResult> SearchAlphaCodersAsync(string query, BgSize size, int page, CancellationToken ct)
+    {
+        var key = AlphaCodersKey();
+        if (string.IsNullOrWhiteSpace(key)) return BgSearchResult.Fail("nokey");
+        if (string.IsNullOrWhiteSpace(query)) return BgSearchResult.Fail("none");
+        try { return BackgroundSearchRules.ParseAlphaCoders(await Get(BackgroundSearchRules.AlphaCodersQuery(AlphaCodersApi, query, size, page, key), ct, okStatus: true).ConfigureAwait(false), size, page); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Limited) { return BgSearchResult.Fail("rate_limited"); }
+        catch (Empty e) { Log.Warn($"Background search (Wallpaper Abyss): empty answer ({e.Message})"); return BgSearchResult.Fail("empty"); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { Log.Info($"Background search (Wallpaper Abyss): no connection ({ex.GetType().Name})"); return BgSearchResult.Fail("offline"); }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException) { Log.Warn($"Background search (Wallpaper Abyss): unreadable answer ({ex.GetType().Name})"); return BgSearchResult.Fail("error"); }
+    }
 
     public BackgroundSearchClient(string? wallhavenApi = null, string? danbooruApi = null, HttpClient? http = null, string? steamGridDbApi = null)
     {
@@ -324,6 +401,7 @@ public sealed class BackgroundSearchClient
         catch (Limited) { return BgSearchResult.Fail("rate_limited"); }
         catch (Unauthorized) { Log.Info("Background search (SteamGridDB): key refused"); return BgSearchResult.Fail("badkey"); }
         catch (HttpRequestException ex) when (ex.Message == "HTTP 404") { return BgSearchResult.Fail("none"); }
+        catch (Empty e) { Log.Warn($"Background search (SteamGridDB): empty answer ({e.Message}), after one retry"); return BgSearchResult.Fail("empty"); }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { Log.Info($"Background search (SteamGridDB): no connection ({ex.GetType().Name})"); return BgSearchResult.Fail("offline"); }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException) { Log.Warn($"Background search (SteamGridDB): unreadable answer ({ex.Message})"); return BgSearchResult.Fail("error"); }
     }
@@ -386,19 +464,61 @@ public sealed class BackgroundSearchClient
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException) { return new(null, ex is TaskCanceledException ? "timed out" : "couldn't connect", null); }
     }
 
-    public async Task<BgSearchResult> SearchAsync(BgSource src, string query, BgSize size, int page, string? knownTag, CancellationToken ct)
+    /// <summary>v1.53 SteamGridDB grids (posters, 600×900 and larger) by Steam AppID or SteamGridDB game, for Find a poster.</summary>
+    public async Task<BgSearchResult> SearchSteamGridDbGridsAsync(string query, int? steamAppId, int? gameId, int page, CancellationToken ct)
+    {
+        var key = SteamGridDbKey();
+        if (string.IsNullOrWhiteSpace(key)) return BgSearchResult.Fail("nokey");
+        try
+        {
+            if (steamAppId is null && gameId is null)
+            {
+                var games = BackgroundSearchRules.ParseSgdbGames(await Get(BackgroundSearchRules.SgdbSearchQuery(SteamGridDbApi, query), ct, key).ConfigureAwait(false));
+                if (BackgroundSearchRules.PickSgdbGame(games, query) is not { } g) return BgSearchResult.Fail("none");
+                gameId = g.Id;
+            }
+            var url = $"{SteamGridDbApi.TrimEnd('/')}/grids/{(steamAppId is int a ? $"steam/{a}" : $"game/{gameId}")}?dimensions=600x900,660x930,342x482&types=static&nsfw=false&humor=false&page={Math.Max(0, page - 1)}";
+            var d = await Get(url, ct, key).ConfigureAwait(false);
+            if (d?["data"] is not JsonArray arr) return BgSearchResult.Fail("error");
+            var hits = new List<BgHit>();
+            foreach (var x in arr)
+            {
+                if (x is null || x["nsfw"]?.ToString() == "true" || x["humor"]?.ToString() == "true") continue;
+                string? u = x["url"]?.ToString(), t = x["thumb"]?.ToString() ?? u; string id = x["id"]?.ToString() ?? u ?? "";
+                if (!Https(u) || !Https(t)) continue;
+                hits.Add(new BgHit(BgSource.SteamGridDb, "grid" + id, t!, u!, $"https://www.steamgriddb.com/grid/{id}", Int(x["width"]), Int(x["height"]), null));
+            }
+            return new BgSearchResult(hits.Count == 0 && page <= 1 ? "none" : "ok", hits, arr.Count >= 50);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Limited) { return BgSearchResult.Fail("rate_limited"); }
+        catch (Unauthorized) { return BgSearchResult.Fail("badkey"); }
+        catch (HttpRequestException ex) when (ex.Message == "HTTP 404") { return BgSearchResult.Fail("none"); }
+        catch (Empty) { return BgSearchResult.Fail("empty"); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return BgSearchResult.Fail("offline"); }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException) { Log.Warn($"Background search (SteamGridDB grids): unreadable answer ({ex.GetType().Name})"); return BgSearchResult.Fail("error"); }
+    }
+
+    private static bool Https(string? u) => u is not null && u.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+    private static int Int(JsonNode? n) { try { return n is null ? 0 : n.GetValue<int>(); } catch (Exception e) when (e is InvalidOperationException or FormatException) { return int.TryParse(n?.ToString(), out var v) ? v : 0; } }
+
+    /// <summary>v1.53 the shape to ask Wallhaven for (Landscape for backgrounds, as before; Portrait for posters…).</summary>
+    public BgShape WallhavenShape { get; set; } = BgShape.Landscape;
+
+    public async Task<BgSearchResult> SearchAsync(BgSource src, string query, BgSize size, int page, string? knownTag, CancellationToken ct, BgShape shape = BgShape.Landscape)
     {
         if (string.IsNullOrWhiteSpace(query)) return BgSearchResult.Fail("none");
         try
         {
             if (src == BgSource.Wallhaven)
-                return BackgroundSearchRules.ParseWallhaven(await Get(BackgroundSearchRules.WallhavenQuery(WallhavenApi, query, size, page), ct).ConfigureAwait(false), size);
+                return BackgroundSearchRules.ParseWallhaven(await Get(BackgroundSearchRules.WallhavenQuery(WallhavenApi, query, size, page, shape), ct).ConfigureAwait(false), size);
             var tag = knownTag ?? BackgroundSearchRules.PickTag(await Get(BackgroundSearchRules.DanbooruTagsQuery(DanbooruApi, query), ct).ConfigureAwait(false), query);
             if (tag is null) return BgSearchResult.Fail("none");
             return BackgroundSearchRules.ParseDanbooru(await Get(BackgroundSearchRules.DanbooruPostsQuery(DanbooruApi, tag, page), ct).ConfigureAwait(false), size, tag);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Limited) { Log.Info($"Background search ({src}): rate limited"); return BgSearchResult.Fail("rate_limited"); }
+        catch (Empty e) { Log.Warn($"Background search ({src}): empty answer ({e.Message}), after one retry"); return BgSearchResult.Fail("empty"); }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             Log.Info($"Background search ({src}): no connection ({ex.GetType().Name})");
@@ -426,16 +546,30 @@ public sealed class BackgroundSearchClient
 
     private sealed class Limited : Exception;
     private sealed class Unauthorized : Exception;
+    /// <summary>v1.53 a provider answered without a body (seen live: SteamGridDB, 007 First Light, 2026-12-11 22:01, HTTP success and
+    /// zero bytes; the same request answered 28 heroes later). Told apart from an unreadable answer and from "no matches".</summary>
+    private sealed class Empty(string what) : Exception(what);
 
-    private async Task<JsonNode?> Get(string url, CancellationToken ct, string? bearer = null)
+    /// <param name="okStatus">v1.53 read the body of an error status too (Alpha Coders explains failures in JSON).</param>
+    private async Task<JsonNode?> Get(string url, CancellationToken ct, string? bearer = null, bool okStatus = false)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        if (bearer is not null) req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer.Trim());
-        using var r = await _http.SendAsync(req, ct).ConfigureAwait(false);
-        if (r.StatusCode == (HttpStatusCode)429) throw new Limited();
-        if (bearer is not null && r.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) throw new Unauthorized();
-        if (!r.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)r.StatusCode}");
-        return JsonNode.Parse(await r.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        for (int attempt = 1; ; attempt++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            if (bearer is not null) req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer.Trim());
+            using var r = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            if (r.StatusCode == (HttpStatusCode)429) throw new Limited();
+            if (bearer is not null && r.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) throw new Unauthorized();
+            if (!r.IsSuccessStatusCode && !okStatus) throw new HttpRequestException($"HTTP {(int)r.StatusCode}");
+            var body = await r.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(body))
+            {
+                // an empty answer once is retried after a short pause; twice is the provider's problem, reported as such
+                if (attempt == 1) { await Task.Delay(700, ct).ConfigureAwait(false); continue; }
+                throw new Empty($"HTTP {(int)r.StatusCode}, {r.Content.Headers.ContentType?.MediaType ?? "no type"}, 0 bytes");
+            }
+            return JsonNode.Parse(body);
+        }
     }
 }
 
@@ -453,6 +587,30 @@ public sealed class SteamGridDbKeyStore(string root)
     public void Save(string key)
     {
         if (!LooksLikeKey(key)) throw new ArgumentException("A SteamGridDB API key is 32 letters and digits (steamgriddb.com → Preferences → API).");
+        System.IO.File.WriteAllBytes(PathName, Steam.SteamOwnedService.Dpapi.Protect(System.Text.Encoding.UTF8.GetBytes(key.Trim())));
+    }
+
+    public void Forget() { try { System.IO.File.Delete(PathName); } catch (System.IO.IOException) { } }
+
+    public string? Read()
+    {
+        try { return HasKey ? System.Text.Encoding.UTF8.GetString(Steam.SteamOwnedService.Dpapi.Unprotect(System.IO.File.ReadAllBytes(PathName))) : null; }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }
+    }
+}
+
+/// <summary>v1.53 the user's Wallpaper Abyss (Alpha Coders) API key (api.alphacoders.com), kept only on this PC in <c>alphacoders.key</c>,
+/// encrypted with Windows DPAPI for the current user like the SteamGridDB key. Never logged or shown again; never in backups.</summary>
+public sealed class AlphaCodersKeyStore(string root)
+{
+    public const string FileName = "alphacoders.key";
+    public string PathName => System.IO.Path.Combine(root, FileName);
+    public bool HasKey => System.IO.File.Exists(PathName);
+    public static bool LooksLikeKey(string? k) => k is not null && k.Trim().Length is >= 16 and <= 80 && k.Trim().All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    public void Save(string key)
+    {
+        if (!LooksLikeKey(key)) throw new ArgumentException("That doesn't look like an Alpha Coders API key (letters and digits, from api.alphacoders.com).");
         System.IO.File.WriteAllBytes(PathName, Steam.SteamOwnedService.Dpapi.Protect(System.Text.Encoding.UTF8.GetBytes(key.Trim())));
     }
 

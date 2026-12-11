@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using VNLibrary.Core;
@@ -211,7 +211,7 @@ public partial class MainWindow
         rows.Add(new(null, false, "Clear", false, "Clear selection", () => { p.Selected.Clear(); p.SelectedNames.Clear(); Log.Info("Steam import picker: cleared"); Again(allOffered ? "all" : "search"); })
             { Glyph = "", Key = "clear", Stay = true, Enabled = n > 0, Note = n > 0 ? $"{n} chosen" : "Nothing chosen" });
         rows.Add(new(null, false, n == 0 ? "Import" : $"Import {n} game{(n == 1 ? "" : "s")}", false, n == 0 ? "Import" : $"Import {n}", () => CommitSteamPick())
-            { Glyph = MenuGlyphs.Save, Primary = true, Key = "import", Enabled = n > 0, Note = p.Games ? "Saved as Game Shelf cards" : "Added to VN Library" });
+            { Glyph = MenuGlyphs.Save, Primary = true, Key = "import", Enabled = n > 0, Note = (p.Games ? "Saved as Game Shelf cards" : "Added to VN Library") + (n > 0 ? " · ≡ Menu imports from anywhere" : "") }); // v1.53
         string heading = p.Root is null && !owned ? "Steam wasn't found"
             : owned && p.Owned is null ? (p.OwnedLoading ? "Reading your Steam library…" : "Installed on this PC")
             : shown.Count == 0 ? "No titles match"
@@ -295,6 +295,31 @@ public partial class MainWindow
            note: "Copy your key from steamcommunity.com/dev/apikey, then press Paste (or Ctrl+V). Done saves it; B or Esc cancels.");
     }
 
+    /// <summary>v1.53 ≡ (Menu) while the picker is open with games chosen: Import, from any row. Nothing chosen: not handled (Window menu).</summary>
+    private bool SteamPickMenuImport(string how)
+    {
+        if (_tvSheetName != "steam import" || _steamPick is not { Selected.Count: > 0 } p) return false;
+        Log.Info($"Steam import picker: ≡ → Import {p.Selected.Count} ({how})");
+        CloseTvSheet("Menu: Import", () => { if (_steamPick == p) CommitSteamPick(); }); // as the Import row does; one import only (CommitSteamPick clears _steamPick)
+        return true;
+    }
+
+    /// <summary>v1.53 B (or Esc) in the picker with games chosen: "Exit without importing N games?" Stay keeps the choice, page and focus.</summary>
+    private bool SteamPickConfirmExit(string how)
+    {
+        if (_tvSheetName != "steam import" || _steamPick is not { Selected.Count: > 0 } p) return false;
+        int n = p.Selected.Count;
+        double scroll = TvSheetScroll.VerticalOffset;
+        string? focusKey = PadNavigator.FocusOf(this) is System.Windows.Controls.Button fb && _sheetRowKeys.TryGetValue(fb, out var fk) ? fk : "import";
+        Log.Info($"Steam import picker: {how} with {n} chosen → asking before leaving");
+        OpenTvSheet($"Exit without importing {n} game{(n == 1 ? "" : "s")}?", "Your choice is kept if you stay.",
+        [
+            new(null, false, "Stay", false, "Stay in Import from Steam", () => { RenderSteamPick(focusKey); Dispatcher.BeginInvoke(() => TvSheetScroll.ScrollToVerticalOffset(scroll), DispatcherPriority.Loaded); Log.Info($"Steam import picker: stayed ({n} chosen kept)"); }) { Key = "stay", Primary = true, Glyph = MenuGlyphs.Back },
+            new(null, false, "Exit without importing", false, "Exit without importing", () => { CloseSteamPick($"exit without importing {n}"); }) { Key = "exit", Glyph = MenuGlyphs.Remove, Note = "Nothing is imported or installed" },
+        ], p.Anchor, "steam import exit", onCancel: () => RenderSteamPick(focusKey), width: Math.Clamp(TvLayoutWidth() - 400, 560, 820));
+        return true;
+    }
+
     private void CloseSteamPick(string how)
     {
         if (_steamPick is not { } p) return;
@@ -365,18 +390,21 @@ public partial class MainWindow
         var file = Path.Combine(dir, "cover.jpg");
         var catalog = S.Catalog;
         bool fixture = DebugEnv("VNLIBRARY_DEBUG_STEAM_API") is { Length: > 0 };
+        var root = _steamArtworkRoot;
         try
         {
             var got = await Task.Run(async () =>
             {
                 if (File.Exists(file)) return file;
+                // v1.53 the picture the import picker showed: Steam's own local library cache (it has new apps' portraits too)
+                if (root is not null && SteamArtwork.FindCached(root, appId).Cover is { } cached && File.Exists(cached)) return cached;
                 if (fixture) return null;
                 Directory.CreateDirectory(dir);
-                var url = $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg";
-                return await catalog.DownloadFileAsync(url, file).ConfigureAwait(false) ? file : null;
+                return await DownloadSteamCapsuleAsync(catalog, appId, file).ConfigureAwait(false) ? file : null;
             });
             if (got is null || vm.Model.CoverFile is not null || !_vm.Entries.Contains(vm)) return;
             vm.Model.CoverFile = S.Store.ImportArt(vm.Id, got, ArtKind.Cover);
+            MarkCoverAutomatic(vm); // v1.53 Refresh artwork may replace it later; a cover the user picks never carries this mark
             vm.RefreshArtwork();
             SaveLibrary();
             Log.Info($"Steam import: AppID {appId} cover saved with the card");

@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
@@ -505,7 +505,7 @@ public sealed class EntryViewModel : ObservableObject
         if (dispatcher is null) return; // shutting down
         Task.Run(() =>
         {
-            var cover = Art.LoadCover(coverPath, 600);
+            var cover = Model.CoverFraming is { } cf && Model.CoverFile is not null ? Art.LoadPosterCrop(coverPath, cf, 600) ?? Art.LoadCover(coverPath, 600) : Art.LoadCover(coverPath, 600); // v1.53 the framed poster
             var banner = Art.Load(bannerPath, 1600);
             dispatcher.BeginInvoke(() =>
             {
