@@ -40,6 +40,7 @@ public partial class MainWindow
 
     private Grid? _gdRoot, _gdBigHost, _gdPage, _gdCols, _gdBackHost, _gdReadHost;
     private Border? _gdPosterFrame, _gdBackFill, _gdBoxFill, _gdBigFill, _gdBox;
+    private Controls.FramedImage? _gdWallpaper;
     private Image? _gdCover, _gdGlow, _gdBig, _gdBackImg, _gdBoxImg;
     private TextBlock? _gdTitle, _gdSub, _gdSource, _gdText, _gdLaunch, _gdShotsHead, _gdShotCount, _gdShotsNote, _gdBigCount, _gdReadText;
     private Panel? _gdActions; private StackPanel? _gdShots; // v1.50 the actions wrap in one row
@@ -65,7 +66,7 @@ public partial class MainWindow
         if (_gdRoot is not null) return;
         var host = (Grid)TvDdPage.Parent;
         _gdRoot = new Grid { Visibility = Visibility.Collapsed };
-        Grid.SetRowSpan(_gdRoot, 2);
+        Grid.SetRowSpan(_gdRoot, 3);
         AutomationProperties.SetName(_gdRoot, "Game Details");
         _gdRoot.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x08, 0x09)) });
         // the backdrop: neutral glow (no art), or wide art / a screenshot with its edge colours around it
@@ -77,6 +78,8 @@ public partial class MainWindow
         _gdBackImg = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(_gdBackImg, BitmapScalingMode.HighQuality);
         _gdBackHost.Children.Add(_gdBackFill); _gdBackHost.Children.Add(_gdBackImg);
+        _gdWallpaper = new Controls.FramedImage { ForceFit = ArtFit.Fill, MaxUpscale = 0, Visibility = Visibility.Collapsed }; // v1.51 fills, as the scene and the preview
+        _gdBackHost.Children.Add(_gdWallpaper);
         _gdRoot.Children.Add(_gdBackHost);
         // shades: the left (text) side darkest, a lighter veil on the right, the top and the footer darkened
         _gdRoot.Children.Add(new Border { IsHitTestVisible = false, Background = new LinearGradientBrush(new GradientStopCollection
@@ -88,7 +91,7 @@ public partial class MainWindow
             new(Color.FromArgb(0x99, 0x0B, 0x08, 0x09), 0), new(Color.FromArgb(0x00, 0x0B, 0x08, 0x09), 0.18), new(Color.FromArgb(0x00, 0x0B, 0x08, 0x09), 0.72), new(Color.FromArgb(0xE6, 0x0B, 0x08, 0x09), 1),
         }, new Point(0, 0), new Point(0, 1)) });
 
-        _gdPage = new Grid { Margin = new Thickness(64, 34, 64, 104) };
+        _gdPage = new Grid { Margin = new Thickness(64, 34, 64, 198) };
         _gdPage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _gdPage.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var crumbRow = new Grid { Margin = new Thickness(0, 0, 0, 22) };
@@ -283,6 +286,7 @@ public partial class MainWindow
         CueAction(UiCue.Confirm, "Game Details opened", () => { });
         Log.Info($"Game Details: {s.Id ?? "(no catalog id)"} {(s.EntryId is Guid g ? $"entry {g} " : "")}'{GdTitle()}' ({how})");
         _ = FillGsDetailsAsync(++_gdVer);
+        if (GdEntry() is { } entry && entry.Model.SteamOwnershipLinked) _ = UpdateLinkedSteamInstallAsync(entry, s);
         _ = ResolveGdIgdbAsync(_gdVer); // v1.49 Series (v1.50 also for Steam cards: their IGDB game first)
     }
 
@@ -291,7 +295,7 @@ public partial class MainWindow
         if (!GsDetailsOpen) return;
         EndGdSeries(); // v1.49 Series and the member opened from it close with the page
         _gdRoot!.Visibility = Visibility.Collapsed;
-        _gdGlow!.Source = null; _gdCover!.Source = null; _gdShots!.Children.Clear(); _gdBackImg!.Source = null; _gdBoxImg!.Source = null; _gdBackFor = null;
+        _gdGlow!.Source = null; _gdCover!.Source = null; _gdShots!.Children.Clear(); _gdBackImg!.Source = null; _gdWallpaper!.Source = null; _gdBoxImg!.Source = null; _gdBackFor = null;
         _gdBackHost!.Opacity = 0;
         ++_gdVer; ++_gdBackVer;
         Log.Info($"Game Details closed ({how})");
@@ -331,12 +335,11 @@ public partial class MainWindow
         var parts = new List<string>();
         if (entry is not null)
         {
-            var view = SteamViewGame(entry.Id);
             if (entry.Model.Source == EntrySource.Steam)
-                parts.Add(view is { Installed: false } ? "In your Steam library · not installed" : "Steam · installed");
+                parts.Add(SteamNeedsInstall(entry) ? "Owned on Steam · not installed" : "Steam · installed");
             else if (HasNoLaunch(entry.Model)) parts.Add("In Library · no executable linked"); // v1.50
             else parts.Add("In Game Shelf · local copy");
-            if (view is not null) parts.Add($"shown by Steam games: {SteamShelfModeName}");
+            if (SteamViewGame(entry.Id) is not null) parts.Add($"shown by Steam games: {SteamShelfModeName}");
             if (entry.Model.PlayTimeSeconds is long sec and > 59) parts.Add(sec >= 3600 ? $"played {sec / 3600.0:0.#} h" : $"played {sec / 60} min");
         }
         if (want is not null) parts.Insert(0, entry is null ? "On Want to play" : "On Want to play");
@@ -453,15 +456,24 @@ public partial class MainWindow
         if (entry is not null)
         {
             if (entry.Model.Source == EntrySource.Steam && entry.Model.SteamAppId is int app)
-                return SteamViewGame(entry.Id) is { Installed: false }
+                return SteamNeedsInstall(entry)
                     ? ("Install in Steam", MenuGlyphs.Open, "install", () => InstallInSteam(app, entry.Title, "Game Details"))
                     : ("Play through Steam", MenuGlyphs.Play, "play", () => Launch(entry, "Game Details"));
-            if (HasNoLaunch(entry.Model)) return ("Link a local copy…", MenuGlyphs.LinkLocal, "link", () => GsLinkLocalCopy(entry, "Game Details")); // v1.50 a Library card with no executable
+            if (HasNoLaunch(entry.Model)) return ("Link a copy…", MenuGlyphs.LinkLocal, "link", () => OpenGsLinkCopy(entry, "Game Details"));
             return ("Play", MenuGlyphs.Play, "play", () => Launch(entry, "Game Details"));
         }
         if (id is null) return null;
         if (want is null) return ("Save to Want to play", MenuGlyphs.Save, "save", () => { SaveWantGame(_gd?.Hit, _gdInfo, "Game Details"); RenderGsDetails(); });
-        return ("Link a local copy…", MenuGlyphs.LinkLocal, "link", () => _ = GsLinkExecutable(id, _gd?.Hit, "Game Details"));
+        return ("Add to Library", MenuGlyphs.Save, "addlib", () => _ = AddGdToLibrary(id));
+    }
+
+    private async Task AddGdToLibrary(string id)
+    {
+        var subject = _gd;
+        if (await AddWantToLibrary(id, "Game Details") is not { } entry || !GsDetailsOpen || _gd != subject) return;
+        _gd!.EntryId = entry.Id;
+        RenderGsDetails();
+        FocusGdAction(HasNoLaunch(entry.Model) ? "gda-link" : "gda-play");
     }
 
     private void BuildGdActions(EntryViewModel? entry, string? id, GameWantItem? want)
@@ -493,6 +505,7 @@ public partial class MainWindow
     private void OpenGdMoreSheet(string how, string? focusKey = null)
     {
         var entry = GdEntry();
+        if (entry is not null) RequestSteamCover(entry);
         var id = GdId();
         var want = GameWant(id);
         var anchor = _gdActions!.Children.OfType<FrameworkElement>().FirstOrDefault(x => x.Tag is "gda-more") ?? (FrameworkElement)_gdActions;
@@ -533,7 +546,7 @@ public partial class MainWindow
         else if (id is not null)
         {
             if (primary != "link") Row("Link a local copy…", MenuGlyphs.LinkLocal, "link", () => _ = GsLinkExecutable(id, _gd?.Hit, "Game Details"), "Choose its executable");
-            Row("Add to Library", "", "addlib", () => _ = AddWantToLibrary(id, "Game Details").ContinueWith(t => { if (t.Result is { } nv && GsDetailsOpen) { _gd = new GdSubject { Id = id, EntryId = nv.Id }; RenderGsDetails(); FocusGdAction("gda-link"); } }, TaskScheduler.FromCurrentSynchronizationContext()), "A Library card now; no executable needed"); // v1.50
+            if (primary != "addlib") Row("Add to Library", MenuGlyphs.Save, "addlib", () => _ = AddGdToLibrary(id), "No executable needed");
             if (GameVms.Count > 0) Row("Link a game in your library…", "", "linkentry", () => OpenGdLinkEntrySheet(id), "No new card");
             if (SteamAppFor(id) is int app && primary != "install") Row("Install in Steam", MenuGlyphs.Open, "install", () => InstallInSteam(app, GdTitle(), "More actions"), $"Steam app {app}");
             if (want is not null) Row("Remove from Want to play", MenuGlyphs.Remove, "want", Then(() => RemoveWantGame(want.Id, "Game Details")));
@@ -768,6 +781,8 @@ public partial class MainWindow
         }
         if (_gdBackFor == path) return;
         _gdBackFor = path;
+        bool wholeWallpaper = entry is not null && (BgPreview.ContainsKey(entry.Id)
+            || (entry.Model.BackgroundFile is not null && entry.Model.BackgroundFraming is null));
         int v = ++_gdBackVer;
         double dpi = VisualTreeHelperDpi();
         double pageW = Math.Max(1280, _gdRoot!.ActualWidth * dpi * (_tv ? TvScale.ScaleX : 1)), pageH = Math.Max(720, _gdRoot.ActualHeight * dpi * (_tv ? TvScale.ScaleY : 1));
@@ -778,11 +793,19 @@ public partial class MainWindow
             return (bmp, bmp is null ? ((Color, Color, Color, Color)?)null : ArtEdges.All(bmp), native: Art.PixelSize(path));
         }).ContinueWith(t =>
         {
-            if (v != _gdBackVer || !GsDetailsOpen || !t.IsCompletedSuccessfully || t.Result.bmp is not { } bmp) return;
+            if (v != _gdBackVer || _gdBackFor != path || !GsDetailsOpen || !t.IsCompletedSuccessfully || t.Result.bmp is not { } bmp) return;
             var (nw, nh) = t.Result.native is { } px ? (px.Width, px.Height) : (bmp.PixelWidth, bmp.PixelHeight);
             bool covers = GameArtRules.BackdropCovers(nw, nh, pageW, pageH, maxEnlarge: 2.2);
-            _gdBackImg!.Source = bmp;
-            if (covers)
+            _gdWallpaper!.Visibility = wholeWallpaper ? Visibility.Visible : Visibility.Collapsed;
+            _gdWallpaper.Source = wholeWallpaper ? bmp : null;
+            _gdBackImg!.Visibility = wholeWallpaper ? Visibility.Collapsed : Visibility.Visible;
+            _gdBackImg.Source = wholeWallpaper ? null : bmp;
+            if (wholeWallpaper)
+            {
+                _gdBackFill!.Background = t.Result.Item2 is { } e ? new LinearGradientBrush(new GradientStopCollection
+                    { new(e.Item3, 0), new(Mid(e.Item1, e.Item2), 0.5), new(e.Item4, 1) }, new Point(0, 0.5), new Point(1, 0.5)) : null;
+            }
+            else if (covers)
             {
                 _gdBackImg.Stretch = Stretch.UniformToFill; _gdBackImg.Width = _gdBackImg.Height = double.NaN; _gdBackImg.OpacityMask = null; _gdBackFill!.Background = null;
             }

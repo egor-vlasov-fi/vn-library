@@ -6,19 +6,32 @@ using System.Text.RegularExpressions;
 namespace VNLibrary.Core.Models;
 
 /// <summary>v1.50 the smallest original a background search accepts.</summary>
-public enum BgSize { P1440 = 0, P2160 = 1 }
+public enum BgSize { P1440 = 0, P2160 = 1, Any = 2 }
 
-public enum BgSource { Wallhaven = 0, Danbooru = 1 }
+/// <summary>v1.51 adds SteamGridDB Heroes (native), and images that come from the web panel, a pasted link or a local file.</summary>
+public enum BgSource { Wallhaven = 0, Danbooru = 1, SteamGridDb = 2, Web = 3, Link = 4, File = 5 }
 
 /// <summary>One search result: a thumbnail to show, the original (downloaded only to preview or apply) and where it comes from.</summary>
 public sealed record BgHit(BgSource Source, string Id, string ThumbUrl, string OriginalUrl, string PageUrl, int Width, int Height, string? Credit)
 {
-    public string Dimensions => $"{Width}×{Height}";
-    public string SourceName => Source == BgSource.Wallhaven ? "wallhaven.cc" : "danbooru.donmai.us";
+    /// <summary>v1.51 0×0 = the source gives no reliable size (web results): the real size is shown once the bytes are verified.</summary>
+    public string Dimensions => Width > 0 && Height > 0 ? $"{Width}×{Height}" : "size unknown";
+    public string SourceName => Source switch
+    {
+        BgSource.Wallhaven => "wallhaven.cc",
+        BgSource.Danbooru => "danbooru.donmai.us",
+        BgSource.SteamGridDb => "steamgriddb.com",
+        BgSource.File => "local file",
+        _ => Uri.TryCreate(PageUrl.Length > 0 ? PageUrl : OriginalUrl, UriKind.Absolute, out var u) && u.Host.Length > 0 ? u.Host : "web",
+    };
 }
 
+/// <summary>v1.51 one SteamGridDB game (when a search is ambiguous the user chooses the intended title).</summary>
+public sealed record SgdbGame(int Id, string Name, int? Year);
+
 /// <summary>State: "ok", "none" (no matches), "offline", "rate_limited", "error". <see cref="More"/>: another page exists.</summary>
-public sealed record BgSearchResult(string State, IReadOnlyList<BgHit> Hits, bool More, string? Tag = null)
+/// <summary>v1.51 <see cref="Choices"/>: SteamGridDB found several games for the text ("choose"); "nokey": SteamGridDB needs the user's key.</summary>
+public sealed record BgSearchResult(string State, IReadOnlyList<BgHit> Hits, bool More, string? Tag = null, IReadOnlyList<SgdbGame>? Choices = null)
 {
     public static BgSearchResult Fail(string state) => new(state, [], false);
 }
@@ -32,8 +45,9 @@ public sealed record BgSearchResult(string State, IReadOnlyList<BgHit> Hits, boo
 /// </summary>
 public static class BackgroundSearchRules
 {
-    public static (int W, int H) Min(BgSize s) => s == BgSize.P2160 ? (3840, 2160) : (2560, 1440);
-    public static string SizeName(BgSize s) => s == BgSize.P2160 ? "4K or larger" : "1440p or larger";
+    public static (int W, int H) Min(BgSize s) => s switch { BgSize.P2160 => (3840, 2160), BgSize.P1440 => (2560, 1440), _ => (0, 0) };
+    public static string SizeName(BgSize s) => s switch { BgSize.P2160 => "4K or larger", BgSize.P1440 => "1440p or larger", _ => "any size" };
+    public static BgSize NextSize(BgSize s) => s switch { BgSize.P1440 => BgSize.P2160, BgSize.P2160 => BgSize.Any, _ => BgSize.P1440 };
 
     public static bool Fits(int w, int h, BgSize s) { var (mw, mh) = Min(s); return w >= mw && h >= mh && w >= h; }
 
@@ -42,7 +56,7 @@ public static class BackgroundSearchRules
         hits.Select((h, i) => (h, i)).OrderBy(x => Math.Abs((double)x.h.Width / x.h.Height - 16.0 / 9) < 0.12 ? 0 : 1).ThenBy(x => x.i).Select(x => x.h).ToList();
 
     public static string WallhavenQuery(string apiBase, string q, BgSize s, int page) =>
-        $"{apiBase.TrimEnd('/')}/search?q={Uri.EscapeDataString(q.Trim())}&categories=111&purity=100&atleast={Min(s).W}x{Min(s).H}&ratios=landscape&sorting=relevance&page={Math.Max(1, page)}";
+        $"{apiBase.TrimEnd('/')}/search?q={Uri.EscapeDataString(q.Trim())}&categories=111&purity=100{(s == BgSize.Any ? "" : $"&atleast={Min(s).W}x{Min(s).H}")}&ratios=landscape&sorting=relevance&page={Math.Max(1, page)}";
 
     public static BgSearchResult ParseWallhaven(JsonNode? d, BgSize s)
     {
@@ -106,7 +120,82 @@ public static class BackgroundSearchRules
     /// <summary>The browser search (Pinterest) the user can open themselves: never fetched by the launcher.</summary>
     public static string PinterestUrl(string title) => "https://www.pinterest.com/search/pins/?q=" + Uri.EscapeDataString(ImageSearch.Query(title));
 
-    private static bool Https(string? u) => u is not null && u.Length < 600
+    // ---------- v1.51 web search pages (the regular sites, shown in the launcher's web panel or the default browser; never scraped) ----------
+
+    /// <summary>Google Images for exactly the user's text (large images; SafeSearch is the site's own setting).</summary>
+    public static string GoogleImagesUrl(string query) => "https://www.google.com/search?tbm=isch&tbs=isz:l&q=" + Uri.EscapeDataString(query.Trim());
+    public static string PinterestSearchUrl(string query) => "https://www.pinterest.com/search/pins/?q=" + Uri.EscapeDataString(query.Trim());
+
+    /// <summary>A pasted text that can be an image link: an absolute https (or test loopback) URL, or a data:image URI. Null otherwise.</summary>
+    public static string? ImageLink(string? text)
+    {
+        var t = text?.Trim().Trim('"', '<', '>');
+        if (string.IsNullOrEmpty(t) || t.Length > 4000 && !t.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)) return null;
+        if (t.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) && t.Contains(";base64,", StringComparison.OrdinalIgnoreCase)) return t;
+        return Uri.TryCreate(t, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) ? u.AbsoluteUri : null;
+    }
+
+    /// <summary>
+    /// What the verified bytes are, for the preview: null = a usable original; otherwise why it is probably not the original
+    /// (a thumbnail, or smaller than the source claimed). Decided on the real decoded size, never on the URL.
+    /// </summary>
+    public static string? ThumbnailWarning(int w, int h, int claimedW, int claimedH)
+    {
+        if (claimedW > 0 && w > 0 && w * 2 <= claimedW) return $"This is a {w}×{h} copy; the source says the original is {claimedW}×{claimedH}. Open the source for the original.";
+        if (w > 0 && (w < 800 || h < 450)) return $"This is only {w}×{h}, probably a thumbnail. Open the source page for the original, or import a file.";
+        return null;
+    }
+
+    // ---------- v1.51 SteamGridDB Heroes (steamgriddb.com/api/v2, the user's own key) ----------
+
+    public static string SgdbSearchQuery(string apiBase, string term) => $"{apiBase.TrimEnd('/')}/search/autocomplete/{Uri.EscapeDataString(term.Trim())}";
+
+    /// <summary>Heroes of a Steam AppID or a SteamGridDB game: static images, nsfw and humor off (also checked on each result).</summary>
+    public static string SgdbHeroesQuery(string apiBase, int? steamAppId, int? gameId, int page) =>
+        $"{apiBase.TrimEnd('/')}/heroes/{(steamAppId is int a ? $"steam/{a}" : $"game/{gameId}")}?types=static&nsfw=false&humor=false&page={Math.Max(0, page - 1)}";
+
+    public static List<SgdbGame> ParseSgdbGames(JsonNode? d)
+    {
+        var list = new List<SgdbGame>();
+        if (d?["data"] is not JsonArray arr) return list;
+        foreach (var x in arr)
+        {
+            int id = Int(x?["id"]); string? name = x?["name"]?.ToString();
+            if (id <= 0 || string.IsNullOrWhiteSpace(name)) continue;
+            long rd = 0; try { rd = x!["release_date"]?.GetValue<long>() ?? 0; } catch (Exception e) when (e is InvalidOperationException or FormatException) { }
+            list.Add(new SgdbGame(id, name!, rd > 0 ? DateTimeOffset.FromUnixTimeSeconds(rd).Year : null));
+        }
+        return list;
+    }
+
+    /// <summary>The game a text means: an exact name match (case-insensitive), or the only result; null = the user has to choose.</summary>
+    public static SgdbGame? PickSgdbGame(IReadOnlyList<SgdbGame> games, string term)
+    {
+        if (games.Count == 1) return games[0];
+        var exact = games.Where(g => string.Equals(g.Name.Trim(), term.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+        return exact.Count == 1 ? exact[0] : null;
+    }
+
+    /// <summary>Heroes are wide banners (3840×1240, 1920×620): the size filter applies to their width (≥ 2560 / ≥ 3840; any).</summary>
+    public static BgSearchResult ParseSgdbHeroes(JsonNode? d, BgSize s, int page)
+    {
+        if (d?["data"] is not JsonArray arr) return BgSearchResult.Fail("error");
+        var hits = new List<BgHit>();
+        int minW = Min(s).W;
+        foreach (var x in arr)
+        {
+            if (x is null || x["nsfw"]?.ToString() == "true" || x["humor"]?.ToString() == "true") continue;
+            int w = Int(x["width"]), h = Int(x["height"]);
+            string? url = x["url"]?.ToString(), thumb = x["thumb"]?.ToString() ?? url;
+            if (w < minW || w < h || !Https(url) || !Https(thumb)) continue;
+            string id = x["id"]?.ToString() ?? url!;
+            string? author = x["author"]?["name"]?.ToString();
+            hits.Add(new BgHit(BgSource.SteamGridDb, id, thumb!, url!, $"https://www.steamgriddb.com/hero/{id}", w, h, author is { Length: > 0 } ? $"https://www.steamgriddb.com/hero/{id} ({author})" : null));
+        }
+        return new BgSearchResult(hits.Count == 0 && page <= 1 ? "none" : "ok", hits, arr.Count >= 50);
+    }
+
+    internal static bool Https(string? u) => u is not null && u.Length < 600
         && (u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("http://127.0.0.1:", StringComparison.Ordinal)); // the local stand-in in tests
     private static int Int(JsonNode? n) { try { return n is null ? 0 : n.GetValue<int>(); } catch (Exception e) when (e is InvalidOperationException or FormatException) { return int.TryParse(n?.ToString(), out var v) ? v : 0; } }
 }
@@ -122,12 +211,77 @@ public sealed class BackgroundSearchClient
     public string WallhavenApi { get; }
     public string DanbooruApi { get; }
 
-    public BackgroundSearchClient(string? wallhavenApi = null, string? danbooruApi = null, HttpClient? http = null)
+    public string SteamGridDbApi { get; }
+    /// <summary>v1.51 the user's SteamGridDB key (read when needed; null = SteamGridDB is skipped, the other sources still work).</summary>
+    public Func<string?> SteamGridDbKey { get; set; } = () => null;
+
+    public BackgroundSearchClient(string? wallhavenApi = null, string? danbooruApi = null, HttpClient? http = null, string? steamGridDbApi = null)
     {
         WallhavenApi = wallhavenApi ?? "https://wallhaven.cc/api/v1";
         DanbooruApi = danbooruApi ?? "https://danbooru.donmai.us";
-        _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-        if (http is null) _http.DefaultRequestHeaders.UserAgent.ParseAdd("VNLibrary/1.50 (local game launcher)");
+        SteamGridDbApi = steamGridDbApi ?? "https://www.steamgriddb.com/api/v2";
+        _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        if (http is null) _http.DefaultRequestHeaders.UserAgent.ParseAdd("VNLibrary/1.51 (local game launcher)");
+    }
+
+    /// <summary>
+    /// v1.51 SteamGridDB Heroes: by a confirmed Steam AppID, by a chosen SteamGridDB game, or by text (autocomplete; one clear match is
+    /// used, several come back as <see cref="BgSearchResult.Choices"/> for the user to pick). Without a key: "nokey".
+    /// </summary>
+    public async Task<BgSearchResult> SearchSteamGridDbAsync(string query, int? steamAppId, int? gameId, BgSize size, int page, CancellationToken ct)
+    {
+        var key = SteamGridDbKey();
+        if (string.IsNullOrWhiteSpace(key)) return BgSearchResult.Fail("nokey");
+        try
+        {
+            if (steamAppId is null && gameId is null)
+            {
+                if (string.IsNullOrWhiteSpace(query)) return BgSearchResult.Fail("none");
+                var games = BackgroundSearchRules.ParseSgdbGames(await Get(BackgroundSearchRules.SgdbSearchQuery(SteamGridDbApi, query), ct, key).ConfigureAwait(false));
+                if (games.Count == 0) return BgSearchResult.Fail("none");
+                if (BackgroundSearchRules.PickSgdbGame(games, query) is not { } g) return new BgSearchResult("choose", [], false, Choices: games);
+                gameId = g.Id;
+            }
+            var r = BackgroundSearchRules.ParseSgdbHeroes(await Get(BackgroundSearchRules.SgdbHeroesQuery(SteamGridDbApi, steamAppId, gameId, page), ct, key).ConfigureAwait(false), size, page);
+            return r with { Tag = steamAppId is int a ? $"steam:{a}" : $"sgdb:{gameId}" };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Limited) { return BgSearchResult.Fail("rate_limited"); }
+        catch (Unauthorized) { Log.Info("Background search (SteamGridDB): key refused"); return BgSearchResult.Fail("badkey"); }
+        catch (HttpRequestException ex) when (ex.Message == "HTTP 404") { return BgSearchResult.Fail("none"); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { Log.Info($"Background search (SteamGridDB): no connection ({ex.GetType().Name})"); return BgSearchResult.Fail("offline"); }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException) { Log.Warn($"Background search (SteamGridDB): unreadable answer ({ex.Message})"); return BgSearchResult.Fail("error"); }
+    }
+
+    /// <summary>v1.51 what a download gave: the bytes, or why there are none ("http 404", "not an image (text/html)", "too large", "offline").</summary>
+    public sealed record Fetch(byte[]? Bytes, string? Error, string? ContentType);
+
+    /// <summary>v1.51 an original for the preview: any HTTP(S) URL the user chose (or a data:image URI), with the page as Referer when known.
+    /// A text/HTML answer is refused before decoding (a page, not the image).</summary>
+    public async Task<Fetch> FetchAsync(string url, long maxBytes, string? referer, CancellationToken ct)
+    {
+        if (url.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+        {
+            int comma = url.IndexOf(',');
+            try { var b = Convert.FromBase64String(url[(comma + 1)..]); return b.Length > maxBytes ? new(null, "too large", null) : new(b, null, url[5..url.IndexOf(';')]); }
+            catch (FormatException) { return new(null, "unreadable data link", null); }
+        }
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            if (referer is not null && Uri.TryCreate(referer, UriKind.Absolute, out var rf) && rf.Scheme is "https" or "http") req.Headers.Referrer = rf;
+            req.Headers.Accept.ParseAdd("image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5");
+            using var r = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!r.IsSuccessStatusCode) return new(null, $"HTTP {(int)r.StatusCode}", null);
+            var type = r.Content.Headers.ContentType?.MediaType;
+            if (type is not null && (type.StartsWith("text/", StringComparison.OrdinalIgnoreCase) || type.Contains("json") || type.Contains("xml") && !type.Contains("svg")))
+                return new(null, $"not an image ({type}): probably a web page", type);
+            if (r.Content.Headers.ContentLength > maxBytes) return new(null, "too large", type);
+            var bytes = await r.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            return bytes.Length > maxBytes ? new(null, "too large", type) : new(bytes, null, type);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException) { return new(null, ex is TaskCanceledException ? "timed out" : "couldn't connect", null); }
     }
 
     public async Task<BgSearchResult> SearchAsync(BgSource src, string query, BgSize size, int page, string? knownTag, CancellationToken ct)
@@ -169,12 +323,42 @@ public sealed class BackgroundSearchClient
     }
 
     private sealed class Limited : Exception;
+    private sealed class Unauthorized : Exception;
 
-    private async Task<JsonNode?> Get(string url, CancellationToken ct)
+    private async Task<JsonNode?> Get(string url, CancellationToken ct, string? bearer = null)
     {
-        using var r = await _http.GetAsync(url, ct).ConfigureAwait(false);
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (bearer is not null) req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer.Trim());
+        using var r = await _http.SendAsync(req, ct).ConfigureAwait(false);
         if (r.StatusCode == (HttpStatusCode)429) throw new Limited();
+        if (bearer is not null && r.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) throw new Unauthorized();
         if (!r.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)r.StatusCode}");
         return JsonNode.Parse(await r.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+    }
+}
+
+/// <summary>
+/// v1.51 the user's SteamGridDB API key (steamgriddb.com → Preferences → API), kept only on this PC in <c>steamgriddb.key</c> next to
+/// the profile, encrypted with Windows DPAPI for the current user (like the Steam Web API key). Never logged or shown again.
+/// </summary>
+public sealed class SteamGridDbKeyStore(string root)
+{
+    public const string FileName = "steamgriddb.key";
+    public string PathName => System.IO.Path.Combine(root, FileName);
+    public bool HasKey => System.IO.File.Exists(PathName);
+    public static bool LooksLikeKey(string? k) => k is not null && k.Trim().Length is >= 24 and <= 64 && k.Trim().All(char.IsAsciiLetterOrDigit);
+
+    public void Save(string key)
+    {
+        if (!LooksLikeKey(key)) throw new ArgumentException("A SteamGridDB API key is 32 letters and digits (steamgriddb.com → Preferences → API).");
+        System.IO.File.WriteAllBytes(PathName, Steam.SteamOwnedService.Dpapi.Protect(System.Text.Encoding.UTF8.GetBytes(key.Trim())));
+    }
+
+    public void Forget() { try { System.IO.File.Delete(PathName); } catch (System.IO.IOException) { } }
+
+    public string? Read()
+    {
+        try { return HasKey ? System.Text.Encoding.UTF8.GetString(Steam.SteamOwnedService.Dpapi.Unprotect(System.IO.File.ReadAllBytes(PathName))) : null; }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }
     }
 }

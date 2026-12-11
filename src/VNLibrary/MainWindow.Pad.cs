@@ -189,6 +189,8 @@ public partial class MainWindow : IPadHost
     /// <summary>v1.45 verification: sets the text of a TextBox found by x:Name or automation name (owned dialogs first).</summary>
     private void DebugSetText(string name, string value)
     {
+        if (OskOpen && _oskTarget is TextBox ot && System.Windows.Automation.AutomationProperties.GetName(ot) == name) // v1.51 the on-screen keyboard's field
+        { ot.Text = value; UpdateOskText(); Log.Info($"Debug settext (keyboard): '{name}' = '{value}'"); return; }
         TextBox? found = null;
         void Walk(DependencyObject d)
         {
@@ -222,6 +224,8 @@ public partial class MainWindow : IPadHost
         if (verb == "ctrlkey" && DebugHooks && Enum.TryParse<Key>(name, out var ck)) { _debugCtrl = true; try { DebugKey(ck); } finally { _debugCtrl = false; } return; } // v1.50 verification: Ctrl+<key> (Ctrl+V)
         if (verb == "key" && DebugHooks && Enum.TryParse<Key>(name, out var dk)) { DebugKey(dk); return; } // v1.43 verification: a key through WPF's keyboard input
         if (verb == "settext" && DebugHooks && name.IndexOf('=') is int eq and > 0) { DebugSetText(name[..eq], name[(eq + 1)..]); return; } // v1.45 verification: a text field's text (dialogs included)
+        if (verb == "bgwebclick" && DebugHooks) { DebugBgWebClick(name); return; } // v1.51 verification
+        if (verb == "pickimage" && DebugHooks) { DebugPickImage = name.Length == 0 ? null : name; Log.Info($"Debug: next image pick = {name}"); return; } // v1.51 verification
         if (verb == "pickexe" && DebugHooks) { Views.EditEntryWindow.DebugPickExe = name.Length == 0 ? null : name; Log.Info($"Debug: next executable pick = {name}"); return; } // v1.45 verification
         if (verb == "gdentry" && DebugHooks && GamesActive && GameVms.FirstOrDefault(v => v.Title == name) is { } gdvm) { OpenGsDetailsForEntry(gdvm, null, "debug hook"); return; } // v1.47 verification: a library game's Details
         if (verb == "rect" && (FindName(name) as FrameworkElement ?? DebugFindTag(name)) is FrameworkElement rel && rel.IsVisible) // v1.50 or a Tag // v1.49 measurement: an element's bounds in the window's device pixels
@@ -315,6 +319,7 @@ public partial class MainWindow : IPadHost
     {
         if (cmd is NavCommand.FramePrev or NavCommand.FrameNext) { HandleStickFrame(cmd); return true; } // v1.35 left stick: screenshots (see StickBrowsesFrames)
         if (OskOpen) { HandleOskPad(cmd); return true; } // v1.25 on-screen keyboard
+        if (!TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search
         if (!TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results
         if (FrameEditorOpen) { HandleFramePad(cmd); return true; } // v1.31 artwork framing (above the viewer it came from)
         if (_tv && HandleWelcomePad(cmd)) return true;    // v1.26 welcome screen: Start (≡) starts, it doesn't open the Window menu

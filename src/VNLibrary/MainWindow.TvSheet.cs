@@ -73,7 +73,7 @@ public partial class MainWindow
         TvSheetPreview.Visibility = preview is null ? Visibility.Collapsed : Visibility.Visible;
         _tvSheetPreviewPage = previewPage;
         TvSheetCard.VerticalAlignment = previewPage ? VerticalAlignment.Bottom : VerticalAlignment.Center;
-        TvSheetCard.Margin = previewPage ? new Thickness(0, 0, 0, 96) : new Thickness(0);
+        TvSheetCard.Margin = new Thickness(0, 0, 0, previewPage ? 190 : 94);
         TvSheetScrim.Background = previewPage ? PreviewScrim : SheetScrim;
         TvSheetScroll.MaxHeight = Math.Clamp(TvOverlayRoom() - 170, 300, 760); // v1.24: the card stays on screen at every TV UI size (v1.25: FitTvSheet ends it on a whole row)
         TvSheetScrimGhost.BeginAnimation(OpacityProperty, null); TvSheetScrimGhost.Visibility = Visibility.Collapsed; // v1.24: back to a menu: no double dimming

@@ -2366,10 +2366,10 @@ public partial class MainWindow : Window
     /// <summary>Start one edition, resolved by id (two editions may share a title).</summary>
     private void Launch(EntryViewModel target, string origin)
     {
-        if (GamesActive && SteamViewGame(target.Id) is { Installed: false } sv) { InstallInSteam(sv.AppId, target.Title, origin); return; } // v1.48 owned, not installed
+        if (GamesActive && target.Model.SteamAppId is int ownedApp && SteamNeedsInstall(target)) { InstallInSteam(ownedApp, target.Title, origin); return; }
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == target.Id);
         if (vm is null) return;
-        if (GamesActive && HasNoLaunch(vm.Model)) { Log.Info($"Play {vm.Id} ('{vm}') from {origin}: no executable linked; offering Link a local copy"); GsLinkLocalCopy(vm, $"Play from {origin}"); return; } // v1.50
+        if (GamesActive && HasNoLaunch(vm.Model)) { Log.Info($"Play {vm.Id} ('{vm}') from {origin}: no executable linked; offering Link a local copy"); OpenGsLinkCopy(vm, $"Play from {origin}"); return; } // v1.50
         ClaimCue(); // v1.28: Play gives the launch cue (once the game is handed off) or nothing, never Confirm
         Log.Info($"Play {vm.Id} ('{vm}') from {origin}{(ReferenceEquals(vm, _vm.Selected) ? "" : " (not the selected edition)")}");
         var ctx = CaptureReturnContext(vm, origin);

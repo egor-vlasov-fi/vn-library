@@ -145,10 +145,10 @@ public partial class MainWindow
         if (_profRoot is not null) return;
         var host = (Grid)TvDdPage.Parent;
         _profRoot = new Grid { Visibility = Visibility.Collapsed, ClipToBounds = true };
-        Grid.SetRowSpan(_profRoot, 2);
+        Grid.SetRowSpan(_profRoot, 3);
         AutomationProperties.SetName(_profRoot, "My Profile");
         BuildProfileLayers(); // v1.44 background picture (or the built-in backdrop) and its soft overlays
-        _profCard = new Grid { Margin = new Thickness(64, 30, 64, 84) }; // v1.44.1 a little more room for Recently played above the hints
+        _profCard = new Grid { Margin = new Thickness(64, 30, 64, 178) }; // v1.44.1 a little more room for Recently played above the hints
         _profRoot.Children.Add(_profCard);
         // just above the Details page, below the sheets, keyboard and viewer declared after it (they must cover the page)
         host.Children.Insert(host.Children.IndexOf(TvDdPage) + 1, _profRoot);

@@ -48,7 +48,9 @@ public partial class MainWindow
     /// <summary>Centre of the display TV Mode fills (physical pixels), so a display change re-fits the same display.</summary>
     private POINT _tvMonitorPoint;
     private string _tvMonitorName = "";
-    private readonly ObservableCollection<EntryViewModel> _tvRecent = new(), _tvLibrary = new();
+    private ItemsPanelTemplate? _normalTvLibraryPanel;
+    private System.Windows.Data.BindingBase? _desktopSelectionBinding;
+    private readonly EntryCollection _tvRecent = new(), _tvLibrary = new();
     /// <summary>The TV control that last had focus (game id + Tag), kept across list rebuilds and game launches.</summary>
     private (Guid? Id, string Part)? _tvFocus;
     private DispatcherTimer? _tvClockTimer;
@@ -130,6 +132,10 @@ public partial class MainWindow
         RootGrid.Margin = new Thickness(0);
         TopBar.Visibility = Visibility.Collapsed;
         ContentGrid.Visibility = Visibility.Collapsed;
+        // The desktop WrapPanel otherwise recreates its entire hidden visual tree on a shelf reset.
+        _desktopSelectionBinding = System.Windows.Data.BindingOperations.GetBindingBase(Library, ListBox.SelectedItemProperty);
+        System.Windows.Data.BindingOperations.ClearBinding(Library, ListBox.SelectedItemProperty);
+        Library.ItemsSource = null;
         TvRoot.Visibility = Visibility.Visible;
         ApplyTvOverlayScale();
         InitTvPrompts();
@@ -195,6 +201,9 @@ public partial class MainWindow
             _tvClockTimer?.Stop();
             TvRoot.Visibility = Visibility.Collapsed;
             TopBar.Visibility = Visibility.Visible;
+            Library.ItemsSource = _vm.View;
+            if (_desktopSelectionBinding is { } binding) Library.SetBinding(ListBox.SelectedItemProperty, binding);
+            _desktopSelectionBinding = null;
             ContentGrid.Visibility = Visibility.Visible;
             ApplyTvOverlayScale();
             var hwnd = new WindowInteropHelper(this).Handle;
@@ -339,7 +348,10 @@ public partial class MainWindow
     private void RefreshTvLists(string? why)
     {
         var recent = RecentPlays.Pick(_vm.Entries.Select(e => e.Model), TvRecentMax).Select(m => _vm.Entries.First(e => e.Id == m.Id)).ToList(); // v1.29 the rail
+        long sortStart = System.Diagnostics.Stopwatch.GetTimestamp();
         var all = TvLibraryOrder(_vm.View.Cast<EntryViewModel>()); // v1.17: the shelf's search, status filter; v1.36 the TV Library's own sort
+        if (_steamViewBusy && DebugEnv("VNLIBRARY_DEBUG_STEAM_TIMING") == "1")
+            Log.Info($"Steam timing detail: sorted {all.Count} TV Library cards in {System.Diagnostics.Stopwatch.GetElapsedTime(sortStart).TotalMilliseconds:0.0} ms");
         if (TvDetails.DataContext is EntryViewModel shown && !all.Contains(shown) && _tvPage == LibraryPage.Library)
             CloseTvDetails("game filtered out", refocus: false, animate: false);
         bool changed = !recent.SequenceEqual(_tvRecent) || !all.SequenceEqual(_tvLibrary);
@@ -350,8 +362,15 @@ public partial class MainWindow
         bool hadFocus = (now is not null && (TvRecentList.IsAncestorOf(now) || TvLibraryList.IsAncestorOf(now)))
             || (keep is { Id: not null } && now is null or Window);
         bool recentChanged = !recent.SequenceEqual(_tvRecent);
-        Replace(_tvRecent, recent);
-        Replace(_tvLibrary, all);
+        if (recentChanged) _tvRecent.ReplaceAll(recent);
+        if (!all.SequenceEqual(_tvLibrary))
+        {
+            _normalTvLibraryPanel ??= TvLibraryList.ItemsPanel;
+            TvLibraryList.ItemsPanel = all.Count > 60
+                ? (ItemsPanelTemplate)TvLibraryList.FindResource("LargeLibraryPanel")
+                : _normalTvLibraryPanel;
+            _tvLibrary.ReplaceAll(all);
+        }
         if (recentChanged) RebuildTvRail(); // v1.29
         else RefreshTvRecentInfo();
         UpdateTvEmptyStates();
@@ -359,11 +378,6 @@ public partial class MainWindow
         if (hadFocus && keep is { } k)
             Dispatcher.BeginInvoke(() => { if (_tv && !OverlayOpen && !TvDetailsOpen) FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == k.Id), k.Part); }, DispatcherPriority.Loaded);
 
-        static void Replace(ObservableCollection<EntryViewModel> target, List<EntryViewModel> items)
-        {
-            target.Clear();
-            foreach (var i in items) target.Add(i);
-        }
     }
 
     private void UpdateTvEmptyStates()
@@ -382,10 +396,10 @@ public partial class MainWindow
         TvLibCarousel.Visibility = lib && _tvLibrary.Count > 0 && LibCarousel ? Visibility.Visible : Visibility.Collapsed; // v1.31
         UpdateLibViewButton();
         UpdateTvSortLabels(); // v1.36
-        if (lib && LibCarousel && _tvLibrary.Count > 0 && (_libCarDirty || LibCar.Items.Count != _tvLibrary.Count)) RebuildLibCarousel();
+        if (lib && LibCarousel && _tvLibrary.Count > 0 && LibCarouselNeedsRebuild) RebuildLibCarousel();
         TvLibraryEmpty.Visibility = lib && !any ? Visibility.Visible : Visibility.Collapsed;
         TvNoResults.Visibility = lib && any && _tvLibrary.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvFilterBar.Visibility = lib && any ? Visibility.Visible : Visibility.Collapsed;
+        TvFilterBar.Visibility = lib && (any || GamesActive) ? Visibility.Visible : Visibility.Collapsed;
         if (TvCollectionsOpen) TvLibraryScroll.Visibility = TvLibCarousel.Visibility = TvLibraryEmpty.Visibility = TvNoResults.Visibility = TvFilterBar.Visibility = Visibility.Collapsed; // v1.24 My Collections covers them
         UpdateTvCollectionHead(); // v1.25
         // v1.23: Want to read is a page here too (posters + the focused work's panel).
@@ -500,6 +514,7 @@ public partial class MainWindow
         if (f.DataContext is EntryViewModel vm && f.Tag is string part && (TvRecentList.IsAncestorOf(f) || TvLibraryList.IsAncestorOf(f)))
         {
             _tvFocus = (vm.Id, part);
+            RequestSteamCover(vm);
             if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm; // the background and the game menu follow the focus
             QueueDetailsPrefetch(vm); // v1.38.1 its Details pictures decoded ahead (after a pause on it)
             if (part == "rcover" && _railPosters.IndexOf(f as Button ?? new Button()) is var ri and >= 0 && ri != _railIndex) SelectTvRail(ri, "focus"); // v1.29 (a click or a restore)
@@ -551,6 +566,7 @@ public partial class MainWindow
             else
             {
                 vm = vm is not null && _tvLibrary.Contains(vm) ? vm : _vm.Selected is { } s && _tvLibrary.Contains(s) ? s : _tvLibrary[0];
+                RequestSteamCover(vm);
                 target = LibCarousel ? LibCarouselFocusTarget(vm) : TvPart(TvLibraryList, vm, "cover"); // v1.31 Carousel view
             }
         }
@@ -642,11 +658,22 @@ public partial class MainWindow
     /// <summary>Nothing further up or down: scroll the page a little (long lists), never past its ends.</summary>
     private static void TvEdgeScroll(ScrollViewer sv, NavCommand dir) => sv.ScrollToVerticalOffset(sv.VerticalOffset + (dir == NavCommand.Up ? -160 : 160));
 
-    private static FrameworkElement? TvPart(ItemsControl list, EntryViewModel vm, string part)
+    private FrameworkElement? TvPart(ItemsControl list, EntryViewModel vm, string part)
     {
         if (list.ItemContainerGenerator.ContainerFromItem(vm) is not DependencyObject c)
         {
             list.UpdateLayout();
+            if (list == TvLibraryList && list.ItemContainerGenerator.ContainerFromItem(vm) is null && _tvLibrary.Count > 60)
+            {
+                double width = TvLibraryScroll.ViewportWidth - list.Margin.Left;
+                int columns = Math.Max(1, (int)(width / Controls.LibraryGridPanel.ColumnWidth));
+                int index = _tvLibrary.IndexOf(vm);
+                if (index >= 0)
+                {
+                    TvLibraryScroll.ScrollToVerticalOffset(index / columns * Controls.LibraryGridPanel.RowHeight + list.Margin.Top);
+                    list.UpdateLayout();
+                }
+            }
             if (list.ItemContainerGenerator.ContainerFromItem(vm) is not DependencyObject again) return null;
             c = again;
         }
@@ -703,6 +730,7 @@ public partial class MainWindow
     /// <summary>Controller commands in TV Mode (menus, message boxes, dialogs and the note editor are handled before this).</summary>
     private bool HandleTvPad(NavCommand cmd)
     {
+        if (!OskOpen && !TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search
         if (!OskOpen && !TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results (keyboard too)
         if (_tvTransition) return true;
         if (HandleWelcomePad(cmd)) return true; // v1.26 welcome screen
@@ -952,6 +980,10 @@ public partial class MainWindow
             }, 0);
             var front = _tvArtFrontA ? TvArtA : TvArtB;
             var back = _tvArtFrontA ? TvArtB : TvArtA;
+            // v1.51 the scene wallpaper always covers the whole window (proportions kept, cropped around its framing / focus point):
+            // no centred band over a colour gradient, no feathered image edges (the user's preference over "fit the whole image").
+            back.BlendExposedEdges = false;
+            back.ForceFit = ArtFit.Fill;
             back.Source = bmp;
             back.Framing = choice?.Framing;
             CrossFade(back, bmp is null ? 0 : 1);

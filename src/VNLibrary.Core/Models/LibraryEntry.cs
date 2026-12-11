@@ -46,6 +46,7 @@ public sealed class LibraryEntry
     // Steam editions
     public int? SteamAppId { get; set; }
     public string? SteamInstallDir { get; set; }
+    public bool SteamOwnershipLinked { get; set; }
     public string? SteamLibraryPath { get; set; }
     public SteamControllerMode SteamControllerMode { get; set; } = SteamControllerMode.SteamInput;
     /// <summary>The user confirmed Steam Input is disabled for this game in Steam (asked before the first VN Library-mode launch).</summary>

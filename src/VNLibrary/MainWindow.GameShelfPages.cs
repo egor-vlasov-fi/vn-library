@@ -471,7 +471,7 @@ public partial class MainWindow
         var saved = GameWant(c.Id) is not null;
         var entry = GameEntryFor(c.Id) ?? c.Hit?.AlsoIds.Select(GameEntryFor).FirstOrDefault(x => x is not null);
         var rows = new List<SheetRow>();
-        if (entry is not null && HasNoLaunch(entry.Model)) rows.Add(new(null, false, "Link a local copy…", false, $"Link a local copy of {entry.Title}", () => GsLinkLocalCopy(entry, "poster menu")) { Glyph = MenuGlyphs.LinkLocal, Primary = true, Note = "In Library · no executable yet", Key = "link" }); // v1.50
+        if (entry is not null && HasNoLaunch(entry.Model)) rows.Add(new(null, false, "Link a copy…", false, $"Link a copy of {entry.Title}", () => OpenGsLinkCopy(entry, "poster menu", anchor)) { Glyph = MenuGlyphs.LinkLocal, Primary = true, Note = "In Library · no executable yet", Key = "link" }); // v1.50
         else if (entry is not null) rows.Add(new(null, false, "Play", false, $"Play {entry.Title}", () => Launch(entry, "Game Shelf poster menu")) { Glyph = MenuGlyphs.Play, Primary = true, Key = "play" });
         rows.Add(new(null, false, "Details", false, $"Details of {c.Title}", () => OpenGsDetailsForCard(c, anchor, "poster menu")) { Glyph = MenuGlyphs.Details, Primary = entry is null, Key = "details" });
         rows.Add(saved

@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
@@ -56,11 +56,11 @@ public sealed class EntryViewModel : ObservableObject
 {
     public LibraryEntry Model { get; private set; }
 
-    public EntryViewModel(LibraryEntry model)
+    public EntryViewModel(LibraryEntry model, bool deferArtwork = false)
     {
         Model = model;
         _galleryFrom = model.Vndb;
-        LoadArt();
+        if (!deferArtwork) LoadArt();
     }
 
     public override string ToString() => HasEdition ? $"{Title} ({Edition})" : Title;
@@ -101,6 +101,16 @@ public sealed class EntryViewModel : ObservableObject
     /// <summary>Under a cover: "12 h 40 min · Yesterday".</summary>
     public string? CoverPlayText => PlayTimeText.Short(EffectivePlay.Seconds, EffectivePlay.Last, DateTime.UtcNow);
     public bool HasCoverPlayText => CoverPlayText is not null;
+    public string? CoverPlayDisplayText
+    {
+        get
+        {
+            var text = CoverPlayText;
+            if (text is null) return null;
+            int separator = text.IndexOf(" · ", StringComparison.Ordinal);
+            return separator < 0 ? text : text[..(separator + 3)] + text[(separator + 3)..].Replace(' ', '\u00A0');
+        }
+    }
     /// <summary>Where the play figures come from, and how fresh they are.</summary>
     public string PlaySourceText => PlayFromSteam
         ? $"Play time from Steam on this PC{(SteamPlayWrittenUtc is DateTime w ? $" (updated {RelativeTime.FormatLong(w, DateTime.UtcNow)})" : "")}"
@@ -349,7 +359,7 @@ public sealed class EntryViewModel : ObservableObject
         : Model.RemapperEnabled ? "VN Library mapping" : "Remapper off";
 
     /// <summary>Called every minute so "5 min ago" labels stay current.</summary>
-    public void RefreshTimes() { Raise(nameof(PlayInfoText)); Raise(nameof(CoverPlayText)); Raise(nameof(HasCoverPlayText)); Raise(nameof(PlaySourceText)); Raise(nameof(PlayInfoTooltip));
+    public void RefreshTimes() { Raise(nameof(PlayInfoText)); Raise(nameof(CoverPlayText)); Raise(nameof(CoverPlayDisplayText)); Raise(nameof(HasCoverPlayText)); Raise(nameof(PlaySourceText)); Raise(nameof(PlayInfoTooltip));
         Raise(nameof(PlayedText)); Raise(nameof(HasPlayedText)); Raise(nameof(HasLastPlayed)); Raise(nameof(PlayFromSteam)); Raise(nameof(HasPlayInfo)); Raise(nameof(LastPlayedText)); Raise(nameof(CardMeta)); Raise(nameof(LastPlayedLong)); Raise(nameof(ContinueMeta)); Raise(nameof(RecentMeta)); }
 
     public bool IsSteam => Model.Source == EntrySource.Steam;
@@ -460,7 +470,7 @@ public sealed class EntryViewModel : ObservableObject
                                   nameof(IsFavorite), nameof(IsDemo), nameof(IsPinned), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip),
                                   nameof(StatusLabel), nameof(ReadingNote), nameof(HasNote), nameof(NoteActionText), nameof(RecentMeta),
                                   nameof(PlatformText), nameof(EditionIsGeneric), nameof(DetailsEditionText), nameof(PlayInfoText), nameof(HasPlayInfo),
-                                  nameof(CoverPlayText), nameof(HasCoverPlayText), nameof(PlaySourceText), nameof(PlayInfoTooltip), nameof(PlayFromSteam),
+                                  nameof(CoverPlayText), nameof(CoverPlayDisplayText), nameof(HasCoverPlayText), nameof(PlaySourceText), nameof(PlayInfoTooltip), nameof(PlayFromSteam),
                                   nameof(EditionCue), nameof(HasEditionCue) })
             Raise(n);
         if (!ReferenceEquals(_galleryFrom, Model.Vndb))
@@ -474,6 +484,8 @@ public sealed class EntryViewModel : ObservableObject
 
     private int _artVersion;
     private VndbDetails? _galleryFrom;
+
+    internal void RefreshArtwork() => LoadArt();
 
     private void LoadArt()
     {

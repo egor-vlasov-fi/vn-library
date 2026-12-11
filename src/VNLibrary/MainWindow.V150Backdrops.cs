@@ -91,6 +91,7 @@ public partial class MainWindow
             SetTvArtSoft(soft);
             var front = _tvArtFrontA ? TvArtA : TvArtB;
             var back = _tvArtFrontA ? TvArtB : TvArtA;
+            back.ForceFit = ArtFit.Fill; back.BlendExposedEdges = false;
             back.Source = bmp; back.Framing = null;
             TvFade(back, bmp is null ? 0 : 1); TvFade(front, 0);
             _tvArtFrontA = !_tvArtFrontA;
@@ -185,6 +186,7 @@ public partial class MainWindow
 {
     /// <summary>v1.50 the Details art's own aspect when the frame should take it (automatic wide art); null = the 76 % frame.</summary>
     private double? _tvDetailsArtAspect;
+    private bool _tvDetailsWholeWallpaper;
     private Image? _tvDetailsUnder;
     /// <summary>The art frame's soft top and bottom edges (as in the XAML; OLED Black's switch used to leave the frame without them).</summary>
     private static readonly Brush TvDetailsFrameMask = MakeFrameMask();
@@ -204,7 +206,13 @@ public partial class MainWindow
         bool oled = S.Settings.TvOledBlack;
         if (_tvDetailsUnder is not null) _tvDetailsUnder.Visibility = oled ? Visibility.Collapsed : Visibility.Visible; // OLED Black draws no artwork wash
         if (oled) { TvDetailsArtFrame.OpacityMask = Brushes.Transparent; return; }
-        if (_tvDetailsArtAspect is double a && a > w / h * 1.3)
+        if (_tvDetailsWholeWallpaper)
+        {
+            TvDetailsArtFrame.Width = w;
+            TvDetailsArtFrame.VerticalAlignment = VerticalAlignment.Stretch;
+            TvDetailsArtFrame.OpacityMask = TvDetailsFrameMask;
+        }
+        else if (_tvDetailsArtAspect is double a && a > w / h * 1.3)
         {
             TvDetailsArtFrame.Width = w;
             TvDetailsArtFrame.Height = Math.Max(h * 0.45, w / a);

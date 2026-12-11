@@ -220,7 +220,7 @@ public partial class MainWindow
         if (_seriesRoot is not null) return;
         var host = (Grid)TvDdPage.Parent;
         _seriesRoot = new Grid { Visibility = Visibility.Collapsed };
-        Grid.SetRowSpan(_seriesRoot, 2);
+        Grid.SetRowSpan(_seriesRoot, 3);
         AutomationProperties.SetName(_seriesRoot, "Series shelf");
         var back = new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x08, 0x09)), Tag = "seriesback" };
         _seriesRoot.Children.Add(back);
@@ -235,7 +235,7 @@ public partial class MainWindow
             _seriesRoot.Children.Add(g);
         }
         var shade = SeriesShade(); shade.Tag = "seriesshade"; _seriesRoot.Children.Add(shade); // v1.50 lighter: the art shows on the right
-        var card = new Grid { Margin = new Thickness(72, 26, 72, 110) }; // v1.38.1 (was 34; small cards 164×246 → 148×222): two rows fit at Default
+        var card = new Grid { Margin = new Thickness(72, 26, 72, 204) }; // v1.38.1 (was 34; small cards 164×246 → 148×222): two rows fit at Default
         card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         card.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

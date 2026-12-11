@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -184,8 +184,7 @@ public partial class MainWindow
         if (sel is not null && _vm.Selected != sel && _tvLibrary.Contains(sel)) _vm.Selected = sel; // the same title stays selected
         if (LibCarousel)
         {
-            RebuildLibCarousel(); // keeps the selected title by identity and updates "3 / 12"
-            if (sel is not null && _tvLibrary.IndexOf(sel) is int ci and >= 0 && ci != LibCar.Index) { LibCar.Index = ci; LibCar.Place(animate: false); UpdateLibCarouselInfo(); }
+            if (sel is not null) LibCarouselFocusTarget(sel);
         }
         else if (sel is not null) Dispatcher.BeginInvoke(() => { if (TvPart(TvLibraryList, sel, "cover") is { } g) TvReveal(g); }, DispatcherPriority.Loaded);
         Cue(UiCue.Confirm, "library sort");

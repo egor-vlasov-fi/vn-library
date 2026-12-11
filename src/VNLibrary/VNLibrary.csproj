@@ -18,5 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\VNLibrary.Core\VNLibrary.Core.csproj" />
     <Resource Include="Assets\app.ico" />
+    <!-- v1.51 the embedded web image search (Find a background: Google Images / Pinterest) -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>
 </Project>

@@ -212,10 +212,22 @@ public partial class MainWindow
             Add("≡", "Enter", "Done", () => HandleOskPad(NavCommand.Window));
             Add("B", "Esc", OskKeepsOnBack ? "Close keyboard" : "Cancel", () => HandleOskPad(NavCommand.Back));
         }
+        else if (BgPreviewOpen && !TvSheetOpen) // v1.51 background preview
+        {
+            Add("A", "Enter", "Select", () => HandleBgPreviewPad(NavCommand.Accept));
+            if (_bgFind is { PvState: "ready", WithUi: var ui }) Add("Y", "", ui ? "Hide interface" : "Show with interface", () => HandleBgPreviewPad(NavCommand.Details));
+            Add("B", "Esc", "Back", () => HandleBgPreviewPad(NavCommand.Back));
+        }
+        else if (BgWebOpen && !TvSheetOpen) // v1.51 web image search (the page itself: mouse)
+        {
+            Add("A", "", "Toolbar", () => HandleBgWebPad(NavCommand.Accept));
+            if (_bgFind?.WebPick is not null) Add("Y", "", "Use selected image", () => HandleBgWebPad(NavCommand.Details));
+            Add("B", "", "Back to picker", () => HandleBgWebPad(NavCommand.Back));
+        }
         else if (BgResultsOpen && !TvSheetOpen) // v1.50 background search results
         {
             bool onHit = PadNavigator.FocusOf(this) is FrameworkElement { Tag: "bghit" };
-            Add("A", "Enter", onHit ? "Preview behind Details" : "Choose", () => HandleBgResultsPad(NavCommand.Accept));
+            Add("A", "Enter", onHit ? "Preview full screen" : "Choose", () => HandleBgResultsPad(NavCommand.Accept));
             Add("B", "Esc", "Back to search", () => HandleBgResultsPad(NavCommand.Back));
         }
         else if (NoteOverlay.Visibility == Visibility.Visible)

@@ -95,7 +95,7 @@ public partial class MainWindow
         // v1.50 the focused title's art behind the posters, under a readability shade
         _gdSeriesHost.Children.Add(_gdSeriesBackdrop = NewSeriesBackdrop("Game Shelf Series"));
         _gdSeriesHost.Children.Add(SeriesShade());
-        var page = new Grid { Margin = new Thickness(64, 34, 64, 104) };
+        var page = new Grid { Margin = new Thickness(64, 34, 64, 198) };
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

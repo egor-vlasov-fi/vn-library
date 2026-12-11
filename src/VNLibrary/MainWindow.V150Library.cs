@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using VNLibrary.Core;
 using VNLibrary.Core.Games;
 using VNLibrary.Core.Models;
+using VNLibrary.Core.Steam;
 using VNLibrary.Services;
 using VNLibrary.ViewModels;
 
@@ -28,6 +29,7 @@ public partial class MainWindow
         if (GameIds.Normalize(id) is not { } nid) return null;
         if (GameEntryFor(nid) is { } existing)
         {
+            if (SteamViewGame(existing.Id) is not null) KeepSteamViewGame(existing, how);
             if (GameWant(nid) is { } lw && lw.EntryId != existing.Id) { lw.EntryId = existing.Id; SaveGameShelf("linked"); }
             Log.Info($"Game Shelf: {nid} is already in Library as '{existing}' ({existing.Id}); nothing added ({how})");
             _vm.SetStatus($"\"{existing.Title}\" is already in your Library.");
@@ -35,8 +37,14 @@ public partial class MainWindow
         }
         if (!GamesActive) return null;
         var w = GameWant(nid);
-        var info = await GameInfoAsync(nid) ?? S.Games.ReadInfo(nid);
-        if (GameEntryFor(nid) is { } raced) return raced; // added while the details were loading
+        var info = S.Games.ReadInfo(nid);
+        if (info is null && w is null) info = await GameInfoAsync(nid);
+        if (!GamesActive) return null;
+        if (GameEntryFor(nid) is { } raced)
+        {
+            if (SteamViewGame(raced.Id) is not null) KeepSteamViewGame(raced, how);
+            return raced;
+        }
         var entry = new LibraryEntry { Source = EntrySource.Local, Edition = "", Title = info?.Title ?? w?.Title ?? nid, RemapperEnabled = false };
         var vm = new EntryViewModel(entry);
         _vm.Entries.Add(vm);
@@ -51,17 +59,180 @@ public partial class MainWindow
         else
         {
             entry.CoverFile = w?.CoverFile;
+            vm.Refresh();
             m.CatalogTitle = w?.Title;
             SaveLibrary();
         }
-        if (w is not null) w.EntryId = vm.Id;
+        if (w is not null)
+        {
+            w.EntryId = vm.Id;
+            if (w.CoverFile is { Length: > 0 } cover && S.Paths.ResolveArt(cover) is { } art && File.Exists(art))
+            {
+                entry.CoverFile = cover;
+                vm.Refresh();
+            }
+        }
         SaveGameShelf($"{nid} added to Library");
         _gameWantDirty = true;
         GameWantChanged?.Invoke();
         Log.Info($"Game Shelf: '{vm.Title}' ({nid}) added to Library with no executable ({how}); entry {vm.Id}{(w is null ? "" : ", Want to play kept")}");
-        _vm.SetStatus($"Added \"{vm.Title}\" to Library. Link a local copy whenever you have one.");
+        _vm.SetStatus($"Added \"{vm.Title}\" to Library. Link a copy whenever you have one.");
         RefreshTvLists("added to Library");
         return vm;
+    }
+
+    private async Task UpdateLinkedSteamInstallAsync(EntryViewModel vm, GdSubject subject)
+    {
+        if (vm.Model.SteamAppId is not int appId) return;
+        var debugRoot = DebugEnv("VNLIBRARY_DEBUG_STEAM_ROOT");
+        try
+        {
+            var installed = await Task.Run(() =>
+            {
+                var root = debugRoot is { Length: > 0 } ? debugRoot : S.DetectSteamRoot();
+                return root is null ? null : SteamLibraryScanner.Scan(root).Apps.FirstOrDefault(a => a.AppId == appId && a.FullyInstalled);
+            });
+            if (!GsDetailsOpen || _gd != subject || vm.Model.SteamAppId != appId) return;
+            if (vm.Model.SteamInstallDir == installed?.InstallPath && vm.Model.SteamLibraryPath == installed?.LibraryPath) return;
+            vm.Model.SteamInstallDir = installed?.InstallPath;
+            vm.Model.SteamLibraryPath = installed?.LibraryPath;
+            SaveLibrary();
+            RenderGsDetails();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"Steam install status could not be checked ({ex.GetType().Name})");
+        }
+    }
+
+    private bool SteamNeedsInstall(EntryViewModel vm) =>
+        SteamViewGame(vm.Id) is { Installed: false }
+        || (vm.Model.SteamOwnershipLinked && string.IsNullOrEmpty(vm.Model.SteamInstallDir));
+
+    private void OpenGsLinkCopy(EntryViewModel vm, string how, FrameworkElement? from = null)
+    {
+        var anchor = from ?? PadNavigator.FocusOf(this) as FrameworkElement ?? TvRoot;
+        if (!_tv)
+        {
+            GsLinkLocalCopy(vm, how);
+            return;
+        }
+        void Back() { if (anchor.IsVisible) PadNavigator.SetFocus(anchor); else EnsureTvFocus(); }
+        OpenTvSheet("Link a copy", vm.Title,
+        [
+            new(null, false, "Link to Steam…", false, "Link to Steam", () => _ = OpenGsSteamLinkAsync(vm, anchor, how))
+                { Key = "steam", Glyph = "", Note = "Choose an owned edition" },
+            new(null, false, "Link a local copy…", false, "Link a local copy", () => { GsLinkLocalCopy(vm, how); Back(); })
+                { Key = "local", Glyph = MenuGlyphs.LinkLocal, Note = "Choose its executable" },
+        ], anchor, "game link copy", onCancel: Back, hintColumn: true);
+    }
+
+    private async Task OpenGsSteamLinkAsync(EntryViewModel vm, FrameworkElement anchor, string how)
+    {
+        const string sheet = "game link Steam";
+        var svc = SteamOwned;
+        var debugRoot = DebugEnv("VNLIBRARY_DEBUG_STEAM_ROOT");
+        using var request = new CancellationTokenSource();
+        bool reading = true;
+        void Back() => OpenGsLinkCopy(vm, how, anchor);
+        OpenTvSheet("Link to Steam", vm.Title,
+            [new(null, false, "Reading your Steam library…", false, "Reading Steam library", () => { }) { Enabled = false }],
+            anchor, sheet, onCancel: () => { if (reading) request.Cancel(); Back(); });
+        SteamOwnedGame[] games;
+        Dictionary<int, SteamApp> installed;
+        SteamOwnedState state;
+        try
+        {
+            (games, installed, state) = await Task.Run(async () =>
+            {
+                var root = debugRoot is { Length: > 0 } ? debugRoot : S.DetectSteamRoot();
+                var apps = root is null ? [] : SteamLibraryScanner.Scan(root).Apps.Where(a => a.FullyInstalled && !a.IsTool).ToArray();
+                var (list, status, _) = await svc.RefreshAsync(SteamOwnedService.AccountId(root), request.Token);
+                var all = apps.Select(a => new SteamOwnedGame(a.AppId, a.Name)).Concat(list?.Games ?? [])
+                    .DistinctBy(g => g.AppId).ToArray();
+                return (all, apps.DistinctBy(a => a.AppId).ToDictionary(a => a.AppId), status);
+            });
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { return; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            games = [];
+            installed = new();
+            state = SteamOwnedState.Unreachable;
+        }
+        finally { reading = false; }
+        if (request.IsCancellationRequested || !TvSheetOpen || _tvSheetName != sheet || !GamesActive || !HasNoLaunch(vm.Model)) return;
+        var meta = FindMeta(vm.Id);
+        var info = _gd?.EntryId == vm.Id ? _gdInfo : null;
+        info ??= meta?.CatalogId is { } catalogId ? S.Games.ReadInfo(catalogId) : null;
+        var confirmed = SteamShelfView.SteamIdsOf(meta?.CatalogId, info).ToHashSet();
+        foreach (var id in meta?.AlsoIds ?? []) confirmed.UnionWith(SteamShelfView.SteamIdsOf(id, null));
+        // v1.51 verified editions of the confirmed game (GTA V Legacy 271590 ↔ Enhanced 3240220) sit next to each other above the rest;
+        // only explicit AppID pairs (SteamEditions), never a title guess, and never an edition the account doesn't own.
+        var suggested = SteamEditions.Expand(confirmed).ToHashSet();
+        // only when the account list was actually read: an unreachable list never makes an edition "not owned"
+        var missing = state == SteamOwnedState.Ok ? SteamEditions.MissingSiblings(games, confirmed) : [];
+        Log.Info($"Game Shelf: Link to Steam for '{vm.Title}': {games.Length} owned/installed, confirmed [{string.Join(", ", confirmed)}], suggested owned [{string.Join(", ", SteamEditions.Arrange(games, confirmed).Where(g => suggested.Contains(g.AppId)).Select(g => g.AppId))}]{(missing.Count > 0 ? $", verified editions not owned [{string.Join(", ", missing.Select(m => m.AppId))}]" : "")}");
+
+        void Show(string query, int page)
+        {
+            const int pageSize = 20;
+            var found = SteamEditions.Arrange(games, confirmed, query).ToArray();
+            var rows = new List<SheetRow>();
+            if (games.Length > 0)
+                rows.Add(new(null, false, query.Length == 0 ? "Search by title or AppID…" : $"Search · {query}", false, "Search owned Steam games",
+                    () => AskName("Search owned Steam games", query, "Search", q => Show(q.Trim(), 0), () => Show(query, page), freeText: true))
+                    { Key = "search", Glyph = MenuGlyphs.Search });
+            foreach (var game in found.Skip(page * pageSize).Take(pageSize))
+            {
+                installed.TryGetValue(game.AppId, out var app);
+                rows.Add(new(null, false, game.Name, false, $"{game.Name}, Steam AppID {game.AppId}",
+                    () => LinkGsSteamCopy(vm, game, app, anchor))
+                    { Key = game.AppId.ToString(), Glyph = "",
+                        Note = $"{game.AppId} · {(app is null ? "Not installed" : "Installed")}{(confirmed.Contains(game.AppId) ? " · Catalog match" : suggested.Contains(game.AppId) ? $" · {SteamEditions.Of(game.AppId)?.Label} edition" : "")}" });
+            }
+            if (page == 0 && query.Length == 0)
+                foreach (var m in missing)
+                    rows.Insert(Math.Min(rows.Count, 1 + games.Count(g => suggested.Contains(g.AppId))), new(null, false, m.Name, false, $"{m.Name}, Steam AppID {m.AppId}, not in your Steam library", () => { })
+                        { Key = "missing" + m.AppId, Glyph = "", Enabled = false, Note = $"{m.AppId} · Not in your Steam library" });
+            if (found.Length == 0) rows.Add(new(null, false, "No Steam games to show", false, "No Steam games to show", () => { }) { Enabled = false });
+            if (page > 0) rows.Add(new(null, false, "Previous page", false, "Previous page", () => Show(query, page - 1)) { Key = "prev" });
+            if ((page + 1) * pageSize < found.Length) rows.Add(new(null, false, "Next page", false, "Next page", () => Show(query, page + 1)) { Key = "next" });
+            string note = state == SteamOwnedState.Ok || games.Length > 0 ? $"{vm.Title} · Choose the Steam edition to link" : SteamOwnedService.Explain(state);
+            OpenTvSheet("Link to Steam", note, rows, anchor, sheet,
+                focusKey: found.Skip(page * pageSize).FirstOrDefault()?.AppId.ToString(), onCancel: Back,
+                width: Math.Clamp(TvLayoutWidth() - 180, 640, 1050), hintColumn: true);
+        }
+        Show("", 0);
+    }
+
+    private void LinkGsSteamCopy(EntryViewModel vm, SteamOwnedGame game, SteamApp? app, FrameworkElement anchor)
+    {
+        if (!GamesActive || !GameVms.Contains(vm) || !HasNoLaunch(vm.Model)) return;
+        if (GameVms.Any(v => v.Id != vm.Id && SteamViewGame(v.Id) is null && v.Model.SteamAppId == game.AppId))
+        {
+            _vm.SetStatus("That Steam edition is already linked to a Library card.", error: true);
+            OpenGsLinkCopy(vm, "Steam link", anchor);
+            return;
+        }
+        vm.Model.Source = EntrySource.Steam;
+        vm.Model.SteamAppId = game.AppId;
+        vm.Model.SteamOwnershipLinked = true;
+        vm.Model.SteamInstallDir = app?.InstallPath;
+        vm.Model.SteamLibraryPath = app?.LibraryPath;
+        var ids = MetaOf(vm.Id).AlsoIds;
+        string steamId = $"steam:{game.AppId}";
+        if (!ids.Contains(steamId)) ids.Add(steamId);
+        vm.Refresh();
+        SaveLibrary();
+        Log.Info($"Game Shelf: linked Steam AppID {game.AppId} to '{vm.Title}' ({vm.Id}); installed {app is not null}");
+        if (GsDetailsOpen && _gd?.EntryId == vm.Id)
+        {
+            RenderGsDetails();
+            FocusGdAction(app is null ? "gda-install" : "gda-play");
+        }
+        else if (anchor.IsVisible) PadNavigator.SetFocus(anchor);
+        _ = ApplySteamViewAsync("linked copy");
     }
 
     /// <summary>Link a local copy… for a card that has none: the executable picker, then the same card can Play.</summary>

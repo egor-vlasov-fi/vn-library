@@ -52,7 +52,9 @@ public static class HeroArt
         string? cover, ImageSize? coverSize, bool bannerExplicit = false)
     {
         if (background is not null && backgroundSize is { Width: > 0, Height: > 0 } bg)
-            return new(HeroArtKind.Background, bg.Aspect >= WideDisplayAspect ? HeroDisplay.Wide : HeroDisplay.Portrait, background, null, bg, backgroundFraming);
+            // v1.51 a background the user chose is always a full-window wallpaper (cropped to fill, proportions kept). Before, anything
+            // under 1.3:1 (a 4500×3500 Wallhaven original is 1.29) became "Portrait" and was never drawn as the scene or Details wallpaper.
+            return new(HeroArtKind.Background, HeroDisplay.Wide, background, null, bg, backgroundFraming);
         if (banner is not null && bannerSize is { } bs && BannerEligible(bs, bannerExplicit))
             return new(HeroArtKind.Banner, HeroDisplay.Wide, banner, null, bs, bannerFraming);
         if (screenshots is not null && ScreenshotPicker.HeroCandidate(screenshots) is { } shot)

@@ -32,6 +32,7 @@ public sealed class FramedImage : FrameworkElement
     public double MaxOverflow { get => (double)GetValue(MaxOverflowProperty); set => SetValue(MaxOverflowProperty, value); }
     /// <summary>Whether the last render was limited by <see cref="MaxUpscale"/> (diagnostics).</summary>
     public bool LastLimited { get; private set; }
+    public bool BlendExposedEdges { get; set; }
 
     public static readonly DependencyProperty AllowPanProperty = DependencyProperty.Register(nameof(AllowPan), typeof(bool), typeof(FramedImage),
         new FrameworkPropertyMetadata(false, (d, _) => ((FramedImage)d).UpdateCursor()));
@@ -108,7 +109,7 @@ public sealed class FramedImage : FrameworkElement
                 MaxOverflow > 0 ? MaxOverflow : double.PositiveInfinity);
             LastLimited = limited;
             int masks = 0;
-            if (limited)
+            if (limited || BlendExposedEdges)
             {
                 // Feather only the sides that end inside the frame, so the picture melts into the gradient behind it.
                 const double feather = 0.16;
