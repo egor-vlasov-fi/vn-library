@@ -12,7 +12,16 @@ public static class DetailsPoster
 
     public static bool Roomy(double layoutHeight) => layoutHeight >= 1000;
 
-    public static (double Width, double Height) Library(double layoutHeight) => Roomy(layoutHeight) ? (144, 216) : (128, 192);
+    /// <summary>
+    /// v1.50 about 8.5 % of the screen's width (the layout is 16:9, <paramref name="layoutHeight"/> tall): 163×245 at Default
+    /// 1080p, wider at Compact, at least 140 at a large UI size, at most 176. Height is the 2:3 slot; the cover itself keeps its
+    /// own proportions inside it (the slot follows the picture, see TvDetailsPoster).
+    /// </summary>
+    public static (double Width, double Height) Library(double layoutHeight)
+    {
+        double w = Math.Round(Math.Clamp(layoutHeight * 16 / 9 * 0.085, Roomy(layoutHeight) ? 150 : 140, 176));
+        return (w, Math.Round(w * 1.5));
+    }
 
     public static (double Width, double Height) Want(double layoutHeight) => Roomy(layoutHeight) ? (162, 243) : (136, 204);
 

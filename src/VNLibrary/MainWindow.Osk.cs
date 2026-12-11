@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -32,6 +32,13 @@ public partial class MainWindow
     private Action<bool, string>? _oskDone;
     private TextBlock? _oskHeading;
     private TextBlock? _oskLegend;
+    /// <summary>v1.50 a secret (the Steam Web API key): shown as dots, never logged, focus starts on Paste.</summary>
+    private bool _oskSecret;
+    private string? _oskNote;
+    private TextBlock? _oskNoteText;
+    private Button? _oskPasteKey;
+    /// <summary>v1.50 verification only: the next key counts as pressed with Ctrl (a posted key can't hold a real modifier).</summary>
+    private bool _debugCtrl;
 
     private static readonly string[] OskRows = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.-"];
 
@@ -46,18 +53,21 @@ public partial class MainWindow
         UpdateOskKeys();
         UpdateOskText();
         _oskHeading!.Text = _oskTitle ?? "";
-        if (_oskLegend is { } lg) lg.Text = $"A type   ·   X delete   ·   Y space   ·   B {(OskKeepsOnBack ? "close" : "cancel")}   ·   ≡ done   ·   a keyboard works too"; // v1.40
+        if (_oskLegend is { } lg) lg.Text = $"A type   ·   X delete   ·   Y space   ·   B {(OskKeepsOnBack ? "close" : "cancel")}   ·   ≡ done   ·   a keyboard works too (Ctrl+V pastes)"; // v1.40
         _oskHeading.Visibility = _oskTitle is null ? Visibility.Collapsed : Visibility.Visible;
+        _oskNoteText!.Text = _oskNote ?? "";
+        _oskNoteText.Visibility = string.IsNullOrEmpty(_oskNote) ? Visibility.Collapsed : Visibility.Visible;
         double s = Math.Max(0.8, TvScale.ScaleX);
         _oskCard!.LayoutTransform = new ScaleTransform(s, s);
         _oskCard.Margin = new Thickness(0, 0, 0, 104 * TvScale.ScaleY); // above the footer, so its hints stay readable
         _osk!.Visibility = Visibility.Visible;
         if (Animate) PanelEntrance(_oskCard, 150, 18);
         var first = _oskLetterKeys.FirstOrDefault(k => (string)k.Tag == "q") ?? _oskLetterKeys[0];
+        if (_oskSecret && _oskPasteKey is { } pk) first = pk; // v1.50 a key is pasted, not typed: start on Paste
         _oskCursor = first; // v1.46 every open (fresh or with a query) starts on q: one predictable place
         PadNavigator.SetFocus(first);
         QueueTvHints();
-        Log.Info($"On-screen keyboard opened ({how}) for '{System.Windows.Automation.AutomationProperties.GetName(target)}'");
+        Log.Info($"On-screen keyboard opened ({how}) for '{System.Windows.Automation.AutomationProperties.GetName(target)}'{(_oskSecret ? " (masked)" : "")}; starts on '{first.Tag}'");
     }
 
     private void CloseOsk(bool keep, string how)
@@ -67,19 +77,25 @@ public partial class MainWindow
         _osk!.Visibility = Visibility.Collapsed;
         _oskTarget = null;
         _oskCursor = null;
+        bool secret = _oskSecret;
+        string shown = secret ? $"[masked, {t.Text.Length} characters]" : $"'{t.Text}'"; // v1.50 a secret never reaches the log
+        _oskSecret = false; _oskNote = null;
+        if (_oskText is not null) _oskText.Text = "";
         if (_oskDone is { } done)
         {
             // v1.26 naming: the caller decides where focus goes next (back to the sheet row it came from).
             _oskDone = null; _oskTitle = null;
-            Log.Info($"On-screen keyboard closed ({how}; {(keep ? "kept" : "cancelled")}): '{t.Text}'");
-            done(keep, t.Text);
+            Log.Info($"On-screen keyboard closed ({how}; {(keep ? "kept" : "cancelled")}): {shown}");
+            string text = t.Text;
+            if (secret) t.Text = ""; // the field doesn't keep the secret once its owner has it
+            done(keep, text);
             if (_tv) QueueTvHints();
             return;
         }
         PadNavigator.SetFocus(t); // exact focus return: the field
         t.CaretIndex = t.Text.Length;
         if (_tv) QueueTvHints();
-        Log.Info($"On-screen keyboard closed ({how}; {(keep ? "kept" : "cancelled")}): '{t.Text}'");
+        Log.Info($"On-screen keyboard closed ({how}; {(keep ? "kept" : "cancelled")}): {shown}");
     }
 
     private void BuildOsk()
@@ -95,9 +111,10 @@ public partial class MainWindow
         }
         var bottom = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
         bottom.Children.Add(OskKey("shift", "⇧ Shift", 150, () => { _oskShift = !_oskShift; UpdateOskKeys(); }));
-        bottom.Children.Add(OskKey("space", "Space", 300, () => OskType(" ")));
+        bottom.Children.Add(OskKey("space", "Space", 220, () => OskType(" ")));
         bottom.Children.Add(OskKey("back", "⌫ Delete", 170, OskBackspace));
         bottom.Children.Add(OskKey("clear", "Clear", 130, () => { if (_oskTarget is { } t) t.Text = ""; UpdateOskText(); }));
+        bottom.Children.Add(_oskPasteKey = OskKey("paste", "Paste", 150, () => OskPaste("Paste key"))); // v1.50 reachable with the D-pad
         bottom.Children.Add(OskKey("done", "Done", 150, () => CloseOsk(keep: true, "Done key"), accent: true));
         keys.Children.Add(bottom);
         var field = new Border
@@ -114,7 +131,9 @@ public partial class MainWindow
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 40), Padding = new Thickness(30, 24, 30, 20),
             CornerRadius = new CornerRadius(26), Background = (Brush)FindResource("T_F51D1518"), BorderBrush = (Brush)FindResource("T_40F2A488"), BorderThickness = new Thickness(1.5),
-            Child = new StackPanel { Children = { (_oskHeading = new TextBlock { FontSize = 26, FontWeight = FontWeights.SemiBold, Margin = new Thickness(4, 0, 0, 12), Foreground = (Brush)FindResource("T_FFF8F1EC") }), field, keys, hint } },
+            Child = new StackPanel { Children = { (_oskHeading = new TextBlock { FontSize = 26, FontWeight = FontWeights.SemiBold, Margin = new Thickness(4, 0, 0, 12), Foreground = (Brush)FindResource("T_FFF8F1EC") }),
+                (_oskNoteText = new TextBlock { FontSize = 19, Margin = new Thickness(4, -6, 0, 12), TextWrapping = TextWrapping.Wrap, MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left, Foreground = (Brush)FindResource("T_FFEADFD9"), Visibility = Visibility.Collapsed }),
+                field, keys, hint } },
             Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 40, ShadowDepth = 8, Direction = 270, Opacity = 0.55, Color = Colors.Black },
         };
         System.Windows.Automation.AutomationProperties.SetName(_oskCard, "On-screen keyboard");
@@ -167,6 +186,7 @@ public partial class MainWindow
     {
         if (_oskText is null) return;
         string t = _oskTarget?.Text ?? "";
+        if (_oskSecret) t = new string('•', t.Length); // v1.50 masked
         _oskText.Text = t + "|";
         _oskText.Opacity = 1;
     }
@@ -177,6 +197,22 @@ public partial class MainWindow
         t.Text += s;
         if (_oskShift && s.Length == 1 && char.IsLetter(s[0])) { _oskShift = false; UpdateOskKeys(); } // one capital, like a phone keyboard
         UpdateOskText();
+    }
+
+    /// <summary>v1.50 Paste (Ctrl+V, Shift+Insert or the Paste key): the clipboard is read only here, on an explicit paste. Line breaks
+    /// and control characters are dropped (a secret also loses spaces); the field's length limit holds. Never logs the text.</summary>
+    private void OskPaste(string how)
+    {
+        if (_oskTarget is not { } t) return;
+        var raw = ClipboardSink.GetText(S.Paths.Root);
+        var clean = new string((raw ?? "").Where(c => !char.IsControl(c) && !(_oskSecret && char.IsWhiteSpace(c))).ToArray());
+        if (!_oskSecret) clean = clean.Trim();
+        if (clean.Length == 0) { _vm.SetStatus("There's no text to paste."); Log.Info($"On-screen keyboard: paste ({how}): no text"); return; }
+        int room = t.MaxLength > 0 ? Math.Max(0, t.MaxLength - t.Text.Length) : clean.Length;
+        if (clean.Length > room) clean = clean[..room];
+        t.Text += clean;
+        UpdateOskText();
+        Log.Info($"On-screen keyboard: pasted {clean.Length} character(s) ({how}){(_oskSecret ? " into a masked field" : "")}");
     }
 
     private void OskBackspace()
@@ -223,6 +259,8 @@ public partial class MainWindow
             case Key.Back: OskBackspace(); break;
             case Key.Left or Key.Right or Key.Up or Key.Down: HandleOskPad(e.Key switch { Key.Left => NavCommand.Left, Key.Right => NavCommand.Right, Key.Up => NavCommand.Up, _ => NavCommand.Down }); break;
             case Key.Space: OskType(" "); break;
+            case Key.V when (Keyboard.Modifiers & ModifierKeys.Control) != 0 || _debugCtrl: OskPaste("Ctrl+V"); break; // v1.50
+            case Key.Insert when (Keyboard.Modifiers & ModifierKeys.Shift) != 0: OskPaste("Shift+Insert"); break;
             default: return true; // letters arrive as TextInput
         }
         e.Handled = true;

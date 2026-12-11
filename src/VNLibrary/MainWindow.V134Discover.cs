@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -48,10 +48,16 @@ public partial class MainWindow
         // the note ("Cover hidden (content filter)") sits under the pictures: it shows only while there is no picture at all
         if (!r.HasCover && r.CoverNote.Length > 0)
             face.Children.Add(new TextBlock { Text = r.CoverNote, FontSize = 13, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6, 0, 6, 8), Foreground = (Brush)FindResource("MutedBrush") });
-        var soft = new Image { Stretch = Stretch.UniformToFill, Opacity = 0.5 };
+        // v1.50 the gaps around art of another shape are a blurred continuation of the picture itself (full strength, centred), and the
+        // picture's edges fade into it, so no flat bars; art close to the tile's shape fills it with a modest centred crop
+        var soft = new Image { Stretch = Stretch.UniformToFill, Opacity = 0.92, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(soft, BitmapScalingMode.Linear);
-        var cover = new Image { Stretch = Stretch.Uniform };
+        var cover = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(cover, BitmapScalingMode.HighQuality);
+        face.ClipToBounds = true;
+        void Blend() => RailBlend(cover, w, h);
+        cover.SourceUpdated += (_, _) => Blend();
+        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(Image.SourceProperty, typeof(Image)).AddValueChanged(cover, (_, _) => Blend());
         if (RailCustomCover(r) is { } own) { cover.Source = own; soft.Source = TinyCover.Of(own); }
         else
         {
@@ -77,6 +83,24 @@ public partial class MainWindow
         };
         // the label may use most of the gap on each side (one line, trimmed; 6 px stay between labels)
         return new StackPanel { Width = w, Margin = new Thickness(0, 0, gap, 0), Children = { b, title } };
+    }
+
+    /// <summary>
+    /// v1.50 a rail / Series tile's picture: close to the tile's shape (≤ 12 % would be cut) it fills the tile, centred; otherwise it is
+    /// shown whole and its edges toward the gaps fade into the blurred continuation under it.
+    /// </summary>
+    private static void RailBlend(Image cover, double w, double h)
+    {
+        if (cover.Source is not BitmapSource bmp || bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0) { cover.OpacityMask = null; return; }
+        double a = (double)bmp.PixelWidth / bmp.PixelHeight, t = w / h;
+        double lost = a > t ? 1 - t / a : 1 - a / t;
+        if (lost <= 0.12) { cover.Stretch = Stretch.UniformToFill; cover.OpacityMask = null; return; }
+        cover.Stretch = Stretch.Uniform;
+        const double f = 0.07;
+        var stops = new GradientStopCollection { new(Color.FromArgb(0, 0, 0, 0), 0), new(Colors.Black, f), new(Colors.Black, 1 - f), new(Color.FromArgb(0, 0, 0, 0), 1) };
+        var mask = a < t ? new LinearGradientBrush(stops, new Point(0, 0), new Point(1, 0)) : new LinearGradientBrush(stops, new Point(0, 0), new Point(0, 1));
+        mask.Freeze();
+        cover.OpacityMask = mask;
     }
 
     /// <summary>v1.35 a Discover suggestion that is saved with the user's own poster shows that poster (Want to read rows already do).</summary>

@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -117,6 +117,29 @@ public partial class MainWindow
         var light = new RadialGradientBrush(new GradientStopCollection { new(C(look.Glow, 0.30), 0), new(C(look.Glow, 0), 1) })
         { Center = new Point(0.72, 0.08), GradientOrigin = new Point(0.72, 0.08), RadiusX = 0.55, RadiusY = 0.7 };
         light.Freeze(); _profLight!.Fill = light;
+        if (ProfileOpen) ApplyFooterLook(look); // v1.50 the footer is outside the page: it takes the same look while My Profile shows
+    }
+
+    /// <summary>
+    /// v1.50 the key-hint / status footer in My Profile's colours (its own resources, so a late artwork load of the page under it,
+    /// which changes the window's theme, can't recolour it); null = back to the window's theme (the Library's palette).
+    /// </summary>
+    private void ApplyFooterLook(ProfileLook? look)
+    {
+        var r = TvFooter.Resources;
+        if (look is null) { if (r.Count > 0) { r.Clear(); Log.Info("TV footer: back to the window's theme"); } return; }
+        static Color C(Argb a, double alpha = 1) => Color.FromArgb((byte)Math.Round(a.A * alpha), a.R, a.G, a.B);
+        SolidColorBrush B(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+        r["T_E6150F11"] = B(C(look.Surface, 0.9));
+        r["T_1FF2A488"] = B(C(look.Accent, 0.14));
+        r["AccentBrush"] = B(C(look.Accent));
+        r["AccentHoverBrush"] = B(C(look.Accent));
+        r["OnAccentBrush"] = B(C(look.OnAccent));
+        r["T_FFF8F1EC"] = B(C(look.Text));
+        r["T_FFEADFD9"] = B(C(look.Muted));
+        r["MutedBrush"] = B(C(look.Muted));
+        r["TextBrush"] = B(C(look.Text));
+        Log.Info($"TV footer: My Profile look '{look.Name}' (surface {look.Surface})");
     }
 
     // ---------- The layout ----------

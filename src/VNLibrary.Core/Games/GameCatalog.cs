@@ -345,6 +345,36 @@ public sealed class GameCatalog : IDisposable
         }
     }
 
+    /// <summary>
+    /// v1.50 the IGDB game a Steam app (steam:&lt;appid&gt;, or gog:&lt;id&gt;) is, from IGDB's own external-game mapping through the inbox
+    /// service (<c>/v1/games/catalog/resolve</c>): never matched by title. State: "ok" (Igdb set), "none" (IGDB has no such mapping),
+    /// "ambiguous" (several games, none chosen), "no_service", "unsupported" (a service before 1.50), "unavailable", "not_store".
+    /// </summary>
+    public async Task<(string? Igdb, string State)> ResolveIgdbAsync(string id, CancellationToken ct = default)
+    {
+        if (GameIds.Split(id) is not { Kind: GameIds.Steam or GameIds.Gog }) return (null, "not_store");
+        if (Remote?.Invoke() is null) return (null, "no_service");
+        try
+        {
+            var d = await RemoteGet($"v1/games/catalog/resolve?id={Uri.EscapeDataString(id)}", ct).ConfigureAwait(false);
+            var status = d?["status"]?.ToString();
+            var igdb = GameIds.Normalize(d?["igdb"]?.ToString());
+            if (status == "ok" && GameIds.Split(igdb) is { Kind: GameIds.Igdb }) return (igdb, "ok");
+            return (null, status is "none" or "ambiguous" ? status : "unavailable");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (RemoteMissing rm) when (rm.Code == HttpStatusCode.NotFound)
+        {
+            Log.Info($"Game catalog: {id} not resolved to IGDB (404: a service before 1.50)");
+            return (null, "unsupported");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException or RemoteMissing)
+        {
+            Log.Warn($"Game catalog: resolving {id} failed ({ex.GetType().Name}: {ex.Message})");
+            return (null, "unavailable");
+        }
+    }
+
     public static string SteamCover(int appId) => $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg";
 
     private async Task<GameInfo?> FetchSteam(int appId, CancellationToken ct)

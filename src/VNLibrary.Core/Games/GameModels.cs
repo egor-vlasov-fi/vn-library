@@ -142,6 +142,15 @@ public sealed class GameEntryMeta
     /// <summary>v1.47 the matched catalog title (before an edition label), for recognising the same game under another id.</summary>
     public string? CatalogTitle { get; set; }
 
+    /// <summary>
+    /// v1.50 the verified IGDB game of a card whose catalog id is a store id (a Steam import: steam:524220 → igdb:11208), from IGDB's
+    /// external-game mapping. Kept apart from <see cref="CatalogId"/> so the card's Steam launch, artwork and metadata stay as they are;
+    /// used for Series. <see cref="IgdbState"/> "none" / "ambiguous" is remembered too (asked again after 7 days).
+    /// </summary>
+    public string? IgdbId { get; set; }
+    public string? IgdbState { get; set; }
+    public DateTime? IgdbCheckedUtc { get; set; }
+
     /// <summary>Every id this library game is known by.</summary>
     public IEnumerable<string> AllIds() => (CatalogId is null ? AlsoIds : AlsoIds.Prepend(CatalogId)).Select(GameIds.Normalize).OfType<string>().Distinct();
 }

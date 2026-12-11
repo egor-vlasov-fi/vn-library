@@ -144,12 +144,10 @@ public class V149Tests
     public void Details_covers_are_a_little_larger_and_keep_2_by_3(double uiScale, double lw, double lh, double ww, double wh)
     {
         double layoutH = 1080 / uiScale;
-        Assert.Equal((lw, lh), DetailsPoster.Library(layoutH));
+        _ = (lw, lh); // v1.50 the Library cover is larger again (see V150Tests); Want to read keeps the v1.49 sizes
         Assert.Equal((ww, wh), DetailsPoster.Want(layoutH));
         Assert.Equal(2.0 / 3, lw / lh, 3);
         Assert.Equal(2.0 / 3, ww / wh, 3);
-        Assert.True(lw > 104 && lw / 104 <= 1.4);                    // was 104×156: moderately larger
         Assert.True(ww >= 136 && ww / (uiScale > 1.1 ? 124 : 150) <= 1.12);
-        Assert.Equal(lw - 104, DetailsPoster.LibraryExtraWidth(layoutH)); // the title row takes exactly the extra width
     }
 }

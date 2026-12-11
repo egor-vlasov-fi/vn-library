@@ -108,9 +108,19 @@ public static class Art
     /// A small, heavily blurred copy for the ambient backdrop when no full-size background exists. Blurred once on the CPU,
     /// so the window doesn't run a full-screen blur effect every frame; upscaling an already-blurred image stays smooth.
     /// </summary>
-    public static BitmapSource? LoadSoft(string? path, int width = 192, int radius = 7)
+    public static BitmapSource? LoadSoft(string? path, int width = 192, int radius = 7) => Soften(Load(path, width), radius, path);
+
+    /// <summary>v1.50 a blurred copy of an already decoded picture (scaled to about <paramref name="width"/> px first); any thread.</summary>
+    public static BitmapSource? SoftenImage(ImageSource? img, int width = 96, int radius = 5)
     {
-        var src = Load(path, width);
+        if (img is not BitmapSource bs || bs.PixelWidth < 2) return null;
+        double k = Math.Min(1.0, (double)width / bs.PixelWidth);
+        BitmapSource small = k < 1 ? new TransformedBitmap(bs, new ScaleTransform(k, k)) : bs;
+        return Soften(small, radius, "(image)");
+    }
+
+    private static BitmapSource? Soften(BitmapSource? src, int radius, string? path)
+    {
         if (src is null) return null;
         try
         {

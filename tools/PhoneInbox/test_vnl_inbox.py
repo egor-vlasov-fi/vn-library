@@ -1307,6 +1307,42 @@ class V147IgdbTests(V145GameShelfTests):
         cfg = v.env_config({"VNL_API_TOKEN": "x" * 30, "VNL_DATA_DIR": self.dir, "IGDB_CLIENT_ID": "a", "IGDB_CLIENT_SECRET": "b"})
         self.assertEqual(("a", "b"), (cfg["igdb_client_id"], cfg["igdb_client_secret"]))
 
+class V150ResolveTests(V147IgdbTests):
+    """v1.50 a Steam app's IGDB game from IGDB's external-game mapping only (answers recorded live 2026-12-11), cached, never by title;
+    an additive endpoint (404 on older services, so older launchers never ask)."""
+
+    def resolve(self, gid):
+        return self.launcher("GET", "/v1/games/catalog/resolve?id=" + urllib.parse.quote(gid))
+
+    def test_steam_apps_map_to_their_igdb_games(self):
+        for app, igdb in (("524220", "igdb:11208"), ("220", "igdb:233"), ("2124490", "igdb:222341"), ("653530", "igdb:9643")):
+            c, r = self.resolve("steam:" + app)
+            self.assertEqual((200, "ok", igdb, "IGDB"), (c, r["status"], r["igdb"], r["source"]), app)
+        # the Silent Hill 2 remake's app is the remake, never the 2001 original
+        self.assertEqual("Silent Hill 2", self.resolve("steam:2124490")[1]["title"])
+        self.assertEqual(2024, self.resolve("steam:2124490")[1]["year"])
+
+    def test_ambiguous_editions_none_and_cache(self):
+        c, r = self.resolve("steam:999001")
+        self.assertEqual((200, "ambiguous", None), (c, r["status"], r["igdb"]))
+        self.assertEqual(["igdb:990001", "igdb:990002"], [x["id"] for x in r["candidates"]])
+        self.assertEqual(("ok", "igdb:990010"), (lambda x: (x["status"], x["igdb"]))(self.resolve("steam:999002")[1]))  # an edition folds into its game
+        self.assertEqual(("none", None), (lambda x: (x["status"], x["igdb"]))(self.resolve("steam:1234567")[1]))
+        n = self.fake.stats.get("external", 0)
+        self.resolve("steam:524220"); self.resolve("steam:524220")
+        self.assertLessEqual(self.fake.stats.get("external", 0), n + 1)  # cached after the first answer
+
+    def test_other_ids_errors_and_auth(self):
+        self.assertEqual(("ok", "igdb:481"), (lambda x: (x["status"], x["igdb"]))(self.resolve("igdb:481")[1]))
+        self.assertEqual(("none", None), (lambda x: (x["status"], x["igdb"]))(self.resolve("wd:Q837338")[1]))
+        self.assertEqual(400, self.resolve("nonsense")[0])
+        self.assertEqual(401, self.call("GET", "/v1/games/catalog/resolve?id=steam:220")[0])
+        self.mode("down")
+        self.assertEqual(502, self.resolve("steam:400")[0])
+        self.mode("ok")
+        self.assertEqual("ok", self.resolve("steam:400")[1]["status"])  # an error was never cached
+
+
 class V149SeriesTests(V147IgdbTests):
     """v1.49 Game Shelf Series: IGDB collections and explicit remake / remaster / port links (recorded live 2026-12-10), cached like
     Details, empty for a standalone game, an additive endpoint (the older ones are unchanged)."""

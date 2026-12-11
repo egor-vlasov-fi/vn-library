@@ -45,13 +45,14 @@ public partial class MainWindow
         // so the title keeps its room and the synopsis, the actions and the screenshots stay exactly where they were
         double layoutH = 1080 / Math.Max(0.5, S.Settings.TvUiScale);
         var (pw, ph) = DetailsPoster.Library(layoutH);
-        TvDetailsPoster.Width = pw; TvDetailsPoster.Height = ph;
+        TvDetailsPoster.Width = pw; TvDetailsPoster.Height = double.NaN; TvDetailsPoster.MaxHeight = ph * 1.08; // v1.50 the whole cover, its own proportions
         TvDetailsHead.Margin = new Thickness(0, 0, -DetailsPoster.LibraryExtraWidth(layoutH), 0);
         TvDetailsTop.Width = _tvGallery ? 640 : 820;
         TvDetailsReadHost.Width = _tvGallery ? 600 : 760;
         TvDetailsTitle.FontSize = _tvGallery ? 60 : 64;
         TvDetailsLastLine.Visibility = _tvGallery ? Visibility.Visible : Visibility.Collapsed;
         TvDetailsArtFrame.Opacity = _tvGallery ? 0.5 : 1; // the gallery's pictures stand out from the backdrop
+        if (_tvDetailsUnder is not null) _tvDetailsUnder.Opacity = _tvGallery ? 0.45 : 0.85; // v1.50 the blurred fill too
         _galIndex = -1;
         ShowTvDetailsLayoutParts();
         LayoutTvGallery();

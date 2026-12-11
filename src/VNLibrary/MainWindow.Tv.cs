@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -703,6 +703,7 @@ public partial class MainWindow
     /// <summary>Controller commands in TV Mode (menus, message boxes, dialogs and the note editor are handled before this).</summary>
     private bool HandleTvPad(NavCommand cmd)
     {
+        if (!OskOpen && !TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results (keyboard too)
         if (_tvTransition) return true;
         if (HandleWelcomePad(cmd)) return true; // v1.26 welcome screen
         _tvDetailsFinishClose?.Invoke(); // v1.25: transitions never swallow a press
@@ -920,6 +921,7 @@ public partial class MainWindow
         int v = ++_tvArtVersion;
         if (ApplyTvBackgroundOverride(v)) return; // v1.26 fixed image or theme background
         if (ShowTvDiscoverArt(v)) return; // v1.33 Discover: the focused suggestion's own backdrop
+        if (ShowTvFocusArt(v)) return; // v1.50 Game Shelf Want to play / Discover: the focused poster's art
         var wantArt = WantArtSubject(); // v1.23: on Want to read, the focused saved work's cached wide art (or the theme)
         var entry = _tvPage == LibraryPage.WantToRead ? null : _vm.Selected?.Model;
         var paths = S.Paths; var shots = S.Screenshots;
@@ -941,6 +943,7 @@ public partial class MainWindow
         {
             if (t.IsFaulted || v != _tvArtVersion || !_tv) return;
             var (choice, bmp, (l, m, r), ui) = t.Result;
+            SetTvArtSoft(null); // v1.50 the blurred-cover layer is only for Game Shelf posters
             TvArtFootScrim.Opacity = ui ? 1 : 0.75;
             if (ui) Log.Info($"TV Mode: backdrop for '{entry?.Title}' shows game UI at the bottom; stronger backing under the footer (artwork unchanged)");
             TvArtGradient.Background = new LinearGradientBrush(new GradientStopCollection

@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -172,6 +172,20 @@ public partial class MainWindow : IPadHost
         return IntPtr.Zero;
     }
 
+    /// <summary>v1.50 verification: the visible element whose Tag is <paramref name="tag"/> (the rect hook's fallback).</summary>
+    private FrameworkElement? DebugFindTag(string tag)
+    {
+        FrameworkElement? found = null;
+        void Walk(DependencyObject d)
+        {
+            if (found is not null) return;
+            if (d is FrameworkElement fe && fe.IsVisible && fe.Tag is string t && t == tag) { found = fe; return; }
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) Walk(VisualTreeHelper.GetChild(d, i));
+        }
+        Walk(this);
+        return found;
+    }
+
     /// <summary>v1.45 verification: sets the text of a TextBox found by x:Name or automation name (owned dialogs first).</summary>
     private void DebugSetText(string name, string value)
     {
@@ -198,17 +212,19 @@ public partial class MainWindow : IPadHost
         if (verb == "refbounds") { LogRefBounds(); return; } // v1.38
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
         if (verb == "dd" && DebugHooks) { _ = DebugOpenDiscoverDetails(name); return; } // v1.39 verification: Discover Details of one VNDB work
+        if (verb == "steamimport" && DebugHooks && name == "menu") { Log.Info("Debug: Add › Import from Steam (the menu item's handler)"); ImportSteam_Click(this, new RoutedEventArgs()); return; } // v1.50 verification
         if (verb == "steamimport" && DebugHooks && int.TryParse(name, out int importApp)) { var ids = ImportFromSteam(importApp, this); Log.Info($"Debug: Steam import of {importApp}: {ids.Count} edition(s)"); return; } // v1.39 verification: the import dialog with the AppID ticked
         if (verb == "inboxcode" && DebugHooks) { ConnectPhone(name, "debug hook"); return; } // v1.40 verification: connect without the clipboard
         if (verb == "inboxsync" && DebugHooks) { _ = SyncPhoneAsync("debug hook"); return; } // v1.40
         if (verb == "lstick" && DebugHooks && name.Split(',') is [var lx, var ly, var lms] && float.TryParse(lx, System.Globalization.CultureInfo.InvariantCulture, out var fx)
             && float.TryParse(ly, System.Globalization.CultureInfo.InvariantCulture, out var fy) && int.TryParse(lms, out var ims)) { _pad.SimulateLeftAnalog(fx, fy, ims); return; } // v1.44.2 verification: the analog left stick
         if (verb == "type" && DebugHooks) { DebugType(name); return; } // v1.48 verification: characters through KeyDown → TextInput, as a keyboard types them
+        if (verb == "ctrlkey" && DebugHooks && Enum.TryParse<Key>(name, out var ck)) { _debugCtrl = true; try { DebugKey(ck); } finally { _debugCtrl = false; } return; } // v1.50 verification: Ctrl+<key> (Ctrl+V)
         if (verb == "key" && DebugHooks && Enum.TryParse<Key>(name, out var dk)) { DebugKey(dk); return; } // v1.43 verification: a key through WPF's keyboard input
         if (verb == "settext" && DebugHooks && name.IndexOf('=') is int eq and > 0) { DebugSetText(name[..eq], name[(eq + 1)..]); return; } // v1.45 verification: a text field's text (dialogs included)
         if (verb == "pickexe" && DebugHooks) { Views.EditEntryWindow.DebugPickExe = name.Length == 0 ? null : name; Log.Info($"Debug: next executable pick = {name}"); return; } // v1.45 verification
         if (verb == "gdentry" && DebugHooks && GamesActive && GameVms.FirstOrDefault(v => v.Title == name) is { } gdvm) { OpenGsDetailsForEntry(gdvm, null, "debug hook"); return; } // v1.47 verification: a library game's Details
-        if (verb == "rect" && FindName(name) is FrameworkElement rel && rel.IsVisible) // v1.49 measurement: an element's bounds in the window's device pixels
+        if (verb == "rect" && (FindName(name) as FrameworkElement ?? DebugFindTag(name)) is FrameworkElement rel && rel.IsVisible) // v1.50 or a Tag // v1.49 measurement: an element's bounds in the window's device pixels
         {
             var dpiR = VisualTreeHelper.GetDpi(this);
             var r = rel.TransformToAncestor(this).TransformBounds(new Rect(0, 0, rel.ActualWidth, rel.ActualHeight));
@@ -299,6 +315,7 @@ public partial class MainWindow : IPadHost
     {
         if (cmd is NavCommand.FramePrev or NavCommand.FrameNext) { HandleStickFrame(cmd); return true; } // v1.35 left stick: screenshots (see StickBrowsesFrames)
         if (OskOpen) { HandleOskPad(cmd); return true; } // v1.25 on-screen keyboard
+        if (!TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results
         if (FrameEditorOpen) { HandleFramePad(cmd); return true; } // v1.31 artwork framing (above the viewer it came from)
         if (_tv && HandleWelcomePad(cmd)) return true;    // v1.26 welcome screen: Start (≡) starts, it doesn't open the Window menu
         if (cmd == NavCommand.Window)

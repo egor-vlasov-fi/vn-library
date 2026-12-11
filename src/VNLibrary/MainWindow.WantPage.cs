@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -683,6 +683,20 @@ public partial class MainWindow
         if (_want is not { } c) return;
         var vnId = c.VnId;
         Log.Info($"Want to read: import from Steam requested for {vnId} (AppID {appId})");
+        if (_tv)
+        {
+            // v1.50 TV: the in-app picker with the AppID chosen (the user confirms with Import); the editions are linked as before
+            var anchor = PadNavigator.FocusOf(this) as FrameworkElement ?? TvRoot;
+            OpenTvSteamImport(anchor, appId, "Want to read", added =>
+            {
+                var tvIds = _vm.Entries.Where(x => x.Model.Source == EntrySource.Steam && x.Model.SteamAppId == appId).Select(x => x.Id).ToList();
+                foreach (var id in tvIds) Wishlist.Link(vnId, id);
+                _wantInstalled = null;
+                ReloadWant(vnId, keepScroll: true);
+                _vm.SetStatus(tvIds.Count > 0 ? $"“{c.Title}” is in your library. Keep it in Want to read or remove it." : "Nothing was imported.");
+            });
+            return;
+        }
         var ids = ImportFromSteam(appId, this);
         foreach (var id in ids) Wishlist.Link(vnId, id);
         _wantInstalled = null;

@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -69,9 +69,9 @@ public partial class MainWindow
             : mode == SteamShelfMode.Owned ? $"{owned} more, not installed" : "Installed + the rest of the account";
         var rows = new List<SheetRow>
         {
-            new(null, false, "Off", mode == SteamShelfMode.Off, "Steam games off", () => SetSteamMode(SteamShelfMode.Off, "sheet")) { Glyph = "", Key = "off", SavedText = "Showing", Note = "Only saved cards" },
-            new(null, false, "Installed", mode == SteamShelfMode.Installed, "Installed Steam games", () => SetSteamMode(SteamShelfMode.Installed, "sheet")) { Glyph = "", Key = "installed", SavedText = "Showing", Note = mode == SteamShelfMode.Installed ? $"{inst} shown" : "Play through Steam" },
-            new(null, false, "All owned", mode == SteamShelfMode.Owned, "All owned Steam games", () => SetSteamMode(SteamShelfMode.Owned, "sheet")) { Glyph = "", Key = "owned", SavedText = "Showing", Note = ownedNote },
+            new(null, false, "Off", mode == SteamShelfMode.Off, "Steam games off", () => SetSteamMode(SteamShelfMode.Off, "sheet")) { Glyph = "", Key = "off", SavedText = "Selected", Note = "Only saved cards" },
+            new(null, false, "Installed", mode == SteamShelfMode.Installed, "Installed Steam games", () => SetSteamMode(SteamShelfMode.Installed, "sheet")) { Glyph = "", Key = "installed", SavedText = "Selected", Note = mode == SteamShelfMode.Installed ? $"{inst} shown" : "Play through Steam" },
+            new(null, false, "All owned", mode == SteamShelfMode.Owned, "All owned Steam games", () => SetSteamMode(SteamShelfMode.Owned, "sheet")) { Glyph = "", Key = "owned", SavedText = "Selected", Note = ownedNote },
             new(null, false, SteamOwned.HasKey ? "Change Steam Web API key…" : "Enter Steam Web API key…", false, "Steam Web API key", () => AskSteamKey(anchor)) { Glyph = "", Key = "key", Note = "Kept on this PC only" },
         };
         if (mode != SteamShelfMode.Off) rows.Add(new(null, false, "Refresh Steam games", false, "Refresh Steam games", () => _ = ApplySteamViewAsync("Refresh")) { Glyph = "", Key = "refresh" });
@@ -101,7 +101,9 @@ public partial class MainWindow
                 if (SteamMode != SteamShelfMode.Owned) SetSteamMode(SteamShelfMode.Owned, "key entered"); else _ = ApplySteamViewAsync("key entered");
             }
             catch (ArgumentException ex) { _vm.SetStatus(ex.Message, error: true); Log.Info("Steam account: the text entered isn't a Web API key"); }
-        }, () => { if (anchor.IsVisible) PadNavigator.SetFocus(anchor); }, maxLength: 64, freeText: true);
+        }, () => { if (anchor.IsVisible) PadNavigator.SetFocus(anchor); Log.Info("Steam account: key entry cancelled"); }, maxLength: 64, freeText: true, secret: true,
+           note: (SteamOwned.HasKey ? "A key is saved on this PC; it isn't shown. Entering a new one replaces it. " : "")
+                 + "Copy your key from steamcommunity.com/dev/apikey, then press Paste (or Ctrl+V). Done saves it; B or Esc cancels."); // v1.50
     }
 
     /// <summary>Scans (and for All owned, asks Steam), then shows the result: cards added, updated or taken away in place.</summary>

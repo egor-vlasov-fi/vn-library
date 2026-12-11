@@ -224,6 +224,7 @@ public partial class MainWindow
         AutomationProperties.SetName(_seriesRoot, "Series shelf");
         var back = new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x08, 0x09)), Tag = "seriesback" };
         _seriesRoot.Children.Add(back);
+        _seriesRoot.Children.Add(_vnSeriesBackdrop = NewSeriesBackdrop("VN Series")); // v1.50 the focused part's art (Lighting no longer hides it)
         // a soft wash of the focused cover behind the rows (two layers that cross-fade); never over the text column's contrast
         _seriesGlowA = new Image { Stretch = Stretch.UniformToFill, Opacity = 0, IsHitTestVisible = false };
         _seriesGlowB = new Image { Stretch = Stretch.UniformToFill, Opacity = 0, IsHitTestVisible = false };
@@ -233,7 +234,7 @@ public partial class MainWindow
             g.Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 60, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance };
             _seriesRoot.Children.Add(g);
         }
-        _seriesRoot.Children.Add(new Border { Tag = "seriesshade", IsHitTestVisible = false, Background = new LinearGradientBrush(Color.FromArgb(0xE6, 0x0B, 0x08, 0x09), Color.FromArgb(0xB8, 0x0B, 0x08, 0x09), 90) });
+        var shade = SeriesShade(); shade.Tag = "seriesshade"; _seriesRoot.Children.Add(shade); // v1.50 lighter: the art shows on the right
         var card = new Grid { Margin = new Thickness(72, 26, 72, 110) }; // v1.38.1 (was 34; small cards 164×246 → 148×222): two rows fit at Default
         card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -250,8 +251,8 @@ public partial class MainWindow
         Grid.SetRow(head, 1); card.Children.Add(head);
         // v1.39 the sections are side-by-side columns (heading above its cards) on one horizontal strip; it scrolls sideways
         // (and, only when a UI size leaves too little height, vertically) so the focused card is always whole in view.
-        var scroll = _seriesScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false, Margin = new Thickness(-24, 0, -24, 0) };
-        _seriesRows = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 14, 24, 16) };
+        var scroll = _seriesScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false, Margin = new Thickness(-40, 0, -40, 0) };
+        _seriesRows = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(48, 14, 40, 16) }; // v1.50 room for the first card's ring
         scroll.Content = _seriesRows;
         Grid.SetRow(scroll, 2); card.Children.Add(scroll);
         _seriesRoot.Children.Add(card);
@@ -335,7 +336,7 @@ public partial class MainWindow
                 item.Children.Add(info);
                 SetSeriesBadge(b, p.Current ? "Current" : owned ? "In library" : demoOnly ? "Demo" : saved ? "Saved" : null);
                 b.Click += (_, _) => OpenSeriesPartSheet(p, b);
-                b.GotFocus += (_, _) => { _seriesFocusId = p.Id; RevealSeriesPart(b, label, item); SeriesGlow(row.Cover); QueueTvHints(); };
+                b.GotFocus += (_, _) => { _seriesFocusId = p.Id; RevealSeriesPart(b, label, item); SeriesBackdropFollow(p.Id, row); QueueTvHints(); };
                 line.Children.Add(item);
                 if (arrows && i < r.Parts.Count - 1)
                 {

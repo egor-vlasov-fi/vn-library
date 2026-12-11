@@ -78,7 +78,7 @@ public partial class MainWindow
         if (fresh is not null) _gdSeriesKnown[id] = fresh;
         var now = fresh ?? cached;
         Log.Info($"Game Shelf: series of {id}: {state}{(fresh is not null ? $", {fresh.Games.Count} title(s){(fresh.Name is { } n ? $" in '{n}'" : "")}" : cached is not null ? $" (cached copy from {cached.FetchedUtc:yyyy-MM-dd} kept, {cached.Games.Count} title(s))" : ", nothing cached")}");
-        if (ver != _gdVer || !GsDetailsOpen || GdInSeriesMember || GdId() != id) return;
+        if (ver != _gdVer || !GsDetailsOpen || GdInSeriesMember || GdSeriesId() != id) return;
         if ((cached?.HasOthers ?? false) == (now?.HasOthers ?? false) && (cached?.Games.Count ?? 0) == (now?.Games.Count ?? 0)) return;
         // the button appears (or its count changes): rebuild the actions without moving focus away from them
         var keep = PadNavigator.FocusOf(this) is FrameworkElement { Tag: string t } f && _gdActions!.IsAncestorOf(f) ? t : null;
@@ -92,6 +92,9 @@ public partial class MainWindow
         if (_gdSeriesHost is not null) return;
         _gdSeriesHost = new Grid { Visibility = Visibility.Collapsed, Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x08, 0x09)) }; // opaque: the Details page under it never shows through
         AutomationProperties.SetName(_gdSeriesHost, "Game Series");
+        // v1.50 the focused title's art behind the posters, under a readability shade
+        _gdSeriesHost.Children.Add(_gdSeriesBackdrop = NewSeriesBackdrop("Game Shelf Series"));
+        _gdSeriesHost.Children.Add(SeriesShade());
         var page = new Grid { Margin = new Thickness(64, 34, 64, 104) };
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -117,8 +120,8 @@ public partial class MainWindow
         _gdSeriesNote.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
         head.Children.Add(_gdSeriesTitle); head.Children.Add(_gdSeriesNote);
         Grid.SetRow(head, 1); page.Children.Add(head);
-        _gdSeriesScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(-24, 6, -24, 0) };
-        _gdSeriesGrid = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 16, 24, 40) };
+        _gdSeriesScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(-40, 6, -40, 0) };
+        _gdSeriesGrid = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(48, 16, 40, 40) }; // v1.50 room left of the first card for its whole ring
         _gdSeriesScroll.Content = _gdSeriesGrid;
         Grid.SetRow(_gdSeriesScroll, 2); page.Children.Add(_gdSeriesScroll);
         _gdSeriesHost.Children.Add(page);
@@ -129,7 +132,7 @@ public partial class MainWindow
     private void OpenGdSeries(string how)
     {
         if (GdInSeriesMember) { ReturnToGdSeries(how); return; }
-        if (_gd is null || GdSeriesOffered(GdId()) is not { } s) return;
+        if (_gd is null || GdSeriesOffered(GdSeriesId()) is not { } s) return;
         _gdSeriesCtx = new GdSeriesContext { Origin = _gd, Info = _gdInfo, Back = _gdBack, Series = s, FocusId = s.Games.FirstOrDefault(g => g.Current)?.Id };
         ShowGdSeries(how, animate: true);
         CueAction(UiCue.Confirm, "Series opened", () => { });
@@ -162,7 +165,7 @@ public partial class MainWindow
             };
             LoadGsCover(card, CachedCoverFile(m.Id));
             _gdSeriesGrid.Children.Add(BuildGsCard(card, "gdseries", open: (c, b) => OpenGdSeriesMember(member, c, b),
-                focused: (c, b) => { if (_gdSeriesCtx is { } x) x.FocusId = c.Id; RevealGdSeriesCard(b); }));
+                focused: (c, b) => { if (_gdSeriesCtx is { } x) x.FocusId = c.Id; RevealGdSeriesCard(b); _gdSeriesBackdrop?.Request(c.Id, GsFocusArt(c.Id, c.Cover)); }));
         }
         _gdSeriesHost!.Visibility = Visibility.Visible;
         if (animate && Animate) PanelEntrance(_gdSeriesHost, 160, 12);

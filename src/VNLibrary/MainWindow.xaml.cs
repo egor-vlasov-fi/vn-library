@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -1109,11 +1109,13 @@ public partial class MainWindow : Window
     /// </summary>
     public static HeroArtChoice ResolveHeroArt(LibraryEntry entry, Core.Storage.AppPaths paths, ScreenshotCache screenshots, bool allowDownload = true)
     {
-        string? background = paths.ResolveArt(entry.BackgroundFile), banner = paths.ResolveArt(entry.BannerFile), cover = paths.ResolveArt(entry.EffectiveCoverFile);
+        // v1.50 a background being previewed (Find a background…) stands in for the saved one until Apply or Cancel
+        bool preview = BgPreview.TryGetValue(entry.Id, out var previewFile);
+        string? background = preview ? previewFile : paths.ResolveArt(entry.BackgroundFile), banner = paths.ResolveArt(entry.BannerFile), cover = paths.ResolveArt(entry.EffectiveCoverFile);
         static ImageSize? Size(string? p) => Art.PixelSize(p) is { } s ? new ImageSize(s.Width, s.Height) : null;
         bool explicitBanner = entry.BannerIsExplicit;
         var shots = entry.Vndb?.Screenshots?.ToList();
-        var choice = HeroArt.Pick(background, Size(background), entry.BackgroundFraming, banner, Size(banner), entry.BannerFraming, shots, cover, Size(cover), explicitBanner);
+        var choice = HeroArt.Pick(background, Size(background), preview ? null : entry.BackgroundFraming, banner, Size(banner), entry.BannerFraming, shots, cover, Size(cover), explicitBanner);
         if (choice.Kind == HeroArtKind.Screenshot)
         {
             // v1.21: an automatic screenshot backdrop should be clean. Prefer the first candidate without game UI (text box,
@@ -2040,15 +2042,22 @@ public partial class MainWindow : Window
 
     private void ImportSteam_Click(object sender, RoutedEventArgs e)
     {
+        if (_tv && !GamesActive) { OpenTvSteamImport(TvAddButton.IsVisible ? TvAddButton : PadNavigator.FocusOf(this) as FrameworkElement ?? TvRoot, null, "VN Library Add", _ => { }); return; } // v1.50 TV: the in-app picker
         var existing = SteamImportRules.SteamAppIds(_vm.Entries.Select(x => x.Model));
         var dlg = new SteamImportWindow(existing) { Owner = this };
         if (dlg.ShowDialog() != true || dlg.Imported.Count == 0) return;
+        CommitSteamImport(dlg.Imported, "dialog");
+    }
+
+    /// <summary>The chosen Steam editions into the active library (Desktop dialog and v1.50 TV picker); returns the added ones.</summary>
+    private List<EntryViewModel> CommitSteamImport(List<LibraryEntry> imported, string how)
+    {
         // v1.19: enforced here too (the library may have changed while the window was open).
-        var imports = SteamImportRules.WithoutDuplicates(_vm.Entries.Select(x => x.Model), dlg.Imported, out var skipped);
+        var imports = SteamImportRules.WithoutDuplicates(_vm.Entries.Where(x => !_steamView.ContainsKey(x.Id)).Select(x => x.Model), imported, out var skipped);
         foreach (var d in skipped) Log.Info($"Steam import: AppID {d.SteamAppId} ('{d.Title}') is already in the library; skipped");
-        if (imports.Count == 0) { _vm.SetStatus("Those Steam titles are already in your library."); return; }
-        EntryViewModel? first = null;
         var added = new List<EntryViewModel>();
+        if (imports.Count == 0) { _vm.SetStatus("Those Steam titles are already in your library."); return added; }
+        EntryViewModel? first = null;
         foreach (var entry in imports)
         {
             entry.ImportedTitle ??= entry.Title; // the Steam name stays searchable after a rename
@@ -2060,6 +2069,8 @@ public partial class MainWindow : Window
         _ = ClassifyDemosAsync("Steam import", added); // v1.39 a demo is marked at once (Steam's app type)
         if (first is not null) ShowInLibrary(first);
         if (SaveLibrary()) _vm.SetStatus($"Imported {imports.Count} Steam {(imports.Count == 1 ? "title" : "titles")}.{(skipped.Count > 0 ? $" {skipped.Count} already in your library were skipped." : "")}");
+        Log.Info($"Steam import ({how}): {added.Count} added [{string.Join(", ", added.Select(a => a.Model.SteamAppId))}], {skipped.Count} skipped, into {(GamesActive ? "Game Shelf" : "VN Library")}");
+        return added;
     }
 
     private void Edit_Click(object sender, RoutedEventArgs e)
@@ -2358,6 +2369,7 @@ public partial class MainWindow : Window
         if (GamesActive && SteamViewGame(target.Id) is { Installed: false } sv) { InstallInSteam(sv.AppId, target.Title, origin); return; } // v1.48 owned, not installed
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == target.Id);
         if (vm is null) return;
+        if (GamesActive && HasNoLaunch(vm.Model)) { Log.Info($"Play {vm.Id} ('{vm}') from {origin}: no executable linked; offering Link a local copy"); GsLinkLocalCopy(vm, $"Play from {origin}"); return; } // v1.50
         ClaimCue(); // v1.28: Play gives the launch cue (once the game is handed off) or nothing, never Confirm
         Log.Info($"Play {vm.Id} ('{vm}') from {origin}{(ReferenceEquals(vm, _vm.Selected) ? "" : " (not the selected edition)")}");
         var ctx = CaptureReturnContext(vm, origin);

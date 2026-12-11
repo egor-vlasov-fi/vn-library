@@ -1,5 +1,5 @@
 {
- "_about": "Real IGDB v4 answers recorded 2026-12-10 (POST /v4/games) for the v1.47 tests: search texts and three games' details. IGDB data, used under IGDB's terms for testing only. v1.49: \"queries\" holds exact /v4/games request bodies of IgdbCatalog.series (Silent Hill 4, Silent Hill 2, the 2024 remake, Half-Life 2, Return of the Obra Dinn, Outer Wilds), recorded live 2026-12-10.",
+ "_about": "Real IGDB v4 answers recorded 2026-12-10 (POST /v4/games) for the v1.47 tests: search texts and three games' details. IGDB data, used under IGDB's terms for testing only. v1.49: \"queries\" holds exact /v4/games request bodies of IgdbCatalog.series (Silent Hill 4, Silent Hill 2, the 2024 remake, Half-Life 2, Return of the Obra Dinn, Outer Wilds), recorded live 2026-12-10. v1.50: external_games answers for Steam 524220/220/2124490/653530/400 and NieR / Portal series recorded live 2026-12-11; Steam 999001 (two unrelated games) and 999002 (an edition folding into its game) are made up for the ambiguous / version_parent rules.",
  "search": {
   "Silent Hill 2": [
    {
@@ -3455,6 +3455,1154 @@
     "slug": "outer-wilds-echoes-of-the-eye",
     "url": "https://www.igdb.com/games/outer-wilds-echoes-of-the-eye",
     "game_type": 2
+   }
+  ],
+  "fields game,uid,external_game_source; where external_game_source = 1 & uid = \"524220\"; limit 20;": [
+   {
+    "id": 3176,
+    "game": 11208,
+    "uid": "524220",
+    "external_game_source": 1
+   }
+  ],
+  "fields id,name,first_release_date,game_type,version_parent; where id = (11208); limit 20;": [
+   {
+    "id": 11208,
+    "first_release_date": 1487808000,
+    "name": "NieR:Automata",
+    "game_type": 0
+   }
+  ],
+  "fields game,uid,external_game_source; where external_game_source = 1 & uid = \"220\"; limit 20;": [
+   {
+    "id": 15164,
+    "game": 233,
+    "uid": "220",
+    "external_game_source": 1
+   }
+  ],
+  "fields id,name,first_release_date,game_type,version_parent; where id = (233); limit 20;": [
+   {
+    "id": 233,
+    "first_release_date": 1100563200,
+    "name": "Half-Life 2",
+    "game_type": 0
+   }
+  ],
+  "fields game,uid,external_game_source; where external_game_source = 1 & uid = \"2124490\"; limit 20;": [
+   {
+    "id": 2615213,
+    "game": 222341,
+    "uid": "2124490",
+    "external_game_source": 1
+   }
+  ],
+  "fields id,name,first_release_date,game_type,version_parent; where id = (222341); limit 20;": [
+   {
+    "id": 222341,
+    "first_release_date": 1728345600,
+    "name": "Silent Hill 2",
+    "game_type": 8
+   }
+  ],
+  "fields game,uid,external_game_source; where external_game_source = 1 & uid = \"653530\"; limit 20;": [
+   {
+    "id": 1601063,
+    "game": 9643,
+    "uid": "653530",
+    "external_game_source": 1
+   }
+  ],
+  "fields id,name,first_release_date,game_type,version_parent; where id = (9643); limit 20;": [
+   {
+    "id": 9643,
+    "first_release_date": 1539820800,
+    "name": "Return of the Obra Dinn",
+    "game_type": 0
+   }
+  ],
+  "fields game,uid,external_game_source; where external_game_source = 1 & uid = \"400\"; limit 20;": [
+   {
+    "id": 15156,
+    "game": 71,
+    "uid": "400",
+    "external_game_source": 1
+   }
+  ],
+  "fields id,name,first_release_date,game_type,version_parent; where id = (71); limit 20;": [
+   {
+    "id": 71,
+    "first_release_date": 1191974400,
+    "name": "Portal",
+    "game_type": 0
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid,collections.name; where id = 11208; limit 1;": [
+   {
+    "id": 11208,
+    "cover": {
+     "id": 266131,
+     "image_id": "co5pcj"
+    },
+    "external_games": [
+     {
+      "id": 189372,
+      "uid": "UCIISf_IjC2DH1SC_eMaMzDg",
+      "external_game_source": 10
+     },
+     {
+      "id": 281219,
+      "uid": "494162",
+      "external_game_source": 14
+     },
+     {
+      "id": 111198,
+      "uid": "49998",
+      "external_game_source": 3
+     },
+     {
+      "id": 2172447,
+      "uid": "217551",
+      "external_game_source": 36
+     },
+     {
+      "id": 3176,
+      "uid": "524220",
+      "external_game_source": 1
+     },
+     {
+      "id": 1938271,
+      "uid": "B06XXPT34R",
+      "external_game_source": 20
+     },
+     {
+      "id": 1929693,
+      "uid": "B017S3OPZM",
+      "external_game_source": 20
+     },
+     {
+      "id": 1931673,
+      "uid": "B071QWGHFX",
+      "external_game_source": 20
+     },
+     {
+      "id": 3225772,
+      "uid": "B01I1KM0PS",
+      "external_game_source": 20
+     },
+     {
+      "id": 1936199,
+      "uid": "B06XPKL8GS",
+      "external_game_source": 20
+     },
+     {
+      "id": 1934591,
+      "uid": "B01LYS572Y",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1487808000,
+    "name": "NieR:Automata",
+    "platforms": [
+     {
+      "id": 48,
+      "abbreviation": "PS4",
+      "name": "PlayStation 4"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 49,
+      "abbreviation": "XONE",
+      "name": "Xbox One"
+     }
+    ],
+    "slug": "nier-automata",
+    "url": "https://www.igdb.com/games/nier-automata",
+    "collections": [
+     {
+      "id": 6085,
+      "name": "NieR"
+     }
+    ],
+    "game_type": 0
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid; where collections = (6085) & version_parent = null; sort first_release_date asc; limit 200;": [
+   {
+    "id": 7120,
+    "cover": {
+     "id": 499371,
+     "image_id": "coapbf"
+    },
+    "external_games": [
+     {
+      "id": 246639,
+      "uid": "24034",
+      "external_game_source": 14
+     },
+     {
+      "id": 132946,
+      "uid": "26596",
+      "external_game_source": 3
+     },
+     {
+      "id": 213948,
+      "uid": "xbox36066acd000-77fe-1000-9115-d802535107e8",
+      "external_game_source": 11
+     },
+     {
+      "id": 2161608,
+      "uid": "66acd000-77fe-1000-9115-d802535107e8",
+      "external_game_source": 31
+     }
+    ],
+    "first_release_date": 1271894400,
+    "name": "Nier",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     },
+     {
+      "id": 49,
+      "abbreviation": "XONE",
+      "name": "Xbox One"
+     }
+    ],
+    "slug": "nier",
+    "url": "https://www.igdb.com/games/nier",
+    "game_type": 0
+   },
+   {
+    "id": 80468,
+    "cover": {
+     "id": 511572,
+     "image_id": "coayqc"
+    },
+    "external_games": [
+     {
+      "id": 284249,
+      "uid": "26739",
+      "external_game_source": 14
+     },
+     {
+      "id": 130120,
+      "uid": "29650",
+      "external_game_source": 3
+     },
+     {
+      "id": 1933112,
+      "uid": "B004LVO474",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1271894400,
+    "name": "Nier Replicant",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     }
+    ],
+    "slug": "nier-replicant",
+    "url": "https://www.igdb.com/games/nier-replicant",
+    "remasters": [
+     131999
+    ],
+    "game_type": 0
+   },
+   {
+    "id": 27981,
+    "cover": {
+     "id": 132797,
+     "image_id": "co2ugt"
+    },
+    "first_release_date": 1273536000,
+    "name": "Nier: The World of Recycled Vessel",
+    "parent_game": 7120,
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "nier-the-world-of-recycled-vessel",
+    "url": "https://www.igdb.com/games/nier-the-world-of-recycled-vessel",
+    "game_type": 1
+   },
+   {
+    "id": 11208,
+    "cover": {
+     "id": 266131,
+     "image_id": "co5pcj"
+    },
+    "external_games": [
+     {
+      "id": 189372,
+      "uid": "UCIISf_IjC2DH1SC_eMaMzDg",
+      "external_game_source": 10
+     },
+     {
+      "id": 281219,
+      "uid": "494162",
+      "external_game_source": 14
+     },
+     {
+      "id": 111198,
+      "uid": "49998",
+      "external_game_source": 3
+     },
+     {
+      "id": 2172447,
+      "uid": "217551",
+      "external_game_source": 36
+     },
+     {
+      "id": 3176,
+      "uid": "524220",
+      "external_game_source": 1
+     },
+     {
+      "id": 1938271,
+      "uid": "B06XXPT34R",
+      "external_game_source": 20
+     },
+     {
+      "id": 1929693,
+      "uid": "B017S3OPZM",
+      "external_game_source": 20
+     },
+     {
+      "id": 1931673,
+      "uid": "B071QWGHFX",
+      "external_game_source": 20
+     },
+     {
+      "id": 3225772,
+      "uid": "B01I1KM0PS",
+      "external_game_source": 20
+     },
+     {
+      "id": 1936199,
+      "uid": "B06XPKL8GS",
+      "external_game_source": 20
+     },
+     {
+      "id": 1934591,
+      "uid": "B01LYS572Y",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1487808000,
+    "name": "NieR:Automata",
+    "platforms": [
+     {
+      "id": 48,
+      "abbreviation": "PS4",
+      "name": "PlayStation 4"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 49,
+      "abbreviation": "XONE",
+      "name": "Xbox One"
+     }
+    ],
+    "slug": "nier-automata",
+    "url": "https://www.igdb.com/games/nier-automata",
+    "game_type": 0
+   },
+   {
+    "id": 28180,
+    "cover": {
+     "id": 321276,
+     "image_id": "co6vwc"
+    },
+    "external_games": [
+     {
+      "id": 2020289,
+      "uid": "580600",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1493683200,
+    "name": "Nier: Automata - 3C3C1D119440927",
+    "parent_game": 11208,
+    "platforms": [
+     {
+      "id": 48,
+      "abbreviation": "PS4",
+      "name": "PlayStation 4"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     }
+    ],
+    "slug": "nier-automata-3c3c1d119440927",
+    "url": "https://www.igdb.com/games/nier-automata-3c3c1d119440927",
+    "game_type": 1
+   },
+   {
+    "id": 132005,
+    "cover": {
+     "id": 341644,
+     "image_id": "co7bm4"
+    },
+    "external_games": [
+     {
+      "id": 1918276,
+      "uid": "516936",
+      "external_game_source": 14
+     },
+     {
+      "id": 1864506,
+      "uid": "77811",
+      "external_game_source": 3
+     }
+    ],
+    "first_release_date": 1613606400,
+    "name": "Nier Reincarnation",
+    "platforms": [
+     {
+      "id": 34,
+      "abbreviation": "Android",
+      "name": "Android"
+     },
+     {
+      "id": 39,
+      "abbreviation": "iOS",
+      "name": "iOS"
+     }
+    ],
+    "slug": "nier-reincarnation",
+    "url": "https://www.igdb.com/games/nier-reincarnation",
+    "game_status": {
+     "id": 5,
+     "status": "Offline"
+    },
+    "game_type": 0
+   },
+   {
+    "id": 131999,
+    "cover": {
+     "id": 255335,
+     "image_id": "co5h0n"
+    },
+    "external_games": [
+     {
+      "id": 1979521,
+      "uid": "1707112873",
+      "external_game_source": 14
+     },
+     {
+      "id": 2176244,
+      "uid": "10000272",
+      "external_game_source": 36
+     },
+     {
+      "id": 2082858,
+      "uid": "9NMBK4V30XJR",
+      "external_game_source": 11
+     },
+     {
+      "id": 2011206,
+      "uid": "1113560",
+      "external_game_source": 1
+     },
+     {
+      "id": 2725725,
+      "uid": "B08K265NX3",
+      "external_game_source": 20
+     },
+     {
+      "id": 3225725,
+      "uid": "B08P5XMDFF",
+      "external_game_source": 20
+     },
+     {
+      "id": 2873879,
+      "uid": "B08M14H3GV",
+      "external_game_source": 20
+     },
+     {
+      "id": 2685671,
+      "uid": "B08KDC7T7R",
+      "external_game_source": 20
+     },
+     {
+      "id": 1942533,
+      "uid": "B08K23KTJC",
+      "external_game_source": 20
+     },
+     {
+      "id": 1942576,
+      "uid": "B08K265NX3",
+      "external_game_source": 20
+     },
+     {
+      "id": 2747891,
+      "uid": "B08K265NX3",
+      "external_game_source": 20
+     },
+     {
+      "id": 1942338,
+      "uid": "B08HLXNJQB",
+      "external_game_source": 20
+     },
+     {
+      "id": 1943099,
+      "uid": "B08LPSD4YN",
+      "external_game_source": 20
+     },
+     {
+      "id": 2010996,
+      "uid": "B08K3SJ4G7",
+      "external_game_source": 20
+     },
+     {
+      "id": 1942187,
+      "uid": "B08HLXFHWB",
+      "external_game_source": 20
+     },
+     {
+      "id": 1942132,
+      "uid": "B08K3STLH9",
+      "external_game_source": 20
+     },
+     {
+      "id": 2010997,
+      "uid": "B08K3SJ4G7",
+      "external_game_source": 20
+     },
+     {
+      "id": 2410970,
+      "uid": "B08WJHWTST",
+      "external_game_source": 20
+     },
+     {
+      "id": 3220075,
+      "uid": "B08P5Y48YV",
+      "external_game_source": 20
+     },
+     {
+      "id": 2061113,
+      "uid": "B08K3STLH9",
+      "external_game_source": 20
+     },
+     {
+      "id": 2533834,
+      "uid": "B08K3SJ4G7",
+      "external_game_source": 20
+     },
+     {
+      "id": 2002025,
+      "uid": "B08WJHWTST",
+      "external_game_source": 20
+     },
+     {
+      "id": 1941572,
+      "uid": "B08KD2KD1F",
+      "external_game_source": 20
+     },
+     {
+      "id": 1941957,
+      "uid": "B08K3SJ4G7",
+      "external_game_source": 20
+     },
+     {
+      "id": 2001621,
+      "uid": "B08WJKX5V6",
+      "external_game_source": 20
+     },
+     {
+      "id": 1941816,
+      "uid": "B08KD4BMDR",
+      "external_game_source": 20
+     },
+     {
+      "id": 1941675,
+      "uid": "B08KDC7T7R",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1619136000,
+    "name": "Nier Replicant ver.1.22474487139...",
+    "parent_game": 80468,
+    "platforms": [
+     {
+      "id": 48,
+      "abbreviation": "PS4",
+      "name": "PlayStation 4"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 49,
+      "abbreviation": "XONE",
+      "name": "Xbox One"
+     }
+    ],
+    "slug": "nier-replicant-ver-dot-1-22474487139-dot-dot-dot",
+    "url": "https://www.igdb.com/games/nier-replicant-ver-dot-1-22474487139-dot-dot-dot",
+    "game_type": 9
+   },
+   {
+    "id": 259657,
+    "cover": {
+     "id": 320752,
+     "image_id": "co6vhs"
+    },
+    "first_release_date": 1634688000,
+    "name": "Nier Reincarnation: The Sun and the Moon",
+    "parent_game": 132005,
+    "platforms": [
+     {
+      "id": 34,
+      "abbreviation": "Android",
+      "name": "Android"
+     },
+     {
+      "id": 39,
+      "abbreviation": "iOS",
+      "name": "iOS"
+     }
+    ],
+    "slug": "nier-reincarnation-the-sun-and-the-moon",
+    "url": "https://www.igdb.com/games/nier-reincarnation-the-sun-and-the-moon",
+    "game_type": 14
+   },
+   {
+    "id": 259669,
+    "cover": {
+     "id": 372503,
+     "image_id": "co7zfb"
+    },
+    "first_release_date": 1684368000,
+    "name": "Nier Reincarnation: The People and the World",
+    "parent_game": 132005,
+    "platforms": [
+     {
+      "id": 34,
+      "abbreviation": "Android",
+      "name": "Android"
+     },
+     {
+      "id": 39,
+      "abbreviation": "iOS",
+      "name": "iOS"
+     }
+    ],
+    "slug": "nier-reincarnation-the-people-and-the-world",
+    "url": "https://www.igdb.com/games/nier-reincarnation-the-people-and-the-world",
+    "game_type": 14
+   },
+   {
+    "id": 391942,
+    "name": "Untitled NieR:Automata Project",
+    "slug": "untitled-nier-automata-project",
+    "url": "https://www.igdb.com/games/untitled-nier-automata-project",
+    "game_status": {
+     "id": 7,
+     "status": "Rumored"
+    },
+    "game_type": 0
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid,collections.name; where id = 71; limit 1;": [
+   {
+    "id": 71,
+    "cover": {
+     "id": 510841,
+     "image_id": "coay61"
+    },
+    "external_games": [
+     {
+      "id": 188776,
+      "uid": "UC0PtkSAmXZC8SajVw5-hl-A",
+      "external_game_source": 10
+     },
+     {
+      "id": 245612,
+      "uid": "6187",
+      "external_game_source": 14
+     },
+     {
+      "id": 137813,
+      "uid": "21170",
+      "external_game_source": 3
+     },
+     {
+      "id": 15156,
+      "uid": "400",
+      "external_game_source": 1
+     },
+     {
+      "id": 13860,
+      "uid": "52003",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1191974400,
+    "name": "Portal",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 34,
+      "abbreviation": "Android",
+      "name": "Android"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     },
+     {
+      "id": 130,
+      "abbreviation": "Switch",
+      "name": "Nintendo Switch"
+     }
+    ],
+    "slug": "portal",
+    "url": "https://www.igdb.com/games/portal",
+    "expanded_games": [
+     21798
+    ],
+    "collections": [
+     {
+      "id": 87,
+      "name": "Portal"
+     }
+    ],
+    "game_type": 0
+   }
+  ],
+  "fields id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,external_games.external_game_source,external_games.uid; where collections = (87) & version_parent = null; sort first_release_date asc; limit 200;": [
+   {
+    "id": 71,
+    "cover": {
+     "id": 510841,
+     "image_id": "coay61"
+    },
+    "external_games": [
+     {
+      "id": 188776,
+      "uid": "UC0PtkSAmXZC8SajVw5-hl-A",
+      "external_game_source": 10
+     },
+     {
+      "id": 245612,
+      "uid": "6187",
+      "external_game_source": 14
+     },
+     {
+      "id": 137813,
+      "uid": "21170",
+      "external_game_source": 3
+     },
+     {
+      "id": 15156,
+      "uid": "400",
+      "external_game_source": 1
+     },
+     {
+      "id": 13860,
+      "uid": "52003",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1191974400,
+    "name": "Portal",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 34,
+      "abbreviation": "Android",
+      "name": "Android"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     },
+     {
+      "id": 130,
+      "abbreviation": "Switch",
+      "name": "Nintendo Switch"
+     }
+    ],
+    "slug": "portal",
+    "url": "https://www.igdb.com/games/portal",
+    "expanded_games": [
+     21798
+    ],
+    "game_type": 0
+   },
+   {
+    "id": 339,
+    "cover": {
+     "id": 137915,
+     "image_id": "co2yez"
+    },
+    "external_games": [
+     {
+      "id": 140882,
+      "uid": "17729",
+      "external_game_source": 3
+     },
+     {
+      "id": 214249,
+      "uid": "xbox36066acd000-77fe-1000-9115-d8024541080f",
+      "external_game_source": 11
+     },
+     {
+      "id": 2162165,
+      "uid": "66acd000-77fe-1000-9115-d8024541080f",
+      "external_game_source": 31
+     },
+     {
+      "id": 3232882,
+      "uid": "B000PE0HBI",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1191974400,
+    "name": "The Orange Box",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "the-orange-box",
+    "url": "https://www.igdb.com/games/the-orange-box",
+    "game_type": 3
+   },
+   {
+    "id": 21798,
+    "cover": {
+     "id": 487511,
+     "image_id": "coag5z"
+    },
+    "external_games": [
+     {
+      "id": 246606,
+      "uid": "19316",
+      "external_game_source": 14
+     },
+     {
+      "id": 137815,
+      "uid": "21169",
+      "external_game_source": 3
+     },
+     {
+      "id": 2081847,
+      "uid": "BR30GBNH63F9",
+      "external_game_source": 11
+     },
+     {
+      "id": 2161691,
+      "uid": "66acd000-77fe-1000-9115-d80258410960",
+      "external_game_source": 31
+     }
+    ],
+    "first_release_date": 1224633600,
+    "name": "Portal: Still Alive",
+    "parent_game": 71,
+    "platforms": [
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "portal-still-alive",
+    "url": "https://www.igdb.com/games/portal-still-alive",
+    "game_type": 10
+   },
+   {
+    "id": 72,
+    "cover": {
+     "id": 82660,
+     "image_id": "co1rs4"
+    },
+    "external_games": [
+     {
+      "id": 189642,
+      "uid": "UCnj3zKNoYGZLWzFAo-bB3BQ",
+      "external_game_source": 10
+     },
+     {
+      "id": 245334,
+      "uid": "19731",
+      "external_game_source": 14
+     },
+     {
+      "id": 137388,
+      "uid": "21662",
+      "external_game_source": 3
+     },
+     {
+      "id": 2082680,
+      "uid": "BT2B17V20D1P",
+      "external_game_source": 11
+     },
+     {
+      "id": 214010,
+      "uid": "xbox36066acd000-77fe-1000-9115-d80245410912",
+      "external_game_source": 11
+     },
+     {
+      "id": 15150,
+      "uid": "620",
+      "external_game_source": 1
+     },
+     {
+      "id": 2161690,
+      "uid": "66acd000-77fe-1000-9115-d80245410912",
+      "external_game_source": 31
+     },
+     {
+      "id": 1931953,
+      "uid": "B003O6E3C8",
+      "external_game_source": 20
+     },
+     {
+      "id": 1929756,
+      "uid": "B004IEA4QE",
+      "external_game_source": 20
+     }
+    ],
+    "first_release_date": 1303084800,
+    "name": "Portal 2",
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 3,
+      "abbreviation": "Linux",
+      "name": "Linux"
+     },
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     },
+     {
+      "id": 14,
+      "abbreviation": "Mac",
+      "name": "Mac"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     },
+     {
+      "id": 130,
+      "abbreviation": "Switch",
+      "name": "Nintendo Switch"
+     }
+    ],
+    "slug": "portal-2",
+    "url": "https://www.igdb.com/games/portal-2",
+    "game_type": 0
+   },
+   {
+    "id": 114140,
+    "cover": {
+     "id": 330019,
+     "image_id": "co72n7"
+    },
+    "first_release_date": 1317686400,
+    "name": "Portal 2: Peer Review",
+    "parent_game": 72,
+    "platforms": [
+     {
+      "id": 9,
+      "abbreviation": "PS3",
+      "name": "PlayStation 3"
+     },
+     {
+      "id": 12,
+      "abbreviation": "X360",
+      "name": "Xbox 360"
+     }
+    ],
+    "slug": "portal-2-peer-review",
+    "url": "https://www.igdb.com/games/portal-2-peer-review",
+    "game_type": 1
+   },
+   {
+    "id": 218277,
+    "cover": {
+     "id": 247895,
+     "image_id": "co5b9z"
+    },
+    "external_games": [
+     {
+      "id": 2592855,
+      "uid": "2012840",
+      "external_game_source": 1
+     }
+    ],
+    "first_release_date": 1670457600,
+    "name": "Portal with RTX",
+    "parent_game": 71,
+    "platforms": [
+     {
+      "id": 6,
+      "abbreviation": "PC",
+      "name": "PC (Microsoft Windows)"
+     }
+    ],
+    "slug": "portal-with-rtx",
+    "url": "https://www.igdb.com/games/portal-with-rtx",
+    "game_type": 1
+   }
+  ],
+  "fields game,uid,external_game_source; where external_game_source = 1 & uid = \"999001\"; limit 20;": [
+   {
+    "id": 1,
+    "game": 990001,
+    "uid": "999001",
+    "external_game_source": 1
+   },
+   {
+    "id": 2,
+    "game": 990002,
+    "uid": "999001",
+    "external_game_source": 1
+   }
+  ],
+  "fields id,name,first_release_date,game_type,version_parent; where id = (990001,990002); limit 20;": [
+   {
+    "id": 990001,
+    "name": "Test Game A",
+    "first_release_date": 1500000000,
+    "game_type": 0
+   },
+   {
+    "id": 990002,
+    "name": "Test Game B",
+    "first_release_date": 1600000000,
+    "game_type": 3
+   }
+  ],
+  "fields game,uid,external_game_source; where external_game_source = 1 & uid = \"999002\"; limit 20;": [
+   {
+    "id": 3,
+    "game": 990010,
+    "uid": "999002",
+    "external_game_source": 1
+   },
+   {
+    "id": 4,
+    "game": 990011,
+    "uid": "999002",
+    "external_game_source": 1
+   }
+  ],
+  "fields id,name,first_release_date,game_type,version_parent; where id = (990010,990011); limit 20;": [
+   {
+    "id": 990010,
+    "name": "Test Game C",
+    "first_release_date": 1500000000,
+    "game_type": 0
+   },
+   {
+    "id": 990011,
+    "name": "Test Game C: Deluxe",
+    "first_release_date": 1500000000,
+    "game_type": 0,
+    "version_parent": 990010
    }
   ]
  }

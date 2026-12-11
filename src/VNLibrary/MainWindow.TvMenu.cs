@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Threading;
 using VNLibrary.Core;
 using VNLibrary.Core.Models;
@@ -106,6 +106,7 @@ public partial class MainWindow
         {
             new(null, false, "Artwork", false, "", () => { }) { Heading = true },
             new(null, false, "Change artwork…", false, "Change artwork", () => { EditEntry(vm, EditSection.Artwork); ReturnToTvMenu(() => OpenTvGameMore(vm, anchor, part, rowId, "artwork"), "Artwork"); }) { Glyph = "", Key = "artwork" },
+            new(null, false, "Find a background…", false, "Find a background", () => OpenBgFind(vm, anchor, () => OpenTvGameMore(vm, anchor, part, rowId, "findbg"))) { Glyph = MenuGlyphs.Search, Key = "findbg", Note = "Large wallpapers", Opens = true }, // v1.50
             new(null, false, vm.IsPinned ? "Unpin from top" : "Pin to top", false, vm.IsPinned ? "Unpin from top" : "Pin to top", () => TogglePin(vm)) { Glyph = vm.IsPinned ? "" : "", Key = "pin" },
             new(null, false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", () => ToggleFavorite(vm))
                 { Glyph = vm.IsFavorite ? "" : "", Key = "fav" },

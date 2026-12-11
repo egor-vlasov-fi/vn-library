@@ -1,4 +1,4 @@
-﻿<Window x:Class="VNLibrary.MainWindow"
+<Window x:Class="VNLibrary.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:svc="clr-namespace:VNLibrary.Services"
@@ -834,7 +834,7 @@
         <!-- v1.34 the selected thumbnail is outlined as a whole (the short accent bar under it is gone); focus adds the usual ring -->
         <DataTemplate x:Key="TvGalleryThumb">
             <Grid Margin="0,0,16,0">
-                <Button Tag="dshot" Style="{DynamicResource TvFrame}" Click="TvDetailsShot_Click" Width="240" Height="135" AutomationProperties.Name="{Binding Name}">
+                <Button x:Name="Thumb" Tag="dshot" Style="{DynamicResource TvShotFrame}" Click="TvDetailsShot_Click" Width="240" Height="135" AutomationProperties.Name="{Binding Name}">
                     <Grid>
                         <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="22" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#4DFFFFFF" />
                         <Image Source="{Binding Image}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
@@ -844,9 +844,13 @@
                         </Border>
                     </Grid>
                 </Button>
-                <Border Margin="-3" CornerRadius="9" BorderThickness="3" BorderBrush="{DynamicResource AccentBrush}" IsHitTestVisible="False"
+                <Border x:Name="Cur" Margin="-3" CornerRadius="9" BorderThickness="2.5" BorderBrush="{DynamicResource AccentBrush}" Opacity="0.85" IsHitTestVisible="False"
                         Visibility="{Binding IsCurrent, Converter={StaticResource BoolVis}}" />
             </Grid>
+            <!-- v1.50 the current frame's subtle outline steps aside while the thumbnail has focus (one white ring, never two) -->
+            <DataTemplate.Triggers>
+                <Trigger SourceName="Thumb" Property="IsFocused" Value="True"><Setter TargetName="Cur" Property="Opacity" Value="0" /></Trigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
         <Style x:Key="TvFrame" TargetType="Button">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -930,6 +934,34 @@
                             <Trigger Property="IsFocused" Value="True">
                                 <Setter TargetName="Ring" Property="Opacity" Value="1" />
                                 <Setter TargetName="Edge" Property="Opacity" Value="0" />
+                                <!-- v1.50 never two outlines on one tile: focus shows only the white ring -->
+                                <Setter TargetName="Sel" Property="Opacity" Value="0" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- v1.50 a screenshot thumbnail (VN Details strip and gallery): focus is one white ring (no accent ring + inner line) -->
+        <Style x:Key="TvShotFrame" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border CornerRadius="8" Background="#000000" Margin="0,5,0,-8" Opacity="0.22" IsHitTestVisible="False" />
+                            <Border x:Name="Bd" CornerRadius="6" Background="{DynamicResource T_B30E0A0B}" c:RoundClip.Radius="6">
+                                <ContentPresenter />
+                            </Border>
+                            <Border x:Name="Edge" CornerRadius="6" BorderBrush="{DynamicResource T_40F4ECE7}" BorderThickness="1" IsHitTestVisible="False" />
+                            <Border x:Name="Ring" Margin="-6" CornerRadius="11" BorderThickness="4" BorderBrush="White" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource T_8CF4ECE7}" /></Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Edge" Property="Opacity" Value="0" />
+                                <Setter TargetName="Ring" Property="Opacity" Value="1" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -3070,10 +3102,10 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Border x:Name="TvDetailsPoster" Width="104" Height="156" Margin="0,8,24,0" VerticalAlignment="Top" CornerRadius="10" ClipToBounds="True"
+                                <Border x:Name="TvDetailsPoster" Width="104" Margin="0,8,24,0" VerticalAlignment="Top" CornerRadius="10" ClipToBounds="True"
                                         Background="#33FFFFFF" BorderBrush="#40FFFFFF" BorderThickness="1" AutomationProperties.Name="Poster"
                                         Visibility="{Binding HasRealCover, Converter={StaticResource BoolVis}}">
-                                    <Image Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    <Image Source="{Binding Cover}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
                                 </Border>
                                 <StackPanel Grid.Column="1">
                                     <TextBlock x:Name="TvDetailsTitle" Text="{Binding Title}" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="64" LineHeight="70"
@@ -3221,7 +3253,7 @@
                                             </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Button Tag="dshot" Style="{StaticResource TvFrame}" Click="TvDetailsShot_Click" Width="360" Height="203" Margin="0,0,20,0"
+                                                    <Button Tag="dshot" Style="{StaticResource TvShotFrame}" Click="TvDetailsShot_Click" Width="360" Height="203" Margin="0,0,20,0"
                                                             AutomationProperties.Name="{Binding Name}">
                                                         <Grid>
                                                             <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="26" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#4DFFFFFF" />
@@ -3267,7 +3299,7 @@
                 </Grid>
 
                 <!-- Footer: the buttons that work for what has focus, and the latest status -->
-                <Border Grid.Row="2" Margin="72,6,72,30" Padding="22,0" Height="58" CornerRadius="16" Background="{DynamicResource T_E6150F11}"
+                <Border x:Name="TvFooter" Grid.Row="2" Margin="72,6,72,30" Padding="22,0" Height="58" CornerRadius="16" Background="{DynamicResource T_E6150F11}"
                         BorderBrush="{DynamicResource T_1FF2A488}" BorderThickness="1">
                     <Grid>
                         <Grid.ColumnDefinitions>

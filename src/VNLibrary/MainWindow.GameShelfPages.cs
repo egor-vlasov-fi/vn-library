@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -124,6 +124,7 @@ public partial class MainWindow
         _gsTab = null;
         _gsFromProfile = false;
         if (_gsRoot is not null) _gsRoot.Visibility = Visibility.Collapsed;
+        GsArtRelease("page closed"); // v1.50
     }
 
     private GsCard? GsFocusedCard() => (PadNavigator.FocusOf(this) as FrameworkElement)?.DataContext as GsCard;
@@ -147,7 +148,7 @@ public partial class MainWindow
             {
                 var entry = GameShelfRules.EntryFor(w, GameVms.Select(v => v.Model), AllGameMeta);
                 var card = GsCardFor(w.Id, w.Title, w.Year, w.Note, w.CoverUrl, null, w.CoverFile);
-                card.Badge = entry is Guid eg && SteamViewGame(eg) is { Installed: false } ? "On Steam" : entry is not null ? "Installed" : w.Origin == "phone" ? "From phone" : null; // v1.48
+                card.Badge = entry is Guid eg && SteamViewGame(eg) is { Installed: false } ? "On Steam" : entry is Guid ng && GameVms.FirstOrDefault(v => v.Id == ng) is { } nvm && HasNoLaunch(nvm.Model) ? "In Library" : entry is not null ? "Installed" : w.Origin == "phone" ? "From phone" : null; // v1.48
                 _gsGrid.Children.Add(BuildGsCard(card));
             }
         }
@@ -264,8 +265,10 @@ public partial class MainWindow
         // v1.48 a portrait cover fills the tile edge to edge (proportions kept: a sliver may be cropped); wide art shows whole, its top
         // and bottom colours carried up and down the tile, the picture's own edges fading into them (no seam, no dark strips)
         var fill = new Border { IsHitTestVisible = false };
-        var cover = new Image { Stretch = Stretch.UniformToFill };
+        // v1.50 centred: a stretched Image with UniformToFill is cropped from its top-left (GTA V's logo lost its right end)
+        var cover = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(cover, BitmapScalingMode.HighQuality);
+        face.ClipToBounds = true;
         void Place()
         {
             cover.Source = c.Cover;
@@ -297,7 +300,7 @@ public partial class MainWindow
         AutomationProperties.SetName(b, $"{c.Title}{(c.Year is int y ? $", {y}" : "")}{(c.Spoken is { } sp ? $", {sp}" : "")}{(c.Badge is { } bd ? $", {bd}" : "")}");
         if (open is not null) b.Click += (_, _) => open(c, b); else b.Click += (_, _) => OpenGsDetailsForCard(c, b, "poster");
         if (focused is not null) b.GotFocus += (_, _) => { focused(c, b); QueueTvHints(); };
-        else b.GotFocus += (_, _) => { if (_gsTab is { } t) _gsFocusId[t] = c.Id; GsRevealCard(b); QueueTvHints(); };
+        else b.GotFocus += (_, _) => { if (_gsTab is { } t) _gsFocusId[t] = c.Id; GsRevealCard(b); GsArtFollow(c); QueueTvHints(); }; // v1.50 the background follows
         var title = new TextBlock { Text = c.Title, FontSize = 19, Margin = new Thickness(-8, 10, -8, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, IsHitTestVisible = false, ToolTip = c.Title };
         title.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
         var line = new TextBlock { Text = c.Line, FontSize = 16, Margin = new Thickness(-8, 2, -8, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, IsHitTestVisible = false };
@@ -468,12 +471,14 @@ public partial class MainWindow
         var saved = GameWant(c.Id) is not null;
         var entry = GameEntryFor(c.Id) ?? c.Hit?.AlsoIds.Select(GameEntryFor).FirstOrDefault(x => x is not null);
         var rows = new List<SheetRow>();
-        if (entry is not null) rows.Add(new(null, false, "Play", false, $"Play {entry.Title}", () => Launch(entry, "Game Shelf poster menu")) { Glyph = MenuGlyphs.Play, Primary = true, Key = "play" });
+        if (entry is not null && HasNoLaunch(entry.Model)) rows.Add(new(null, false, "Link a local copy…", false, $"Link a local copy of {entry.Title}", () => GsLinkLocalCopy(entry, "poster menu")) { Glyph = MenuGlyphs.LinkLocal, Primary = true, Note = "In Library · no executable yet", Key = "link" }); // v1.50
+        else if (entry is not null) rows.Add(new(null, false, "Play", false, $"Play {entry.Title}", () => Launch(entry, "Game Shelf poster menu")) { Glyph = MenuGlyphs.Play, Primary = true, Key = "play" });
         rows.Add(new(null, false, "Details", false, $"Details of {c.Title}", () => OpenGsDetailsForCard(c, anchor, "poster menu")) { Glyph = MenuGlyphs.Details, Primary = entry is null, Key = "details" });
         rows.Add(saved
             ? new SheetRow(null, false, "Remove from Want to play", false, $"Remove {c.Title} from Want to play", () => { RemoveWantGame(c.Id, "poster menu"); RebuildGsKeepFocus(); }) { Glyph = MenuGlyphs.Remove, Key = "save" }
             : new SheetRow(null, false, "Save to Want to play", false, $"Save {c.Title} to Want to play", () => { _ = SaveWantFromCard(c); }) { Glyph = MenuGlyphs.Save, Key = "save" });
         if (entry is null) rows.Add(new(null, false, "Link a local copy…", false, $"Link a local copy of {c.Title}", () => _ = GsLinkExecutable(c.Id, c.Hit, "poster menu")) { Glyph = MenuGlyphs.LinkLocal, Note = "Choose its executable", Key = "link" });
+        if (entry is null && saved) rows.Add(new(null, false, "Add to Library", false, $"Add {c.Title} to Library", () => _ = AddWantToLibrary(c.Id, "poster menu").ContinueWith(_ => RebuildGsKeepFocus(), TaskScheduler.FromCurrentSynchronizationContext())) { Glyph = "", Note = "No executable needed", Key = "addlib" }); // v1.50
         OpenTvSheet(c.Label, c.Note ?? "", rows, anchor, "game poster");
     }
 

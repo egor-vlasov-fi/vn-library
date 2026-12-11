@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -495,9 +495,10 @@ public partial class MainWindow
                 RefreshTvLists("game added");
                 Dispatcher.BeginInvoke(() => OpenGsDetailsForEntry(vm, anchor, "just added"), DispatcherPriority.Loaded);
             }) { Glyph = MenuGlyphs.LinkLocal, Primary = true, Note = "Choose its executable; match it afterwards", Key = "local" },
+            new(null, false, "Add from Want to play…", false, "Add from Want to play", () => OpenGsAddFromWant(anchor)) { Glyph = "", Note = "A Library card now, the executable later", Key = "fromwant", Opens = true }, // v1.50
             new(null, false, "Search the game catalog", false, "Search the game catalog", () => { GoTvTab(TvTab.Discover, "Add › Search"); FocusGsSearch(); })
                 { Glyph = MenuGlyphs.Search, Note = "Save to Want to play, link later", Key = "search" },
-            new(null, false, "Import from Steam…", false, "Import installed Steam games", () => ImportSteamGames()) { Glyph = "", Note = "Save installed Steam games as cards", Key = "steam" },
+            new(null, false, "Import from Steam…", false, "Import installed Steam games", () => ImportSteamGames(anchor)) { Glyph = "", Note = "Save installed Steam games as cards", Key = "steam" },
             new(null, false, "Show Steam games…", false, "Show Steam games", () => OpenSteamViewSheet(_gsSteamButton ?? anchor, null)) { Glyph = "", Note = $"Installed or all owned · now {SteamShelfModeName}", Key = "steamview", Opens = true }, // v1.48
         };
         // v1.48 wide enough for each title on one line beside its hint where the screen allows (the hints wrap under the titles when not)
@@ -506,11 +507,18 @@ public partial class MainWindow
     }
 
     /// <summary>The usual Steam import, into Game Shelf; each imported game is matched to its Steam store page at once.</summary>
-    private void ImportSteamGames()
+    private void ImportSteamGames(FrameworkElement? anchor = null)
     {
+        if (_tv) { OpenTvSteamImport(anchor ?? TvRoot, null, "Game Shelf Add", GsSteamImported); return; } // v1.50 the in-app picker
         var before = _vm.Entries.Select(e => e.Id).ToHashSet();
         ImportSteam_Click(this, new RoutedEventArgs());
-        var added = _vm.Entries.Where(e => !before.Contains(e.Id) && e.Model.SteamAppId is int).ToList();
+        GsSteamImported(_vm.Entries.Where(e => !before.Contains(e.Id) && e.Model.SteamAppId is int).ToList());
+    }
+
+    /// <summary>Imported (or kept) Steam games on Game Shelf: each matched to its Steam store page, details cached for offline Details.</summary>
+    private void GsSteamImported(List<EntryViewModel> imported)
+    {
+        var added = imported.Where(e => e.Model.SteamAppId is int && string.IsNullOrEmpty(MetaOf(e.Id).CatalogId)).ToList();
         foreach (var vm in added) MetaOf(vm.Id).CatalogId = GameIds.Of(GameIds.Steam, vm.Model.SteamAppId!.Value.ToString());
         if (added.Count > 0) { SaveGameShelf("Steam import"); Log.Info($"Game Shelf: {added.Count} Steam game(s) imported and matched to their store pages"); }
         foreach (var vm in added) _ = GameInfoAsync(GameIds.Of(GameIds.Steam, vm.Model.SteamAppId!.Value.ToString())); // details cached for offline Details

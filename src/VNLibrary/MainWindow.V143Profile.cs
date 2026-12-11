@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -91,6 +91,7 @@ public partial class MainWindow
         _profTrip = null; // v1.44.2 opened again (back from a page, or from the header): any earlier route is finished
         EnsureProfilePage();
         _profRoot!.Visibility = Visibility.Visible;
+        ApplyFooterLook(_profLook); // v1.50 the whole screen, footer included, in the profile's colours from the first frame
         // v1.44 the processed background is in memory after the first time: shown at once, checked again in the background
         _profPreview = null;
         ShowProfileBackdrop(_profBgBmp, _profBgLook, fade: false);
@@ -120,6 +121,7 @@ public partial class MainWindow
         _profRoot!.BeginAnimation(OpacityProperty, null);
         _profRoot.Visibility = Visibility.Collapsed;
         _profCard!.Children.Clear();
+        ApplyFooterLook(null); // v1.50 the Library's palette again (whatever the window's theme is now)
         if (!quiet) Cue(UiCue.Back, "My Profile closed");
         Log.Info($"My Profile closed ({how}); {TvTabName(CurrentTvTab)} under it"); // v1.44.2
         if (!refocus) return;

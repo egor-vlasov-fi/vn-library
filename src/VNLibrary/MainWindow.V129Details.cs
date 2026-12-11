@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -64,6 +64,7 @@ public partial class MainWindow
         ResetReadMoreVisuals();
         TvDetailsWide.Visibility = TvDetailsCoverHost.Visibility = Visibility.Collapsed;
         TvDetailsWide.Source = null; TvDetailsCover.Source = null;
+        if (_tvDetailsUnder is not null) _tvDetailsUnder.Source = null; _tvDetailsArtAspect = null; // v1.50
         TvDetailsArtTint.Background = new SolidColorBrush(Color.FromRgb(0x1C, 0x16, 0x19));
         PrepareTvShots(vm);
         int v = ++_tvDetailsVersion;
@@ -333,8 +334,11 @@ public partial class MainWindow
     {
         double w = TvRoot.ActualWidth, h = TvRoot.ActualHeight;
         if (w <= 0 || h <= 0) return;
-        TvDetailsArtFrame.Width = w * 0.76;
+        // v1.50 wide art keeps its proportions: the frame grows to the picture's own width at full height (right-aligned), so a
+        // banner isn't cropped at the screen edge; its left part fades out under the text column instead
+        TvDetailsArtFrame.Width = Math.Clamp(_tvDetailsArtAspect is double asp ? h * asp : 0, w * 0.76, w);
         TvDetailsArtFrame.Height = h;
+        LayoutTvDetailsBand(w, h); // v1.50 very wide art (a banner): whole, across the top
         double ch = h * 0.70;
         TvDetailsCoverFrame.Height = ch;
         TvDetailsCoverFrame.Width = ch * 0.70;
@@ -347,7 +351,8 @@ public partial class MainWindow
         try { edge = Math.Clamp(TvDetailsTop.TranslatePoint(new Point(TvDetailsTop.ActualWidth, 0), TvRoot).X / w, 0.3, 0.8); } catch (InvalidOperationException) { }
         TvDetailsLeftScrim.Background = new LinearGradientBrush(new GradientStopCollection
         {
-            new(A(0.97), 0), new(A(0.93), edge * 0.72), new(A(0.80), edge), new(A(0.34), Math.Min(1, edge + 0.13)), new(A(0), Math.Min(1, edge + 0.28)),
+            // v1.50 a broader, smoother fade (no flat block ending abruptly)
+            new(A(0.96), 0), new(A(0.90), edge * 0.70), new(A(0.76), edge), new(A(0.48), Math.Min(1, edge + 0.12)), new(A(0.20), Math.Min(1, edge + 0.26)), new(A(0), Math.Min(1, edge + 0.40)),
         }, new Point(0, 0), new Point(1, 0));
         double stripTop = h * 0.66;
         if (!_tvGallery) try { stripTop = TvDetailsShotsSection.TranslatePoint(new Point(), TvRoot).Y; } catch (InvalidOperationException) { }
@@ -375,11 +380,19 @@ public partial class MainWindow
             int native = choice.Path is not null && Art.PixelSize(choice.Path) is { } px ? px.Width : 0;
             int decode = (int)Math.Min(3840, frameW);
             if (native > 0) decode = Math.Min(decode, native);
-            BitmapSource? wide = choice.Display == HeroDisplay.Wide && choice.Path is not null ? LoadCached(choice.Path, decode) : null;
+            // v1.50 a screenshot (or a picture with game UI / text) is decoded smaller and mildly blurred: a background, not a
+            // picture to read; the gallery's own frames stay sharp. Everything else keeps its full detail.
+            // a custom background smaller than a wallpaper is usually a game screenshot set as background (Tsui no Sora Remake): soft too
+            bool shot = choice.Kind == HeroArtKind.Screenshot || (choice.Kind == HeroArtKind.Background && native is > 0 and < 2400);
+            bool ui = choice.Display == HeroDisplay.Wide && choice.Path is not null && (shot || choice.Kind == HeroArtKind.Background) && Art.GameUi(choice.Path)?.HasUi == true;
+            BitmapSource? wide = choice.Display == HeroDisplay.Wide && choice.Path is not null
+                ? (shot || ui ? Art.LoadSoft(choice.Path, Math.Min(decode, 1280), ui ? 3 : 2) : LoadCached(choice.Path, decode)) : null;
+            BitmapSource? under = wide is not null ? Art.LoadSoft(choice.Path, 160, 6) : null; // fills around a picture that can't cover the frame
             string? coverPath = paths.ResolveArt(entry.EffectiveCoverFile) is { } cp && System.IO.File.Exists(cp) ? cp : null;
             BitmapSource? cover = wide is null && coverPath is not null ? Art.LoadCover(coverPath, 900) : null;
             var colors = Palette(choice.Path ?? coverPath);
-            return (Wide: wide, Framing: choice.Framing, Cover: cover, Kind: choice.Kind, Colors: colors, Ms: sw.Elapsed.TotalMilliseconds);
+            return (Wide: wide, Framing: choice.Framing, Cover: cover, Kind: choice.Kind, Colors: colors, Ms: sw.Elapsed.TotalMilliseconds, Under: under, Soft: shot || ui, Ui: ui,
+                Aspect: choice.Size.Width > 0 && choice.Size.Height > 0 ? (double?)choice.Size.Width / choice.Size.Height : null);
         }).ContinueWith(t =>
         {
             if (t.IsFaulted) { Log.Warn($"Details art for '{vm}' failed: {t.Exception?.GetBaseException().Message}"); return; }
@@ -389,8 +402,12 @@ public partial class MainWindow
             static Color Scale(Color c, double k) => Color.FromRgb((byte)(c.R * k), (byte)(c.G * k), (byte)(c.B * k));
             TvDetailsArtTint.Background = new LinearGradientBrush(new GradientStopCollection
             {
-                new(ThemeService.Map(Scale(l, 0.30)), 0), new(ThemeService.Map(Scale(m, 0.42)), 0.55), new(ThemeService.Map(Scale(rr, 0.55)), 1),
+                new(ThemeService.Map(Scale(l, 0.36)), 0), new(ThemeService.Map(Scale(m, 0.46)), 0.55), new(ThemeService.Map(Scale(rr, 0.55)), 1), // v1.50 the image's own colours behind the text
             }, 0);
+            // v1.50 explicit framing keeps the 76 % frame; automatic wide art (not a 4:3 screenshot) takes its own width
+            _tvDetailsArtAspect = r.Wide is not null && r.Framing is null && r.Kind != HeroArtKind.Screenshot ? r.Aspect : null;
+            EnsureTvDetailsUnder();
+            _tvDetailsUnder!.Source = r.Under;
             LayoutTvDetailsBackdrop(); // the theme may follow this game's artwork: the matte gradients take its ground colour
             if (r.Wide is not null)
             {
@@ -404,7 +421,7 @@ public partial class MainWindow
                 TvDetailsCoverHost.Visibility = Visibility.Visible;
             }
             if (Environment.TickCount64 > _tvDetailsSettleAt) FadeInPicture(r.Wide is not null ? TvDetailsArtFrame : TvDetailsCoverHost);
-            Log.Info($"TV Mode: details art for '{vm}': {(r.Wide is not null ? $"wide {r.Kind} {r.Wide.PixelWidth}x{r.Wide.PixelHeight}" : r.Cover is not null ? "cover (fallback, large on the right)" : "generated cover")}, decoded in {r.Ms:0} ms off the UI thread");
+            Log.Info($"TV Mode: details art for '{vm}': {(r.Wide is not null ? $"wide {r.Kind} {r.Wide.PixelWidth}x{r.Wide.PixelHeight}{(r.Soft ? $" (mildly blurred{(r.Ui ? ", game UI" : "")})" : "")}, frame {TvDetailsArtFrame.Width * VisualTreeHelperDpi():0}px{(_tvDetailsArtAspect is null ? "" : " (own proportions)")}" : r.Cover is not null ? "cover (fallback, large on the right)" : "generated cover")}, decoded in {r.Ms:0} ms off the UI thread");
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 

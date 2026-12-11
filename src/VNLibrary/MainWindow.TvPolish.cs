@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -211,6 +211,12 @@ public partial class MainWindow
             Add("Y", "Space", "Space", () => HandleOskPad(NavCommand.Details));
             Add("≡", "Enter", "Done", () => HandleOskPad(NavCommand.Window));
             Add("B", "Esc", OskKeepsOnBack ? "Close keyboard" : "Cancel", () => HandleOskPad(NavCommand.Back));
+        }
+        else if (BgResultsOpen && !TvSheetOpen) // v1.50 background search results
+        {
+            bool onHit = PadNavigator.FocusOf(this) is FrameworkElement { Tag: "bghit" };
+            Add("A", "Enter", onHit ? "Preview behind Details" : "Choose", () => HandleBgResultsPad(NavCommand.Accept));
+            Add("B", "Esc", "Back to search", () => HandleBgResultsPad(NavCommand.Back));
         }
         else if (NoteOverlay.Visibility == Visibility.Visible)
         {
@@ -442,7 +448,9 @@ public partial class MainWindow
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(padGlyph ? PadGlyph(glyph) : KeyGlyph(glyph));
-        row.Children.Add(new TextBlock { Text = text, FontSize = 20, Margin = new Thickness(12, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("TextBrush") });
+        var hintText = new TextBlock { Text = text, FontSize = 20, Margin = new Thickness(12, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center };
+        hintText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush"); // v1.50 follows the footer's own look (My Profile)
+        row.Children.Add(hintText);
         var b = new Border { Child = row, Margin = new Thickness(0, 0, 34, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = text };
         // Mouse: the hint does what the button does (on press: the prompts may switch to keyboard glyphs right after).
         b.MouseLeftButtonDown += (_, e) => { e.Handled = true; Dispatcher.BeginInvoke(run, DispatcherPriority.Input); };

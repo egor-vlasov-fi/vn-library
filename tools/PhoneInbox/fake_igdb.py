@@ -55,6 +55,12 @@ class FakeIgdb:
                     if owner.mode == "badcreds" or f.get("client_id") != [CLIENT] or f.get("client_secret") != [SECRET]:
                         return self._send(400, {"status": 400, "message": "invalid client secret"})
                     return self._send(200, {"access_token": TOKEN, "expires_in": 5000000, "token_type": "bearer"})
+                if self.path == "/v4/external_games":  # v1.50 Steam / GOG id → IGDB game (recorded answers, else nothing)
+                    owner.stats["external"] = owner.stats.get("external", 0) + 1
+                    owner.queries.append(body)
+                    if self.headers.get("Client-ID") != CLIENT or self.headers.get("Authorization") != f"Bearer {TOKEN}":
+                        return self._send(401, {"message": "Authorization Failure"})
+                    return self._send(200, owner.data.get("queries", {}).get(body, []))
                 if self.path == "/v4/games":
                     owner.stats["games"] += 1
                     owner.queries.append(body)

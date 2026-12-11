@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -96,6 +96,8 @@ public partial class MainWindow
         // v1.48 hint column (Add to Game Shelf): icons, titles and hints in three aligned columns, rows spaced so the focus ring has
         // room; when the card is too narrow for a title and its hint side by side, every hint goes under its title instead
         var cols = hintColumn ? SheetHintLayout(rows, width) : (Stacked: false, TitleW: 0.0);
+        // v1.50 hint-column sheets with a current choice keep a column of their own for its check mark, so the pill can't cover a hint
+        bool markColumn = hintColumn && rows.Any(x => x.Saved && !x.Heading);
         TvSheetRows.SetValue(Grid.IsSharedSizeScopeProperty, hintColumn);
         foreach (var r in rows)
         {
@@ -119,6 +121,7 @@ public partial class MainWindow
                 grid.ColumnDefinitions[1].Width = new GridLength(cols.TitleW);
                 grid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
             }
+            if (markColumn) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SheetMarkW) });
             FrameworkElement icon = r.Thumb is not null || r.ThumbImage is not null ? SheetThumbBox(r.ThumbShape, r.Thumb, r.ThumbImage, sheetVer)
                 : r.Glyph is { } g
                 ? new TextBlock { Text = g, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 30, Width = 40, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
@@ -172,7 +175,19 @@ public partial class MainWindow
                     BorderBrush = (Brush)FindResource("T_8CF4ECE7"),
                     Child = new TextBlock { Text = sc.Key, FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("T_FFEADFD9") },
                 });
-            if (r.Saved)
+            if (r.Saved && markColumn)
+            {
+                // v1.50 its own column: an accent check in a ring (the row's label is semibold too); the name says "selected"
+                var mark = new Border
+                {
+                    Width = 38, Height = 38, CornerRadius = new CornerRadius(19), Background = (Brush)FindResource("AccentBrush"), HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center, ToolTip = r.SavedText,
+                    Child = new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("OnAccentBrush") },
+                };
+                Grid.SetColumn(mark, 3);
+                grid.Children.Add(mark);
+            }
+            else if (r.Saved)
             {
                 right.Children.Add(new Border
                 {

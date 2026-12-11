@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -70,11 +70,12 @@ public partial class MainWindow
 
     /// <summary>Asks for a name. TV Mode uses the on-screen keyboard (B cancels, ≡ / Done keeps); the desktop a small dialog.</summary>
     /// <param name="maxLength">Longest text (names: 60); <paramref name="freeText"/> keeps the text as typed (a bookmark note), trimmed only.</param>
-    private void AskName(string title, string initial, string ok, Action<string> done, Action? cancelled = null, int maxLength = CollectionSet.MaxNameLength, bool freeText = false)
+    private void AskName(string title, string initial, string ok, Action<string> done, Action? cancelled = null, int maxLength = CollectionSet.MaxNameLength, bool freeText = false,
+        bool secret = false, string? note = null)
     {
         if (!_tv)
         {
-            var name = Views.NameDialog.Ask(this, title, freeText ? "Text" : "Name", initial, ok);
+            var name = secret ? Views.NameDialog.AskSecret(this, title, note ?? "", ok) : Views.NameDialog.Ask(this, title, freeText ? "Text" : "Name", initial, ok);
             if (name is null) cancelled?.Invoke(); else done(name);
             return;
         }
@@ -83,6 +84,7 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(_nameBox, title);
         _nameBox.Text = initial;
         _oskTitle = title;
+        _oskSecret = secret; _oskNote = note; // v1.50
         _oskDone = (keep, text) =>
         {
             var clean = freeText ? text.Trim() : CollectionSet.CleanName(text);
