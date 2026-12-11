@@ -1,0 +1,169 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using VNLibrary.Core.Storage;
+
+namespace VNLibrary.Core.Models;
+
+public enum RotationOrder { Ordered = 0, Shuffle = 1 }
+public enum RotationEffect { Crossfade = 0, Instant = 1, Slide = 2 }
+
+/// <summary>v1.52 one picture of a wallpaper set: a local copy (works offline), its own framing and where it came from.</summary>
+public sealed class WallpaperSetEntry
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    /// <summary>Relative to the profile (art\rotations\&lt;hash&gt;.ext); shared by every entry with the same picture.</summary>
+    public string File { get; set; } = "";
+    public ArtFraming? Framing { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public string? Source { get; set; }
+    public string? Page { get; set; }
+    public DateTime AddedUtc { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>v1.52 a named, reusable wallpaper set: its pictures in order and how it plays.</summary>
+public sealed class WallpaperSet
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public List<WallpaperSetEntry> Entries { get; set; } = new();
+    public RotationOrder Order { get; set; }
+    /// <summary>Seconds between changes while the title is shown; 0 = no timer.</summary>
+    public int IntervalSeconds { get; set; } = 300;
+    /// <summary>A new picture each time the title is opened (selected, Details).</summary>
+    public bool ChangeOnOpen { get; set; } = true;
+    public RotationEffect Effect { get; set; }
+}
+
+public sealed class WallpaperSetsDoc
+{
+    public List<WallpaperSet> Sets { get; set; } = new();
+    /// <summary>Library entry (VN edition or Game Shelf card) → the set it plays. A set can be used by several cards.</summary>
+    public Dictionary<Guid, Guid> Assigned { get; set; } = new();
+    /// <summary>The picture each card showed last (kept across restarts so "in order" continues).</summary>
+    public Dictionary<Guid, Guid> Current { get; set; } = new();
+}
+
+/// <summary>
+/// v1.52 wallpaper rotations: named sets of locally stored pictures (art\rotations, one file per picture content, shared between sets),
+/// assigned to any number of cards, saved in wallpaper-sets.json next to the library (never in library.json or games.json, so other
+/// builds leave it alone). Pure rules (next picture, shuffle without repeats, which files are still used) are static and tested.
+/// </summary>
+public sealed class WallpaperSetStore
+{
+    public const string FileName = "wallpaper-sets.json";
+    public const string Folder = "art\\rotations";
+    private readonly AppPaths _paths;
+    private readonly object _gate = new();
+    public WallpaperSetsDoc Doc { get; private set; } = new();
+
+    public WallpaperSetStore(AppPaths paths) { _paths = paths; }
+
+    public string PathName => Path.Combine(_paths.Root, FileName);
+
+    public void Load()
+    {
+        lock (_gate)
+        {
+            try { Doc = File.Exists(PathName) ? JsonSerializer.Deserialize<WallpaperSetsDoc>(File.ReadAllText(PathName), JsonFile.Options) ?? new() : new(); }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { Log.Warn($"Wallpaper sets: {FileName} unreadable ({ex.Message}); starting empty"); Doc = new(); }
+            foreach (var s in Doc.Sets) s.Entries ??= new();
+        }
+    }
+
+    public void Save()
+    {
+        lock (_gate)
+        {
+            try { JsonFile.Write(PathName, Doc); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Warn($"Wallpaper sets: not saved ({ex.Message})"); }
+        }
+    }
+
+    public WallpaperSet? Get(Guid id) => Doc.Sets.FirstOrDefault(s => s.Id == id);
+    public WallpaperSet? SetOf(Guid entryId) => Doc.Assigned.TryGetValue(entryId, out var sid) ? Get(sid) : null;
+    public int UsedBy(Guid setId) => Doc.Assigned.Values.Count(v => v == setId);
+
+    public string? Resolve(WallpaperSetEntry e) => _paths.ResolveArt(e.File);
+    public bool Available(WallpaperSetEntry e) => Resolve(e) is { } p && File.Exists(p);
+
+    /// <summary>Copies a picture into the shared pool (named by its content, so the same picture is stored once) and returns its relative path.</summary>
+    public string Store(string sourceFile)
+    {
+        var dir = Path.Combine(_paths.Root, Folder);
+        Directory.CreateDirectory(dir);
+        string hash;
+        using (var s = File.OpenRead(sourceFile)) hash = Convert.ToHexString(SHA1.HashData(s)).ToLowerInvariant()[..20];
+        var ext = Path.GetExtension(sourceFile).ToLowerInvariant();
+        if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".tif" or ".tiff" or ".jxr")) ext = ".img";
+        var name = hash + ext;
+        var dest = Path.Combine(dir, name);
+        if (!File.Exists(dest)) File.Copy(sourceFile, dest);
+        return Path.Combine(Folder, name);
+    }
+
+    /// <summary>Removes the pool files no set refers to any more and no card uses as its background (<paramref name="activeFiles"/>).</summary>
+    public int CollectGarbage(IEnumerable<string?> activeFiles)
+    {
+        var keep = Unused(Doc, activeFiles.Where(a => a is not null).Select(a => a!), PoolFiles());
+        int n = 0;
+        foreach (var f in keep) { try { File.Delete(Path.Combine(_paths.Root, f)); n++; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
+        if (n > 0) Log.Info($"Wallpaper sets: {n} picture(s) no longer used were removed");
+        return n;
+    }
+
+    private IEnumerable<string> PoolFiles()
+    {
+        var dir = Path.Combine(_paths.Root, Folder);
+        return Directory.Exists(dir) ? Directory.EnumerateFiles(dir).Select(f => Path.Combine(Folder, Path.GetFileName(f))) : [];
+    }
+
+    /// <summary>The pool files (relative paths) that no set entry and no active background refers to.</summary>
+    public static List<string> Unused(WallpaperSetsDoc doc, IEnumerable<string> activeFiles, IEnumerable<string> pool)
+    {
+        static string N(string p) => p.Replace('/', '\\').TrimStart('\\').ToLowerInvariant();
+        var used = doc.Sets.SelectMany(s => s.Entries).Select(e => N(e.File)).ToHashSet();
+        foreach (var a in activeFiles) used.Add(N(a));
+        return pool.Where(p => !used.Contains(N(p))).ToList();
+    }
+
+    /// <summary>
+    /// The picture after <paramref name="current"/> among the available ones: in order (wrapping), or shuffled (any other available
+    /// picture, never the same one twice in a row while there are two or more). Null when none is available.
+    /// </summary>
+    public static WallpaperSetEntry? Next(WallpaperSet set, Guid? current, Func<WallpaperSetEntry, bool> available, Random? rng = null)
+    {
+        var list = set.Entries.Where(available).ToList();
+        if (list.Count == 0) return null;
+        int at = current is Guid c ? list.FindIndex(e => e.Id == c) : -1;
+        if (set.Order == RotationOrder.Shuffle && list.Count > 1)
+        {
+            var others = list.Where((_, i) => i != at).ToList();
+            return others[(rng ?? Random.Shared).Next(others.Count)];
+        }
+        if (at < 0)
+        {
+            // the current picture was removed or is missing: the one after its old place in the full list, else the first
+            int old = current is Guid c2 ? set.Entries.FindIndex(e => e.Id == c2) : -1;
+            return old >= 0 ? set.Entries.Skip(old + 1).Concat(set.Entries.Take(old + 1)).FirstOrDefault(available) ?? list[0] : list[0];
+        }
+        return list[(at + 1) % list.Count];
+    }
+
+    /// <summary>The picture a card shows now: its remembered one while available, else the first available.</summary>
+    public static WallpaperSetEntry? CurrentOf(WallpaperSet set, Guid? current, Func<WallpaperSetEntry, bool> available) =>
+        set.Entries.FirstOrDefault(e => e.Id == current && available(e)) ?? set.Entries.FirstOrDefault(available);
+
+    /// <summary>Moves an entry one place (−1 up, +1 down); false at the ends.</summary>
+    public static bool Move(WallpaperSet set, Guid entryId, int dir)
+    {
+        int i = set.Entries.FindIndex(e => e.Id == entryId), j = i + Math.Sign(dir);
+        if (i < 0 || j < 0 || j >= set.Entries.Count) return false;
+        (set.Entries[i], set.Entries[j]) = (set.Entries[j], set.Entries[i]);
+        return true;
+    }
+
+    public static readonly int[] Intervals = [0, 60, 300, 900, 1800, 3600];
+    public static string IntervalName(int s) => s switch { <= 0 => "Off", < 60 => $"{s} s", 60 => "1 minute", < 3600 => $"{s / 60} minutes", 3600 => "1 hour", _ => $"{s / 3600} hours" };
+    public static string EffectName(RotationEffect e) => e switch { RotationEffect.Instant => "Instant", RotationEffect.Slide => "Gentle slide", _ => "Crossfade" };
+}

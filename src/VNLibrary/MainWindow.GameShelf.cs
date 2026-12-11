@@ -498,7 +498,7 @@ public partial class MainWindow
             new(null, false, "Add from Want to play…", false, "Add from Want to play", () => OpenGsAddFromWant(anchor)) { Glyph = "", Note = "A Library card now, the executable later", Key = "fromwant", Opens = true }, // v1.50
             new(null, false, "Search the game catalog", false, "Search the game catalog", () => { GoTvTab(TvTab.Discover, "Add › Search"); FocusGsSearch(); })
                 { Glyph = MenuGlyphs.Search, Note = "Save to Want to play, link later", Key = "search" },
-            new(null, false, "Import from Steam…", false, "Import installed Steam games", () => ImportSteamGames(anchor)) { Glyph = "", Note = "Save installed Steam games as cards", Key = "steam" },
+            new(null, false, "Import from Steam…", false, "Import Steam games", () => ImportSteamGames(anchor)) { Glyph = "", Note = "Installed or owned games as saved cards", Key = "steam" },
             new(null, false, "Show Steam games…", false, "Show Steam games", () => OpenSteamViewSheet(_gsSteamButton ?? anchor, null)) { Glyph = "", Note = $"Installed or all owned · now {SteamShelfModeName}", Key = "steamview", Opens = true }, // v1.48
         };
         // v1.48 wide enough for each title on one line beside its hint where the screen allows (the hints wrap under the titles when not)

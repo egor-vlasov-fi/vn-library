@@ -255,6 +255,7 @@ public partial class MainWindow
         _seriesRows = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(48, 14, 40, 16) }; // v1.50 room for the first card's ring
         scroll.Content = _seriesRows;
         Grid.SetRow(scroll, 2); card.Children.Add(scroll);
+        EnsureSeriesOverflow(card); // v1.52 "N more" markers, a position track and mouse drag
         _seriesRoot.Children.Add(card);
         // v1.38.1 directly above the Details page and BELOW everything declared after it (the choice sheet, viewer, keyboard…):
         // appended last, the shelf covered a part's choices sheet, which then took A/B unseen ("A Choose / B Close", no Details).
@@ -352,6 +353,7 @@ public partial class MainWindow
             _seriesRows.Children.Add(column);
         }
         Dispatcher.BeginInvoke(() => { if (SeriesOpen && !TvSheetOpen) FocusSeriesPart(keep); }, DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(UpdateSeriesOverflow, DispatcherPriority.ContextIdle); // v1.52
     }
 
     private ScrollViewer? _seriesScroll;
@@ -373,8 +375,10 @@ public partial class MainWindow
             double left = b.TranslatePoint(new Point(0, 0), _seriesRows).X + m.Left - ring;
             double right = b.TranslatePoint(new Point(b.ActualWidth, 0), _seriesRows).X + m.Left + ring;
             double vw = sv.ViewportWidth, ax = sv.HorizontalOffset, tx = ax;
-            if (right <= vw) tx = 0;
-            else if (right > ax + vw) tx = right - vw;
+            // v1.52 a peek of the next card (when there is one), so a long strip always shows that it goes on
+            double peek = ReferenceEquals(SeriesButtons().LastOrDefault(), b) ? 0 : Math.Min(SeriesW * 0.35, Math.Max(0, vw - (right - left)) / 2);
+            if (right + peek <= vw) tx = 0;
+            else if (right + peek > ax + vw) tx = right + peek - vw;
             if (left < tx) tx = Math.Max(0, left);
             if (Math.Abs(tx - ax) > 0.5) sv.ScrollToHorizontalOffset(tx);
             // vertical: the column heading down to the caption
@@ -553,6 +557,7 @@ public partial class MainWindow
         if (p.Current && string.Equals(p.Id, _seriesId, StringComparison.OrdinalIgnoreCase)) { CloseSeries("current part's Details"); return; }
         var row = SeriesCard(p);
         _seriesReturnId = p.Id;
+        _seriesReturnOffset = _seriesScroll?.HorizontalOffset; // v1.52 the strip comes back exactly where it was
         _seriesRoot!.Visibility = Visibility.Collapsed; // kept as it is: B returns here
         Log.Info($"Series: Details of {p.Id} '{p.Title}' ({(TvDdOpen ? "from Details" : "from the library's Details")})");
         var node = SeriesKnown().GetValueOrDefault(p.Id); // v1.38.2 the cover URL too, so Save in this Details stores it (as the sheet's Save does)
@@ -582,6 +587,9 @@ public partial class MainWindow
         _seriesFocusId = id;
         _seriesRoot.Visibility = Visibility.Visible;
         BuildSeries(SeriesBuilder.Build(_seriesId, SeriesKnown()), "from VNDB"); // states may have changed in Details (saved, linked)
+        if (_seriesReturnOffset is double back)
+            Dispatcher.BeginInvoke(() => { _seriesScroll?.ScrollToHorizontalOffset(back); UpdateSeriesOverflow(); if (DebugHooks) Log.Info($"Series: scroll restored to {back:0}"); }, DispatcherPriority.ContextIdle);
+        _seriesReturnOffset = null;
         Log.Info($"Series: back on the shelf at {id} ({how})");
         QueueTvHints();
         return true;

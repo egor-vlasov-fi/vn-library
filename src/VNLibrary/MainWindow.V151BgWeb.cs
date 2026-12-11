@@ -14,7 +14,8 @@ using VNLibrary.Services;
 namespace VNLibrary;
 
 /// <summary>
-/// v1.51 broader search inside the launcher: the regular Google Images or Pinterest site for the picker's search text, in an embedded
+/// v1.51 broader search inside the launcher (v1.52: Google Images only, its text made from the title and size and editable here; Pinterest
+/// was removed): the regular Google Images site for the picker's search text, in an embedded
 /// WebView2 panel (its own profile folder under cache\webview2; sign-in and the sites' own rules apply as in any browser; nothing is
 /// scraped). The user picks an image by clicking it (or right-click → "Use as VN Library background"); the toolbar then shows what was
 /// picked, and "Use selected image" opens the same full-screen preview and Apply. New windows open in the same panel. When the panel
@@ -29,7 +30,7 @@ public partial class MainWindow
     private WebView2? _bgWebView;
     private StackPanel? _bgWebBar;
     private TextBlock? _bgWebTitle, _bgWebPicked;
-    private Button? _bgWebUse, _bgWebSite, _bgWebBack;
+    private Button? _bgWebUse, _bgWebBack;
     private bool _bgWebReady;
 
     private bool BgWebOpen => _bgWeb is { Visibility: Visibility.Visible };
@@ -71,13 +72,19 @@ public partial class MainWindow
             b.Click += (_, _) => run();
             return b;
         }
-        _bgWebBack = Btn("Back to picker", "bgwebback", () => { if (_bgFind is { } f) LeaveBgWeb(f); });
-        _bgWebSite = Btn("Pinterest", "bgwebsite", () => { if (_bgFind is { } f) NavigateBgWeb(f, f.WebSite == "google" ? "pinterest" : "google"); });
+        _bgWebBack = Btn("Back", "bgwebback", () => { if (_bgFind is { } f) LeaveBgWeb(f); });
+        // v1.52 edits the Google text itself (a custom text is used as typed); the picker's own search text is unchanged
         var edit = Btn("Edit search", "bgwebedit", () =>
         {
             if (_bgFind is not { } f) return;
             HideBgWeb();
-            EditBgQuery(f, () => { ShowBgWebAgain(f); NavigateBgWeb(f, f.WebSite); }, () => ShowBgWebAgain(f));
+            AskName("Google Images search", BgGoogleQuery(f), "Search", t =>
+            {
+                var q = t.Trim();
+                f.WebQuery = q.Length == 0 || q == BackgroundSearchRules.GoogleQuery(f.Query, f.Size) ? null : q;
+                Log.Info($"Find a background: Google text '{BgGoogleQuery(f)}'{(f.WebQuery is null ? " (made from the title and size)" : " (custom)")}");
+                ShowBgWebAgain(f); NavigateBgWeb(f, "google");
+            }, () => ShowBgWebAgain(f), maxLength: 160, freeText: true);
         });
         _bgWebUse = Btn("Use selected image", "bgwebuse", () => { if (_bgFind is { WebPick: { } p } f) StartBgPreview(f, p, "web"); }, accent: true);
         var paste = Btn("Paste image link", "bgwebpaste", () => { if (_bgFind is { } f) { HideBgWeb(); PasteBgLinkFromWeb(f); } });
@@ -86,7 +93,7 @@ public partial class MainWindow
         _bgWebTitle = new TextBlock { FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(4, 0, 18, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 460 };
         _bgWebPicked = new TextBlock { FontSize = 16, Margin = new Thickness(4, 8, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         _bgWebPicked.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
-        _bgWebBar = new StackPanel { Orientation = Orientation.Horizontal, Children = { _bgWebBack, _bgWebTitle, _bgWebSite, edit, _bgWebUse, paste, file, browser } };
+        _bgWebBar = new StackPanel { Orientation = Orientation.Horizontal, Children = { _bgWebBack, _bgWebTitle, edit, _bgWebUse, paste, file, browser } };
         var top = new StackPanel { Margin = new Thickness(36, 18, 36, 14), Children = { _bgWebBar, _bgWebPicked }, LayoutTransform = TvScale };
         _bgWeb.Children.Add(top);
         _bgWebHost = new Border { Margin = new Thickness(0) };
@@ -96,9 +103,22 @@ public partial class MainWindow
         TvRoot.Children.Add(_bgWeb);
     }
 
-    private static string BgWebUrl(BgFind f, string site) => site == "pinterest" ? BackgroundSearchRules.PinterestSearchUrl(f.Query) : BackgroundSearchRules.GoogleImagesUrl(f.Query);
+    private static string BgWebUrl(BgFind f, string site) => BackgroundSearchRules.GoogleImagesUrl(BgGoogleQuery(f), f.Size);
 
-    /// <summary>Opens the web panel on Google Images or Pinterest for the current search text.</summary>
+    /// <summary>v1.52 Google Images from the results page: the results stay as they are (scroll, focus) and Back returns to them.</summary>
+    private void OpenBgWebFromResults(BgFind f)
+    {
+        if (BgResultsOpen)
+        {
+            f.ResultsOffset = _bgScroll!.VerticalOffset;
+            f.ResultsFocus = PadNavigator.FocusOf(this) as Button;
+            _bgRoot!.Visibility = Visibility.Collapsed;
+        }
+        f.WebFrom = "results";
+        OpenBgWeb(f, "google");
+    }
+
+    /// <summary>Opens the web panel on Google Images for the current search text.</summary>
     private void OpenBgWeb(BgFind f, string site)
     {
         EnsureBgWeb();
@@ -153,16 +173,16 @@ public partial class MainWindow
         UpdateBgWebBar(f);
         if (!_bgWebReady || _bgWebView?.CoreWebView2 is not { } core) return;
         var url = BgWebUrl(f, site);
-        Log.Info($"Find a background: web search on {(site == "google" ? "Google Images" : "Pinterest")} for '{f.Query}'");
+        Log.Info($"Find a background: web search on Google Images for '{BgGoogleQuery(f)}' ({BackgroundSearchRules.SizeName(f.Size)}{(f.Size == BgSize.Any ? "" : ", Large filter")})");
         core.Navigate(url);
     }
 
     private void UpdateBgWebBar(BgFind f)
     {
         if (_bgWeb is null) return;
-        _bgWebTitle!.Text = $"{(f.WebSite == "google" ? "Google Images" : "Pinterest")} · “{f.Query}”";
-        _bgWebSite!.Content = f.WebSite == "google" ? "Pinterest" : "Google Images";
-        AutomationProperties.SetName(_bgWebSite, $"Switch to {_bgWebSite.Content}");
+        _bgWebTitle!.Text = $"Google Images · “{BgGoogleQuery(f)}”";
+        _bgWebBack!.Content = f.WebFrom == "results" ? "Back to results" : "Back to picker";
+        AutomationProperties.SetName(_bgWebBack, (string)_bgWebBack.Content);
         _bgWebUse!.IsEnabled = f.WebPick is not null;
         _bgWebPicked!.Text = f.WebPick is { } p
             ? $"Selected: {p.SourceName}{(p.Width > 0 ? $" · shown at {p.Width}×{p.Height} on the page" : "")}{(p.OriginalUrl.StartsWith("data:", StringComparison.Ordinal) || p.Width is > 0 and < 800 ? " · probably a thumbnail: open the image or its page for the original" : "")} · the real size is checked before Apply"
@@ -222,7 +242,7 @@ public partial class MainWindow
 
     private void ShowBgWebAgain(BgFind f)
     {
-        if (_bgWeb is null) { RenderBgFind(f.WebSite); return; }
+        if (_bgWeb is null) { RenderBgFind("google"); return; }
         _bgWeb.Visibility = Visibility.Visible;
         UpdateBgWebBar(f);
         PadNavigator.SetFocus(f.WebPick is not null ? _bgWebUse! : _bgWebBack!);
@@ -232,8 +252,8 @@ public partial class MainWindow
     private void LeaveBgWeb(BgFind f)
     {
         HideBgWeb();
-        Log.Info("Find a background: web panel closed (Back to picker)");
-        RenderBgFind(f.WebSite);
+        Log.Info($"Find a background: web panel closed (back to {f.WebFrom})");
+        if (f.WebFrom == "results") ResumeBgResults(f); else RenderBgFind("google");
     }
 
     /// <summary>The picker closed: the page is left (the browser view stays alive for the next search, hidden).</summary>

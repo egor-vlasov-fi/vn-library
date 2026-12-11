@@ -107,6 +107,10 @@ public partial class MainWindow
             new(null, false, "Artwork", false, "", () => { }) { Heading = true },
             new(null, false, "Change artwork…", false, "Change artwork", () => { EditEntry(vm, EditSection.Artwork); ReturnToTvMenu(() => OpenTvGameMore(vm, anchor, part, rowId, "artwork"), "Artwork"); }) { Glyph = "", Key = "artwork" },
             new(null, false, "Find a background…", false, "Find a background", () => OpenBgFind(vm, anchor, () => OpenTvGameMore(vm, anchor, part, rowId, "findbg"))) { Glyph = MenuGlyphs.Search, Key = "findbg", Note = "Large wallpapers", Opens = true }, // v1.50
+            new(null, false, "Use automatic background", false, "Use automatic background", () => { ResetBgToAutomatic(vm); OpenTvGameMore(vm, anchor, part, rowId, "findbg"); })
+                { Glyph = "", Key = "autobg", Note = "Removes the custom background", Enabled = !string.IsNullOrEmpty(vm.Model.BackgroundFile) }, // v1.52 (was in Find a background)
+            new(null, false, "Wallpaper rotation…", false, "Wallpaper rotation", () => OpenRotationSheet(vm, anchor, () => OpenTvGameMore(vm, anchor, part, rowId, "rotation")))
+                { Glyph = "", Key = "rotation", Opens = true, Note = S.Rotations.SetOf(vm.Id) is { } rs ? $"Plays “{rs.Name}”" : "Named sets of wallpapers" }, // v1.52
             new(null, false, vm.IsPinned ? "Unpin from top" : "Pin to top", false, vm.IsPinned ? "Unpin from top" : "Pin to top", () => TogglePin(vm)) { Glyph = vm.IsPinned ? "" : "", Key = "pin" },
             new(null, false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", () => ToggleFavorite(vm))
                 { Glyph = vm.IsFavorite ? "" : "", Key = "fav" },

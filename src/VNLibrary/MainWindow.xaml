@@ -2385,7 +2385,11 @@
                                 <TextBlock Text="Clear" />
                             </StackPanel>
                         </Button>
-                        <TextBlock x:Name="TvFilterCount" FontSize="20" Margin="24,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
+                        <!-- v1.52 the count reads over any wallpaper: a compact dark pill of its own (the wallpaper still runs behind the bar) -->
+                        <Border x:Name="TvFilterCountPill" Margin="18,0,4,0" Height="40" Padding="16,0,16,1" CornerRadius="20" VerticalAlignment="Center" Background="#B8141016"
+                                BorderBrush="#33FFFFFF" BorderThickness="1" IsHitTestVisible="False">
+                            <TextBlock x:Name="TvFilterCount" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" />
+                        </Border>
                     </WrapPanel>
                     </StackPanel>
                     <!-- v1.29 Continue: one large poster rail of recently played games (Left / Right; the selected cover is large and the

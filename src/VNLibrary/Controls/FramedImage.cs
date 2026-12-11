@@ -34,6 +34,18 @@ public sealed class FramedImage : FrameworkElement
     public bool LastLimited { get; private set; }
     public bool BlendExposedEdges { get; set; }
 
+    /// <summary>
+    /// v1.52 soft edge fill: where the framing leaves part of the frame uncovered (Fit, a banner on a 16:9 screen), that part — and only
+    /// that part — is filled with a blurred extension of the picture's own neighbouring edge (its edge rows or columns, heavily softened),
+    /// and the picture's edge fades into it over a short seam. The picture itself stays sharp, undimmed and unstretched.
+    /// </summary>
+    public bool SoftEdges { get => _softEdges; set { if (_softEdges == value) return; _softEdges = value; InvalidateVisual(); } }
+    private bool _softEdges;
+    /// <summary>Whether the last render filled uncovered edges (diagnostics).</summary>
+    public bool LastSoftFilled { get; private set; }
+    private ImageSource? _edgeFor;
+    private (ImageSource? Top, ImageSource? Bottom, ImageSource? Left, ImageSource? Right) _edges;
+
     public static readonly DependencyProperty AllowPanProperty = DependencyProperty.Register(nameof(AllowPan), typeof(bool), typeof(FramedImage),
         new FrameworkPropertyMetadata(false, (d, _) => ((FramedImage)d).UpdateCursor()));
 
@@ -123,9 +135,52 @@ public sealed class FramedImage : FrameworkElement
         else
         {
             var r = ArtFramingMath.Layout(src.Width, src.Height, w, h, EffectiveFraming);
-            dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
+            bool fl = r.X > 0.5, fr = r.X + r.Width < w - 0.5, ft = r.Y > 0.5, fb = r.Y + r.Height < h - 0.5;
+            LastSoftFilled = SoftEdges && src is BitmapSource && (fl || fr || ft || fb);
+            if (!LastSoftFilled) dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
+            else DrawSoftEdges(dc, (BitmapSource)src, r, w, h, fl, fr, ft, fb);
         }
         dc.Pop();
+    }
+
+    /// <summary>The uncovered bands from the picture's own edges (blurred by a tiny decode drawn large), then the sharp picture with its
+    /// exposed sides feathered into them over a short seam.</summary>
+    private void DrawSoftEdges(DrawingContext dc, BitmapSource src, FrameRect r, double w, double h, bool fl, bool fr, bool ft, bool fb)
+    {
+        if (!ReferenceEquals(_edgeFor, src)) { _edges = EdgeStrips(src); _edgeFor = src; }
+        double seam = Math.Clamp(Math.Min(w, h) * 0.035, 12, 64);
+        // the bands reach a little under the picture so the fade has colour behind it
+        if (ft && _edges.Top is { } t) dc.DrawImage(t, new Rect(Math.Min(0, r.X), 0, Math.Max(w, r.Width), r.Y + seam));
+        if (fb && _edges.Bottom is { } b) dc.DrawImage(b, new Rect(Math.Min(0, r.X), r.Y + r.Height - seam, Math.Max(w, r.Width), h - r.Y - r.Height + seam));
+        if (fl && _edges.Left is { } l) dc.DrawImage(l, new Rect(0, Math.Min(0, r.Y), r.X + seam, Math.Max(h, r.Height)));
+        if (fr && _edges.Right is { } rt) dc.DrawImage(rt, new Rect(r.X + r.Width - seam, Math.Min(0, r.Y), w - r.X - r.Width + seam, Math.Max(h, r.Height)));
+        int masks = 0;
+        if (fl || fr) { dc.PushOpacityMask(Feather(new Point(r.X, 0), new Point(r.X + r.Width, 0), fl, fr, Math.Min(0.2, seam / Math.Max(1, r.Width)))); masks++; }
+        if (ft || fb) { dc.PushOpacityMask(Feather(new Point(0, r.Y), new Point(0, r.Y + r.Height), ft, fb, Math.Min(0.2, seam / Math.Max(1, r.Height)))); masks++; }
+        dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
+        for (int i = 0; i < masks; i++) dc.Pop();
+    }
+
+    /// <summary>Each edge (4 % of the picture) reduced to a few pixels: drawn large with smooth scaling it is a soft continuation of that edge.</summary>
+    private static (ImageSource?, ImageSource?, ImageSource?, ImageSource?) EdgeStrips(BitmapSource src)
+    {
+        try
+        {
+            int pw = src.PixelWidth, ph = src.PixelHeight;
+            if (pw < 8 || ph < 8) return default;
+            int ty = Math.Max(2, ph / 25), tx = Math.Max(2, pw / 25);
+            ImageSource Strip(Int32Rect area, int outW, int outH)
+            {
+                var crop = new CroppedBitmap(src, area);
+                var small = new TransformedBitmap(crop, new ScaleTransform((double)outW / area.Width, (double)outH / area.Height));
+                var bmp = new WriteableBitmap(small);
+                bmp.Freeze();
+                return bmp;
+            }
+            return (Strip(new Int32Rect(0, 0, pw, ty), 16, 2), Strip(new Int32Rect(0, ph - ty, pw, ty), 16, 2),
+                    Strip(new Int32Rect(0, 0, tx, ph), 2, 16), Strip(new Int32Rect(pw - tx, 0, tx, ph), 2, 16));
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException) { return default; }
     }
 
     private static LinearGradientBrush Feather(Point a, Point b, bool fadeStart, bool fadeEnd, double f)

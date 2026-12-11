@@ -1111,11 +1111,15 @@ public partial class MainWindow : Window
     {
         // v1.50 a background being previewed (Find a background…) stands in for the saved one until Apply or Cancel
         bool preview = BgPreview.TryGetValue(entry.Id, out var previewFile);
-        string? background = preview ? previewFile : paths.ResolveArt(entry.BackgroundFile), banner = paths.ResolveArt(entry.BannerFile), cover = paths.ResolveArt(entry.EffectiveCoverFile);
+        // v1.52 a wallpaper set's current picture stands in for the single background (an empty or unavailable set: the background)
+        (string Path, ArtFraming? Framing) rot = default;
+        bool rotation = !preview && RotationShown.TryGetValue(entry.Id, out rot) && File.Exists(rot.Path);
+        string? background = preview ? previewFile : rotation ? rot.Path : paths.ResolveArt(entry.BackgroundFile), banner = paths.ResolveArt(entry.BannerFile), cover = paths.ResolveArt(entry.EffectiveCoverFile);
         static ImageSize? Size(string? p) => Art.PixelSize(p) is { } s ? new ImageSize(s.Width, s.Height) : null;
         bool explicitBanner = entry.BannerIsExplicit;
         var shots = entry.Vndb?.Screenshots?.ToList();
-        var choice = HeroArt.Pick(background, Size(background), preview ? null : entry.BackgroundFraming, banner, Size(banner), entry.BannerFraming, shots, cover, Size(cover), explicitBanner);
+        var bgFraming = preview ? BgPreviewFraming.GetValueOrDefault(entry.Id) : rotation ? rot.Framing : entry.BackgroundFraming; // v1.52 the framing being tried / the set picture's
+        var choice = HeroArt.Pick(background, Size(background), bgFraming, banner, Size(banner), entry.BannerFraming, shots, cover, Size(cover), explicitBanner);
         if (choice.Kind == HeroArtKind.Screenshot)
         {
             // v1.21: an automatic screenshot backdrop should be clean. Prefer the first candidate without game UI (text box,

@@ -562,7 +562,7 @@ public partial class MainWindow
         }
         else
         {
-            if (_tvLibrary.Count == 0) target = _vm.Entries.Count == 0 ? TvAddButton : TvNoResultsClear.Visibility == Visibility.Visible ? TvNoResultsClear : TvNoResultsAll; // v1.22: empty collection
+            if (_tvLibrary.Count == 0) target = _vm.Entries.Count == 0 ? (GamesActive && _gsAddButton is { IsVisible: true } ? _gsAddButton : TvAddButton) : TvNoResultsClear.Visibility == Visibility.Visible ? TvNoResultsClear : TvNoResultsAll; // v1.22: empty collection
             else
             {
                 vm = vm is not null && _tvLibrary.Contains(vm) ? vm : _vm.Selected is { } s && _tvLibrary.Contains(s) ? s : _tvLibrary[0];
@@ -825,6 +825,18 @@ public partial class MainWindow
                     var row = PadNavigator.Move(TvLibraryList, cmd, null, (_, _) => { });
                     if (row is not null) { OnTvFocus(row); TvReveal(row); return true; }
                 }
+                if (cmd is NavCommand.Left or NavCommand.Right && TvFilterBar.IsAncestorOf(f))
+                {
+                    // v1.52 Left / Right along the filter bar follow its reading order (a wrapped second line too) and stop at its
+                    // ends: a header button slightly above (Sync from phone) used to win over Add a game beside Sort.
+                    var bar = PadNavigator.Collect(TvFilterBar, null);
+                    int at = bar.IndexOf(f), to = at + (cmd == NavCommand.Right ? 1 : -1);
+                    if (at >= 0)
+                    {
+                        if (to >= 0 && to < bar.Count) { PadNavigator.SetFocus(bar[to]); OnTvFocus(bar[to]); TvReveal(bar[to]); }
+                        return true;
+                    }
+                }
                 var moved = PadNavigator.Move(TvRoot, cmd, null, TvEdgeScroll);
                 if (moved is not null) { OnTvFocus(moved); TvReveal(moved); }
                 return true;
@@ -851,7 +863,7 @@ public partial class MainWindow
         // v1.29: B in opened Play Next closes it (focus on its entry); with nothing played yet the entry is all there is
         if (TvQueueSection.IsAncestorOf(f) && _tvPage == LibraryPage.Continue) { SetTvQueueOpen(false, "B", focus: true); return; }
         if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle") { FocusTvGame(null, _tvRecent.Count > 0 ? "rcover" : "qposter"); return; }
-        if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort" or "gsadd") { FocusTvGame(null, "cover"); return; }
+        if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort" or "libview" or "gsadd" or "gssteam") { FocusTvGame(null, "cover"); return; }
         if (f.Tag is "wsort") { FocusWantCard(null); return; } // v1.36
         if (ReferenceEquals(f, TvShelfSwitch) || ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvProfileButton) || IsTvTabButton(f))
         {
@@ -886,6 +898,7 @@ public partial class MainWindow
         if (Keyboard.FocusedElement is TextBox gtb && GsSearchKey(gtb, key)) return true; // v1.45 game catalog search
         if (key == Key.F5 && GamesActive && !OskOpen) { _ = GameShelfSyncNowAsync("F5"); return true; } // v1.46 Sync from phone
         if (key == Key.F2 && !OskOpen && !TvSheetOpen) { SwitchShelf(GamesActive ? Core.Games.Shelf.Vn : Core.Games.Shelf.Games, "F2"); return true; } // v1.45
+        if (!OskOpen && !TvSheetOpen && HandleBgFramingKey(key)) return true; // v1.52 + / − / F / R while framing a background
         if (GsDetailsOpen && !TvSheetOpen && GsDetailsKey(e)) return true; // v1.45
         if (Keyboard.FocusedElement is TextBox tb && ReferenceEquals(tb, TvSearchBox))
         {
@@ -952,6 +965,8 @@ public partial class MainWindow
         if (ShowTvFocusArt(v)) return; // v1.50 Game Shelf Want to play / Discover: the focused poster's art
         var wantArt = WantArtSubject(); // v1.23: on Want to read, the focused saved work's cached wide art (or the theme)
         var entry = _tvPage == LibraryPage.WantToRead ? null : _vm.Selected?.Model;
+        NoteRotationSubject(entry?.Id); // v1.52 wallpaper rotation: a new title may change picture on open, and gets its own timer
+        var effect = _tvArtEffect is { } te && te.Id == entry?.Id ? te.Effect : (RotationEffect?)null; _tvArtEffect = null;
         var paths = S.Paths; var shots = S.Screenshots;
         double w = Math.Max(1920, TvRoot.ActualWidth * VisualTreeHelperDpi());
         Task.Run(() =>
@@ -983,11 +998,14 @@ public partial class MainWindow
             // v1.51 the scene wallpaper always covers the whole window (proportions kept, cropped around its framing / focus point):
             // no centred band over a colour gradient, no feathered image edges (the user's preference over "fit the whole image").
             back.BlendExposedEdges = false;
-            back.ForceFit = ArtFit.Fill;
+            // v1.52 a background the user framed keeps its own Fill/Fit, zoom and position; uncovered edges get the soft edge fill
+            bool custom = choice?.Kind == HeroArtKind.Background;
+            back.ForceFit = custom && choice!.Framing?.Fit == ArtFit.Fit ? null : ArtFit.Fill;
+            back.SoftEdges = custom;
             back.Source = bmp;
             back.Framing = choice?.Framing;
-            CrossFade(back, bmp is null ? 0 : 1);
-            CrossFade(front, 0);
+            if (effect is RotationEffect eff && bmp is not null && front.Source is not null && front.Opacity > 0.5) RotateTvArt(back, front, eff); // v1.52 no dip between pictures
+            else { CrossFade(back, bmp is null ? 0 : 1); CrossFade(front, 0); }
             _tvArtFrontA = !_tvArtFrontA;
             if (bmp is not null)
                 Dispatcher.BeginInvoke(() => Log.Info($"TV Mode: backdrop {bmp.PixelWidth}x{bmp.PixelHeight} on {TvArtHost.ActualWidth * VisualTreeHelperDpi():0}px: {(back.LastLimited ? "kept sharp (limited enlargement, colour gradient around it)" : "fills the screen")}"), DispatcherPriority.Background);

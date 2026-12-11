@@ -212,6 +212,16 @@ public partial class MainWindow
             Add("≡", "Enter", "Done", () => HandleOskPad(NavCommand.Window));
             Add("B", "Esc", OskKeepsOnBack ? "Close keyboard" : "Cancel", () => HandleOskPad(NavCommand.Back));
         }
+        else if (BgPreviewOpen && !TvSheetOpen && _bgFind is { FramingMode: true } bgf) // v1.52 Adjust framing
+        {
+            Add("", "Arrows", "Move", () => { });
+            Add("LB", "−", "Zoom out", () => HandleBgPreviewPad(NavCommand.PrevTab));
+            Add("RB", "+", "Zoom in", () => HandleBgPreviewPad(NavCommand.NextTab));
+            Add("Y", "F", bgf.Framing.Fit == ArtFit.Fit ? "Fill" : "Fit whole image", () => HandleBgPreviewPad(NavCommand.Details));
+            Add("X", "R", "Reset", () => HandleBgPreviewPad(NavCommand.Menu));
+            Add("A", "Enter", "Done", () => HandleBgPreviewPad(NavCommand.Accept));
+            Add("B", "Esc", "Cancel", () => HandleBgPreviewPad(NavCommand.Back));
+        }
         else if (BgPreviewOpen && !TvSheetOpen) // v1.51 background preview
         {
             Add("A", "Enter", "Select", () => HandleBgPreviewPad(NavCommand.Accept));
@@ -922,7 +932,9 @@ public partial class MainWindow
         // nothing narrows it the collection header already says it, so it isn't repeated here.
         bool inCollection = _vm.ActiveCollectionId is Guid acg;
         if (inCollection) all = _vm.CollectionCount((Guid)_vm.ActiveCollectionId!);
-        TvFilterCount.Text = shown == all && criteria.Length == 0 ? (inCollection ? "" : $"{all} {(all == 1 ? "edition" : "editions")}") : $"{shown} of {all}{criteria}";
+        string noun = GamesActive ? (all == 1 ? "game" : "games") : (all == 1 ? "edition" : "editions"); // v1.52 Game Shelf counts games
+        TvFilterCount.Text = shown == all && criteria.Length == 0 ? (inCollection ? "" : $"{all} {noun}") : $"{shown} of {all}{criteria}";
+        TvFilterCountPill.Visibility = TvFilterCount.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         TvNoResultsText.Text = searching && _vm.HasStatusFilter ? $"Nothing titled \"{_vm.SearchText.Trim()}\" with status {_vm.StatusFilterLabel}."
             : searching ? $"Nothing matches \"{_vm.SearchText.Trim()}\"."
             : _vm.HasStatusFilter ? $"No editions with status {_vm.StatusFilterLabel}." : "No editions match the current filter.";

@@ -530,7 +530,10 @@ public partial class MainWindow
             {
                 Row("Game settings…", "", "settings", () => EditGame(entry, EditSection.Details, () => { if (GsDetailsOpen) RenderGsDetails(); }), "Launch, title, description");
                 Row("Artwork…", MenuGlyphs.Picture, "art", () => EditGame(entry, EditSection.Artwork, () => { if (GsDetailsOpen) RenderGsDetails(); }), "Cover, background, framing");
-                Row("Find a background…", MenuGlyphs.Search, "findbg", () => OpenBgFind(entry, anchor, Back), "Large wallpapers (Wallhaven)", opens: true); // v1.50
+                Row("Find a background…", MenuGlyphs.Search, "findbg", () => OpenBgFind(entry, anchor, Back), "Wallhaven, SteamGridDB, Google", opens: true); // v1.50
+                if (!string.IsNullOrEmpty(entry.Model.BackgroundFile))
+                    Row("Use automatic background", "", "autobg", () => { ResetBgToAutomatic(entry); Back(); }, "Removes the custom background"); // v1.52
+                Row("Wallpaper rotation…", "", "rotation", () => OpenRotationSheet(entry, anchor, () => OpenGdMoreSheet("back from Wallpaper rotation", "rotation")), S.Rotations.SetOf(entry.Id) is { } rs ? $"Plays “{rs.Name}”" : "Named sets of wallpapers", opens: true); // v1.52
             }
             else
             {
@@ -769,7 +772,8 @@ public partial class MainWindow
     {
         if (_gdBackHost is null || _gd is null) return;
         var entry = GdEntry();
-        string? file = (entry is not null && BgPreview.TryGetValue(entry.Id, out var pv) ? pv : null) ?? entry?.Model.BackgroundFile ?? entry?.Model.BannerFile; // v1.50 a background being previewed first
+        bool rotation = entry is not null && !BgPreview.ContainsKey(entry.Id) && RotationShown.TryGetValue(entry.Id, out var rotPick) && File.Exists(rotPick.Path); // v1.52 a set picture
+        string? file = (entry is not null && BgPreview.TryGetValue(entry.Id, out var pv) ? pv : null) ?? (rotation ? RotationShown[entry!.Id].Path : null) ?? entry?.Model.BackgroundFile ?? entry?.Model.BannerFile; // v1.50 a background being previewed first
         string what = file is not null ? "the game's own background" : "a screenshot";
         file ??= _gdShotFiles.FirstOrDefault();
         var path = S.Paths.ResolveArt(file);
@@ -781,8 +785,8 @@ public partial class MainWindow
         }
         if (_gdBackFor == path) return;
         _gdBackFor = path;
-        bool wholeWallpaper = entry is not null && (BgPreview.ContainsKey(entry.Id)
-            || (entry.Model.BackgroundFile is not null && entry.Model.BackgroundFraming is null));
+        bool wholeWallpaper = entry is not null && (BgPreview.ContainsKey(entry.Id) || rotation || entry.Model.BackgroundFile is not null); // v1.52 framed ones and set pictures too
+        var framing = entry is null ? null : BgPreview.ContainsKey(entry.Id) ? BgPreviewFraming.GetValueOrDefault(entry.Id) : rotation ? RotationShown[entry.Id].Framing : entry.Model.BackgroundFraming;
         int v = ++_gdBackVer;
         double dpi = VisualTreeHelperDpi();
         double pageW = Math.Max(1280, _gdRoot!.ActualWidth * dpi * (_tv ? TvScale.ScaleX : 1)), pageH = Math.Max(720, _gdRoot.ActualHeight * dpi * (_tv ? TvScale.ScaleY : 1));
@@ -797,6 +801,9 @@ public partial class MainWindow
             var (nw, nh) = t.Result.native is { } px ? (px.Width, px.Height) : (bmp.PixelWidth, bmp.PixelHeight);
             bool covers = GameArtRules.BackdropCovers(nw, nh, pageW, pageH, maxEnlarge: 2.2);
             _gdWallpaper!.Visibility = wholeWallpaper ? Visibility.Visible : Visibility.Collapsed;
+            _gdWallpaper.ForceFit = framing?.Fit == ArtFit.Fit ? null : ArtFit.Fill; // v1.52 the saved framing, as in the scene
+            _gdWallpaper.SoftEdges = true;
+            _gdWallpaper.Framing = framing;
             _gdWallpaper.Source = wholeWallpaper ? bmp : null;
             _gdBackImg!.Visibility = wholeWallpaper ? Visibility.Collapsed : Visibility.Visible;
             _gdBackImg.Source = wholeWallpaper ? null : bmp;
@@ -854,6 +861,9 @@ public partial class MainWindow
             foreach (var old in Directory.EnumerateFiles(dir, "cover.*")) File.Delete(old);
             var dest = Path.Combine(dir, "cover" + Path.GetExtension(picked).ToLowerInvariant());
             File.Copy(picked, dest, true);
+            // v1.52 the user's own cover: marked, so a poster tile keeps it (never swapped for a portrait variant)
+            File.WriteAllText(Path.Combine(dir, GsCustomCoverMarker), "chosen by hand");
+            foreach (var pv in Directory.EnumerateFiles(dir, "cover-portrait.*")) File.Delete(pv);
             var rel = Path.GetRelativePath(S.Paths.Root, dest);
             if (GameWant(id) is { } w) w.CoverFile = rel;
             if (S.Games.ReadInfo(id) is { } info) { info.CoverFile = rel; S.Games.WriteInfo(info); _gdInfo = info; }

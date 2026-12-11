@@ -36,6 +36,8 @@ public partial class MainWindow
         public ImageSource? Cover { get => _cover; set => Set(ref _cover, value); }
         /// <summary>v1.48 the cover's edge colours (top, bottom), for wide art drawn whole in a portrait tile.</summary>
         public (Color Top, Color Bottom)? Edges { get; set; }
+        /// <summary>v1.52 a cover the user chose: it keeps the v1.48 fill (up to 16% cropped) and is never swapped for a portrait variant.</summary>
+        public bool CustomCover { get; set; }
         /// <summary>v1.49 a Series card's own second line ("2024 · Remake"); else year · badge.</summary>
         public string? LineText { get; init; }
         public string Line => LineText ?? string.Join(" · ", new[] { Year?.ToString(), Badge }.Where(x => !string.IsNullOrEmpty(x)));
@@ -84,6 +86,8 @@ public partial class MainWindow
         Grid.SetRow(_gsBar, 1); _gsRoot.Children.Add(_gsBar);
         _gsSearch = new TextBox { Style = (Style)FindResource("TvSearch"), Tag = "gssearch", Width = 620, FontSize = 23, Padding = new Thickness(56, 0, 16, 0) };
         AutomationProperties.SetName(_gsSearch, "Search the game catalog");
+        _gsSearch.TextChanged += (_, _) => { if (_gsSearchClearX is { } cx) cx.Visibility = _gsSearch.Text.Length > 0 || _gsQuery.Length > 0 ? Visibility.Visible : Visibility.Collapsed; }; // v1.52
+        _gsSearch.Padding = new Thickness(56, 0, 60, 0); // v1.52 room for the clear ×
         _gsScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(-24, 6, -24, 0) };
         _gsGrid = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 16, 24, 40) };
         _gsScroll.Content = _gsGrid;
@@ -132,6 +136,9 @@ public partial class MainWindow
     private void BuildGsPage()
     {
         if (_gsRoot is null || _gsTab is null) return;
+        // v1.52 a bar button that had focus (Search while a search runs, Clear search) keeps it across the rebuild: before, focus
+        // dropped off the page while "Searching…" showed, and B offered Exit TV Mode
+        string? barFocus = PadNavigator.FocusOf(this) is FrameworkElement ff && _gsBar!.IsAncestorOf(ff) && ff.Tag is string bt && bt != "gssearch" ? bt : null;
         _gsBar!.Children.Clear();
         _gsGrid!.Children.Clear();
         if (_gsTab == TvTab.Want)
@@ -170,8 +177,18 @@ public partial class MainWindow
             var icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = MenuGlyphs.Search, FontSize = 22, Margin = new Thickness(20, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
             icon.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
             host.Children.Add(icon);
+            // v1.52 a clear "×" inside a filled field (mouse), and Clear search in the bar (controller and keyboard)
+            var x = new Button { Style = (Style)FindResource("TvQuietButton"), Tag = "gsclearx", Width = 46, Height = 46, Padding = new Thickness(0), Margin = new Thickness(0, 0, 8, 0), Focusable = false,
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Clear search",
+                Content = new TextBlock { Style = (Style)FindResource("Icon"), Text = "", FontSize = 16 },
+                Visibility = _gsSearch.Text.Length > 0 || _gsQuery.Length > 0 ? Visibility.Visible : Visibility.Collapsed };
+            AutomationProperties.SetName(x, "Clear search text");
+            x.Click += (_, _) => ClearGsSearch("× in the field");
+            host.Children.Add(x);
+            _gsSearchClearX = x;
             _gsBar.Children.Add(host);
             _gsBar.Children.Add(GsBarButton("Search", MenuGlyphs.Search, "gsgo", () => RunGsSearch(_gsSearch.Text, "Search button"), primary: true));
+            if (_gsQuery.Length > 0) _gsBar.Children.Add(GsBarButton("Clear search", "", "gsclear", () => ClearGsSearch("Clear search button")));
             _gsBar.Children.Add(GsBarButton("Add by hand…", MenuGlyphs.Edit, "gsmanual", () => AddManualWantGame("Discover")));
             if (_gsQuery.Length == 0 && _gdoc.RecentSearches.Count > 0)
                 foreach (var r in _gdoc.RecentSearches.Take(4))
@@ -186,6 +203,12 @@ public partial class MainWindow
                     : (GameWant(h.Id) ?? GameShelfRules.WantFor(h.Id, h.AlsoIds, h.Title, h.Year, _gdoc.Want)) is not null ? "Saved" : null;
                 _gsGrid.Children.Add(BuildGsCard(card));
             }
+        }
+        if (barFocus is not null)
+        {
+            var again = _gsBar.Children.OfType<FrameworkElement>().FirstOrDefault(b => b.Tag as string == barFocus && b.Focusable);
+            if (again is not null) PadNavigator.SetFocus(again); else if (_gsTab == TvTab.Discover) FocusGsSearch(); else GsRestoreFocus(null);
+            Log.Info($"Game Shelf: bar rebuilt, focus kept on {(again is not null ? barFocus : "the search field")}");
         }
     }
 
@@ -229,12 +252,13 @@ public partial class MainWindow
         var root = S.Paths.Root; var store = S.Games; var catalog = S.Catalog;
         var file = coverFile is not null ? S.Paths.ResolveArt(coverFile) : null;
         var hit = card.Hit; var id = card.Id; var url = card.CoverUrl;
+        var alsoIds = hit?.AlsoIds;
         _ = Task.Run(async () => await LoadGsCoverFile().ConfigureAwait(false)).ContinueWith(t =>
         {
-            if (t.IsCompletedSuccessfully && t.Result is { } r) { card.Edges = r.Edges; card.Cover = r.Bmp; }
+            if (t.IsCompletedSuccessfully && t.Result is { } r) { card.CustomCover = r.Custom; card.Edges = r.Edges; card.Cover = r.Bmp; }
         }, TaskScheduler.FromCurrentSynchronizationContext());
 
-        async Task<(System.Windows.Media.Imaging.BitmapSource Bmp, (Color Top, Color Bottom) Edges)?> LoadGsCoverFile()
+        async Task<(System.Windows.Media.Imaging.BitmapSource Bmp, (Color Top, Color Bottom) Edges, bool Custom)?> LoadGsCoverFile()
         {
             if (file is null || !File.Exists(file))
             {
@@ -250,8 +274,74 @@ public partial class MainWindow
                 }
             }
             var bmp = Art.LoadCover(file, 420) as System.Windows.Media.Imaging.BitmapSource;
-            return bmp is null ? null : (bmp, ArtEdges.TopBottom(bmp));
+            if (bmp is null) return null;
+            bool custom = GsCoverIsCustom(store.CacheDir(id), file);
+            // v1.52 a catalog cover that a 2:3 tile would crop (IGDB's 3:4 GTA V) gives way to the game's own portrait variant
+            if (!custom && GameArtRules.WantsPortraitVariant(bmp.PixelWidth, bmp.PixelHeight, GsCardW, GsCardH)
+                && await GsPortraitVariantAsync(store, catalog, id, alsoIds).ConfigureAwait(false) is { } pf
+                && Art.LoadCover(pf, 420) is System.Windows.Media.Imaging.BitmapSource pb)
+                bmp = pb;
+            return (bmp, ArtEdges.TopBottom(bmp), custom);
         }
+    }
+
+    /// <summary>v1.52 marks a cover the user chose in the game's cache folder (the catalog cover there has the same name).</summary>
+    private const string GsCustomCoverMarker = "custom-cover.txt";
+
+    /// <summary>v1.52 a cover the user chose: marked when chosen, or a picture outside the game's own cache folder.</summary>
+    private static bool GsCoverIsCustom(string cacheDir, string file)
+    {
+        try
+        {
+            if (File.Exists(Path.Combine(cacheDir, GsCustomCoverMarker))) return true;
+            var dir = Path.GetFullPath(cacheDir).TrimEnd('\\') + "\\";
+            return !Path.GetFullPath(file).StartsWith(dir, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException) { return false; }
+    }
+
+    /// <summary>
+    /// v1.52 the game's portrait variant for a poster tile: Steam's 600×900 library capsule (a 2:3 composition made for exactly this shape),
+    /// cached as cover-portrait.jpg next to the catalog cover. Null when the game has no Steam app, or Steam's picture isn't a 2:3 portrait
+    /// (remembered in cover-portrait.none, so it's asked once).
+    /// </summary>
+    private static async Task<string?> GsPortraitVariantAsync(GameShelfStore store, GameCatalog catalog, string id, IReadOnlyList<string>? alsoIds)
+    {
+        var dir = store.CacheDir(id);
+        var file = Path.Combine(dir, "cover-portrait.jpg");
+        var none = Path.Combine(dir, "cover-portrait.none");
+        try
+        {
+            if (File.Exists(file)) return file;
+            if (File.Exists(none)) return null;
+            int? app = GsSteamAppOf(id, alsoIds, store.ReadInfo(id));
+            if (app is not int appId) return null;
+            if (await catalog.DownloadFileAsync(GameCatalog.SteamCover(appId), file).ConfigureAwait(false))
+            {
+                var (w, h) = Art.PixelSize(file) ?? (0, 0);
+                if (GameArtRules.IsPortraitVariant(w, h, GsCardW, GsCardH))
+                {
+                    Log.Info($"Game Shelf: portrait variant for {id} from Steam app {appId} ({w}x{h})");
+                    return file;
+                }
+                Log.Info($"Game Shelf: Steam app {appId}'s capsule for {id} is {w}x{h}, not a 2:3 portrait; the cover is fitted whole");
+                File.Delete(file);
+            }
+            else Log.Info($"Game Shelf: no Steam portrait for {id} (app {appId}); the cover is fitted whole");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(none, $"steam:{appId}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Warn($"Game Shelf: portrait variant for {id} skipped ({ex.Message})"); }
+        return null;
+    }
+
+    private static int? GsSteamAppOf(string id, IReadOnlyList<string>? alsoIds, GameInfo? info)
+    {
+        static int? Parse(string? s) => s is not null && s.StartsWith("steam:", StringComparison.OrdinalIgnoreCase) && int.TryParse(s.AsSpan(6), out var n) && n > 0 ? n : null;
+        if (Parse(id) is int own) return own;
+        if (info?.SteamAppId is int si && si > 0) return si;
+        foreach (var a in (alsoIds ?? []).Concat(info?.AlsoIds ?? [])) if (Parse(a) is int n) return n;
+        return null;
     }
 
     private FrameworkElement BuildGsCard(GsCard c, string tag = "gscard", Action<GsCard, Button>? open = null, Action<GsCard, Button>? focused = null)
@@ -274,16 +364,19 @@ public partial class MainWindow
             cover.Source = c.Cover;
             fill.Background = null; cover.OpacityMask = null;
             if (c.Cover is not BitmapSource bmp) return;
-            var fit = GameArtRules.Poster(bmp.PixelWidth, bmp.PixelHeight, GsCardW, GsCardH);
+            var fit = GameArtRules.Poster(bmp.PixelWidth, bmp.PixelHeight, GsCardW, GsCardH, c.CustomCover ? GameArtRules.CustomCrop : GameArtRules.CatalogSliver);
+            if (DebugHooks) Log.Info($"Debug: poster '{c.Title}' {bmp.PixelWidth}x{bmp.PixelHeight} {fit}{(c.CustomCover ? " (custom)" : "")}");
             if (fit == PosterFit.Fill) { cover.Stretch = Stretch.UniformToFill; return; }
             cover.Stretch = Stretch.Uniform;
             double shownH = Math.Min(GsCardH, GsCardW * bmp.PixelHeight / Math.Max(1.0, bmp.PixelWidth));
             double top = (GsCardH - shownH) / 2 / GsCardH, bottom = 1 - top;
             var (tc, bc) = c.Edges ?? (Color.FromRgb(0x1A, 0x15, 0x17), Color.FromRgb(0x1A, 0x15, 0x17));
             fill.Background = new LinearGradientBrush(new GradientStopCollection { new(tc, 0), new(tc, top + 0.02), new(bc, bottom - 0.02), new(bc, 1) }, new Point(0, 0), new Point(0, 1));
+            // v1.52 Fit: the whole cover shows; only its outermost rows blend into the bands (Contain's 14% fade would hide its top and bottom)
+            double fade = fit == PosterFit.Fit ? top + 0.012 : 0.14;
             cover.OpacityMask = new LinearGradientBrush(new GradientStopCollection
             {
-                new(Color.FromArgb(0, 0, 0, 0), 0), new(Colors.Black, 0.14), new(Colors.Black, 0.86), new(Color.FromArgb(0, 0, 0, 0), 1),
+                new(Color.FromArgb(0, 0, 0, 0), fit == PosterFit.Fit ? top - 0.004 : 0), new(Colors.Black, fade), new(Colors.Black, 1 - fade), new(Color.FromArgb(0, 0, 0, 0), fit == PosterFit.Fit ? bottom + 0.004 : 1),
             }, new Point(0, 0), new Point(0, 1));
         }
         Place();
@@ -345,6 +438,24 @@ public partial class MainWindow
     }
 
     // ---------- search ----------
+
+    private Button? _gsSearchClearX;
+
+    /// <summary>
+    /// v1.52 Clear search: the text, the results and any search still on its way (its late answer is dropped), back to Discover's own
+    /// page (recent searches); focus goes to the empty search field.
+    /// </summary>
+    private void ClearGsSearch(string how)
+    {
+        _gsCts?.Cancel();
+        bool had = _gsQuery.Length > 0 || _gsSearch?.Text.Length > 0;
+        _gsQuery = ""; _gsResults = new(); _gsBusy = false;
+        if (_gsSearch is not null) _gsSearch.Text = "";
+        _gsFocusId[TvTab.Discover] = null;
+        Log.Info($"Game Shelf: search cleared ({how}){(had ? "" : ", nothing to clear")}");
+        if (GsPageShown && _gsTab == TvTab.Discover) BuildGsPage();
+        FocusGsSearch();
+    }
 
     private async void RunGsSearch(string? text, string how)
     {
@@ -411,6 +522,9 @@ public partial class MainWindow
             case NavCommand.Accept:
                 PadNavigator.Activate(f!);
                 break;
+            case NavCommand.Menu when f is TextBox && _gsTab == TvTab.Discover && (_gsQuery.Length > 0 || _gsSearch!.Text.Length > 0): // v1.52
+                ClearGsSearch("X on the search field");
+                break;
             case NavCommand.Details when f!.DataContext is GsCard dc:
                 OpenGsDetailsForCard(dc, f, "Y");
                 break;
@@ -457,7 +571,11 @@ public partial class MainWindow
     private IEnumerable<(string Pad, string Key, string Text, Action Run)> GsPageHints(FrameworkElement? f)
     {
         Action Cmd(NavCommand c) => () => HandleTvPad(c);
-        if (f is TextBox) { yield return ("A", "Enter", "Search", Cmd(NavCommand.Accept)); yield return ("", "↓", "Results", () => GsSearchKey(_gsSearch!, Key.Down)); }
+        if (f is TextBox)
+        {
+            yield return ("A", "Enter", "Search", Cmd(NavCommand.Accept)); if (_gsResults.Count > 0) yield return ("", "↓", "Results", () => GsSearchKey(_gsSearch!, Key.Down)); // v1.52 not offered once the search is cleared
+            if (_gsTab == TvTab.Discover && (_gsQuery.Length > 0 || _gsSearch!.Text.Length > 0)) yield return ("X", "", "Clear search", () => ClearGsSearch("footer")); // v1.52
+        }
         else if (f?.DataContext is GsCard) { yield return ("A", "Enter", "Details", Cmd(NavCommand.Accept)); yield return ("X", "Menu", "Actions", Cmd(NavCommand.Menu)); }
         else yield return ("A", "Enter", "Choose", Cmd(NavCommand.Accept));
         yield return ("LB", "Ctrl+Shift+Tab", "", Cmd(NavCommand.PrevTab));

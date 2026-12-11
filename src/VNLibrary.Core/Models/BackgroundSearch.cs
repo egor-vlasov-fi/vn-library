@@ -31,7 +31,9 @@ public sealed record SgdbGame(int Id, string Name, int? Year);
 
 /// <summary>State: "ok", "none" (no matches), "offline", "rate_limited", "error". <see cref="More"/>: another page exists.</summary>
 /// <summary>v1.51 <see cref="Choices"/>: SteamGridDB found several games for the text ("choose"); "nokey": SteamGridDB needs the user's key.</summary>
-public sealed record BgSearchResult(string State, IReadOnlyList<BgHit> Hits, bool More, string? Tag = null, IReadOnlyList<SgdbGame>? Choices = null)
+/// <summary>v1.52 <see cref="SizeFiltered"/>: results the source had that are smaller than the chosen size (shown as a hint, never as hits);
+/// <see cref="Game"/>: the SteamGridDB game the heroes belong to (with <see cref="Choices"/> = every match, strongest first, for Change game).</summary>
+public sealed record BgSearchResult(string State, IReadOnlyList<BgHit> Hits, bool More, string? Tag = null, IReadOnlyList<SgdbGame>? Choices = null, int SizeFiltered = 0, SgdbGame? Game = null)
 {
     public static BgSearchResult Fail(string state) => new(state, [], false);
 }
@@ -49,7 +51,9 @@ public static class BackgroundSearchRules
     public static string SizeName(BgSize s) => s switch { BgSize.P2160 => "4K or larger", BgSize.P1440 => "1440p or larger", _ => "any size" };
     public static BgSize NextSize(BgSize s) => s switch { BgSize.P1440 => BgSize.P2160, BgSize.P2160 => BgSize.Any, _ => BgSize.P1440 };
 
-    public static bool Fits(int w, int h, BgSize s) { var (mw, mh) = Min(s); return w >= mw && h >= mh && w >= h; }
+    /// <summary>v1.52 one rule for every native source, on both dimensions: Any = any valid image; 1440p+ = at least 2560×1440; 4K+ = at
+    /// least 3840×2160 (a 3840×1240 banner is "Any size" only).</summary>
+    public static bool Fits(int w, int h, BgSize s) { var (mw, mh) = Min(s); return w > 0 && h > 0 && w >= mw && h >= mh; }
 
     /// <summary>16:9 (and 16:10) first, then the rest in the source's own order.</summary>
     public static List<BgHit> Order(IEnumerable<BgHit> hits) =>
@@ -62,17 +66,19 @@ public static class BackgroundSearchRules
     {
         if (d?["data"] is not JsonArray arr) return BgSearchResult.Fail("error");
         var hits = new List<BgHit>();
+        int small = 0;
         foreach (var x in arr)
         {
             if (x is null) continue;
             if (!string.Equals(x["purity"]?.ToString(), "sfw", StringComparison.OrdinalIgnoreCase)) continue; // asked for SFW only; never trusted blindly
             int w = Int(x["dimension_x"]), h = Int(x["dimension_y"]);
             string? path = x["path"]?.ToString(), thumb = x["thumbs"]?["small"]?.ToString() ?? x["thumbs"]?["large"]?.ToString(), page = x["url"]?.ToString();
-            if (!Fits(w, h, s) || !Https(path) || !Https(thumb) || !Https(page)) continue;
+            if (!Https(path) || !Https(thumb) || !Https(page)) continue;
+            if (!Fits(w, h, s)) { small++; continue; }
             hits.Add(new BgHit(BgSource.Wallhaven, x["id"]?.ToString() ?? path!, thumb!, path!, page!, w, h, Https(x["source"]?.ToString()) ? x["source"]!.ToString() : null));
         }
         int cur = Int(d["meta"]?["current_page"]), last = Int(d["meta"]?["last_page"]);
-        return new BgSearchResult(hits.Count == 0 && cur <= 1 ? "none" : "ok", Order(hits), last > cur);
+        return new BgSearchResult(hits.Count == 0 && cur <= 1 ? "none" : "ok", Order(hits), last > cur, SizeFiltered: small);
     }
 
     /// <summary>A Danbooru tag from a title: "Sakura no Uta" → "sakura_no_uta" (used to look up the copyright tag).</summary>
@@ -105,16 +111,18 @@ public static class BackgroundSearchRules
     {
         if (d is not JsonArray arr) return BgSearchResult.Fail("error");
         var hits = new List<BgHit>();
+        int small = 0;
         foreach (var p in arr)
         {
             if (p is null || p["rating"]?.ToString() != "g") continue; // General only, checked on every post
             int w = Int(p["image_width"]), h = Int(p["image_height"]);
             string? file = p["file_url"]?.ToString(), thumb = p["preview_file_url"]?.ToString() ?? p["large_file_url"]?.ToString();
-            if (!Fits(w, h, s) || !Https(file) || !Https(thumb)) continue;
+            if (!Https(file) || !Https(thumb)) continue;
+            if (!Fits(w, h, s)) { small++; continue; }
             string id = p["id"]?.ToString() ?? "";
             hits.Add(new BgHit(BgSource.Danbooru, id, thumb!, file!, $"https://danbooru.donmai.us/posts/{id}", w, h, Https(p["source"]?.ToString()) ? p["source"]!.ToString() : null));
         }
-        return new BgSearchResult(hits.Count == 0 ? "none" : "ok", Order(hits), arr.Count >= 100, tag);
+        return new BgSearchResult(hits.Count == 0 ? "none" : "ok", Order(hits), arr.Count >= 100, tag, SizeFiltered: small);
     }
 
     /// <summary>The browser search (Pinterest) the user can open themselves: never fetched by the launcher.</summary>
@@ -122,8 +130,30 @@ public static class BackgroundSearchRules
 
     // ---------- v1.51 web search pages (the regular sites, shown in the launcher's web panel or the default browser; never scraped) ----------
 
-    /// <summary>Google Images for exactly the user's text (large images; SafeSearch is the site's own setting).</summary>
-    public static string GoogleImagesUrl(string query) => "https://www.google.com/search?tbm=isch&tbs=isz:l&q=" + Uri.EscapeDataString(query.Trim());
+    /// <summary>Google Images for exactly the given text (v1.52: the Large size filter for 1440p+ and 4K+, the closest one the site offers;
+    /// none for Any size). SafeSearch is the site's own setting. The real size is always checked on the downloaded bytes.</summary>
+    public static string GoogleImagesUrl(string query, BgSize size = BgSize.P1440) =>
+        "https://www.google.com/search?tbm=isch" + (size == BgSize.Any ? "" : "&tbs=isz:l") + "&q=" + Uri.EscapeDataString(query.Trim());
+
+    /// <summary>
+    /// v1.52 the Google Images text from the picker's text and size: "Silent Hill 2" + 4K → "Silent Hill 2 4K wallpaper"; Any size →
+    /// "Silent Hill 2 wallpaper". A size word or "wallpaper"/"background" already in the text is not added again.
+    /// </summary>
+    public static string GoogleQuery(string text, BgSize size)
+    {
+        var q = Regex.Replace(text ?? "", @"\s+", " ").Trim();
+        var words = Regex.Split(q.ToLowerInvariant(), @"[^\p{L}\p{N}]+").Where(w => w.Length > 0).ToHashSet();
+        bool Has(params string[] any) => any.Any(words.Contains);
+        string? sizeWord = size switch
+        {
+            BgSize.P2160 when !Has("4k", "2160p", "uhd", "8k") => "4K",
+            BgSize.P1440 when !Has("1440p", "qhd", "2k", "4k", "2160p", "uhd") => "1440p",
+            _ => null,
+        };
+        if (sizeWord is not null) q += " " + sizeWord;
+        if (!Has("wallpaper", "wallpapers", "background", "backgrounds", "wallpaperengine")) q += " wallpaper";
+        return q.Trim();
+    }
     public static string PinterestSearchUrl(string query) => "https://www.pinterest.com/search/pins/?q=" + Uri.EscapeDataString(query.Trim());
 
     /// <summary>A pasted text that can be an image link: an absolute https (or test loopback) URL, or a data:image URI. Null otherwise.</summary>
@@ -176,23 +206,65 @@ public static class BackgroundSearchRules
         return exact.Count == 1 ? exact[0] : null;
     }
 
-    /// <summary>Heroes are wide banners (3840×1240, 1920×620): the size filter applies to their width (≥ 2560 / ≥ 3840; any).</summary>
+    /// <summary>Heroes are wide banners (3840×1240, 1920×620). v1.52 the same size rule as every source, on both dimensions: a 3840×1240
+    /// banner is shown under Any size only (the ones left out are counted in <see cref="BgSearchResult.SizeFiltered"/>).</summary>
     public static BgSearchResult ParseSgdbHeroes(JsonNode? d, BgSize s, int page)
     {
         if (d?["data"] is not JsonArray arr) return BgSearchResult.Fail("error");
         var hits = new List<BgHit>();
-        int minW = Min(s).W;
+        int small = 0;
         foreach (var x in arr)
         {
             if (x is null || x["nsfw"]?.ToString() == "true" || x["humor"]?.ToString() == "true") continue;
             int w = Int(x["width"]), h = Int(x["height"]);
             string? url = x["url"]?.ToString(), thumb = x["thumb"]?.ToString() ?? url;
-            if (w < minW || w < h || !Https(url) || !Https(thumb)) continue;
+            if (!Https(url) || !Https(thumb)) continue;
+            if (!Fits(w, h, s)) { small++; continue; }
             string id = x["id"]?.ToString() ?? url!;
             string? author = x["author"]?["name"]?.ToString();
             hits.Add(new BgHit(BgSource.SteamGridDb, id, thumb!, url!, $"https://www.steamgriddb.com/hero/{id}", w, h, author is { Length: > 0 } ? $"https://www.steamgriddb.com/hero/{id} ({author})" : null));
         }
-        return new BgSearchResult(hits.Count == 0 && page <= 1 ? "none" : "ok", hits, arr.Count >= 50);
+        return new BgSearchResult(hits.Count == 0 && page <= 1 ? "none" : "ok", hits, arr.Count >= 50, SizeFiltered: small);
+    }
+
+    /// <summary>v1.52 a game's poster for the edition chooser: static 600×900 grids, nsfw and humor off.</summary>
+    public static string SgdbPosterQuery(string apiBase, int gameId) =>
+        $"{apiBase.TrimEnd('/')}/grids/game/{gameId}?dimensions=600x900&types=static&nsfw=false&humor=false";
+
+    public static string? ParseSgdbPoster(JsonNode? d)
+    {
+        if (d?["data"] is not JsonArray arr) return null;
+        foreach (var x in arr)
+        {
+            if (x is null || x["nsfw"]?.ToString() == "true" || x["humor"]?.ToString() == "true") continue;
+            var t = x["thumb"]?.ToString() ?? x["url"]?.ToString();
+            if (Https(t)) return t;
+        }
+        return null;
+    }
+
+    private static string Norm(string s) => Regex.Replace(s.ToLowerInvariant(), @"[^\p{L}\p{N}]+", " ").Trim();
+
+    /// <summary>
+    /// v1.52 the edition chooser's order: the strongest matches first, by year within each group. 0 = the name is the text ("Silent Hill 2"
+    /// 2001 and 2024 side by side); 1 = the text and then more ("Silent Hill 2: Restless Dreams", regional editions); 2 = the text inside a
+    /// longer name; 3 = every word of the text somewhere; 4 = weaker matches (other entries of the series). Unknown years last in a group.
+    /// </summary>
+    public static List<(SgdbGame Game, int Group)> RankSgdbGames(IEnumerable<SgdbGame> games, string term)
+    {
+        var t = Norm(term);
+        var words = t.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        int Group(SgdbGame g)
+        {
+            var n = Norm(g.Name);
+            if (n == t) return 0;
+            if (t.Length > 0 && n.StartsWith(t + " ", StringComparison.Ordinal)) return 1;
+            if (t.Length > 0 && (" " + n + " ").Contains(" " + t + " ", StringComparison.Ordinal)) return 2;
+            var nw = n.Split(' ').ToHashSet();
+            return words.Length > 0 && words.All(nw.Contains) ? 3 : 4;
+        }
+        return games.Select((g, i) => (g, grp: Group(g), i)).OrderBy(x => x.grp).ThenBy(x => x.g.Year ?? int.MaxValue).ThenBy(x => x.i)
+            .Select(x => (x.g, x.grp)).ToList();
     }
 
     internal static bool Https(string? u) => u is not null && u.Length < 600
@@ -234,16 +306,19 @@ public sealed class BackgroundSearchClient
         if (string.IsNullOrWhiteSpace(key)) return BgSearchResult.Fail("nokey");
         try
         {
+            List<SgdbGame>? ranked = null;
+            SgdbGame? picked = null;
             if (steamAppId is null && gameId is null)
             {
                 if (string.IsNullOrWhiteSpace(query)) return BgSearchResult.Fail("none");
                 var games = BackgroundSearchRules.ParseSgdbGames(await Get(BackgroundSearchRules.SgdbSearchQuery(SteamGridDbApi, query), ct, key).ConfigureAwait(false));
                 if (games.Count == 0) return BgSearchResult.Fail("none");
-                if (BackgroundSearchRules.PickSgdbGame(games, query) is not { } g) return new BgSearchResult("choose", [], false, Choices: games);
-                gameId = g.Id;
+                ranked = BackgroundSearchRules.RankSgdbGames(games, query).Select(x => x.Game).ToList();
+                if (BackgroundSearchRules.PickSgdbGame(games, query) is not { } g) return new BgSearchResult("choose", [], false, Choices: ranked);
+                gameId = g.Id; picked = g;
             }
             var r = BackgroundSearchRules.ParseSgdbHeroes(await Get(BackgroundSearchRules.SgdbHeroesQuery(SteamGridDbApi, steamAppId, gameId, page), ct, key).ConfigureAwait(false), size, page);
-            return r with { Tag = steamAppId is int a ? $"steam:{a}" : $"sgdb:{gameId}" };
+            return r with { Tag = steamAppId is int a ? $"steam:{a}" : $"sgdb:{gameId}", Choices = ranked, Game = picked };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Limited) { return BgSearchResult.Fail("rate_limited"); }
@@ -251,6 +326,33 @@ public sealed class BackgroundSearchClient
         catch (HttpRequestException ex) when (ex.Message == "HTTP 404") { return BgSearchResult.Fail("none"); }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { Log.Info($"Background search (SteamGridDB): no connection ({ex.GetType().Name})"); return BgSearchResult.Fail("offline"); }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException) { Log.Warn($"Background search (SteamGridDB): unreadable answer ({ex.Message})"); return BgSearchResult.Fail("error"); }
+    }
+
+    /// <summary>v1.52 every SteamGridDB game for a text, strongest match first (Change game); "nokey"/"offline"/… as for a search.</summary>
+    public async Task<BgSearchResult> SteamGridDbGamesAsync(string query, CancellationToken ct)
+    {
+        var key = SteamGridDbKey();
+        if (string.IsNullOrWhiteSpace(key)) return BgSearchResult.Fail("nokey");
+        try
+        {
+            var games = BackgroundSearchRules.ParseSgdbGames(await Get(BackgroundSearchRules.SgdbSearchQuery(SteamGridDbApi, query), ct, key).ConfigureAwait(false));
+            return games.Count == 0 ? BgSearchResult.Fail("none") : new BgSearchResult("choose", [], false, Choices: BackgroundSearchRules.RankSgdbGames(games, query).Select(x => x.Game).ToList());
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Limited) { return BgSearchResult.Fail("rate_limited"); }
+        catch (Unauthorized) { return BgSearchResult.Fail("badkey"); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return BgSearchResult.Fail("offline"); }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException) { return BgSearchResult.Fail("error"); }
+    }
+
+    /// <summary>v1.52 the thumbnail URL of a game's poster (edition chooser), or null.</summary>
+    public async Task<string?> SteamGridDbPosterAsync(int gameId, CancellationToken ct)
+    {
+        var key = SteamGridDbKey();
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        try { return BackgroundSearchRules.ParseSgdbPoster(await Get(BackgroundSearchRules.SgdbPosterQuery(SteamGridDbApi, gameId), ct, key).ConfigureAwait(false)); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is Limited or Unauthorized or HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException) { return null; }
     }
 
     /// <summary>v1.51 what a download gave: the bytes, or why there are none ("http 404", "not an image (text/html)", "too large", "offline").</summary>

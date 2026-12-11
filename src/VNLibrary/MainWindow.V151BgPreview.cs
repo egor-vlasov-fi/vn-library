@@ -41,7 +41,7 @@ public partial class MainWindow
         _bgPv = new Grid { Visibility = Visibility.Collapsed };
         AutomationProperties.SetName(_bgPv, "Background preview");
         _bgPvShade = new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x08, 0x09)) };
-        _bgPvImg = new FramedImage { ForceFit = ArtFit.Fill, MaxUpscale = 0, IsHitTestVisible = false };
+        _bgPvImg = new FramedImage { MaxUpscale = 0, IsHitTestVisible = false, SoftEdges = true }; // v1.52 the framing being tried (Fill or Fit), soft edges
         AutomationProperties.SetName(_bgPvImg, "Background preview image");
         _bgPvStateText = new TextBlock { FontSize = 26, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 900 };
         _bgPvStateBox = new Border
@@ -72,10 +72,13 @@ public partial class MainWindow
         _bgPvTitle = new TextBlock { FontSize = 21, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 560 };
         _bgPvInfo = new TextBlock { FontSize = 17, Foreground = new SolidColorBrush(Color.FromRgb(0xEA, 0xDF, 0xD9)), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 560, Margin = new Thickness(0, 3, 0, 0) };
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 10, 0), Children = { _bgPvTitle, _bgPvInfo } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { _bgPvApply, _bgPvRetry, _bgPvUi, _bgPvBack, _bgPvSource } };
+        BuildBgFramingBar((t, tg, g, r, a) => Btn(t, tg, g, r, a)); // v1.52
+        BuildBgRotationButton((t, tg, g, r, a) => Btn(t, tg, g, r, a)); // v1.52
+        var buttons = _bgPvButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { _bgPvApply, _bgPvRetry, _bgPvUi, _bgPvFrame!, _bgPvRotate!, _bgPvBack, _bgPvSource } };
         _bgPvBar = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Auto } } };
         Grid.SetColumn(buttons, 1);
-        _bgPvBar.Children.Add(info); _bgPvBar.Children.Add(buttons);
+        Grid.SetColumn(_bgPvFrameButtons!, 1);
+        _bgPvBar.Children.Add(info); _bgPvBar.Children.Add(buttons); _bgPvBar.Children.Add(_bgPvFrameButtons!);
         var bar = _bgPvBarBox = new Border
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 28), Padding = new Thickness(18, 12, 14, 12), CornerRadius = new CornerRadius(20),
@@ -117,7 +120,9 @@ public partial class MainWindow
         var cts = f.PvCts = new CancellationTokenSource();
         ClearBgPreviewFile(f);
         f.Previewing = h; f.PvState = "loading"; f.PvError = null; f.PvSize = null;
+        f.Framing = (f.StartFraming ?? ArtFraming.Default).Normalize(); f.FramingBefore = null; _pad.LeftStickCaptured = false; // v1.52 each candidate starts centred, Fill
         _bgPvImg!.Source = null;
+        _bgPvImg.Framing = f.Framing;
         UpdateBgPreviewChrome(f);
         PadNavigator.SetFocus(_bgPvBack!);
         QueueTvHints();
@@ -175,6 +180,7 @@ public partial class MainWindow
             }
             f.PreviewFile = path; f.PvSize = px; f.PvState = "ready";
             BgPreview[f.Vm.Id] = path;
+            BgPreviewFraming[f.Vm.Id] = f.Framing;
             CleanBgPreviews(path);
             _bgPvImg!.Source = bmp;
             Log.Info($"Find a background: previewing {h.Source} {h.Id}: verified {px.Item1}x{px.Item2} ({new FileInfo(path).Length / 1024} KB, {sw.ElapsedMilliseconds} ms){(h.Width > 0 && (h.Width != px.Item1 || h.Height != px.Item2) ? $", source claimed {h.Width}x{h.Height}" : "")}");
@@ -209,13 +215,31 @@ public partial class MainWindow
         _bgPvSource!.Visibility = h.Source == BgSource.File ? Visibility.Collapsed : Visibility.Visible;
         ((TextBlock)((StackPanel)_bgPvUi.Content).Children[1]).Text = f.WithUi ? "Hide interface" : "Show with interface";
         AutomationProperties.SetName(_bgPvUi, f.WithUi ? "Hide interface" : "Show with interface");
-        ((TextBlock)((StackPanel)_bgPvBack!.Content).Children[1]).Text = f.ReturnTo switch { "web" => "Back to web search", "sheet" => "Back", _ => "Back to results" };
+        ((TextBlock)((StackPanel)_bgPvBack!.Content).Children[1]).Text = f.ReturnTo switch { "web" => "Back to web search", "sheet" or "rotation" => "Back", _ => "Back to results" };
         AutomationProperties.SetName(_bgPvBack, ((TextBlock)((StackPanel)_bgPvBack.Content).Children[1]).Text);
         _bgPvTitle!.Text = $"Background for {f.Vm.Title}";
+        // v1.52 framing mode: its own controls in the same bar; the picture can be dragged
+        bool framing = f.FramingMode;
+        _bgPvButtons!.Visibility = framing ? Visibility.Collapsed : Visibility.Visible;
+        _bgPvFrameButtons!.Visibility = framing ? Visibility.Visible : Visibility.Collapsed;
+        _bgPvFrame!.IsEnabled = ready;
+        _bgPvRotate!.IsEnabled = ready;
+        bool rotationPicture = f.RotationEntry is not null;
+        _bgPvRotate.Visibility = rotationPicture ? Visibility.Collapsed : Visibility.Visible;
+        SetBgButtonText(_bgPvApply!, rotationPicture ? "Save framing" : "Apply background");
+        _bgPvImg!.AllowPan = framing; _bgPvImg.IsHitTestVisible = framing;
+        UpdateBgFramingButtons(f);
         string size = f.PvSize is { } px ? $"{px.W}×{px.H}" : h.Width > 0 ? $"{h.Dimensions} (source)" : "size after download";
         string? warn = f.PvSize is { } p2 ? BackgroundSearchRules.ThumbnailWarning(p2.W, p2.H, h.Width, h.Height) : null;
-        _bgPvInfo!.Text = $"{h.SourceName} · {size}{(ready ? " · nothing is saved until Apply" : "")}";
-        _bgPvStateBox!.Visibility = ready && warn is null || f.WithUi && ready ? Visibility.Collapsed : Visibility.Visible;
+        // v1.52 the decoded original decides whether it meets the chosen size (a source's claim never does)
+        bool below = f.PvSize is { } p3 && f.Size != BgSize.Any && !BackgroundSearchRules.Fits(p3.W, p3.H, f.Size);
+        if (below && warn is null && f.PvSize is { } p4)
+        {
+            var (mw, mh) = BackgroundSearchRules.Min(f.Size);
+            warn = $"This original is {p4.W}×{p4.H}, below {BackgroundSearchRules.SizeName(f.Size)} ({mw}×{mh}). It can still be applied.";
+        }
+        _bgPvInfo!.Text = framing ? BgFramingInfo(f) : $"{h.SourceName} · {size}{(below ? $" · below {BackgroundSearchRules.SizeName(f.Size)}" : ready && f.Size != BgSize.Any ? $" · meets {BackgroundSearchRules.SizeName(f.Size)}" : "")}{(ready ? " · nothing is saved until Apply" : "")}";
+        _bgPvStateBox!.Visibility = ready && warn is null || f.WithUi && ready || framing ? Visibility.Collapsed : Visibility.Visible;
         _bgPvStateText!.Text = f.PvState switch
         {
             "loading" => $"Loading the original from {h.SourceName}…",
@@ -285,6 +309,7 @@ public partial class MainWindow
     private void ClearBgPreviewFile(BgFind f)
     {
         BgPreview.TryRemove(f.Vm.Id, out _);
+        BgPreviewFraming.TryRemove(f.Vm.Id, out _);
         if (f.PreviewFile is { } pf) TryDelete(pf);
         f.PreviewFile = null;
     }
@@ -297,6 +322,7 @@ public partial class MainWindow
         f.PvCts?.Cancel();
         ClearBgPreviewFile(f);
         f.Previewing = null; f.PvState = ""; f.WithUi = false;
+        f.FramingBefore = null; f.Framing = ArtFraming.Default; _pad.LeftStickCaptured = false; // v1.52 unsaved framing is discarded
         _bgPvImg!.Source = null;
         _bgPv.Visibility = Visibility.Collapsed;
         RestoreDetailsAfterBgPreview(f, refresh: false);
@@ -305,8 +331,9 @@ public partial class MainWindow
         if (!resume) { CloseBgFind(f); return; }
         switch (f.ReturnTo)
         {
+            case "rotation": CloseBgFind(f); f.Back(); break; // v1.52 back to the set picture's menu
             case "web": ShowBgWebAgain(f); break;
-            case "sheet": RenderBgFind("paste"); break;
+            case "sheet": RenderBgImport(f, "paste"); break;
             default: ResumeBgResults(f); break;
         }
     }
@@ -324,12 +351,13 @@ public partial class MainWindow
     private void ApplyBg(BgFind f)
     {
         if (f.PvState != "ready" || f.Previewing is not { } h || f.PreviewFile is not { } file || !File.Exists(file)) return;
+        if (f.RotationEntry is not null) { SaveRotationFraming(f); return; } // v1.52
         var e = f.Vm.Model;
         try
         {
             if (!string.IsNullOrEmpty(e.BackgroundFile)) S.Store.RemoveArt(e.Id, ArtKind.Background);
             e.BackgroundFile = S.Store.ImportArt(e.Id, file, ArtKind.Background);
-            e.BackgroundFraming = null;
+            e.BackgroundFraming = f.Framing.IsDefault ? null : f.Framing.Normalize(); // v1.52 the framing chosen in the preview
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -339,12 +367,14 @@ public partial class MainWindow
         }
         var size = f.PvSize;
         BgPreview.TryRemove(e.Id, out _);
+        BgPreviewFraming.TryRemove(e.Id, out _);
+        f.FramingBefore = null; _pad.LeftStickCaptured = false;
         TryDelete(file);
         f.PreviewFile = null; f.Previewing = null; f.PvState = "";
         SaveBgSource(e.Id, h, size);
         f.Vm.Refresh();
         SaveLibrary();
-        Log.Info($"Find a background: '{f.Vm}' ({f.Vm.Id}) background set from {h.Source} {h.Id} ({(size is { } s ? $"{s.W}x{s.H}" : h.Dimensions)}) → {e.BackgroundFile}; cover, screenshots and other artwork unchanged");
+        Log.Info($"Find a background: '{f.Vm}' ({f.Vm.Id}) background set from {h.Source} {h.Id} ({(size is { } s ? $"{s.W}x{s.H}" : h.Dimensions)}) → {e.BackgroundFile}, framing {(e.BackgroundFraming is { } bf ? DescribeBgFraming(bf) : "default")}; cover, screenshots and other artwork unchanged");
         _vm.SetStatus($"Background set from {h.SourceName}{(size is { } s2 ? $" ({s2.W}×{s2.H})" : "")}.");
         _bgPv!.Visibility = Visibility.Collapsed;
         _bgPvImg!.Source = null;
@@ -378,6 +408,7 @@ public partial class MainWindow
     private bool HandleBgPreviewPad(NavCommand cmd)
     {
         if (!BgPreviewOpen || _bgFind is not { } f) return false;
+        if (HandleBgFramingPad(f, cmd)) return true; // v1.52
         switch (cmd)
         {
             case NavCommand.Back: EndBgPreview(f, "B", resume: true); break;
@@ -406,8 +437,8 @@ public partial class MainWindow
         AskName("Paste image link", "", "Preview", t =>
         {
             if (BackgroundSearchRules.ImageLink(t) is { } link) StartBgPreview(f, LinkHit(link), "sheet");
-            else { _vm.SetStatus("That isn't a web link to an image (https://…).", error: true); RenderBgFind("paste"); }
-        }, () => RenderBgFind("paste"), maxLength: 4000, freeText: true, note: "Right-click the image in a browser → Copy image address, then paste it here.");
+            else { _vm.SetStatus("That isn't a web link to an image (https://…).", error: true); RenderBgImport(f, "paste"); }
+        }, () => RenderBgImport(f, "paste"), maxLength: 4000, freeText: true, note: "Right-click the image in a browser → Copy image address, then paste it here.");
     }
 
     private static BgHit LinkHit(string url) =>
@@ -425,7 +456,201 @@ public partial class MainWindow
             var dlg = new Microsoft.Win32.OpenFileDialog { Title = $"Choose a background for {f.Vm.Title}", Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.jxr|All files|*.*", CheckFileExists = true };
             file = dlg.ShowDialog(this) == true ? dlg.FileName : null;
         }
-        if (file is null) { RenderBgFind("file"); return; }
+        if (file is null) { RenderBgImport(f, "file"); return; }
         StartBgPreview(f, new BgHit(BgSource.File, Sanitize(Path.GetFileNameWithoutExtension(file)), file, file, "", 0, 0, null), "sheet");
+    }
+}
+
+/// <summary>
+/// v1.52 Adjust framing on the full-screen background preview (the v1.51 page and its compact bar are kept). Fill keeps the proportions
+/// and can be moved within the picture and enlarged up to 3×; when an axis has no extra picture, the first push that way enlarges it a
+/// little (12 %) so it can move. Fit whole image keeps the full composition; uncovered space gets the soft edge fill (blurred extension
+/// of the neighbouring edge, soft seam, sharp undimmed art). Mouse: drag, wheel zooms. Pad: D-pad / left stick move, LB / RB zoom,
+/// Y Fill ⇄ Fit, X reset to centre, A Done, B Cancel. Keyboard: arrows move, + / − zoom, F Fill/Fit, R reset, Enter Done, Esc Cancel.
+/// The same framing is used by the plain preview, Show with interface and, after Apply, the Library scene and Details (saved as the
+/// title's BackgroundFraming); Back or Cancel discards edits.
+/// </summary>
+public partial class MainWindow
+{
+    private StackPanel? _bgPvButtons, _bgPvFrameButtons;
+    private Button? _bgPvFrame, _bgPvFrameFill, _bgPvFrameFit, _bgPvFrameDone;
+    private bool _bgPvFrameHooked;
+
+    private void BuildBgFramingBar(Func<string, string, string, Action, bool, Button> btn)
+    {
+        _bgPvFrame = btn("Adjust framing", "bgpvframe", "", () => { if (_bgFind is { } f) EnterBgFraming(f); }, false);
+        _bgPvFrameFill = btn("Fill", "bgpvfill", "", () => { if (_bgFind is { } f) SetBgFit(f, ArtFit.Fill, "Fill button"); }, false);
+        _bgPvFrameFit = btn("Fit whole image", "bgpvfit", "", () => { if (_bgFind is { } f) SetBgFit(f, ArtFit.Fit, "Fit button"); }, false);
+        var zoomOut = btn("Zoom out", "bgpvzoomout", "", () => { if (_bgFind is { } f) ZoomBgFraming(f, 1 / ProfileFraming.ZoomStep, "button"); }, false);
+        var zoomIn = btn("Zoom in", "bgpvzoomin", "", () => { if (_bgFind is { } f) ZoomBgFraming(f, ProfileFraming.ZoomStep, "button"); }, false);
+        var reset = btn("Reset", "bgpvreset", "", () => { if (_bgFind is { } f) ResetBgFraming(f, "button"); }, false);
+        _bgPvFrameDone = btn("Done", "bgpvframedone", "", () => { if (_bgFind is { } f) EndBgFraming(f, keep: true, "Done"); }, true);
+        var cancel = btn("Cancel", "bgpvframecancel", MenuGlyphs.Back, () => { if (_bgFind is { } f) EndBgFraming(f, keep: false, "Cancel"); }, false);
+        _bgPvFrameButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed,
+            Children = { _bgPvFrameFill, _bgPvFrameFit, zoomOut, zoomIn, reset, _bgPvFrameDone, cancel } };
+        if (_bgPvFrameHooked) return;
+        _bgPvFrameHooked = true;
+        _pad.LeftStickMoved += (x, y, dt) =>
+        {
+            if (_bgFind is not { FramingMode: true } f || !BgPreviewOpen) return;
+            double k = 0.65 * dt / Math.Sqrt(f.Framing.Zoom); // a full push moves 65 % of the screen per second
+            PanBgFraming(f, x * k, y * k, "LS", quiet: true);
+        };
+        _bgPv!.PreviewMouseWheel += (_, e) =>
+        {
+            if (_bgFind is not { FramingMode: true } f) return;
+            e.Handled = true;
+            ZoomBgFraming(f, e.Delta > 0 ? ProfileFraming.ZoomStep : 1 / ProfileFraming.ZoomStep, "wheel");
+        };
+        // a mouse drag changes the picture's framing itself (FramedImage): keep the pending framing in step
+        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(FramedImage.FramingProperty, typeof(FramedImage)).AddValueChanged(_bgPvImg!, (_, _) =>
+        {
+            if (_bgFind is not { FramingMode: true } f || _bgPvImg!.Framing is not { } fr || fr == f.Framing) return;
+            f.Framing = fr.Normalize();
+            PublishBgFraming(f, "drag");
+        });
+    }
+
+    private (double W, double H) BgFrameSize() => _bgPvImg is { ActualWidth: > 0, ActualHeight: > 0 } i ? (i.ActualWidth, i.ActualHeight) : (TvRoot.ActualWidth, TvRoot.ActualHeight);
+    private (double W, double H)? BgImageSize() => _bgPvImg?.Source is { Width: > 0, Height: > 0 } s ? (s.Width, s.Height) : null;
+
+    private void EnterBgFraming(BgFind f)
+    {
+        if (f.PvState != "ready" || f.FramingMode) return;
+        f.FramingBefore = f.Framing;
+        if (f.WithUi) { f.WithUi = false; } // framing is judged on the plain picture; Show with interface comes back after Done
+        _pad.LeftStickCaptured = true;
+        Log.Info($"Find a background: Adjust framing ({DescribeBgFraming(f.Framing)})");
+        UpdateBgPreviewChrome(f);
+        PadNavigator.SetFocus(_bgPvFrameDone!);
+        QueueTvHints();
+    }
+
+    private void EndBgFraming(BgFind f, bool keep, string how)
+    {
+        if (!f.FramingMode) return;
+        if (!keep) f.Framing = f.FramingBefore!;
+        f.FramingBefore = null;
+        _pad.LeftStickCaptured = false;
+        PublishBgFraming(f, keep ? "kept" : "cancelled");
+        Log.Info($"Find a background: framing {(keep ? "kept" : "cancelled")} ({how}): {DescribeBgFraming(f.Framing)}");
+        UpdateBgPreviewChrome(f);
+        PadNavigator.SetFocus(_bgPvFrame!);
+        QueueTvHints();
+    }
+
+    private static string DescribeBgFraming(ArtFraming fr) =>
+        fr.Fit == ArtFit.Fit ? "Fit whole image" : FormattableString.Invariant($"Fill {fr.Zoom * 100:0}% at {fr.FocusX:0.###},{fr.FocusY:0.###}");
+
+    /// <summary>The pending framing goes to the picture and, for Show with interface, to the scene (nothing is saved before Apply).</summary>
+    private void PublishBgFraming(BgFind f, string why)
+    {
+        if (_bgPvImg is not null && _bgPvImg.Framing != f.Framing) _bgPvImg.Framing = f.Framing;
+        BgPreviewFraming[f.Vm.Id] = f.Framing;
+        if (f.FramingMode && _bgPvInfo is not null) _bgPvInfo.Text = BgFramingInfo(f);
+        if (f.WithUi) { _heroKey = null; UpdateTvArt(); }
+        bool exposed = BgImageSize() is { } img && BgFrameSize() is var (fw, fh) && ArtFramingMath.Layout(img.W, img.H, fw, fh, f.Framing) is var r
+            && (r.X > 0.5 || r.Y > 0.5 || r.X + r.Width < fw - 0.5 || r.Y + r.Height < fh - 0.5);
+        if (why is not ("LS" or "drag")) Log.Info($"Find a background: framing → {DescribeBgFraming(f.Framing)} ({why}){(exposed ? ", soft edges fill the uncovered space" : "")}");
+    }
+
+    private string BgFramingInfo(BgFind f)
+    {
+        var fr = f.Framing;
+        string what = fr.Fit == ArtFit.Fit ? "Fit whole image · soft edges fill the rest" : FormattableString.Invariant($"Fill · {fr.Zoom * 100:0} %");
+        return $"{what} · {(_tvPadPrompts ? "D-pad or left stick move · LB / RB zoom · Y Fill/Fit · X reset" : "Drag or arrows move · wheel or + / − zoom · F Fill/Fit · R reset")}";
+    }
+
+    /// <summary>Moves the view by shares of the screen (+x shows more of the right side). In Fill, an axis with no extra picture is
+    /// first enlarged a little (12 %) so the push can move it; Fit doesn't move.</summary>
+    private void PanBgFraming(BgFind f, double dx, double dy, string how, bool quiet = false)
+    {
+        if (BgImageSize() is not { } img) return;
+        var (fw, fh) = BgFrameSize();
+        var fr = f.Framing;
+        if (fr.Fit == ArtFit.Fit) { if (!quiet) _vm.SetStatus("Fit whole image shows the whole picture; choose Fill to move it."); return; }
+        var r = ArtFramingMath.Layout(img.W, img.H, fw, fh, fr);
+        bool noRoomX = Math.Abs(dx) > 1e-9 && r.Width <= fw + 0.5, noRoomY = Math.Abs(dy) > 1e-9 && r.Height <= fh + 0.5;
+        if ((noRoomX || noRoomY) && fr.Zoom < ArtFraming.MaxZoom - 1e-6)
+        {
+            fr = ProfileFraming.Zoom(fr, ProfileFraming.ZoomStep, img.W, img.H, fw, fh);
+            Log.Info($"Find a background: no extra picture {(noRoomY ? "above or below" : "at the sides")}; enlarged to {fr.Zoom * 100:0}% so it can move");
+        }
+        f.Framing = ProfileFraming.Pan(fr, img.W, img.H, fw, fh, dx, dy);
+        PublishBgFraming(f, quiet ? "LS" : how);
+    }
+
+    private void ZoomBgFraming(BgFind f, double factor, string how)
+    {
+        if (BgImageSize() is not { } img) return;
+        var (fw, fh) = BgFrameSize();
+        f.Framing = ProfileFraming.Zoom(f.Framing, factor, img.W, img.H, fw, fh);
+        PublishBgFraming(f, $"zoom {how}");
+        UpdateBgFramingButtons(f);
+    }
+
+    private void SetBgFit(BgFind f, ArtFit fit, string how)
+    {
+        if (BgImageSize() is not { } img || f.Framing.Fit == fit) return;
+        var (fw, fh) = BgFrameSize();
+        f.Framing = ProfileFraming.ToggleFit(f.Framing, img.W, img.H, fw, fh);
+        PublishBgFraming(f, how);
+        UpdateBgFramingButtons(f);
+    }
+
+    private void ResetBgFraming(BgFind f, string how)
+    {
+        f.Framing = ArtFraming.Default;
+        PublishBgFraming(f, $"reset ({how})");
+        UpdateBgFramingButtons(f);
+    }
+
+    private void UpdateBgFramingButtons(BgFind f)
+    {
+        if (_bgPvFrameFill is null) return;
+        _bgPvFrameFill.Tag = f.Framing.Fit == ArtFit.Fill ? "bgpvfill-on" : "bgpvfill";
+        _bgPvFrameFill.FontWeight = f.Framing.Fit == ArtFit.Fill ? FontWeights.SemiBold : FontWeights.Normal;
+        _bgPvFrameFit!.FontWeight = f.Framing.Fit == ArtFit.Fit ? FontWeights.SemiBold : FontWeights.Normal;
+        AutomationProperties.SetItemStatus(_bgPvFrameFill, f.Framing.Fit == ArtFit.Fill ? "selected" : "");
+        AutomationProperties.SetItemStatus(_bgPvFrameFit, f.Framing.Fit == ArtFit.Fit ? "selected" : "");
+    }
+
+    /// <summary>The pad while framing: D-pad moves the picture, LB / RB zoom, Y Fill ⇄ Fit, X resets, A keeps, B cancels.</summary>
+    private bool HandleBgFramingPad(BgFind f, NavCommand cmd)
+    {
+        if (!f.FramingMode) return false;
+        const double step = ProfileFraming.Nudge * 2;
+        switch (cmd)
+        {
+            case NavCommand.Left: PanBgFraming(f, -step, 0, "D-pad"); break;
+            case NavCommand.Right: PanBgFraming(f, step, 0, "D-pad"); break;
+            case NavCommand.Up: PanBgFraming(f, 0, -step, "D-pad"); break;
+            case NavCommand.Down: PanBgFraming(f, 0, step, "D-pad"); break;
+            case NavCommand.PrevTab: ZoomBgFraming(f, 1 / ProfileFraming.ZoomStep, "LB"); break;
+            case NavCommand.NextTab: ZoomBgFraming(f, ProfileFraming.ZoomStep, "RB"); break;
+            case NavCommand.Details: SetBgFit(f, f.Framing.Fit == ArtFit.Fit ? ArtFit.Fill : ArtFit.Fit, "Y"); break;
+            case NavCommand.Menu: ResetBgFraming(f, "X"); break;
+            case NavCommand.Accept:
+                if (PadNavigator.FocusOf(this) is Button b && _bgPvFrameButtons!.IsAncestorOf(b) && !ReferenceEquals(b, _bgPvFrameDone)) PadNavigator.Activate(b);
+                else EndBgFraming(f, keep: true, "A");
+                break;
+            case NavCommand.Back: EndBgFraming(f, keep: false, "B"); break;
+        }
+        QueueTvHints();
+        return true;
+    }
+
+    /// <summary>Keyboard extras while framing (arrows, Enter and Esc arrive as pad commands).</summary>
+    private bool HandleBgFramingKey(System.Windows.Input.Key key)
+    {
+        if (_bgFind is not { FramingMode: true } f || !BgPreviewOpen) return false;
+        switch (key)
+        {
+            case System.Windows.Input.Key.OemPlus or System.Windows.Input.Key.Add: ZoomBgFraming(f, ProfileFraming.ZoomStep, "+"); return true;
+            case System.Windows.Input.Key.OemMinus or System.Windows.Input.Key.Subtract: ZoomBgFraming(f, 1 / ProfileFraming.ZoomStep, "−"); return true;
+            case System.Windows.Input.Key.F: SetBgFit(f, f.Framing.Fit == ArtFit.Fit ? ArtFit.Fill : ArtFit.Fit, "F"); return true;
+            case System.Windows.Input.Key.R: ResetBgFraming(f, "R"); return true;
+        }
+        return false;
     }
 }

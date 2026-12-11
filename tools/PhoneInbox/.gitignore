@@ -1,9 +1,0 @@
-# never commit local state or secrets
-__pycache__/
-*.pyc
-config.json
-*.sqlite3
-*.sqlite3-*
-*.log
-*.key
-.env

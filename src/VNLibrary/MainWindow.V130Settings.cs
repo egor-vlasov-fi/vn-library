@@ -1,3 +1,4 @@
+using System.IO;
 ﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -101,9 +102,40 @@ public partial class MainWindow
         }, DispatcherPriority.Loaded);
     }
 
+    /// <summary>v1.52 run instead of the usual focus return when Settings closes (Find a background › Set up SteamGridDB comes back to its picker).</summary>
+    private Action? _tvSettingsAfterClose;
+
+    /// <summary>v1.52 Settings opened on one section by another page; <paramref name="after"/> takes over when it closes.</summary>
+    private void OpenTvSettingsAt(string section, string? row, FrameworkElement focus, string how, Action after)
+    {
+        _setLastSection = section;
+        if (row is not null) _setLastRow[section] = row;
+        _tvSettingsAfterClose = after;
+        OpenTvSettings(focus, how);
+    }
+
+    private List<SetRow> IntegrationRows() =>
+    [
+        new SetRow { Key = "sgdbkey", Label = "SteamGridDB API key", Kind = SetKind.Action, Verb = SgdbKeys.HasKey ? "Change key" : "Enter key",
+            Run = () => AskName("SteamGridDB API key", "", "Save", k =>
+            {
+                try { SgdbKeys.Save(k); Log.Info("Settings: SteamGridDB key saved (DPAPI)"); _vm.SetStatus("SteamGridDB key saved on this PC."); }
+                catch (ArgumentException ex) { _vm.SetStatus(ex.Message, error: true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { _vm.SetStatus($"The key couldn't be saved: {ex.Message}", error: true); }
+                if (TvSettingsOpen) { RebuildSetRows(); Dispatcher.BeginInvoke(() => FocusSetRow("sgdbkey"), DispatcherPriority.Loaded); }
+            }, () => { if (TvSettingsOpen) FocusSetRow("sgdbkey"); }, maxLength: 80, freeText: true, secret: true,
+               note: (SgdbKeys.HasKey ? "A key is saved on this PC; it isn't shown. Entering a new one replaces it. " : "") + "steamgriddb.com → Preferences → API. Paste (or Ctrl+V), then Done. Kept only on this PC."),
+            Value = () => SgdbKeys.HasKey ? "Saved on this PC" : "Not set",
+            Help = () => "Find a background uses it for SteamGridDB game artwork (heroes). The key is encrypted for your Windows account and stored only on this PC; it is never shown, logged or backed up. Wallhaven, Danbooru and Google Images work without it." },
+        new SetRow { Key = "sgdbforget", Label = "Remove SteamGridDB key", Kind = SetKind.Action, Verb = "Remove", Visible = () => SgdbKeys.HasKey,
+            Run = () => { SgdbKeys.Forget(); Log.Info("Settings: SteamGridDB key removed"); _vm.SetStatus("SteamGridDB key removed from this PC."); RebuildSetRows(); Dispatcher.BeginInvoke(() => FocusSetRow("sgdbkey"), DispatcherPriority.Loaded); },
+            Help = () => "SteamGridDB stays available in Find a background, and asks for a key again when chosen." },
+    ];
+
     private void CloseTvSettings()
     {
         if (_tvSettings is not { } dlg) return;
+        var after = _tvSettingsAfterClose; _tvSettingsAfterClose = null;
         var from = _tvSettingsFrom;
         _tvSettings = null; _tvSettingsFrom = null; _setPicker = null;
         dlg.StopScrollGlide();
@@ -113,6 +145,7 @@ public partial class MainWindow
         Cue(UiCue.Back, "Settings closed");
         ApplySettingsAfterClose();
         if (dlg.ImportRequested is { } importFile) { Dispatcher.BeginInvoke(() => OpenImportPreview(importFile, from?.Focus), DispatcherPriority.Loaded); return; }
+        if (after is not null) { Dispatcher.BeginInvoke(() => { if (_tv) after(); }, DispatcherPriority.Loaded); return; }
         Dispatcher.BeginInvoke(() =>
         {
             if (!_tv) return;
@@ -258,6 +291,7 @@ public partial class MainWindow
                 new SetRow { Key = "steamplay", Label = "Play time", Kind = SetKind.Note, Help = () => d.SteamPlayText.Text, Value = () => d.SteamPlayText.Text },
             ]),
             new("phone", "Add from phone", PhoneSettingsRows), // v1.40 the Telegram inbox
+            new("integrations", "Integrations", IntegrationRows), // v1.52 SteamGridDB key (moved out of Find a background)
             new("data", "Data", () =>
             [
                 new SetRow { Key = "datafolder", Label = "Open data folder", Kind = SetKind.Action, Verb = "Open folder", Run = () => Click(d.OpenDataButton),

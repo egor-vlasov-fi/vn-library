@@ -90,6 +90,7 @@ public partial class MainWindow
         TvSheetRows.Children.Clear();
         _tvSheetShortcuts.Clear();
         _sheetLabels.Clear();
+        _sheetRowKeys.Clear();
         TvSheetScroll.ScrollToTop();
         Button? focus = null, keyed = null;
         bool firstHeading = true;
@@ -216,6 +217,7 @@ public partial class MainWindow
             row.GotKeyboardFocus += (_, _) => row.BringIntoView(new Rect(0, -26, row.ActualWidth, row.ActualHeight + 52)); // v1.24: with its glow
             var fullLabel = r.Label;
             _sheetLabels[row] = (label, fullLabel);
+            if (r.Key is { } rowKey) _sheetRowKeys[row] = rowKey;
             row.GotFocus += (_, _) => ShowSheetFullName(label, fullLabel); // logical focus too (an inactive window)
             row.LostFocus += (_, _) => ShowSheetFullName(null, null);
             row.MouseEnter += (_, _) => ShowSheetFullName(label, fullLabel);
@@ -237,6 +239,11 @@ public partial class MainWindow
     /// fallback for an exceptionally long title. Nothing shows while everything fits.
     /// </summary>
     private readonly Dictionary<Button, (TextBlock Label, string Full)> _sheetLabels = new();
+    /// <summary>v1.52 each row's key, so a page redrawn in the background (a list that arrived) keeps the focused row.</summary>
+    private readonly Dictionary<Button, string> _sheetRowKeys = new();
+
+    private string? FocusedSheetKey() =>
+        TvSheetOpen && PadNavigator.FocusOf(this) is Button b && _sheetRowKeys.TryGetValue(b, out var k) ? k : null;
 
     private void ShowSheetFullName(TextBlock? label, string? full)
     {

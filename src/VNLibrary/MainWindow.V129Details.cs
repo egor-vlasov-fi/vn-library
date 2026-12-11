@@ -409,8 +409,12 @@ public partial class MainWindow
                 new(ThemeService.Map(Scale(l, 0.36)), 0), new(ThemeService.Map(Scale(m, 0.46)), 0.55), new(ThemeService.Map(Scale(rr, 0.55)), 1), // v1.50 the image's own colours behind the text
             }, 0);
             // v1.50 explicit framing keeps the 76 % frame; automatic wide art (not a 4:3 screenshot) takes its own width
-            _tvDetailsWholeWallpaper = r.Kind == HeroArtKind.Background && r.Framing is null;
-            TvDetailsWide.ForceFit = ArtFit.Fill; // v1.51 a chosen wallpaper fills, framed as in the Library scene and the preview
+            // v1.52 a chosen wallpaper covers the page with its own framing (Fill or Fit, zoom, position), as in the Library scene and the preview
+            bool customBg = r.Kind == HeroArtKind.Background;
+            _tvDetailsWholeWallpaper = customBg;
+            TvDetailsWide.ForceFit = customBg && r.Framing?.Fit == ArtFit.Fit ? null : ArtFit.Fill;
+            TvDetailsWide.MaxUpscale = customBg ? 0 : 3.2; TvDetailsWide.MaxOverflow = customBg ? 0 : 2.2;
+            TvDetailsWide.SoftEdges = customBg;
             TvDetailsWide.BlendExposedEdges = false;
             _tvDetailsArtAspect = r.Wide is not null && r.Framing is null && r.Kind != HeroArtKind.Screenshot ? r.Aspect : null;
             EnsureTvDetailsUnder();
