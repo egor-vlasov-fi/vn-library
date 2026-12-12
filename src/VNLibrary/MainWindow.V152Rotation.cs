@@ -90,7 +90,7 @@ public partial class MainWindow
     }
 
     /// <summary>Previewing or framing a background, or choosing one, holds the rotation where it is.</summary>
-    private bool RotationPaused => _bgFind is not null || BgPreviewOpen;
+    private bool RotationPaused => _bgFind is not null || BgPreviewOpen || WallpaperViewerOpen; // v1.55 the wallpaper viewer holds it too
 
     private void RotationTick(object? sender, EventArgs e)
     {
@@ -211,6 +211,18 @@ public partial class MainWindow
             var (inSet, added) = WallpaperSetStore.AddUnique(set, entry); // v1.54 never a second copy (rapid A, "already in it")
             if (useForTitle) Assign(f.Vm.Id, set, "Add to rotation");
             Rot.Save();
+            if (!added && !SameFraming(inSet.Framing, f.Framing))
+            {
+                // v1.55 the same picture with another framing: an explicit choice, never a silent overwrite or a second copy
+                int at = set.Entries.IndexOf(inSet) + 1;
+                Log.Info($"Wallpaper rotation: {h.Source} {h.Id} is already picture {at} of “{set.Name}” with other framing ({(inSet.Framing is { } of ? DescribeBgFraming(of) : "centred Fill")} vs {DescribeBgFraming(f.Framing)}); asking");
+                OpenTvSheet("Already in this set", $"Picture {at} of {set.Entries.Count} in “{set.Name}” is framed differently",
+                [
+                    new(null, false, "Update framing", false, "Update framing", () => { UpdateRotationEntryFraming(f, set, inSet, "Add to rotation"); BackToBgPreview(f); }) { Key = "update", Primary = true, Glyph = MenuGlyphs.Edit, Note = $"Use {DescribeBgFraming(f.Framing)} · still {set.Entries.Count} pictures" },
+                    new(null, false, "Keep its framing", false, "Keep its framing", () => { ShowTvToast("Already in this rotation", ok: true, sub: $"“{set.Name}” · framing kept"); BackToBgPreview(f); }) { Key = "keep", Glyph = MenuGlyphs.Back, Note = inSet.Framing is { } kf ? DescribeBgFraming(kf) : "Centred, Fill" },
+                ], _bgPvRotate!, "wallpaper reframe", onCancel: () => BackToBgPreview(f), width: Math.Clamp(TvLayoutWidth() - 300, 600, 900), hintColumn: true);
+                return;
+            }
             if (!added)
             {
                 Log.Info($"Wallpaper rotation: {h.Source} {h.Id} is already picture {set.Entries.IndexOf(inSet) + 1} of “{set.Name}” → nothing added ({set.Entries.Count} pictures)");
@@ -235,7 +247,7 @@ public partial class MainWindow
     private void Assign(Guid entryId, WallpaperSet? set, string how)
     {
         if (set is null) { Rot.Doc.Assigned.Remove(entryId); Rot.Doc.Current.Remove(entryId); }
-        else Rot.Doc.Assigned[entryId] = set.Id;
+        else { Rot.Doc.Assigned[entryId] = set.Id; Rot.Doc.LastAssigned[entryId] = set.Id; } // v1.55 remembered for Resume
         Rot.Save();
         RefreshRotationShown(entryId);
         Log.Info($"Wallpaper rotation: '{CardTitle(entryId)}' → {(set is null ? "no set (its own background)" : $"“{set.Name}”")} ({how})");

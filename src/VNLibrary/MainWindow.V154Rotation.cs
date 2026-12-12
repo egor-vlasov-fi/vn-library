@@ -31,11 +31,34 @@ public partial class MainWindow
         var set = f.Poster || f.Want is not null || rotationPicture ? null : Rot.SetOf(f.Vm.Id);
         _bgPvAddCur.Visibility = set is null || err ? Visibility.Collapsed : Visibility.Visible;
         _bgPvAddCur.IsEnabled = ready;
-        bool inIt = set is not null && f.PreviewFile is { } pf && SetHasPicture(set, pf) is not null;
-        if (set is not null) System.Windows.Automation.AutomationProperties.SetHelpText(_bgPvAddCur, $"Adds it to “{set.Name}” ({set.Entries.Count} pictures) and shows it now");
-        SetBgButtonText(_bgPvAddCur, inIt ? "In current rotation" : "Add to current rotation");
+        var existing = set is not null && f.PreviewFile is { } pf ? SetHasPicture(set, pf) : null;
+        bool inIt = existing is not null;
+        bool reframe = inIt && !SameFraming(existing!.Framing, f.Framing); // v1.55 already in the set, framed differently here
+        if (set is not null) System.Windows.Automation.AutomationProperties.SetHelpText(_bgPvAddCur, reframe ? $"Gives picture {set.Entries.IndexOf(existing!) + 1} of “{set.Name}” the framing set here (the set keeps {set.Entries.Count} pictures)" : $"Adds it to “{set.Name}” ({set.Entries.Count} pictures) and shows it now");
+        SetBgButtonText(_bgPvAddCur, reframe ? "Update framing in rotation" : inIt ? "In current rotation" : "Add to current rotation");
         // the main action is the rotation's when one plays; Apply background stays beside it
         _bgPvApply!.Style = (Style)FindResource(set is null ? "TvAccentButton" : "TvButton");
+    }
+
+    /// <summary>v1.55 two framings that draw the same (null = centred Fill 100 %).</summary>
+    internal static bool SameFraming(ArtFraming? a, ArtFraming? b)
+    {
+        var x = (a ?? ArtFraming.Default).Normalize(); var y = (b ?? ArtFraming.Default).Normalize();
+        return x.Fit == y.Fit && Math.Abs(x.Zoom - y.Zoom) < 1e-3 && (x.Fit == ArtFit.Fit || (Math.Abs(x.FocusX - y.FocusX) < 1e-3 && Math.Abs(x.FocusY - y.FocusY) < 1e-3));
+    }
+
+    /// <summary>v1.55 Update framing: the existing entry takes the framing chosen in the preview (the set's count is unchanged).</summary>
+    private void UpdateRotationEntryFraming(BgFind f, WallpaperSet set, WallpaperSetEntry entry, string how)
+    {
+        var old = entry.Framing;
+        entry.Framing = f.Framing.IsDefault ? null : f.Framing.Normalize();
+        Rot.Doc.Current[f.Vm.Id] = entry.Id;
+        Rot.Save();
+        foreach (var card in Rot.Doc.Assigned.Where(kv => kv.Value == set.Id).Select(kv => kv.Key).ToList()) RefreshRotationShown(card);
+        int at = set.Entries.IndexOf(entry) + 1;
+        Log.Info($"Wallpaper rotation: picture {at} of “{set.Name}” framing updated ({how}): {(old is null ? "centred Fill" : DescribeBgFraming(old))} → {DescribeBgFraming(f.Framing)}; {set.Entries.Count} pictures");
+        ShowTvToast("Framing updated", ok: true, sub: $"Picture {at} of {set.Entries.Count} in “{set.Name}” · shown now");
+        _vm.SetStatus($"Picture {at} of “{set.Name}” now uses this framing ({set.Entries.Count} pictures, nothing added).");
     }
 
     /// <summary>The set's entry for this picture (same content → same pool file), without storing anything.</summary>
@@ -60,6 +83,7 @@ public partial class MainWindow
             var entry = new WallpaperSetEntry { File = rel, Framing = f.Framing.IsDefault ? null : f.Framing.Normalize(), Width = f.PvSize?.W ?? 0, Height = f.PvSize?.H ?? 0, Source = h.SourceName,
                 Page = h.PageUrl.Length > 0 && !h.PageUrl.StartsWith("data:", StringComparison.Ordinal) ? h.PageUrl : null };
             var (inSet, added) = WallpaperSetStore.AddUnique(set, entry);
+            if (!added && !SameFraming(inSet.Framing, f.Framing)) { UpdateRotationEntryFraming(f, set, inSet, "Update framing in rotation"); UpdateBgPreviewChrome(f); QueueTvHints(); return; } // v1.55 the button said so
             Rot.Doc.Current[f.Vm.Id] = inSet.Id; // shown now (the existing picture when it was already there)
             Rot.Save();
             foreach (var card in Rot.Doc.Assigned.Where(kv => kv.Value == set.Id).Select(kv => kv.Key).ToList()) RefreshRotationShown(card);

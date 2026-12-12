@@ -81,7 +81,11 @@ public partial class MainWindow
         _gsNote = new TextBlock { FontSize = 21, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
         _gsNote.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
         head.Children.Add(_gsTitle); head.Children.Add(_gsNote);
-        _gsRoot.Children.Add(head);
+        // v1.55 the heading and its explanation on one compact high-contrast surface (they faded into a bright wallpaper)
+        var headBox = new Border { Child = head, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(18), Padding = new Thickness(26, 10, 30, 14), Margin = new Thickness(-26, 0, 0, 0),
+            Background = new SolidColorBrush(Color.FromArgb(0xE0, 0x12, 0x0D, 0x0F)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1) };
+        AutomationProperties.SetName(headBox, "Game Shelf page heading");
+        _gsRoot.Children.Add(headBox);
         _gsBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 6) };
         Grid.SetRow(_gsBar, 1); _gsRoot.Children.Add(_gsBar);
         _gsSearch = new TextBox { Style = (Style)FindResource("TvSearch"), Tag = "gssearch", Width = 620, FontSize = 23, Padding = new Thickness(56, 0, 16, 0) };
@@ -395,11 +399,15 @@ public partial class MainWindow
         if (open is not null) b.Click += (_, _) => open(c, b); else b.Click += (_, _) => OpenGsDetailsForCard(c, b, "poster");
         if (focused is not null) b.GotFocus += (_, _) => { focused(c, b); QueueTvHints(); };
         else b.GotFocus += (_, _) => { if (_gsTab is { } t) _gsFocusId[t] = c.Id; GsRevealCard(b); GsArtFollow(c); QueueTvHints(); }; // v1.50 the background follows
-        var title = new TextBlock { Text = c.Title, FontSize = 19, Margin = new Thickness(-8, 10, -8, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, IsHitTestVisible = false, ToolTip = c.Title };
+        var title = new TextBlock { Text = c.Title, FontSize = 19, Margin = new Thickness(0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, IsHitTestVisible = false, ToolTip = c.Title };
         title.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
-        var line = new TextBlock { Text = c.Line, FontSize = 16, Margin = new Thickness(-8, 2, -8, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, IsHitTestVisible = false };
+        var line = new TextBlock { Text = c.Line, FontSize = 16, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, IsHitTestVisible = false };
         line.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
-        return new StackPanel { Width = GsCardW, Margin = new Thickness(0, 0, GsGap, GsGap), Children = { b, title, line } };
+        // v1.55 title and year on a backed caption (they faded into a bright wallpaper), like the Library's caption boxes
+        var cap = new Border { Margin = new Thickness(-8, 8, -8, 0), Padding = new Thickness(8, 4, 8, 6), CornerRadius = new CornerRadius(10), IsHitTestVisible = false,
+            Background = new SolidColorBrush(Color.FromArgb(0xD9, 0x12, 0x0D, 0x0F)), Child = new StackPanel { Children = { title, line } } };
+        AutomationProperties.SetName(cap, "Game caption");
+        return new StackPanel { Width = GsCardW, Margin = new Thickness(0, 0, GsGap, GsGap), Children = { b, cap } };
     }
 
     private void GsRevealCard(FrameworkElement b)

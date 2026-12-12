@@ -63,7 +63,7 @@ public sealed record SgdbGame(int Id, string Name, int? Year);
 /// <summary>v1.51 <see cref="Choices"/>: SteamGridDB found several games for the text ("choose"); "nokey": SteamGridDB needs the user's key.</summary>
 /// <summary>v1.52 <see cref="SizeFiltered"/>: results the source had that are smaller than the chosen size (shown as a hint, never as hits);
 /// <see cref="Game"/>: the SteamGridDB game the heroes belong to (with <see cref="Choices"/> = every match, strongest first, for Change game).</summary>
-public sealed record BgSearchResult(string State, IReadOnlyList<BgHit> Hits, bool More, string? Tag = null, IReadOnlyList<SgdbGame>? Choices = null, int SizeFiltered = 0, SgdbGame? Game = null)
+public sealed record BgSearchResult(string State, IReadOnlyList<BgHit> Hits, bool More, string? Tag = null, IReadOnlyList<SgdbGame>? Choices = null, int SizeFiltered = 0, SgdbGame? Game = null, int Weak = 0)
 {
     public static BgSearchResult Fail(string state) => new(state, [], false);
 }
@@ -266,25 +266,58 @@ public static class BackgroundSearchRules
         $"{apiBase.TrimEnd('/')}/search?auth={Uri.EscapeDataString(key.Trim())}&term={Uri.EscapeDataString(term.Trim().Length > 128 ? term.Trim()[..128] : term.Trim())}&content_type=wallpaper&sort=highest_rated&page={Math.Max(1, page)}"
         + (s == BgSize.Any ? "" : $"&width={Min(s).W}&height={Min(s).H}&operator=min");
 
-    public static BgSearchResult ParseAlphaCoders(JsonNode? d, BgSize s, int page)
+    /// <summary>
+    /// v1.55 Wallpaper Abyss matches single words: "Tsui no Sora Remake" returned No Game No Life's Sora, Resident Evil 4's "Separate Ways
+    /// remake", Kingdom Hearts and Final Fantasy VII Remake, none of them the title. A hit is relevant when its name, its description
+    /// (alt text) or one of its tags holds the whole search text as a phrase, or a tag is the title without its edition words
+    /// ("Tsui no Sora" for "Tsui no Sora Remake"). Everything else is a weak match, shown only on Broader search.
+    /// </summary>
+    public static bool AlphaCodersRelevant(JsonNode x, string term)
+    {
+        var t = Norm(term);
+        if (t.Length == 0) return true;
+        var tags = (x["tags"] as JsonArray)?.Select(g => Norm(g is JsonObject o ? o["name"]?.ToString() ?? "" : g?.ToString() ?? "")).Where(g => g.Length > 0).ToList() ?? [];
+        bool Has(string? text) => text is not null && (" " + Norm(text) + " ").Contains(" " + t + " ", StringComparison.Ordinal);
+        if (Has(x["name"]?.ToString()) || Has(x["alt_text"]?.ToString()) || tags.Any(g => (" " + g + " ").Contains(" " + t + " ", StringComparison.Ordinal))) return true;
+        var bare = BareTitle(t);
+        return bare.Length >= 4 && bare != t && tags.Any(g => g == bare || g.StartsWith(bare + " ", StringComparison.Ordinal));
+    }
+
+    private static readonly string[] EditionWords = ["remake", "remastered", "remaster", "standalone", "hd", "definitive edition", "complete edition", "edition", "director s cut", "anniversary"];
+
+    /// <summary>v1.55 a normalized title without trailing edition words ("tsui no sora remake" → "tsui no sora").</summary>
+    public static string BareTitle(string normalized)
+    {
+        var t = normalized;
+        for (bool cut = true; cut;)
+        {
+            cut = false;
+            foreach (var w in EditionWords)
+                if (t.EndsWith(" " + w, StringComparison.Ordinal)) { t = t[..^(w.Length + 1)].TrimEnd(); cut = true; }
+        }
+        return t;
+    }
+
+    public static BgSearchResult ParseAlphaCoders(JsonNode? d, BgSize s, int page, string? relevantTo = null)
     {
         if (d is null) return BgSearchResult.Fail("error");
         if (d["success"]?.ToString() is "false" or "False")
             return BgSearchResult.Fail(d["error"]?.ToString() switch { "invalid_auth" or "missing_auth" => "badkey", "rate_limit" => "rate_limited", "invalid_page" => "none", _ => "error" });
         if (d["contents"] is not JsonArray arr) return BgSearchResult.Fail("error");
         var hits = new List<BgHit>();
-        int small = 0;
+        int small = 0, weak = 0;
         foreach (var x in arr)
         {
             if (x is null) continue;
             int w = Int(x["width"]), h = Int(x["height"]);
             string? src = x["src"]?.ToString(), thumb = x["thumb_350"]?.ToString() ?? x["thumb"]?.ToString() ?? x["thumb_800"]?.ToString(), pageUrl = x["url_page"]?.ToString();
             if (!Https(src) || !Https(thumb)) continue;
+            if (relevantTo is not null && !AlphaCodersRelevant(x, relevantTo)) { weak++; continue; }
             if (!Fits(w, h, s)) { small++; continue; }
             string id = x["content_id"]?.ToString() ?? src!;
             hits.Add(new BgHit(BgSource.AlphaCoders, id, thumb!, src!, Https(pageUrl) ? pageUrl! : $"https://wall.alphacoders.com/big.php?i={id}", w, h, null));
         }
-        return new BgSearchResult(hits.Count == 0 && page <= 1 ? "none" : "ok", Order(hits), arr.Count >= 30, SizeFiltered: small);
+        return new BgSearchResult(hits.Count == 0 && page <= 1 ? "none" : "ok", Order(hits), arr.Count >= 30, SizeFiltered: small, Weak: weak);
     }
 
     /// <summary>v1.52 a game's poster for the edition chooser: static 600×900 grids, nsfw and humor off.</summary>
@@ -351,12 +384,14 @@ public sealed class BackgroundSearchClient
     public string AlphaCodersApi { get; init; } = "https://api.alphacoders.com/4.0";
 
     /// <summary>v1.53 Wallpaper Abyss search; failures are told apart (no key, refused key, rate limit, offline, unreadable/empty).</summary>
-    public async Task<BgSearchResult> SearchAlphaCodersAsync(string query, BgSize size, int page, CancellationToken ct)
+    public async Task<BgSearchResult> SearchAlphaCodersAsync(string query, BgSize size, int page, CancellationToken ct, bool broader = false)
     {
         var key = AlphaCodersKey();
         if (string.IsNullOrWhiteSpace(key)) return BgSearchResult.Fail("nokey");
         if (string.IsNullOrWhiteSpace(query)) return BgSearchResult.Fail("none");
-        try { return BackgroundSearchRules.ParseAlphaCoders(await Get(BackgroundSearchRules.AlphaCodersQuery(AlphaCodersApi, query, size, page, key), ct, okStatus: true).ConfigureAwait(false), size, page); }
+        // v1.55 the outbound term is logged (never the key); normal search keeps only hits that name the title (AlphaCodersRelevant)
+        Log.Info($"Background search (Wallpaper Abyss): term '{query.Trim()}' page {page}{(broader ? " (broader: weak matches kept)" : "")}");
+        try { return BackgroundSearchRules.ParseAlphaCoders(await Get(BackgroundSearchRules.AlphaCodersQuery(AlphaCodersApi, query, size, page, key), ct, okStatus: true).ConfigureAwait(false), size, page, broader ? null : query); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Limited) { return BgSearchResult.Fail("rate_limited"); }
         catch (Empty e) { Log.Warn($"Background search (Wallpaper Abyss): empty answer ({e.Message})"); return BgSearchResult.Fail("empty"); }

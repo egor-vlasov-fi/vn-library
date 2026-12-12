@@ -941,6 +941,10 @@ public partial class MainWindow
                 int k = r0.IndexOf(f) + (cmd == NavCommand.Right ? 1 : -1);
                 if (k >= 0 && k < r0.Count) target = r0[k];
                 break;
+            // v1.55 Play / Read more / Series wrap onto lines: Up / Down first move between the row's rendered lines
+            case NavCommand.Up or NavCommand.Down when row <= 1 && WrapLineMove(rows[row], f, cmd == NavCommand.Up ? -1 : 1) is { } line:
+                target = line;
+                break;
             case NavCommand.Down:
                 if (row == 0) target = Remembered(_tvDetailsLastMinor, rows[1]) ?? CheckedTab();
                 else if (row == 1) target = CheckedTab();

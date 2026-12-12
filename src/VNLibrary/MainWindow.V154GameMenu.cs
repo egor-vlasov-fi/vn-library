@@ -587,6 +587,7 @@ public partial class MainWindow
             canEdit ? "Move and zoom the current cover" : "No poster file yet: find one first", enabled: canEdit, primary: true);
         GmAction("findposter", "Find a poster", "", () => GmGo("findposter", () => OpenPosterFind(vm, ctx.Anchor, GmBack("findposter"))),
             "This edition's covers, fan art, a file", opens: true);
+        GmAction("viewwp", "View current wallpaper", MenuGlyphs.Picture, () => GmGo("viewwp", () => OpenWallpaperViewer(vm)), "Full screen, rotation paused · Y hides the interface", opens: true); // v1.55
         GmAction("findbg", "Find a background", "", () => GmGo("findbg", () => OpenBgFind(vm, ctx.Anchor, GmBack("findbg"))), "Large wallpapers", opens: true);
         int mc = MyArtCount(vm);
         GmAction("myart", "My Artwork", "", () => GmGo("myart", () => OpenMyArtwork(vm, ctx.Anchor, GmBack("myart"))), mc > 0 ? $"{mc} kept" : "Pictures you keep for this title", opens: true);
@@ -614,7 +615,24 @@ public partial class MainWindow
         if (set is null)
         {
             GmHeading("Wallpaper rotation", $"{vm.Title} · no set: it shows {(string.IsNullOrEmpty(vm.Model.BackgroundFile) ? "its automatic artwork" : "its own background")}", change);
-            GmText("A wallpaper set changes this title's background now and then. Choose an existing set, or make a new one and add pictures to it.");
+            // v1.55 the set this title played last comes back with one action (a single background stops the set, it doesn't forget it)
+            var (resume, inferred, removed) = WallpaperSetStore.ResumeCandidate(Rot.Doc, vm.Id, vm.Title);
+            if (resume is not null)
+            {
+                GmText($"“{resume.Name}” ({resume.Entries.Count} wallpaper{(resume.Entries.Count == 1 ? "" : "s")}) {(inferred ? "is this title's set" : "was this title's set")}. Resume puts it back; the single background stays saved.");
+                GmAction("resume", $"Resume “{resume.Name}”", MenuGlyphs.Play, () =>
+                {
+                    Assign(vm.Id, resume, inferred ? "game menu: resume (set named like the title)" : "game menu: resume last set");
+                    ShowTvToast($"Resumed “{resume.Name}”", ok: true, sub: $"{resume.Entries.Count} wallpaper{(resume.Entries.Count == 1 ? "" : "s")} · {vm.Title}");
+                    GmRefresh("changeset");
+                }, $"{resume.Entries.Count} wallpaper{(resume.Entries.Count == 1 ? "" : "s")} · plays again for this title", primary: true);
+            }
+            else if (removed)
+            {
+                GmText("The set this title used last was deleted. Choose another set, or make a new one.");
+                GmAction("choose", "Choose a set", MenuGlyphs.Picture, () => GmGo("choose", () => OpenRotationSheet(vm, ctx.Anchor, GmBack("choose"))), "Any of your wallpaper sets", opens: true, primary: Rot.Doc.Sets.Count > 0);
+            }
+            else GmText("A wallpaper set changes this title's background now and then. Choose an existing set, or make a new one and add pictures to it.");
             GmAction("newset", "New set", "", () => GmGo("newset", () => AskName("New wallpaper set", vm.Title, "Create", name =>
             {
                 var s = new WallpaperSet { Name = name.Trim().Length > 0 ? name.Trim() : vm.Title };
@@ -622,7 +640,7 @@ public partial class MainWindow
                 Assign(vm.Id, s, "game menu: new set");
                 Log.Info($"Wallpaper rotation: set “{s.Name}” created from the game menu");
                 GmBack("addwp")();
-            }, GmBack("newset"), maxLength: 60)), "Name it, then add pictures", primary: true);
+            }, GmBack("newset"), maxLength: 60)), "Name it, then add pictures", primary: resume is null && !(removed && Rot.Doc.Sets.Count > 0));
             return;
         }
         int n = set.Entries.Count;
@@ -657,10 +675,40 @@ public partial class MainWindow
             Log.Info($"Wallpaper rotation: “{set.Name}” order → {set.Order} (game menu)");
             GmRefresh("order");
         });
+        int unsaved = SetPicturesNotInMyArt(set, vm);
+        GmAction("saveset", "Save set to My Artwork", MenuGlyphs.Save, () => SaveSetToMyArtwork(set, vm), // v1.55
+            set.Entries.Count == 0 ? "No pictures yet" : unsaved == 0 ? "All of them are in My Artwork" : $"{unsaved} of {set.Entries.Count} not saved yet", enabled: set.Entries.Count > 0);
         GmAction("editset", "Edit set", "", () => GmGo("editset", () => OpenRotationSetSheet(set, vm, ctx.Anchor, GmBack("editset"), null, setBack: GmBack("editset"))),
             "Rename, reorder, frame, remove pictures, delete", opens: true);
         GmAction("unassign", "Stop using this set", "", () => { Assign(vm.Id, null, "game menu"); ShowTvToast($"{vm.Title} uses its own background", ok: true); GmRefresh("changeset"); },
             "The set itself is kept");
+    }
+
+    /// <summary>v1.55 how many of the set's pictures this title's My Artwork doesn't have yet (same pool file).</summary>
+    private int SetPicturesNotInMyArt(WallpaperSet set, EntryViewModel vm)
+    {
+        static string N(string f) => f.Replace('/', '\\').ToLowerInvariant();
+        var have = MyArt.For(ArtOwner(vm)).Select(i => N(i.File)).ToHashSet();
+        return set.Entries.Count(e => !have.Contains(N(e.File)));
+    }
+
+    /// <summary>v1.55 every picture of the set into this title's My Artwork in one action: the pool files are reused (no copies), pictures
+    /// already there are skipped, and the count added is reported. The set's own framing stays with the set entries.</summary>
+    private void SaveSetToMyArtwork(WallpaperSet set, EntryViewModel vm)
+    {
+        int added = 0, skipped = 0, missing = 0;
+        foreach (var e in set.Entries)
+        {
+            if (!Rot.Available(e)) { missing++; continue; }
+            var (_, existed) = MyArt.Add(ArtOwner(vm), e.File, e.Width, e.Height, e.Source ?? $"wallpaper set “{set.Name}”", e.Page);
+            if (existed) skipped++; else added++;
+        }
+        if (added > 0) MyArt.Save();
+        Log.Info($"My Artwork: '{vm.Title}' Save set to My Artwork from “{set.Name}”: {added} added, {skipped} already there, {missing} missing ({MyArtCount(vm)} item(s))");
+        string msg = added == 0 ? $"All {skipped} picture{(skipped == 1 ? " is" : "s are")} already in My Artwork" : $"{added} picture{(added == 1 ? "" : "s")} added to My Artwork";
+        ShowTvToast(msg, ok: missing == 0, sub: $"“{set.Name}”{(skipped > 0 && added > 0 ? $" · {skipped} already there" : "")}{(missing > 0 ? $" · {missing} missing" : "")}");
+        _vm.SetStatus($"{msg} for {vm.Title}.");
+        GmRefresh("saveset");
     }
 
     /// <summary>The set's pictures as large thumbnails (the one on screen now is marked). A: move, frame or remove it.</summary>

@@ -42,6 +42,9 @@ public sealed class WallpaperSetsDoc
     public Dictionary<Guid, Guid> Assigned { get; set; } = new();
     /// <summary>The picture each card showed last (kept across restarts so "in order" continues).</summary>
     public Dictionary<Guid, Guid> Current { get; set; } = new();
+    /// <summary>v1.55 library entry → the set it was last explicitly assigned (kept when the set stops for that title, e.g. a single
+    /// background was applied), so the rotation panel can offer Resume.</summary>
+    public Dictionary<Guid, Guid> LastAssigned { get; set; } = new();
 }
 
 /// <summary>
@@ -68,6 +71,8 @@ public sealed class WallpaperSetStore
             try { Doc = File.Exists(PathName) ? JsonSerializer.Deserialize<WallpaperSetsDoc>(File.ReadAllText(PathName), JsonFile.Options) ?? new() : new(); }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { Log.Warn($"Wallpaper sets: {FileName} unreadable ({ex.Message}); starting empty"); Doc = new(); }
             foreach (var s in Doc.Sets) s.Entries ??= new();
+            Doc.LastAssigned ??= new();
+            foreach (var (k, v) in Doc.Assigned) Doc.LastAssigned.TryAdd(k, v); // v1.55 what plays now is the last assigned set
         }
     }
 
@@ -166,6 +171,23 @@ public sealed class WallpaperSetStore
         string pool = Folder.ToLowerInvariant() + "\\";
         return na.StartsWith(pool, StringComparison.Ordinal) && nb.StartsWith(pool, StringComparison.Ordinal)
             && Path.GetFileNameWithoutExtension(na) == Path.GetFileNameWithoutExtension(nb);
+    }
+
+    /// <summary>
+    /// v1.55 the set a title can resume when it plays none: the set last assigned to it (<see cref="WallpaperSetsDoc.LastAssigned"/>),
+    /// else (data saved before v1.55) a set named exactly like the title. <c>Removed</c> names a last-assigned set that no longer exists.
+    /// </summary>
+    public static (WallpaperSet? Set, bool Inferred, bool Removed) ResumeCandidate(WallpaperSetsDoc doc, Guid entryId, string title)
+    {
+        if (doc.Assigned.ContainsKey(entryId)) return (null, false, false);
+        if (doc.LastAssigned.TryGetValue(entryId, out var sid))
+        {
+            var last = doc.Sets.FirstOrDefault(s => s.Id == sid);
+            return last is not null ? (last, false, false) : (null, false, true);
+        }
+        static string N(string t) => new string(t.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        var named = doc.Sets.Where(s => N(s.Name) == N(title) && N(title).Length > 0).ToList();
+        return named.Count == 1 ? (named[0], true, false) : (null, false, false);
     }
 
     /// <summary>v1.54 the set's entry for this stored file, if the picture is already in the set.</summary>

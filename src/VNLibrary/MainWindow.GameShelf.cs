@@ -127,6 +127,7 @@ public partial class MainWindow
         if (to == _shelf) { if (restoreUi && _tv) Log.Info($"Shelf: {ShelfNames.Name(to)} already shown ({how})"); return; }
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var from = _shelf;
+        if (_tv) _vm.SetStatus(""); // v1.55 the other shelf's last status doesn't follow
         // 1. remember where this shelf was
         var mem = _shelfMem[from];
         var focusNow = PadNavigator.FocusOf(this) as FrameworkElement;

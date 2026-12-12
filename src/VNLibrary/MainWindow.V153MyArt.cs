@@ -207,11 +207,28 @@ public partial class MainWindow
     private StackPanel? _peBar;
     private TextBlock? _peError;
     private Action? _peSaved;
+    /// <summary>v1.55 the editor's framing: Fill (the crop: focus and zoom) or Fit (the whole picture; the Fill crop is kept in it, so
+    /// switching back restores it). The picture shows the full image in Fill and <see cref="Art.LoadPosterFit"/>'s bitmap in Fit — the
+    /// same bitmap the card shows after saving.</summary>
+    private ArtFraming _peFr = ArtFraming.Default;
+    private ImageSource? _peFull, _peFitBmp;
+    private string? _pePath;
+    private bool _peSyncing;
+    /// <summary>v1.55 the rest of a D-pad step still to glide (shares of the card).</summary>
+    private double _pePendX, _pePendY;
+    private bool _peTweenOn;
+    private Button? _peFillBtn, _peFitBtn;
+    /// <summary>v1.55 one D-pad step: 4 % of the card (zoom-independent on screen), glided over about 150 ms.</summary>
+    private const double PeStep = 0.04;
+    /// <summary>v1.55 a full stick push moves 90 % of the card per second (less when zoomed in, so the picture moves at one pace).</summary>
+    private const double PeStickSpeed = 0.9;
+    private static readonly bool PeTrace = Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_FRAMING_TRACE") == "1";
 
     /// <summary>
     /// v1.54 two focus places: the picture (D-pad and the left stick move it; A goes to the buttons) and the button row (Left / Right
-    /// choose, A presses, Up goes back to the picture). LB / RB zoom, X resets and B cancels from either. v1.53 sent every press to the
-    /// crop: A always saved, so Zoom in / Zoom out / Reset / Cancel could not be reached with a controller.
+    /// choose, A presses, Up goes back to the picture). LB / RB zoom, X resets, Y switches Fill / Fit and B cancels from either.
+    /// v1.55: the pan works in shares of the card (v1.54 multiplied them by the card's width, so a light push or one D-pad press
+    /// jumped to the picture's edge), the D-pad glides one small step, and Fill / Fit is a visible switch.
     /// </summary>
     private void EnsurePosterEditor()
     {
@@ -220,7 +237,13 @@ public partial class MainWindow
         AutomationProperties.SetName(_pe, "Poster editor");
         _peImg = new FramedImage { ForceFit = ArtFit.Fill, MaxUpscale = 0, AllowPan = true, Width = PeW, Height = PeH };
         AutomationProperties.SetName(_peImg, "Poster frame");
-        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(FramedImage.FramingProperty, typeof(FramedImage)).AddValueChanged(_peImg, (_, _) => { if (PosterEditOpen) PeInfo(); }); // mouse drag too
+        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(FramedImage.FramingProperty, typeof(FramedImage)).AddValueChanged(_peImg, (_, _) =>
+        {
+            // a mouse drag moves the Fill crop itself: keep the editor's framing in step
+            if (!PosterEditOpen || _peSyncing || _peFr.Fit == ArtFit.Fit || _peImg.Framing is not { } fr) return;
+            _peFr = fr.Normalize() with { Fit = ArtFit.Fill };
+            PeInfo();
+        });
         var card = new Border { Width = PeW, Height = PeH, CornerRadius = new CornerRadius(16), ClipToBounds = true, Child = _peImg, BorderThickness = new Thickness(2), BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)) };
         RoundClip.SetRadius(card, 16);
         // the picture is a focus place of its own (white ring when the controller moves it)
@@ -230,6 +253,7 @@ public partial class MainWindow
         _peFrame.MouseWheel += (_, e) => { e.Handled = true; PeZoom(e.Delta > 0 ? ProfileFraming.ZoomStep : 1 / ProfileFraming.ZoomStep, "wheel"); };
         var title = new TextBlock { FontSize = 30, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Text = "Poster", Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Center };
         _peInfo = new TextBlock { FontSize = 19, Foreground = new SolidColorBrush(Color.FromRgb(0xEA, 0xDF, 0xD9)), Margin = new Thickness(0, 0, 0, 18), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
+        AutomationProperties.SetName(_peInfo, "Poster editor info");
         _peError = new TextBlock { FontSize = 21, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x80)), Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 900, Visibility = Visibility.Collapsed };
         AutomationProperties.SetName(_peError, "Poster editor error");
         Button B(string text, string tag, Action run, bool accent = false)
@@ -237,8 +261,12 @@ public partial class MainWindow
             var b = new Button { Style = (Style)FindResource(accent ? "TvAccentButton" : "TvButton"), Tag = tag, Height = 56, FontSize = 20, Padding = new Thickness(22, 0, 22, 0), Margin = new Thickness(8, 0, 8, 0), Content = text };
             AutomationProperties.SetName(b, text); b.Click += (_, _) => run(); return b;
         }
+        _peFillBtn = B("Fill", "pefill", () => PeSetFit(ArtFit.Fill, "button"));
+        _peFitBtn = B("Fit", "pefit", () => PeSetFit(ArtFit.Fit, "button"));
+        _peFillBtn.Margin = new Thickness(8, 0, 0, 0); _peFitBtn.Margin = new Thickness(0, 0, 22, 0);
         _peBar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 22, 0, 0), Children =
         {
+            _peFillBtn, _peFitBtn,
             B("Zoom out", "pezoomout", () => PeZoom(1 / ProfileFraming.ZoomStep, "button")), B("Zoom in", "pezoomin", () => PeZoom(ProfileFraming.ZoomStep, "button")),
             B("Reset", "pereset", () => PeReset("button")), B("Save poster", "pesave", () => SavePoster("button"), accent: true), B("Cancel", "pecancel", () => ClosePosterEditor("Cancel", saved: false)),
         } };
@@ -247,15 +275,20 @@ public partial class MainWindow
         Panel.SetZIndex(_pe, 905);
         Grid.SetRowSpan(_pe, 2);
         TvRoot.Children.Add(_pe);
-        // the left stick moves the picture wherever focus is (analog: slow for a light push)
-        _pad.LeftStickMoved += (x, y, dt) => { if (PosterEditOpen) PePan(x * dt * PeW * 1.4, y * dt * PeW * 1.4); };
+        // the left stick moves the picture wherever focus is: analog, eased near the centre (PadNavigator), stops on release
+        _pad.LeftStickMoved += (x, y, dt) =>
+        {
+            if (!PosterEditOpen || _peFr.Fit == ArtFit.Fit) return;
+            double k = PeStickSpeed * dt / Math.Sqrt(_peFr.Zoom);
+            PePan(x * k, y * k, "LS");
+        };
     }
 
     private Button PeButton(string tag) => _peBar!.Children.OfType<Button>().First(b => b.Tag as string == tag);
     private bool PeOnFrame => ReferenceEquals(PadNavigator.FocusOf(this), _peFrame);
 
-    /// <summary>The poster editor on a picture: the card's own 2:3 frame, Fill, pan (drag, D-pad, stick), zoom, reset; Save keeps the crop.
-    /// <paramref name="back"/> runs on Cancel; <paramref name="saved"/> (else <paramref name="back"/>) after a successful save.</summary>
+    /// <summary>The poster editor on a picture: the card's own 2:3 frame, Fill or Fit, pan (drag, D-pad, stick), zoom, reset; Save keeps
+    /// the framing. <paramref name="back"/> runs on Cancel; <paramref name="saved"/> (else <paramref name="back"/>) after a successful save.</summary>
     private void OpenPosterEditor(EntryViewModel vm, string poolFile, string? source, Action back, ArtFraming? start = null, Action? saved = null, WantToReadItem? want = null, string? sourceUrl = null)
     {
         _peWant = want; _peSourceUrl = sourceUrl;
@@ -265,49 +298,141 @@ public partial class MainWindow
         EnsurePosterEditor();
         _peFor = (vm, poolFile, source, back, (px.Width, px.Height));
         _peSaved = saved;
-        _peImg!.Source = Art.Load(path, 1600);
-        _peImg.Framing = (start ?? (want is null && string.Equals(vm.Model.CoverFile, poolFile, StringComparison.OrdinalIgnoreCase) ? vm.Model.CoverFraming : null) ?? ArtFraming.Default) with { Fit = ArtFit.Fill };
+        _pePath = path; _peFull = Art.Load(path, 1600); _peFitBmp = null;
+        var fr = (start ?? (want is null && string.Equals(vm.Model.CoverFile, poolFile, StringComparison.OrdinalIgnoreCase) ? vm.Model.CoverFraming : null) ?? ArtFraming.Default).Normalize();
+        _peFr = fr.Fit == ArtFit.Extend ? fr with { Fit = ArtFit.Fill } : fr;
+        _pePendX = _pePendY = 0;
         _peError!.Visibility = Visibility.Collapsed;
         _pe!.Visibility = Visibility.Visible;
         _pad.LeftStickCaptured = true;
-        PeInfo();
+        PeShow();
         PadNavigator.SetFocus(_peFrame!);
-        Log.Info($"Poster editor: '{vm.Title}' {poolFile} {px.Width}x{px.Height}");
+        Log.Info($"Poster editor: '{vm.Title}' {poolFile} {px.Width}x{px.Height} ({PeDescribe(_peFr)})");
         QueueTvHints();
+    }
+
+    private static string PeDescribe(ArtFraming f) => f.Fit == ArtFit.Fit ? FormattableString.Invariant($"Fit, whole picture (Fill crop kept: {f.Zoom * 100:0}% at {f.FocusX:0.###},{f.FocusY:0.###})")
+        : FormattableString.Invariant($"Fill {f.Zoom * 100:0}% at {f.FocusX:0.###},{f.FocusY:0.###}");
+
+    /// <summary>v1.55 the picture as the card will show it: Fill = the full image framed by the crop; Fit = the card bitmap itself.</summary>
+    private void PeShow()
+    {
+        if (_peImg is null) return;
+        bool fit = _peFr.Fit == ArtFit.Fit;
+        _peSyncing = true;
+        try
+        {
+            if (fit)
+            {
+                _peFitBmp ??= Art.LoadPosterFit(_pePath, 900);
+                _peImg.Source = _peFitBmp; _peImg.Framing = ArtFraming.Default; _peImg.AllowPan = false;
+            }
+            else
+            {
+                if (!ReferenceEquals(_peImg.Source, _peFull)) _peImg.Source = _peFull;
+                _peImg.Framing = _peFr with { Fit = ArtFit.Fill }; _peImg.AllowPan = true;
+            }
+        }
+        finally { _peSyncing = false; }
+        if (_peFillBtn is not null)
+        {
+            _peFillBtn.Style = (Style)FindResource(fit ? "TvButton" : "TvAccentButton");
+            _peFitBtn!.Style = (Style)FindResource(fit ? "TvAccentButton" : "TvButton");
+            AutomationProperties.SetItemStatus(_peFillBtn, fit ? "" : "selected");
+            AutomationProperties.SetItemStatus(_peFitBtn, fit ? "selected" : "");
+        }
+        PeInfo();
     }
 
     private void PeInfo()
     {
         if (_peFor is not { } p || _peImg is null) return;
-        var (x, y, w, h) = PosterCrop.SourceRect(p.Size.W, p.Size.H, _peImg.Framing);
+        if (_peFr.Fit == ArtFit.Fit)
+        {
+            _peInfo!.Text = $"{p.Vm.Title} · picture {p.Size.W}×{p.Size.H} · Fit: the whole picture shows in the card\nChoose Fill to crop, move or zoom it.";
+            return;
+        }
+        var (x, y, w, h) = PosterCrop.SourceRect(p.Size.W, p.Size.H, _peFr);
         bool room = w < p.Size.W || h < p.Size.H;
-        _peInfo!.Text = $"{p.Vm.Title} · picture {p.Size.W}×{p.Size.H} · the card shows {w}×{h} · zoom {(_peImg.Framing?.Zoom ?? 1) * 100:0}%"
+        _peInfo!.Text = $"{p.Vm.Title} · picture {p.Size.W}×{p.Size.H} · Fill: the card shows {w}×{h} · zoom {_peFr.Zoom * 100:0}%"
             + (room ? "" : "\nThe whole picture fits the card: zoom in to move it.");
+    }
+
+    private void PeSetFit(ArtFit fit, string how)
+    {
+        if (_peFor is null || fit == _peFr.Fit) return;
+        _pePendX = _pePendY = 0;
+        _peFr = _peFr with { Fit = fit };
+        if (fit == ArtFit.Fill && _peFor is { } p) _peFr = ProfileFraming.Settle(_peFr, p.Size.W, p.Size.H, PeW, PeH);
+        PeShow();
+        Log.Info($"Poster editor: {(fit == ArtFit.Fit ? "Fit" : "Fill")} ({how}) → {PeDescribe(_peFr)}");
+        QueueTvHints();
     }
 
     private void PeZoom(double factor, string how)
     {
         if (_peFor is not { } p) return;
-        _peImg!.Framing = ProfileFraming.Zoom(_peImg.Framing ?? ArtFraming.Default, factor, p.Size.W, p.Size.H, PeW, PeH) with { Fit = ArtFit.Fill };
-        PeInfo(); Log.Info($"Poster editor: zoom {(_peImg.Framing?.Zoom ?? 1) * 100:0}% ({how})");
+        if (_peFr.Fit == ArtFit.Fit) { _peInfo!.Text = "Fit shows the whole picture, so it doesn't zoom. Choose Fill to zoom or crop it."; Log.Info($"Poster editor: zoom ignored in Fit ({how})"); return; }
+        _pePendX = _pePendY = 0;
+        _peFr = ProfileFraming.Zoom(_peFr with { Fit = ArtFit.Fill }, factor, p.Size.W, p.Size.H, PeW, PeH) with { Fit = ArtFit.Fill };
+        PeShow(); Log.Info($"Poster editor: zoom {_peFr.Zoom * 100:0}% ({how})");
     }
 
-    private void PePan(double dx, double dy)
+    /// <summary>Moves the crop by shares of the card (+x shows more of the right side). Fit doesn't move.</summary>
+    private void PePan(double dx, double dy, string how)
+    {
+        if (_peFor is not { } p || _peFr.Fit == ArtFit.Fit) return;
+        var before = _peFr;
+        _peFr = ProfileFraming.Pan(_peFr with { Fit = ArtFit.Fill }, p.Size.W, p.Size.H, PeW, PeH, dx, dy) with { Fit = ArtFit.Fill };
+        PeShow();
+        if (PeTrace) Log.Info(FormattableString.Invariant($"Poster editor: trace {how} d=({dx:0.#####},{dy:0.#####}) focus {before.FocusX:0.####},{before.FocusY:0.####} → {_peFr.FocusX:0.####},{_peFr.FocusY:0.####}"));
+    }
+
+    /// <summary>v1.55 one D-pad step, glided: the step is fixed (predictable), the picture eases there over a few frames.</summary>
+    private void PeNudge(double dx, double dy, string how)
     {
         if (_peFor is not { } p) return;
-        var fr = _peImg!.Framing ?? ArtFraming.Default;
-        _peImg.Framing = ProfileFraming.Pan(fr, p.Size.W, p.Size.H, PeW, PeH, dx, dy) with { Fit = ArtFit.Fill };
-        PeInfo();
+        if (_peFr.Fit == ArtFit.Fit) { _peInfo!.Text = "Fit shows the whole picture, so it doesn't move. Choose Fill to crop and move it."; return; }
+        double z = Math.Sqrt(_peFr.Zoom);
+        _pePendX += dx / z; _pePendY += dy / z;
+        Log.Info(FormattableString.Invariant($"Poster editor: step ({how}) {dx:+0.00;-0.00;0},{dy:+0.00;-0.00;0} from {_peFr.FocusX:0.####},{_peFr.FocusY:0.####}"));
+        if (_peTweenOn) return;
+        _peTweenOn = true;
+        var clock = System.Diagnostics.Stopwatch.StartNew(); double last = 0;
+        EventHandler? tick = null;
+        tick = (_, _) =>
+        {
+            double now = clock.Elapsed.TotalSeconds, dt = Math.Clamp(now - last, 0, 0.05); last = now;
+            if (!PosterEditOpen || _peFr.Fit == ArtFit.Fit) { _pePendX = _pePendY = 0; }
+            double share = Math.Abs(_pePendX) + Math.Abs(_pePendY) < 0.0008 ? 1 : 1 - Math.Exp(-dt / 0.045);
+            double mx = _pePendX * share, my = _pePendY * share;
+            _pePendX -= mx; _pePendY -= my;
+            if (Math.Abs(mx) + Math.Abs(my) > 0) PePan(mx, my, "D-pad glide");
+            if (Math.Abs(_pePendX) + Math.Abs(_pePendY) < 1e-9)
+            {
+                CompositionTarget.Rendering -= tick;
+                _peTweenOn = false;
+                if (PosterEditOpen) Log.Info($"Poster editor: step done → {PeDescribe(_peFr)}");
+            }
+        };
+        CompositionTarget.Rendering += tick;
     }
 
-    private void PeReset(string how) { _peImg!.Framing = ArtFraming.Default with { Fit = ArtFit.Fill }; PeInfo(); Log.Info($"Poster editor: reset ({how})"); }
+    private void PeReset(string how)
+    {
+        _pePendX = _pePendY = 0;
+        _peFr = ArtFraming.Default with { Fit = _peFr.Fit == ArtFit.Fit ? ArtFit.Fit : ArtFit.Fill };
+        PeShow(); Log.Info($"Poster editor: reset ({how})");
+    }
 
-    /// <summary>Saves the crop. On success the card's poster changes at once, the editor closes, the invoking screen comes back with
-    /// "Poster saved"; on failure the editor stays open with the reason.</summary>
+    /// <summary>Saves the framing (Fill crop or Fit). On success the card's poster changes at once, the editor closes, the invoking
+    /// screen comes back with "Poster saved"; on failure the editor stays open with the reason.</summary>
     private void SavePoster(string how)
     {
         if (_peFor is not { } p) return;
-        var vm = p.Vm; var fr = (_peImg!.Framing ?? ArtFraming.Default).Normalize() with { Fit = ArtFit.Fill };
+        _pePendX = _pePendY = 0;
+        var vm = p.Vm; var fr = _peFr.Normalize();
+        if (fr.Fit == ArtFit.Extend) fr = fr with { Fit = ArtFit.Fill };
         if (_peWant is { } want) { SaveWantPoster(want, p, fr, how); return; }
         var (oldFile, oldFraming) = (vm.Model.CoverFile, vm.Model.CoverFraming);
         vm.Model.CoverFile = p.File; // the pool file itself: no second copy
@@ -327,8 +452,12 @@ public partial class MainWindow
         if (GamesActive) MarkGsCustomCover(vm);
         vm.RefreshArtwork();
         RefreshPosterEverywhere(vm);
-        var (x, y, w, h) = PosterCrop.SourceRect(p.Size.W, p.Size.H, fr);
-        Log.Info($"Poster editor: '{vm.Title}' poster saved from {p.File} crop {x},{y} {w}x{h} (focus {fr.FocusX:0.000},{fr.FocusY:0.000}, zoom {fr.Zoom:0.00}, {how})");
+        if (fr.Fit == ArtFit.Fit) Log.Info($"Poster editor: '{vm.Title}' poster saved from {p.File} Fit whole {p.Size.W}x{p.Size.H} ({PeDescribe(fr)}, {how})");
+        else
+        {
+            var (x, y, w, h) = PosterCrop.SourceRect(p.Size.W, p.Size.H, fr);
+            Log.Info($"Poster editor: '{vm.Title}' poster saved from {p.File} crop {x},{y} {w}x{h} (focus {fr.FocusX:0.000},{fr.FocusY:0.000}, zoom {fr.Zoom:0.00}, {how})");
+        }
         _vm.SetStatus($"Poster saved for {vm.Title}.");
         ClosePosterEditor("saved", saved: true);
         ShowTvToast("Poster saved", ok: true, sub: vm.Title);
@@ -368,7 +497,8 @@ public partial class MainWindow
     {
         if (_pe is null || _peFor is not { } p) return;
         _peWant = null; _peSourceUrl = null;
-        _pe.Visibility = Visibility.Collapsed; _peImg!.Source = null; _peFor = null;
+        _pePendX = _pePendY = 0;
+        _pe.Visibility = Visibility.Collapsed; _peImg!.Source = null; _peFor = null; _peFull = _peFitBmp = null;
         _pad.LeftStickCaptured = false;
         var after = saved ? _peSaved ?? p.Back : p.Back;
         _peSaved = null;
@@ -381,7 +511,6 @@ public partial class MainWindow
     private bool HandlePosterEditPad(NavCommand cmd)
     {
         if (!PosterEditOpen) return false;
-        double step = ProfileFraming.Nudge * 2 * PeW;
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool onFrame = ReferenceEquals(f, _peFrame) || f is null || !_pe!.IsAncestorOf(f);
         switch (cmd)
@@ -389,13 +518,14 @@ public partial class MainWindow
             case NavCommand.PrevTab: PeZoom(1 / ProfileFraming.ZoomStep, "LB"); break;
             case NavCommand.NextTab: PeZoom(ProfileFraming.ZoomStep, "RB"); break;
             case NavCommand.Menu: PeReset("X"); break;
+            case NavCommand.Details: PeSetFit(_peFr.Fit == ArtFit.Fit ? ArtFit.Fill : ArtFit.Fit, "Y"); break;
             case NavCommand.Back: ClosePosterEditor("B", saved: false); break;
-            case NavCommand.StickLeft or NavCommand.StickLeftRepeat: PePan(-step, 0); break;   // stick marks (when not captured as analog)
-            case NavCommand.StickRight or NavCommand.StickRightRepeat: PePan(step, 0); break;
-            case NavCommand.Left when onFrame: PePan(-step, 0); break;
-            case NavCommand.Right when onFrame: PePan(step, 0); break;
-            case NavCommand.Up when onFrame: PePan(0, -step); break;
-            case NavCommand.Down when onFrame: PePan(0, step); break;
+            case NavCommand.StickLeft or NavCommand.StickLeftRepeat: PeNudge(-PeStep, 0, "stick"); break;   // stick marks (when not captured as analog)
+            case NavCommand.StickRight or NavCommand.StickRightRepeat: PeNudge(PeStep, 0, "stick"); break;
+            case NavCommand.Left when onFrame: PeNudge(-PeStep, 0, "D-pad"); break;
+            case NavCommand.Right when onFrame: PeNudge(PeStep, 0, "D-pad"); break;
+            case NavCommand.Up when onFrame: PeNudge(0, -PeStep, "D-pad"); break;
+            case NavCommand.Down when onFrame: PeNudge(0, PeStep, "D-pad"); break;
             case NavCommand.Accept when onFrame:
                 PadNavigator.SetFocus(PeButton("pesave"));
                 Log.Info("Poster editor: A on the picture → the buttons (Save poster)");
@@ -426,6 +556,7 @@ public partial class MainWindow
             case Key.OemPlus or Key.Add: return HandlePosterEditPad(NavCommand.NextTab);
             case Key.OemMinus or Key.Subtract: return HandlePosterEditPad(NavCommand.PrevTab);
             case Key.R: return HandlePosterEditPad(NavCommand.Menu);
+            case Key.F: return HandlePosterEditPad(NavCommand.Details);
             case Key.Enter or Key.Space: return HandlePosterEditPad(NavCommand.Accept);
             case Key.Tab: PadNavigator.SetFocus(PeOnFrame ? PeButton("pesave") : _peFrame!); QueueTvHints(); return true;
             case Key.Escape or Key.Back: return HandlePosterEditPad(NavCommand.Back);
@@ -435,18 +566,23 @@ public partial class MainWindow
 
     private IEnumerable<(string Pad, string Key, string Text, Action Run)> PosterEditHints()
     {
+        bool fit = _peFr.Fit == ArtFit.Fit;
         if (PeOnFrame)
         {
-            yield return ("", "Arrows", "Move picture", () => { });
+            if (!fit) yield return (_tvPadPrompts ? "LS" : "", "Arrows", "Move picture", () => { });
             yield return ("A", "Enter", "Buttons", () => HandlePosterEditPad(NavCommand.Accept));
         }
         else
         {
             yield return ("A", "Enter", PadNavigator.FocusOf(this) is Button fb ? AutomationProperties.GetName(fb) : "Select", () => HandlePosterEditPad(NavCommand.Accept));
-            yield return ("", "↑", "Move picture", () => HandlePosterEditPad(NavCommand.Up));
+            yield return ("", "↑", fit ? "Picture" : "Move picture", () => HandlePosterEditPad(NavCommand.Up));
         }
-        yield return ("LB", "−", "Zoom out", () => HandlePosterEditPad(NavCommand.PrevTab));
-        yield return ("RB", "+", "Zoom in", () => HandlePosterEditPad(NavCommand.NextTab));
+        yield return ("Y", "F", fit ? "Fill" : "Fit", () => HandlePosterEditPad(NavCommand.Details));
+        if (!fit)
+        {
+            yield return ("LB", "−", "Zoom out", () => HandlePosterEditPad(NavCommand.PrevTab));
+            yield return ("RB", "+", "Zoom in", () => HandlePosterEditPad(NavCommand.NextTab));
+        }
         yield return ("X", "R", "Reset", () => HandlePosterEditPad(NavCommand.Menu));
         yield return ("B", "Esc", "Cancel", () => HandlePosterEditPad(NavCommand.Back));
     }

@@ -365,6 +365,7 @@ public partial class MainWindow : IPadHost
     {
         if (cmd is NavCommand.FramePrev or NavCommand.FrameNext) { HandleStickFrame(cmd); return true; } // v1.35 left stick: screenshots (see StickBrowsesFrames)
         if (OskOpen) { HandleOskPad(cmd); return true; } // v1.25 on-screen keyboard
+        if (!TvSheetOpen && HandleWallpaperViewerPad(cmd)) return true; // v1.55 View current wallpaper
         if (!TvSheetOpen && HandlePosterEditPad(cmd)) return true; // v1.53 poster editor
         if (!TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search
         if (!TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results

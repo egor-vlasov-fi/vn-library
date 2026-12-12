@@ -218,12 +218,13 @@ public partial class MainWindow
         }
         else if (BgPreviewOpen && !TvSheetOpen && _bgFind is { FramingMode: true } bgf) // v1.52 Adjust framing
         {
-            Add("", "Arrows", "Move", () => { });
+            if (bgf.Framing.Fit != ArtFit.Fit) Add(pad ? "LS" : "", "Arrows", pad ? "D-pad / stick move" : "Move", () => { }); // v1.55 Fit doesn't move
             Add("LB", "−", "Zoom out", () => HandleBgPreviewPad(NavCommand.PrevTab));
             Add("RB", "+", "Zoom in", () => HandleBgPreviewPad(NavCommand.NextTab));
             Add("Y", "F", bgf.Framing.Fit switch { ArtFit.Fill => "Fit whole image", ArtFit.Fit => "Soft extend", _ => "Fill" }, () => HandleBgPreviewPad(NavCommand.Details)); // v1.53 three fits
             Add("X", "R", "Reset", () => HandleBgPreviewPad(NavCommand.Menu));
-            Add("A", "Enter", "Done", () => HandleBgPreviewPad(NavCommand.Accept));
+            // v1.55 A presses the toolbar button that has focus (a click put it there), else Done
+            Add("A", "Enter", f is Button fb && _bgPvFrameButtons?.IsAncestorOf(fb) == true ? System.Windows.Automation.AutomationProperties.GetName(fb) : "Done", () => HandleBgPreviewPad(NavCommand.Accept));
             Add("B", "Esc", "Cancel", () => HandleBgPreviewPad(NavCommand.Back));
         }
         else if (BgPreviewOpen && !TvSheetOpen) // v1.51 background preview
@@ -240,9 +241,11 @@ public partial class MainWindow
         }
         else if (BgResultsOpen && !TvSheetOpen) // v1.50 background search results
         {
-            bool onHit = PadNavigator.FocusOf(this) is FrameworkElement { Tag: "bghit" };
-            Add("A", "Enter", onHit ? "Preview full screen" : "Choose", () => HandleBgResultsPad(NavCommand.Accept));
-            Add("B", "Esc", "Back to search", () => HandleBgResultsPad(NavCommand.Back));
+            var bf = PadNavigator.FocusOf(this) as FrameworkElement;
+            bool onHit = bf is { Tag: "bghit" }, onBar = bf is not null && _bgToolbar?.IsAncestorOf(bf) == true;
+            Add("A", "Enter", onHit ? "Preview full screen" : bf is Button bb && !BgChooserShown ? System.Windows.Automation.AutomationProperties.GetName(bb) : "Choose", () => HandleBgResultsPad(NavCommand.Accept));
+            if (!BgChooserShown) Add("≡", "Tab", onBar ? "Back to results" : "Toolbar", () => HandleBgResultsPad(NavCommand.Window)); // v1.55 the toolbar from any result
+            Add("B", "Esc", BgChooserShown ? "Back to search" : _bgFind is { SgdbPickedByUser: true, Choices.Count: > 1 } ? "Back to games" : "Back to search", () => HandleBgResultsPad(NavCommand.Back));
         }
         else if (NoteOverlay.Visibility == Visibility.Visible)
         {
@@ -457,11 +460,11 @@ public partial class MainWindow
         }
 
         // v1.32 Settings shows its hints inside its own surface (the page covers the footer row)
-        var host = TvSettingsOpen && !TvControllerOpen && !TvSheetOpen ? TvSetHints : TvHints;
+        var host = TvSettingsOpen && !TvControllerOpen && !TvSheetOpen ? TvSetHints : BgResultsOpen && !TvSheetOpen && !BgPreviewOpen && _bgHints is not null ? _bgHints : TvHints; // v1.55 the results page's own footer
         // v1.53 the footer (90 % opaque, above the pages) covered Settings' own hint row, so A / B there were barely visible; and in the
         // background preview it added a second A / Y / B strip under the preview's toolbar. It steps aside in both cases.
-        TvFooter.Visibility = ReferenceEquals(host, TvSetHints) || BgPreviewOpen || PosterEditOpen || GameMenuOpen ? Visibility.Hidden : Visibility.Visible;
-        TvHints.Children.Clear(); TvSetHints.Children.Clear();
+        TvFooter.Visibility = ReferenceEquals(host, TvSetHints) || BgPreviewOpen || PosterEditOpen || GameMenuOpen || BgResultsOpen || WallpaperViewerOpen ? Visibility.Hidden : Visibility.Visible;
+        TvHints.Children.Clear(); TvSetHints.Children.Clear(); _bgHints?.Children.Clear();
         foreach (var h in hints)
         {
             string glyph = pad ? h.Pad : h.Key;
@@ -471,7 +474,7 @@ public partial class MainWindow
         }
         string said = string.Join("; ", hints.Select(h => $"{(pad ? h.Pad : h.Key)}: {h.Text}"));
         System.Windows.Automation.AutomationProperties.SetHelpText(host, said);
-        if (DebugHooks && said != _hintsLogged) { _hintsLogged = said; Log.Info($"Hints{(ReferenceEquals(host, TvSetHints) ? " (Settings surface)" : "")}: {said}"); } // v1.32 verification
+        if (DebugHooks && said != _hintsLogged) { _hintsLogged = said; Log.Info($"Hints{(ReferenceEquals(host, TvSetHints) ? " (Settings surface)" : ReferenceEquals(host, _bgHints) ? " (results footer)" : "")}: {said}"); } // v1.32 verification
     }
 
     private FrameworkElement HintView(string glyph, string text, bool padGlyph, Action run)

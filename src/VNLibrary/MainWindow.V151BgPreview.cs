@@ -436,7 +436,12 @@ public partial class MainWindow
             case NavCommand.Accept: if (PadNavigator.FocusOf(this) is Button b && _bgPvBar!.IsAncestorOf(b)) PadNavigator.Activate(b); else PadNavigator.SetFocus(_bgPvBack!); break;
             case NavCommand.Left or NavCommand.Right:
                 if (PadNavigator.FocusOf(this) is not FrameworkElement cur || !_bgPvBar!.IsAncestorOf(cur)) PadNavigator.SetFocus(_bgPvBack!);
-                else PadNavigator.Move(_bgPvBar, cmd, null);
+                else if (WrapLineStep(PadNavigator.Collect(_bgPvBar, null), cur, cmd == NavCommand.Right ? 1 : -1) is { } next) PadNavigator.SetFocus(next); // v1.55 within the rendered line
+                break;
+            case NavCommand.Up or NavCommand.Down: // v1.55 the bar wraps onto two lines: Up / Down move between the rendered lines
+                if (PadNavigator.FocusOf(this) is not FrameworkElement at || !_bgPvBar!.IsAncestorOf(at)) { PadNavigator.SetFocus(_bgPvBack!); break; }
+                var row = PadNavigator.Collect(_bgPvBar, null);
+                if (WrapLineMove(row, at, cmd == NavCommand.Up ? -1 : 1) is { } other) { PadNavigator.SetFocus(other); Log.Info($"Find a background: preview bar {cmd} → {PadNavigator.DescribeFocus(this)}"); }
                 break;
         }
         QueueTvHints();
@@ -483,8 +488,7 @@ public partial class MainWindow
 
 /// <summary>
 /// v1.52 Adjust framing on the full-screen background preview (the v1.51 page and its compact bar are kept). Fill keeps the proportions
-/// and can be moved within the picture and enlarged up to 3×; when an axis has no extra picture, the first push that way enlarges it a
-/// little (12 %) so it can move. Fit whole image keeps the full composition; uncovered space gets the soft edge fill (blurred extension
+/// and can be moved within the picture and enlarged up to 3× (v1.55: moving never zooms; an axis with no extra picture stays put). Fit whole image keeps the full composition; uncovered space gets the soft edge fill (blurred extension
 /// of the neighbouring edge, soft seam, sharp undimmed art). Mouse: drag, wheel zooms. Pad: D-pad / left stick move, LB / RB zoom,
 /// Y Fill ⇄ Fit, X reset to centre, A Done, B Cancel. Keyboard: arrows move, + / − zoom, F Fill/Fit, R reset, Enter Done, Esc Cancel.
 /// The same framing is used by the plain preview, Show with interface and, after Apply, the Library scene and Details (saved as the
@@ -580,26 +584,36 @@ public partial class MainWindow
         var fr = f.Framing;
         string what = fr.Fit == ArtFit.Fit ? "Fit whole image · soft edges fill the rest" : fr.Fit == ArtFit.Extend ? FormattableString.Invariant($"Soft extend · {fr.Zoom * 100:0} % · move past the edge; the open side is a soft continuation")
             : FormattableString.Invariant($"Fill · {fr.Zoom * 100:0} %");
-        return $"{what} · {(_tvPadPrompts ? "D-pad or left stick move · LB / RB zoom · Y Fill/Fit/Soft extend · X reset" : "Drag or arrows move · wheel or + / − zoom · F Fill/Fit/Soft extend · R reset")}";
+        string move = fr.Fit == ArtFit.Fit ? "" : _tvPadPrompts ? "D-pad or left stick move · " : "Drag or arrows move · ";
+        return $"{what} · {move}{(_tvPadPrompts ? "LB / RB zoom · Y Fill / Fit / Soft extend · X reset · A Done · B Cancel" : "wheel or + / − zoom · F Fill / Fit / Soft extend · R reset · Enter Done · Esc Cancel")}";
     }
 
-    /// <summary>Moves the view by shares of the screen (+x shows more of the right side). In Fill, an axis with no extra picture is
-    /// first enlarged a little (12 %) so the push can move it; Fit doesn't move.</summary>
+    /// <summary>Moves the view by shares of the screen (+x shows more of the right side). v1.55: movement only pans — an axis the chosen
+    /// fit leaves no room on keeps its position and zoom (v1.52–v1.54 enlarged Fill by 12 % on the first push, so Up at Fill 100 %
+    /// jumped to 112 %). Fit doesn't move; Soft extend moves within its own bounds.</summary>
     private void PanBgFraming(BgFind f, double dx, double dy, string how, bool quiet = false)
     {
         if (BgImageSize() is not { } img) return;
         var (fw, fh) = BgFrameSize();
         var fr = f.Framing;
-        if (fr.Fit == ArtFit.Fit) { if (!quiet) _vm.SetStatus("Fit whole image shows the whole picture; choose Fill to move it."); return; }
-        var r = ArtFramingMath.Layout(img.W, img.H, fw, fh, fr);
-        bool noRoomX = fr.Fit != ArtFit.Extend && Math.Abs(dx) > 1e-9 && r.Width <= fw + 0.5, noRoomY = fr.Fit != ArtFit.Extend && Math.Abs(dy) > 1e-9 && r.Height <= fh + 0.5; // v1.53 Soft extend moves past the edge instead
-        if ((noRoomX || noRoomY) && fr.Zoom < ArtFraming.MaxZoom - 1e-6)
+        if (fr.Fit == ArtFit.Fit)
         {
-            fr = ProfileFraming.Zoom(fr, ProfileFraming.ZoomStep, img.W, img.H, fw, fh);
-            Log.Info($"Find a background: no extra picture {(noRoomY ? "above or below" : "at the sides")}; enlarged to {fr.Zoom * 100:0}% so it can move");
+            if (!quiet && _bgPvInfo is not null) _bgPvInfo.Text = "Fit whole image shows the whole picture, so it doesn't move · Y: Fill or Soft extend to move it";
+            if (!quiet) Log.Info($"Find a background: {how} ignored in Fit whole image (nothing to move)");
+            return;
         }
-        f.Framing = ProfileFraming.Pan(fr, img.W, img.H, fw, fh, dx, dy);
+        var next = ProfileFraming.Pan(fr, img.W, img.H, fw, fh, dx, dy);
+        if (!quiet && next == fr)
+        {
+            var r = ArtFramingMath.Layout(img.W, img.H, fw, fh, fr);
+            bool noRoom = (Math.Abs(dx) > 1e-9 && r.Width <= fw + 0.5) || (Math.Abs(dy) > 1e-9 && r.Height <= fh + 0.5);
+            Log.Info($"Find a background: {how} at the edge{(noRoom ? $" (no extra picture {(Math.Abs(dy) > 1e-9 ? "above or below" : "at the sides")} in {DescribeBgFraming(fr)})" : "")}; position and zoom kept");
+            if (noRoom && _bgPvInfo is not null) _bgPvInfo.Text = $"No more picture {(Math.Abs(dy) > 1e-9 ? "above or below" : "at the sides")} · RB zooms in · Y Soft extend moves past the edge";
+            return;
+        }
+        f.Framing = next;
         PublishBgFraming(f, quiet ? "LS" : how);
+        if (PeTrace && quiet) Log.Info(FormattableString.Invariant($"Find a background: trace LS d=({dx:0.#####},{dy:0.#####}) → {DescribeBgFraming(next)}"));
     }
 
     private void ZoomBgFraming(BgFind f, double factor, string how)

@@ -43,7 +43,7 @@ public partial class MainWindow
         public int Page = 1;
         public bool More;
         public string? Tag;
-        public int Found, SizeFiltered;
+        public int Found, SizeFiltered, Weak;
         public long Ms;
         public CancellationTokenSource? Cts;
     }
@@ -59,6 +59,10 @@ public partial class MainWindow
         public WantToReadItem? Want;
         /// <summary>v1.54 the user chose "Use as single background" over the title's wallpaper set (the set stops for this title).</summary>
         public bool ApplyOverRotation;
+        /// <summary>v1.55 Broader search: weak matches (Wallpaper Abyss hits that don't name the title) are kept.</summary>
+        public bool Broader;
+        /// <summary>v1.55 More results: the first newly added card takes focus when it arrives.</summary>
+        public int? FocusNewFrom;
         public BgShape Shape = BgShape.Landscape;
         public (int W, int H) Min = (0, 0);
         public required FrameworkElement Anchor;
@@ -119,6 +123,14 @@ public partial class MainWindow
     private TextBlock? _bgTitle, _bgNote, _bgChooserTitle, _bgChooserNote;
     private StackPanel? _bgFooter, _bgChooserFooter;
     private Button? _bgFootBack, _bgFootChange, _bgFootMore, _bgFootGoogle, _bgChooserBack, _bgFootSize1440, _bgFootSizeAny;
+    /// <summary>v1.55 the persistent toolbar above the results grid (Back, Resolution, Sources, Change game, More results, Broader search)
+    /// and the page's own footer (hints for this screen and its feedback line).</summary>
+    private WrapPanel? _bgToolbar;
+    private Button? _bgTbSize, _bgTbSources, _bgTbBroad;
+    private StackPanel? _bgHints;
+    private TextBlock? _bgStatusText;
+    private Border? _bgBackdrop;
+    private FrameworkElement? _bgLastToolbarFocus;
 
     /// <summary>v1.53 an empty result at 4K (or 1440p): the same text and sources again at a smaller size.</summary>
     private void RetryBgSize(BgFind f, BgSize size)
@@ -211,18 +223,13 @@ public partial class MainWindow
         else
             rows.Add(new(null, false, $"Size: {BackgroundSearchRules.SizeName(f.Size)}", false, "Size", () => { f.Size = BackgroundSearchRules.NextSize(f.Size); Again("size"); })
                 { Glyph = "", Key = "size", Stay = true, Note = $"{BgSizeNote(f.Size)} · A: {BackgroundSearchRules.SizeName(BackgroundSearchRules.NextSize(f.Size))}" });
-        rows.Add(new(null, false, "Search", false, f.Poster ? "Search for posters" : "Search for backgrounds", () => _ = RunBgSearch(append: false))
+        rows.Add(new(null, false, "Search", false, f.Poster ? "Search for posters" : "Search for backgrounds", () => { f.Broader = false; _ = RunBgSearch(append: false); })
             { Glyph = MenuGlyphs.Search, Primary = true, Key = "go", Note = f.Poster ? "This edition's own covers first · then the chosen sources" : "The chosen sources together · originals on preview" });
         if (f.Hits.Count > 0 || f.Prov.Count > 0)
             rows.Add(new(null, false, "Back to results", false, "Back to results", () => ShowBgResultsPage(f)) { Glyph = "", Key = "results", Note = $"{f.Hits.Count} result{(f.Hits.Count == 1 ? "" : "s")} kept" });
         // v1.53 a broader search only when asked for ("Alien: Isolation" → "Alien"), never instead of the full title
-        if (ImageSearch.BroaderTitle(f.DefaultQuery, f.Vn) is { } broad && !string.Equals(broad, f.Query, StringComparison.OrdinalIgnoreCase))
-            rows.Add(new(null, false, $"Broader search: “{broad}”", false, "Broader search", () =>
-            {
-                f.Query = broad; ResetBgSgdbGame(f); f.WebQuery = null; foreach (var p in f.Prov.Values) p.Tag = null;
-                Log.Info($"Find a background: broader search text '{broad}' (chosen)");
-                _ = RunBgSearch(append: false);
-            }) { Glyph = MenuGlyphs.Search, Key = "broad", Note = "Fewer words: more results, some of other titles" });
+        if (BroaderOffer(f) is { } offer)
+            rows.Add(new(null, false, offer.Label, false, "Broader search", () => RunBroaderSearch(f, "search sheet")) { Glyph = MenuGlyphs.Search, Key = "broad", Note = offer.Note });
         if (GoogleImagesEnabled)
 #pragma warning disable CS0162 // kept for re-enabling Google Images
             rows.Add(new(null, false, "Search Google Images", false, "Search Google Images", () => { f.WebFrom = "sheet"; OpenBgWeb(f, "google"); }) { Glyph = MenuGlyphs.Open, Key = "google", Note = $"“{BgGoogleQuery(f)}” · in the launcher" });
@@ -315,6 +322,7 @@ public partial class MainWindow
             rebuild = true;
             Log.Info($"Find a {(f.Poster ? "poster" : "background")}: search '{f.Query}' {(f.Poster ? ShapeRules.MinName(f.Min) : BackgroundSearchRules.SizeName(f.Size))}, {ShapeRules.Name(f.Shape)} on {BgSourcesText(f)}");
             if (f.Poster) _ = AddOfficialPosters(f); // v1.53 the edition's own covers first
+            _vm.SetStatus($"Searching {BgSourcesText(f)} for “{f.Query}”…");
         }
         else if (!append && only is BgSource os)
         {
@@ -323,8 +331,18 @@ public partial class MainWindow
         }
         f.Cts ??= new CancellationTokenSource();
         f.View = "results";
-        ShowBgResults(rebuild || !BgResultsOpen, focusIndex: append ? f.Hits.Count : 0);
+        if (append) { f.FocusNewFrom = f.Hits.Count; _vm.SetStatus($"Loading more from {string.Join(", ", srcs.Select(BgSourceLabel))}…"); }
+        bool keepFocus = append || only is not null; // v1.55 focus stays where it is until the new cards arrive (More results) or on the toolbar
+        ShowBgResults(rebuild || !BgResultsOpen, focusIndex: append ? Math.Max(0, f.Hits.Count - 1) : 0, keepFocus: keepFocus && BgResultsOpen);
+        int had = f.Hits.Count;
         await Task.WhenAll(srcs.Select(src => RunBgProvider(f, src, append)));
+        if (append && _bgFind == f && f.Hits.Count == had)
+        {
+            f.FocusNewFrom = null; // v1.55 nothing new arrived: say so, focus stays where it is
+            _vm.SetStatus($"No more results from {string.Join(", ", srcs.Select(BgSourceLabel))}.");
+            Log.Info($"Find a background: More results found nothing new ({string.Join(", ", srcs.Select(BgSourceLabel))})");
+            if (BgResultsOpen && PadNavigator.FocusOf(this) is not FrameworkElement { IsVisible: true }) BgToGrid(_bgGrid!);
+        }
     }
 
     private async Task RunBgProvider(BgFind f, BgSource src, bool append)
@@ -335,7 +353,8 @@ public partial class MainWindow
         var cts = p.Cts = CancellationTokenSource.CreateLinkedTokenSource(f.Cts!.Token);
         p.State = "searching";
         UpdateBgResultsChrome(f);
-        var client = BgClient; var q = f.Query; var size = f.Poster ? BgSize.Any : f.Size; var page = p.Page; var tag = p.Tag; var shape = f.Shape; bool poster = f.Poster;
+        var client = BgClient; var q = f.Query; var size = f.Poster ? BgSize.Any : f.Size; var page = p.Page; var tag = p.Tag; var shape = f.Shape; bool poster = f.Poster, broader = f.Broader;
+        if (!append) p.Weak = 0;
         int? app = SgdbByApp(f), game = f.SgdbGameId;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         BgSearchResult r;
@@ -346,14 +365,14 @@ public partial class MainWindow
             {
                 if (delay > 0) await Task.Delay(delay, cts.Token).ConfigureAwait(false);
                 return src == BgSource.SteamGridDb ? (poster ? await client.SearchSteamGridDbGridsAsync(q, app, game, page, cts.Token).ConfigureAwait(false) : await client.SearchSteamGridDbAsync(q, app, game, size, page, cts.Token).ConfigureAwait(false))
-                    : src == BgSource.AlphaCoders ? await client.SearchAlphaCodersAsync(q, size, page, cts.Token).ConfigureAwait(false) // v1.53
+                    : src == BgSource.AlphaCoders ? await client.SearchAlphaCodersAsync(q, size, page, cts.Token, broader).ConfigureAwait(false) // v1.53 (v1.55 relevance)
                     : await client.SearchAsync(src, q, size, page, tag, cts.Token, shape).ConfigureAwait(false);
             });
         }
         catch (OperationCanceledException) { return; }
         if (_bgFind != f || cts.IsCancellationRequested || p.Cts != cts) { Log.Info($"Find a background: late {src} answer dropped"); return; }
         p.Ms = sw.ElapsedMilliseconds;
-        p.State = append && r.State == "none" ? "ok" : r.State; p.More = r.More; p.Tag = r.Tag ?? p.Tag; p.SizeFiltered += r.SizeFiltered;
+        p.State = append && r.State == "none" ? "ok" : r.State; p.More = r.More; p.Tag = r.Tag ?? p.Tag; p.SizeFiltered += r.SizeFiltered; p.Weak += r.Weak;
         if (src == BgSource.SteamGridDb)
         {
             if (r.Choices is { Count: > 0 } ch) f.Choices = ch;
@@ -366,7 +385,7 @@ public partial class MainWindow
         if (kept.Count == 0 && r.Hits.Count > 0 && p.State == "ok" && !append) p.State = "none";
         foreach (var h in kept) if (!f.Hits.Any(x => x.Source == h.Source && x.Id == h.Id)) f.Hits.Add(h);
         p.Found += f.Hits.Count - before;
-        Log.Info($"Find a background: {src} '{q}'{(src != BgSource.SteamGridDb ? "" : app is int a ? $" (Steam AppID {a})" : game is int gi ? $" (SteamGridDB game {gi})" : "")} {BackgroundSearchRules.SizeName(size)} page {page}{(p.Tag is null || src == BgSource.SteamGridDb ? "" : $" (tag {p.Tag})")}: {r.State}, {f.Hits.Count - before} new result(s){(r.SizeFiltered > 0 ? $", {r.SizeFiltered} smaller than the size" : "")}{(r.Choices is { } chs ? $", {chs.Count} game(s){(r.State == "choose" ? " to choose from" : "")}" : "")}, more {r.More}, {p.Ms} ms");
+        Log.Info($"Find a background: {src} '{q}'{(src != BgSource.SteamGridDb ? "" : app is int a ? $" (Steam AppID {a})" : game is int gi ? $" (SteamGridDB game {gi})" : "")} {BackgroundSearchRules.SizeName(size)} page {page}{(p.Tag is null || src == BgSource.SteamGridDb ? "" : $" (tag {p.Tag})")}: {r.State}, {f.Hits.Count - before} new result(s){(r.SizeFiltered > 0 ? $", {r.SizeFiltered} smaller than the size" : "")}{(r.Weak > 0 ? $", {r.Weak} weak match(es) hidden (not naming the title)" : "")}{(r.Choices is { } chs ? $", {chs.Count} game(s){(r.State == "choose" ? " to choose from" : "")}" : "")}, more {r.More}, {p.Ms} ms");
         if (src == BgSource.SteamGridDb && r.State == "choose" && f.Sources.Count == 1 && !append && f.View == "results" && BgResultsOpen && !BgPreviewOpen)
         {
             ShowBgChooser(f, "only SteamGridDB, several games");
@@ -374,11 +393,13 @@ public partial class MainWindow
         }
         if (BgResultsOpen && !BgChooserShown) AppendBgCards(f);
         UpdateBgResultsChrome(f);
+        if (f.Prov.Values.All(x => x.State != "searching") && BgResultsOpen && !BgPreviewOpen)
+            _vm.SetStatus(f.Hits.Count == 0 ? $"No results for “{f.Query}” at {BackgroundSearchRules.SizeName(f.Size)}." : $"{f.Hits.Count} result{(f.Hits.Count == 1 ? "" : "s")} for “{f.Query}”.");
     }
 
     // ---------- the results page and the SteamGridDB chooser ----------
 
-    private (Grid Page, TextBlock Title, TextBlock Note, ScrollViewer Scroll, WrapPanel Grid, StackPanel Footer) BgPageShell(string name)
+    private (Grid Page, TextBlock Title, TextBlock Note, ScrollViewer Scroll, WrapPanel Grid, StackPanel Footer) BgPageShell(string name, WrapPanel? toolbar = null)
     {
         var title = new TextBlock { FontSize = 40, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         title.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
@@ -387,15 +408,17 @@ public partial class MainWindow
         var grid = new WrapPanel { Margin = new Thickness(40, 14, 40, 30) };
         var scroll = new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false, Margin = new Thickness(-40, 0, -40, 0) };
         var footer = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
-        var page = new Grid { Margin = new Thickness(72, 40, 72, 110) };
+        var page = new Grid { Margin = new Thickness(72, 40, 72, 12) }; // v1.55 the page's own footer bar sits below (not the TV footer)
+        page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         page.Children.Add(title);
         Grid.SetRow(note, 1); page.Children.Add(note);
-        Grid.SetRow(scroll, 2); page.Children.Add(scroll);
-        Grid.SetRow(footer, 3); page.Children.Add(footer);
+        if (toolbar is not null) { Grid.SetRow(toolbar, 2); page.Children.Add(toolbar); }
+        Grid.SetRow(scroll, 3); page.Children.Add(scroll);
+        Grid.SetRow(footer, 4); page.Children.Add(footer);
         AutomationProperties.SetName(page, name);
         return (page, title, note, scroll, grid, footer);
     }
@@ -425,7 +448,9 @@ public partial class MainWindow
     private void EnsureBgResults()
     {
         if (_bgRoot is not null) return;
-        var r = BgPageShell("Background search results");
+        _bgToolbar = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 4) };
+        AutomationProperties.SetName(_bgToolbar, "Background results toolbar");
+        var r = BgPageShell("Background search results", _bgToolbar);
         _bgResultsPage = r.Page; _bgTitle = r.Title; _bgNote = r.Note; _bgScroll = r.Scroll; _bgGrid = r.Grid; _bgFooter = r.Footer;
         _bgScroll.ScrollChanged += (_, _) => LoadVisibleBgThumbs(); // v1.51 thumbnails on demand
         // v1.52 the page's actions sit in one footer, Back to search always first (the same place on the chooser page)
@@ -437,7 +462,12 @@ public partial class MainWindow
         // v1.53 nothing at this size: one press searches again at a smaller size, same text and sources
         _bgFootSize1440 = BgFooterButton("Try 1440p", "bgsize1440", "", () => { if (_bgFind is { } f) RetryBgSize(f, BgSize.P1440); });
         _bgFootSizeAny = BgFooterButton("Try any size", "bgsizeany", "", () => { if (_bgFind is { } f) RetryBgSize(f, BgSize.Any); });
-        _bgFooter.Children.Add(_bgFootBack); _bgFooter.Children.Add(_bgFootSize1440); _bgFooter.Children.Add(_bgFootSizeAny); _bgFooter.Children.Add(_bgFootChange); _bgFooter.Children.Add(_bgFootMore); _bgFooter.Children.Add(_bgFootGoogle);
+        // v1.55 one persistent toolbar above the grid (reachable from any card with ≡ / Tab or Up from the top row)
+        _bgTbSize = BgFooterButton("Resolution", "bgtbsize", MenuGlyphs.Picture, () => { if (_bgFind is { } f) OpenBgResolutionSheet(f); });
+        _bgTbSources = BgFooterButton("Sources", "bgtbsources", MenuGlyphs.Open, () => { if (_bgFind is { } f) OpenBgResultsSources(f, null, null); });
+        _bgTbBroad = BgFooterButton("Broader search", "bgtbbroad", MenuGlyphs.Search, () => { if (_bgFind is { } f) RunBroaderSearch(f, "results toolbar"); });
+        foreach (var tb in new[] { _bgFootBack, _bgTbSize, _bgTbSources, _bgFootChange, _bgFootMore, _bgTbBroad, _bgFootSize1440, _bgFootSizeAny, _bgFootGoogle }) { tb.Margin = new Thickness(0, 0, 14, 10); _bgToolbar.Children.Add(tb); }
+        _bgFooter.Visibility = Visibility.Collapsed;
         var c = BgPageShell("SteamGridDB game chooser");
         _bgChooserPage = c.Page; _bgChooserTitle = c.Title; _bgChooserNote = c.Note; _bgChooserScroll = c.Scroll; _bgChooserGrid = c.Grid; _bgChooserFooter = c.Footer;
         _bgChooserPage.Visibility = Visibility.Collapsed;
@@ -446,12 +476,35 @@ public partial class MainWindow
         _bgChooserFooter.Children.Add(_bgChooserBack);
         _bgRoot = new Grid { Visibility = Visibility.Collapsed, Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x08, 0x09)) };
         AutomationProperties.SetName(_bgRoot, "Background search");
+        _bgRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _bgRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _bgRoot.Children.Add(_bgResultsPage);
         _bgRoot.Children.Add(_bgChooserPage);
-        Panel.SetZIndex(_bgRoot, 150);
+        // v1.55 the page's own footer: this screen's hints and its feedback (the TV footer, with the Library's last status, stays hidden)
+        _bgHints = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(_bgHints, "Background results hints");
+        _bgStatusText = new TextBlock { FontSize = 17, Margin = new Thickness(36, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, TextTrimming = TextTrimming.CharacterEllipsis };
+        _bgStatusText.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
+        _bgStatusText.SetBinding(TextBlock.TextProperty, new Binding("Status") { Source = _vm });
+        AutomationProperties.SetName(_bgStatusText, "Background results status");
+        var footGrid = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } } };
+        Grid.SetColumn(_bgStatusText, 1);
+        footGrid.Children.Add(_bgHints); footGrid.Children.Add(_bgStatusText);
+        var foot = new Border { Margin = new Thickness(72, 6, 72, 30), Padding = new Thickness(22, 0, 22, 0), Height = 58, CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1), Child = footGrid };
+        foot.SetResourceReference(Border.BackgroundProperty, "T_E6150F11"); foot.SetResourceReference(Border.BorderBrushProperty, "T_1FF2A488");
+        Grid.SetRow(foot, 1); Grid.SetRow(_bgResultsPage, 0); Grid.SetRow(_bgChooserPage, 0);
+        _bgRoot.Children.Add(foot);
+        Panel.SetZIndex(_bgRoot, 165); // above the TV footer (160): nothing of the page under it shows through
         var host = (Grid)TvDdPage.Parent;
         Grid.SetRowSpan(_bgRoot, 3);
         host.Children.Add(_bgRoot);
+        // the window outside the scaled layout (a centred 4K content area) is covered too
+        _bgBackdrop = new Border { Background = _bgRoot.Background, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+        Grid.SetRowSpan(_bgBackdrop, 2);
+        TvRoot.Children.Insert(Math.Max(0, TvRoot.Children.IndexOf(TvScaled)), _bgBackdrop);
+        _bgRoot.IsVisibleChanged += (_, _) => { _bgBackdrop.Visibility = _bgRoot.IsVisible ? Visibility.Visible : Visibility.Collapsed; QueueTvHints(); };
+        // a sheet opened from the results (Resolution, Sources, the search sheet) shows above them
+        TvSheet.IsVisibleChanged += (_, _) => Panel.SetZIndex(TvSheet, TvSheet.IsVisible && BgResultsOpen ? 170 : 0);
     }
 
     /// <summary>Group headings take a whole row of the chooser (a line break in the wrap panel).</summary>
@@ -469,8 +522,8 @@ public partial class MainWindow
         return p.State switch
         {
             "searching" => $"{n}: searching…",
-            "ok" => $"{n}: {p.Found}{small}",
-            "none" => $"{n}: none{small}",
+            "ok" => $"{n}: {p.Found}{small}{(p.Weak > 0 ? $" ({p.Weak} unrelated hidden)" : "")}",
+            "none" => $"{n}: none{small}{(p.Weak > 0 ? $" ({p.Weak} unrelated hidden · Broader search shows them)" : "")}",
             "offline" => $"{n}: couldn't be reached",
             "rate_limited" => $"{n}: asked to slow down, try again in a minute",
             "nokey" => $"{n}: needs your API key (Settings › Integrations)",
@@ -498,13 +551,20 @@ public partial class MainWindow
         _bgFootChange!.Visibility = canChange ? Visibility.Visible : Visibility.Collapsed;
         SetBgButtonText(_bgFootChange, sg?.State == "choose" ? "Choose SteamGridDB game" : "Change game");
         _bgFootMore!.Visibility = f.Prov.Values.Any(p => p.More && p.State == "ok") ? Visibility.Visible : Visibility.Collapsed;
+        SetBgButtonText(_bgTbSize!, f.Poster ? $"Minimum size: {ShapeRules.MinName(f.Min)}" : $"Resolution: {BackgroundSearchRules.SizeName(f.Size)}");
+        SetBgButtonText(_bgTbSources!, $"Sources: {BgSourcesText(f)}");
+        if (BroaderOffer(f) is { } offer) { _bgTbBroad!.Visibility = Visibility.Visible; SetBgButtonText(_bgTbBroad, offer.Label); }
+        else _bgTbBroad!.Visibility = Visibility.Collapsed;
+        // the toolbar control that had focus may have been hidden (More results at the end): focus moves to a visible neighbour
+        if (PadNavigator.FocusOf(this) is FrameworkElement { IsVisible: false } gone && _bgToolbar!.IsAncestorOf(gone)) PadNavigator.SetFocus(_bgFootBack!);
     }
 
     /// <summary>The results page from scratch (<paramref name="rebuild"/>) or as it is; searching / empty / failed states are in its note line.</summary>
-    private void ShowBgResults(bool rebuild, int focusIndex)
+    private void ShowBgResults(bool rebuild, int focusIndex, bool keepFocus = false)
     {
         if (_bgFind is not { } f) return;
         EnsureBgResults();
+        if (!BgResultsOpen && !keepFocus && !f.ResultsShown) _vm.SetStatus(""); // v1.55 no status from an earlier screen
         if (TvSheetOpen) CloseTvSheet("results", null);
         _bgRoot!.Visibility = Visibility.Visible;
         _bgResultsPage!.Visibility = Visibility.Visible; _bgChooserPage!.Visibility = Visibility.Collapsed;
@@ -520,7 +580,13 @@ public partial class MainWindow
         UpdateBgResultsChrome(f);
         var cards = BgHitButtons();
         Button? target = cards.ElementAtOrDefault(Math.Clamp(focusIndex, 0, Math.Max(0, cards.Count - 1))) ?? _bgFootBack;
-        Dispatcher.BeginInvoke(() => { if (BgResultsOpen && !BgChooserShown && target is { IsVisible: true }) { PadNavigator.SetFocus(target); RevealBgCard(target); } LoadVisibleBgThumbs(); QueueTvHints(); }, DispatcherPriority.Loaded);
+        var had = PadNavigator.FocusOf(this) as FrameworkElement;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (keepFocus && had is { IsVisible: true } && _bgResultsPage!.IsAncestorOf(had)) { LoadVisibleBgThumbs(); QueueTvHints(); return; }
+            if (BgResultsOpen && !BgChooserShown && target is { IsVisible: true }) { PadNavigator.SetFocus(target); RevealBgCard(target); }
+            LoadVisibleBgThumbs(); QueueTvHints();
+        }, DispatcherPriority.Loaded);
     }
 
     /// <summary>Back to the results as they were (from the search sheet's Back to results).</summary>
@@ -549,7 +615,13 @@ public partial class MainWindow
         {
             LoadVisibleBgThumbs();
             // the first results of a search take focus from the footer (where it waits while every source is still searching)
-            if (wasEmpty && BgResultsOpen && !BgChooserShown && ReferenceEquals(PadNavigator.FocusOf(this), _bgFootBack) && BgHitButtons().FirstOrDefault() is { } first)
+            if (f.FocusNewFrom is int from && BgResultsOpen && !BgChooserShown && BgHitButtons().ElementAtOrDefault(from) is { } fresh)
+            {
+                f.FocusNewFrom = null; // v1.55 More results: the first newly added image
+                PadNavigator.SetFocus(fresh); RevealBgCard(fresh); QueueTvHints();
+                Log.Info($"Find a background: More results → focus on the first new result ({from + 1} of {f.Hits.Count})");
+            }
+            else if (wasEmpty && BgResultsOpen && !BgChooserShown && (ReferenceEquals(PadNavigator.FocusOf(this), _bgFootBack) || PadNavigator.FocusOf(this) is null) && BgHitButtons().FirstOrDefault() is { } first)
             { PadNavigator.SetFocus(first); RevealBgCard(first); QueueTvHints(); }
         }, DispatcherPriority.Loaded);
     }
@@ -769,40 +841,174 @@ public partial class MainWindow
         _ = RunBgSearch(append: false, only: BgSource.SteamGridDb);
     }
 
-    /// <summary>B / Esc go back one step (results → chooser or search; chooser → search); A opens the focused card; the D-pad moves over the page.</summary>
+    /// <summary>B / Esc go back one step (results → chooser or search; chooser → search); A opens the focused card; the D-pad moves over the
+    /// page. v1.55 results: the toolbar sits above the grid — Up from the top row, ≡ (Menu) or Tab reach it from any card; Down (or ≡ / Tab
+    /// again) returns to the card it came from.</summary>
     private bool HandleBgResultsPad(NavCommand cmd)
     {
         if (!BgResultsOpen || _bgFind is not { } f) return false;
         var page = BgChooserShown ? _bgChooserPage! : _bgResultsPage!;
+        var grid = BgChooserShown ? _bgChooserGrid! : _bgGrid!;
+        var bar = BgChooserShown ? (Panel)_bgChooserFooter! : _bgToolbar!;
+        var cur = PadNavigator.FocusOf(this) as FrameworkElement;
         switch (cmd)
         {
             case NavCommand.Back: if (BgChooserShown) BgChooserBack(f, "B"); else BgResultsBack(f, "B"); break;
-            case NavCommand.Accept: if (PadNavigator.FocusOf(this) is Button fb && page.IsAncestorOf(fb)) PadNavigator.Activate(fb); break;
+            case NavCommand.Accept: if (cur is Button fb && page.IsAncestorOf(fb)) PadNavigator.Activate(fb); break;
+            case NavCommand.Window:
+                if (cur is not null && bar.IsAncestorOf(cur)) BgToGrid(grid);
+                else BgToToolbar(bar, cur, grid, "≡");
+                break;
             case NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right:
-                if (PadNavigator.FocusOf(this) is not FrameworkElement cur || !page.IsAncestorOf(cur))
+                if (cur is null || !page.IsAncestorOf(cur))
                 {
-                    if (PadNavigator.Collect(page, null).FirstOrDefault() is FrameworkElement first) PadNavigator.SetFocus(first);
+                    if ((PadNavigator.Collect(grid, null).FirstOrDefault() ?? PadNavigator.Collect(bar, null).FirstOrDefault()) is FrameworkElement first) PadNavigator.SetFocus(first);
                     break;
                 }
-                // v1.52 the grid first (rows scrolled out of view are still the next row), then its footer: Down leaves the grid only
-                // from its last row, Up from the footer goes back to the card it came from
-                var grid = BgChooserShown ? _bgChooserGrid! : _bgGrid!;
-                var footer = BgChooserShown ? _bgChooserFooter! : _bgFooter!;
                 if (grid.IsAncestorOf(cur))
                 {
                     if (PadNavigator.Move(grid, cmd, null, (_, _) => { }) is FrameworkElement moved) { _bgLastGridFocus = moved; RevealBgCard(moved); }
-                    else if (cmd == NavCommand.Down && PadNavigator.Collect(footer, null).FirstOrDefault() is FrameworkElement footFirst) { _bgLastGridFocus = cur; PadNavigator.SetFocus(footFirst); }
+                    else if (cmd == NavCommand.Up && !BgChooserShown) BgToToolbar(bar, cur, grid, "Up");
+                    else if (cmd == NavCommand.Down && BgChooserShown && PadNavigator.Collect(bar, null).FirstOrDefault() is FrameworkElement footFirst) { _bgLastGridFocus = cur; PadNavigator.SetFocus(footFirst); }
                 }
-                else if (footer.IsAncestorOf(cur))
+                else if (bar.IsAncestorOf(cur))
                 {
-                    if (cmd is NavCommand.Left or NavCommand.Right) PadNavigator.Move(footer, cmd, null);
-                    else if (cmd == NavCommand.Up && (_bgLastGridFocus is { IsVisible: true } last && grid.IsAncestorOf(last) ? last : PadNavigator.Collect(grid, null).LastOrDefault()) is FrameworkElement back) { PadNavigator.SetFocus(back); RevealBgCard(back); }
+                    var row = PadNavigator.Collect(bar, null);
+                    if (cmd is NavCommand.Left or NavCommand.Right) { if (WrapLineStep(row, cur, cmd == NavCommand.Right ? 1 : -1) is { } step) PadNavigator.SetFocus(step); }
+                    else if (WrapLineMove(row, cur, cmd == NavCommand.Up ? -1 : 1) is { } line) PadNavigator.SetFocus(line);
+                    else if (cmd == NavCommand.Down && !BgChooserShown) BgToGrid(grid);
+                    else if (cmd == NavCommand.Up && BgChooserShown) BgToGrid(grid);
+                    if (PadNavigator.FocusOf(this) is FrameworkElement now && bar.IsAncestorOf(now)) _bgLastToolbarFocus = now;
                 }
                 else if (PadNavigator.Move(page, cmd, null) is FrameworkElement moved2) RevealBgCard(moved2);
                 break;
         }
         QueueTvHints();
         return true;
+    }
+
+    private void BgToToolbar(Panel bar, FrameworkElement? from, Panel grid, string how)
+    {
+        if (from is not null && grid.IsAncestorOf(from)) _bgLastGridFocus = from;
+        var row = PadNavigator.Collect(bar, null);
+        var to = _bgLastToolbarFocus is { IsVisible: true } last && row.Contains(last) ? last : row.FirstOrDefault();
+        if (to is null) return;
+        PadNavigator.SetFocus(to);
+        Log.Info($"Find a background: toolbar ({how}) → {PadNavigator.DescribeFocus(this)}");
+    }
+
+    private void BgToGrid(Panel grid)
+    {
+        var to = _bgLastGridFocus is { IsVisible: true } last && grid.IsAncestorOf(last) ? last : PadNavigator.Collect(grid, null).FirstOrDefault();
+        if (to is null) return;
+        PadNavigator.SetFocus(to); RevealBgCard(to);
+    }
+
+    /// <summary>v1.55 Tab on the results: toolbar ⇄ grid (the keyboard path to the toolbar).</summary>
+    private bool BgResultsKey(System.Windows.Input.Key key)
+    {
+        if (!BgResultsOpen || TvSheetOpen || OskOpen || BgPreviewOpen) return false;
+        if (key != System.Windows.Input.Key.Tab) return false;
+        HandleBgResultsPad(NavCommand.Window);
+        return true;
+    }
+
+    /// <summary>v1.55 what Broader search offers: fewer words when the title has a shorter form, and the weak matches a source hid.</summary>
+    private (string Label, string Note)? BroaderOffer(BgFind f)
+    {
+        if (f.Poster) return null;
+        var broad = ImageSearch.BroaderTitle(f.DefaultQuery, f.Vn);
+        bool fewer = broad is not null && !string.Equals(broad, f.Query, StringComparison.OrdinalIgnoreCase);
+        int weak = f.Broader ? 0 : f.Prov.Values.Sum(p => p.Weak);
+        if (!fewer && weak == 0) return null;
+        return (fewer ? $"Broader search: “{broad}”" : $"Broader search: {weak} weak match{(weak == 1 ? "" : "es")}",
+            fewer ? "Fewer words: more results, some of other titles" : "Wallpaper Abyss results that don't name the title (often other works)");
+    }
+
+    private void RunBroaderSearch(BgFind f, string how)
+    {
+        var broad = ImageSearch.BroaderTitle(f.DefaultQuery, f.Vn);
+        if (broad is not null && !string.Equals(broad, f.Query, StringComparison.OrdinalIgnoreCase)) { f.Query = broad; ResetBgSgdbGame(f); f.WebQuery = null; foreach (var p in f.Prov.Values) p.Tag = null; }
+        f.Broader = true;
+        Log.Info($"Find a background: broader search '{f.Query}' ({how}; weak matches kept)");
+        _ = RunBgSearch(append: false);
+    }
+
+    /// <summary>v1.55 Resolution straight from the results: the same text, sources and shape, searched again at the chosen size.</summary>
+    private void OpenBgResolutionSheet(BgFind f)
+    {
+        var anchor = _bgTbSize!;
+        if (f.Poster)
+        {
+            var mrows = ShapeRules.PosterMins.Select(m => new SheetRow(null, false, ShapeRules.MinName(m), f.Min == m, ShapeRules.MinName(m), () =>
+            { if (f.Min == m) { BgBackToToolbar(anchor); return; } f.Min = m; Log.Info($"Find a poster: minimum size → {ShapeRules.MinName(m)} (results)"); _ = RunBgSearch(append: false); BgBackToToolbar(anchor); })
+            { Key = $"m{m.W}", SavedText = "Chosen" }).ToList();
+            OpenTvSheet("Minimum size", "Searched again with the same text and sources", mrows, anchor, "results min size", focusKey: $"m{f.Min.W}", onCancel: () => BgBackToToolbar(anchor), width: Math.Clamp(TvLayoutWidth() - 300, 600, 900), hintColumn: true);
+            return;
+        }
+        var rows = new[] { BgSize.Any, BgSize.P1440, BgSize.P2160 }.Select(z => new SheetRow(null, false, BackgroundSearchRules.SizeName(z), f.Size == z, BackgroundSearchRules.SizeName(z), () =>
+        {
+            if (f.Size == z) { BgBackToToolbar(anchor); return; }
+            Log.Info($"Find a background: resolution → {BackgroundSearchRules.SizeName(z)} from the results ('{f.Query}', {BgSourcesText(f)})");
+            f.Size = z;
+            _ = RunBgSearch(append: false);
+            BgBackToToolbar(anchor);
+        }) { Key = z.ToString(), SavedText = "Chosen", Note = BgSizeNote(z) }).ToList();
+        OpenTvSheet("Resolution", "Searched again with the same text and sources", rows, anchor, "results resolution", focusKey: f.Size.ToString(), onCancel: () => BgBackToToolbar(anchor),
+            width: Math.Clamp(TvLayoutWidth() - 300, 600, 900), hintColumn: true);
+    }
+
+    /// <summary>v1.55 Sources straight from the results: tick sources, then Apply. A source turned off loses only its own results; one
+    /// turned on is searched alone; the other sources' results stay. B leaves the sources as they were.</summary>
+    private void OpenBgResultsSources(BgFind f, HashSet<BgSource>? pending, string? focusKey)
+    {
+        var anchor = _bgTbSources!;
+        var picked = pending ?? new HashSet<BgSource>(f.Sources);
+        var rows = new List<SheetRow>();
+        foreach (var src in BgNativeSources)
+        {
+            var s0 = src;
+            bool needsKey = (s0 == BgSource.SteamGridDb && !SgdbKeyAvailable) || (s0 == BgSource.AlphaCoders && !AcKeyAvailable);
+            rows.Add(new SheetRow(null, false, BgSourceLabel(s0), picked.Contains(s0), $"{BgSourceLabel(s0)} source", () =>
+            {
+                if (picked.Contains(s0) && picked.Count == 1) { _vm.SetStatus("Keep at least one source."); OpenBgResultsSources(f, picked, s0.ToString()); return; }
+                if (!picked.Remove(s0)) picked.Add(s0);
+                OpenBgResultsSources(f, picked, s0.ToString());
+            }) { Key = s0.ToString(), Stay = true, SavedText = "On", Note = needsKey ? "Needs your API key (Settings › Integrations)" : null });
+        }
+        rows.Add(new(null, false, "Apply", false, "Apply sources", () => ApplyBgResultsSources(f, picked)) { Primary = true, Key = "apply", Glyph = MenuGlyphs.Search, Note = string.Join(", ", BgNativeSources.Where(picked.Contains).Select(BgSourceLabel)) });
+        OpenTvSheet("Sources", "Results from sources you keep stay", rows, anchor, "results sources", focusKey: focusKey ?? "apply", onCancel: () => BgBackToToolbar(anchor),
+            width: Math.Clamp(TvLayoutWidth() - 300, 600, 900), hintColumn: true);
+    }
+
+    private void ApplyBgResultsSources(BgFind f, HashSet<BgSource> picked)
+    {
+        var removed = f.Sources.Where(x => !picked.Contains(x)).ToList();
+        var added = picked.Where(x => !f.Sources.Contains(x)).ToList();
+        f.Sources = new HashSet<BgSource>(picked);
+        _bgLastSources[f.Vn] = new HashSet<BgSource>(f.Sources);
+        Log.Info($"Find a background: sources → {BgSourcesText(f)} from the results (off: {string.Join(", ", removed.Select(BgSourceLabel))}; on: {string.Join(", ", added.Select(BgSourceLabel))}); '{f.Query}' kept");
+        bool rebuild = false;
+        foreach (var r in removed)
+        {
+            if (f.Prov.Remove(r, out var old)) old.Cts?.Cancel();
+            if (f.Hits.RemoveAll(h => h.Source == r) > 0) rebuild = true;
+        }
+        if (rebuild) ShowBgResults(rebuild: true, focusIndex: 0, keepFocus: false);
+        foreach (var a in added) _ = RunBgSearch(append: false, only: a);
+        if (added.Count == 0) UpdateBgResultsChrome(f);
+        BgBackToToolbar(_bgTbSources!);
+    }
+
+    private void BgBackToToolbar(Button anchor)
+    {
+        if (TvSheetOpen) CloseTvSheet("results toolbar", null);
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!BgResultsOpen || BgChooserShown) return;
+            if (anchor.IsVisible) { PadNavigator.SetFocus(anchor); _bgLastToolbarFocus = anchor; }
+            QueueTvHints();
+        }, DispatcherPriority.Loaded);
     }
 
     private static void RevealBgCard(FrameworkElement button)

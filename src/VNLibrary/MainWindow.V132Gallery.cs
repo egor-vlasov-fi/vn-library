@@ -238,6 +238,8 @@ public partial class MainWindow
             {
                 case NavCommand.Left when k > 0: target = actions[k - 1]; break;
                 case NavCommand.Right when k < actions.Count - 1: target = actions[k + 1]; break;
+                // v1.55 the action row wraps (Series under Play in the narrow left column): Up / Down move between its rendered lines
+                case NavCommand.Up or NavCommand.Down: target = WrapLineMove(actions, f, cmd == NavCommand.Up ? -1 : 1); break;
                 case NavCommand.Right:
                     _tvDetailsLastAction = f;
                     if (_tvFrames.Count > 0) { FocusTvFrame(Math.Max(0, _galIndex)); return null; }
@@ -252,5 +254,37 @@ public partial class MainWindow
         return target;
 
         FrameworkElement? CheckedTab() => CheckedShotTab();
+    }
+
+    /// <summary>v1.55 the next control left (-1) or right (+1) on the same rendered line of a wrapping row; null at the line's end
+    /// (no jump to another line).</summary>
+    internal static FrameworkElement? WrapLineStep(IReadOnlyList<FrameworkElement> row, FrameworkElement from, int dir)
+    {
+        if (PresentationSource.FromVisual(from) is null) return null;
+        Point P(FrameworkElement b)
+        {
+            try { var q = b.TranslatePoint(new Point(b.ActualWidth / 2, b.ActualHeight / 2), from); return new Point(q.X - from.ActualWidth / 2, q.Y - from.ActualHeight / 2); } // centre to centre
+            catch (InvalidOperationException) { return new Point(double.NaN, double.NaN); }
+        }
+        return row.Where(b => !ReferenceEquals(b, from) && b.IsVisible).Select(b => (b, q: P(b)))
+            .Where(t => !double.IsNaN(t.q.X) && Math.Abs(t.q.Y) <= 10 && Math.Sign(t.q.X) == dir)
+            .OrderBy(t => Math.Abs(t.q.X)).Select(t => t.b).FirstOrDefault();
+    }
+
+    /// <summary>v1.55 the nearest control on the rendered line above (-1) or below (+1) in a wrapping row of controls; null when the row
+    /// has no line there. Lines are told apart by their centres (more than 10 px apart).</summary>
+    internal static FrameworkElement? WrapLineMove(IReadOnlyList<FrameworkElement> row, FrameworkElement from, int dir)
+    {
+        if (row.Count < 2 || PresentationSource.FromVisual(from) is null) return null;
+        Point P(FrameworkElement b)
+        {
+            try { var q = b.TranslatePoint(new Point(b.ActualWidth / 2, b.ActualHeight / 2), from); return new Point(q.X - from.ActualWidth / 2, q.Y - from.ActualHeight / 2); } // centre to centre
+            catch (InvalidOperationException) { return new Point(double.NaN, double.NaN); }
+        }
+        var p = new Point(0, 0);
+        return row.Where(b => !ReferenceEquals(b, from) && b.IsVisible)
+            .Select(b => (b, q: P(b)))
+            .Where(t => !double.IsNaN(t.q.Y) && Math.Sign(t.q.Y - p.Y) == dir && Math.Abs(t.q.Y - p.Y) > 10)
+            .OrderBy(t => Math.Abs(t.q.Y - p.Y)).ThenBy(t => Math.Abs(t.q.X - p.X)).Select(t => t.b).FirstOrDefault();
     }
 }

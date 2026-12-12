@@ -734,6 +734,7 @@ public partial class MainWindow
     /// <summary>Controller commands in TV Mode (menus, message boxes, dialogs and the note editor are handled before this).</summary>
     private bool HandleTvPad(NavCommand cmd)
     {
+        if (!OskOpen && !TvSheetOpen && HandleWallpaperViewerPad(cmd)) return true; // v1.55 View current wallpaper
         if (!OskOpen && !TvSheetOpen && HandlePosterEditPad(cmd)) return true; // v1.53 poster editor
         if (!OskOpen && !TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search
         if (!OskOpen && !TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results (keyboard too)
@@ -912,8 +913,10 @@ public partial class MainWindow
         if (Keyboard.FocusedElement is TextBox gtb && GsSearchKey(gtb, key)) return true; // v1.45 game catalog search
         if (key == Key.F5 && GamesActive && !OskOpen) { _ = GameShelfSyncNowAsync("F5"); return true; } // v1.46 Sync from phone
         if (key == Key.F2 && !OskOpen && !TvSheetOpen) { SwitchShelf(GamesActive ? Core.Games.Shelf.Vn : Core.Games.Shelf.Games, "F2"); return true; } // v1.45
+        if (!OskOpen && !TvSheetOpen && WallpaperViewerKey(key)) return true; // v1.55 View current wallpaper
         if (!OskOpen && !TvSheetOpen && PosterEditKey(key)) return true; // v1.53 poster editor
         if (!OskOpen && !TvSheetOpen && !PosterEditOpen && !BgPreviewOpen && GameMenuKey(e)) return true; // v1.54 the Game menu
+        if (BgResultsKey(key)) return true; // v1.55 Tab: results toolbar ⇄ grid
         if (!OskOpen && !TvSheetOpen && HandleBgFramingKey(key)) return true; // v1.52 + / − / F / R while framing a background
         if (GsDetailsOpen && !TvSheetOpen && GsDetailsKey(e)) return true; // v1.45
         if (Keyboard.FocusedElement is TextBox tb && ReferenceEquals(tb, TvSearchBox))

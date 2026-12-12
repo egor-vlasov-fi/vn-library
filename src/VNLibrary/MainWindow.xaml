@@ -2775,13 +2775,20 @@
                                     </Border>
                                 </StackPanel>
                             </Button>
-                            <TextBlock x:Name="TvWantSortCount" FontSize="20" Margin="24,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
+                            <!-- v1.55 the count on a compact high-contrast pill (it faded into a bright wallpaper) -->
+                            <Border Margin="24,0,0,0" VerticalAlignment="Center" CornerRadius="12" Padding="14,3,16,5" Background="#E0120D0F" BorderBrush="#33FFFFFF" BorderThickness="1"
+                                    Visibility="{Binding Visibility, ElementName=TvWantSortCount}">
+                                <TextBlock x:Name="TvWantSortCount" FontSize="20" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
+                            </Border>
                         </StackPanel>
-                        <StackPanel x:Name="TvWantNoMatch" Grid.Row="1" Margin="20,60,0,0" Visibility="Collapsed">
+                        <Border x:Name="TvWantNoMatch" Grid.Row="1" Margin="20,60,0,0" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="18" Padding="28,18,30,20"
+                                Background="#F0120D0F" BorderBrush="#40FFFFFF" BorderThickness="1">
+                        <StackPanel>
                             <TextBlock x:Name="TvWantNoMatchTitle" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="40" TextWrapping="Wrap" />
                             <TextBlock Text="Try fewer words, or the original title. Search VNDB finds works you haven't saved." FontSize="22" Margin="0,10,0,0" TextWrapping="Wrap"
                                        Foreground="{DynamicResource T_FFEADFD9}" />
                         </StackPanel>
+                        </Border>
                         <ScrollViewer x:Name="TvWantScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                             <ItemsControl x:Name="TvWantList" Focusable="False" AutomationProperties.Name="TV saved works" Margin="20,14,0,0" Grid.IsSharedSizeScope="True">
                                 <ItemsControl.ItemsPanel>
@@ -3079,15 +3086,25 @@
                         </StackPanel>
                         <!-- the Suggestions rail: compact, opaque cards; Left / Right change the title; no wraparound -->
                         <Grid x:Name="TvDiscoverRailBlock" Grid.Row="3" Margin="20,4,0,0">
-                            <TextBlock Text="Suggestions" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
-                            <TextBlock x:Name="TvDiscoverStripCount" HorizontalAlignment="Right" FontSize="22" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            <!-- v1.55 heading and count on compact high-contrast pills (they read on a bright wallpaper with dimming off) -->
+                            <Border x:Name="TvDiscoverRailHeading" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="12" Padding="14,2,16,4" Margin="-14,-4,0,0"
+                                    Background="#E0120D0F" BorderBrush="#33FFFFFF" BorderThickness="1" AutomationProperties.Name="Suggestions heading">
+                                <TextBlock Text="Suggestions" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            </Border>
+                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="12" Padding="14,2,16,4" Margin="0,-4,0,0" Background="#E0120D0F" BorderBrush="#33FFFFFF" BorderThickness="1"
+                                    x:Name="TvDiscoverStripCountPill">
+                                <TextBlock x:Name="TvDiscoverStripCount" FontSize="22" Foreground="{DynamicResource T_FFF8F1EC}" />
+                            </Border>
                             <Grid x:Name="TvDiscoverStripClip" ClipToBounds="True" Margin="-14,34,-14,0" Height="262">
                                 <!-- a Canvas measures the row at its full width (no layout clip); the Grid clips -->
                                 <Canvas x:Name="TvDiscoverCanvas" HorizontalAlignment="Left">
                                     <StackPanel x:Name="TvDiscoverStrip" Canvas.Left="0" Orientation="Horizontal" Margin="14,14,30,10" AutomationProperties.Name="TV suggested posters" />
                                 </Canvas>
-                                <StackPanel x:Name="TvDiscoverStripEmpty" Margin="14,8,30,8" Visibility="Collapsed">
-                                    <TextBlock x:Name="TvDiscoverStripEmptyTitle" Text="No suggestions yet" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="32" />
+                                <!-- v1.55 the empty state on one compact, opaque surface: heading, explanation and Find suggestions together -->
+                                <Border x:Name="TvDiscoverStripEmpty" Margin="14,8,30,8" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="18" Padding="28,18,30,20"
+                                        Background="#F0120D0F" BorderBrush="#40FFFFFF" BorderThickness="1" AutomationProperties.Name="No suggestions surface">
+                                <StackPanel>
+                                    <TextBlock x:Name="TvDiscoverStripEmptyTitle" Text="No suggestions yet" FontFamily="{StaticResource SerifHeadingFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="32" Foreground="{DynamicResource T_FFF8F1EC}" />
                                     <TextBlock x:Name="TvDiscoverStripEmptyText" FontSize="21" Margin="0,6,0,14" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap" MaxWidth="1100" HorizontalAlignment="Left"
                                                Text="Suggestions appear here once you Find suggestions." />
                                     <Button x:Name="TvDiscoverFind" Tag="dfind" Style="{StaticResource TvAccentButton}" Click="TvDiscoverFind_Click" HorizontalAlignment="Left" Height="54" FontSize="21" Padding="24,0"
@@ -3098,6 +3115,7 @@
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>
+                                </Border>
                             </Grid>
                         </Grid>
                         <!-- kept for the old code paths (the form is hosted here, collapsed: TV searches through Refine since v1.30) -->

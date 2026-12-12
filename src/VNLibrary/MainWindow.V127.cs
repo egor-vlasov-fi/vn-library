@@ -76,6 +76,7 @@ public partial class MainWindow
     private void GoTvTab(TvTab tab, string how)
     {
         var from = CurrentTvTab;
+        if (from != tab && _vm.Status.Length > 0) { Log.Info($"Status cleared on the way to {TvTabTitle(tab)}: “{_vm.Status}”"); _vm.SetStatus(""); } // v1.55 a status belongs to the screen that said it
         var swTab = System.Diagnostics.Stopwatch.StartNew(); // v1.30 hitch measurement
         if (TvDetailsOpen) CloseTvDetails("page changed", refocus: false, animate: false);
         if (GsDetailsOpen) CloseGsDetails("page changed", refocus: false); // v1.45
