@@ -499,7 +499,7 @@ public partial class MainWindow
 
     private bool OverlayOpen => NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible
         || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
-        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || SeriesOpen || GsDetailsOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
+        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || GameMenuOpen || SeriesOpen || GsDetailsOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
         || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
     private (Guid? Id, string Part)? TvFocusKey()
@@ -553,6 +553,8 @@ public partial class MainWindow
         {
             if (_tvRecent.Count == 0 && _vm.PlayNext.Count > 0) return FocusQueue(null, "qposter"); // v1.27 the first poster
             if (part == "qentry" && TvQueueEntry.IsVisible) { FocusTvQueueEntry(); return true; }
+            if (_tvQueueOpen && _vm.PlayNext.Count > 0) return FocusQueue(vm?.Id, "qposter"); // v1.54 the open queue hides the rail: never focus its hidden covers
+            if (_tvQueueOpen && _tvRecent.Count > 0) SetTvQueueOpenQuiet(false); // an empty open queue: the rail comes back
             if (_tvRecent.Count == 0) target = TvBrowseButton;
             else
             {
@@ -572,6 +574,7 @@ public partial class MainWindow
             }
         }
         if (target is null) { Log.Warn($"TV Mode: no control to focus on {_tvPage}"); return false; }
+        if (!target.IsVisible) { TvRoot.UpdateLayout(); if (!target.IsVisible) { Log.Warn($"TV Mode: focus target on {_tvPage} ({part}) is hidden"); return false; } } // v1.54
         PadNavigator.SetFocus(target);
         OnTvFocus(target); // also when the window isn't active (logical focus raises no event)
         TvReveal(target);
@@ -734,6 +737,7 @@ public partial class MainWindow
         if (!OskOpen && !TvSheetOpen && HandlePosterEditPad(cmd)) return true; // v1.53 poster editor
         if (!OskOpen && !TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search
         if (!OskOpen && !TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results (keyboard too)
+        if (!OskOpen && !TvSheetOpen && HandleGameMenuPad(cmd)) return true; // v1.54 the Game menu
         if (_tvTransition) return true;
         if (HandleWelcomePad(cmd)) return true; // v1.26 welcome screen
         _tvDetailsFinishClose?.Invoke(); // v1.25: transitions never swallow a press
@@ -839,6 +843,14 @@ public partial class MainWindow
                         return true;
                     }
                 }
+                if (cmd == NavCommand.Down && TvFilterBar.IsAncestorOf(f) && _tvPage == LibraryPage.Library)
+                {
+                    // v1.54 Down from the toolbar: its wrapped second line, else the selected cover (Grid and Carousel alike; a
+                    // spatial search could pick a side cover in the carousel, so the ring and the scene disagreed)
+                    var line = PadNavigator.Move(TvFilterBar, cmd, null, (_, _) => { });
+                    if (line is not null) { OnTvFocus(line); return true; }
+                    if (FocusTvGame(_vm.Selected, "cover")) { Log.Info($"TV toolbar: Down → {PadNavigator.DescribeFocus(this)}"); return true; }
+                }
                 var moved = PadNavigator.Move(TvRoot, cmd, null, TvEdgeScroll);
                 if (moved is not null) { OnTvFocus(moved); TvReveal(moved); }
                 return true;
@@ -901,6 +913,7 @@ public partial class MainWindow
         if (key == Key.F5 && GamesActive && !OskOpen) { _ = GameShelfSyncNowAsync("F5"); return true; } // v1.46 Sync from phone
         if (key == Key.F2 && !OskOpen && !TvSheetOpen) { SwitchShelf(GamesActive ? Core.Games.Shelf.Vn : Core.Games.Shelf.Games, "F2"); return true; } // v1.45
         if (!OskOpen && !TvSheetOpen && PosterEditKey(key)) return true; // v1.53 poster editor
+        if (!OskOpen && !TvSheetOpen && !PosterEditOpen && !BgPreviewOpen && GameMenuKey(e)) return true; // v1.54 the Game menu
         if (!OskOpen && !TvSheetOpen && HandleBgFramingKey(key)) return true; // v1.52 + / − / F / R while framing a background
         if (GsDetailsOpen && !TvSheetOpen && GsDetailsKey(e)) return true; // v1.45
         if (Keyboard.FocusedElement is TextBox tb && ReferenceEquals(tb, TvSearchBox))
@@ -1000,6 +1013,7 @@ public partial class MainWindow
             {
                 new(ThemeService.Map(Darken(l)), 0), new(ThemeService.Map(Darken(m)), 0.55), new(ThemeService.Map(Darken(r)), 1),
             }, 0);
+            FinishTvArtTransition(); // v1.54 a running change completes first (the layer under it is about to get the new picture)
             var front = _tvArtFrontA ? TvArtA : TvArtB;
             var back = _tvArtFrontA ? TvArtB : TvArtA;
             // v1.51 the scene wallpaper always covers the whole window (proportions kept, cropped around its framing / focus point):
@@ -1011,22 +1025,18 @@ public partial class MainWindow
             back.SoftEdges = custom;
             back.Source = bmp;
             back.Framing = choice?.Framing;
-            if (effect is RotationEffect eff && bmp is not null && front.Source is not null && front.Opacity > 0.5)
-            {
-                RotateTvArt(back, front, eff); // v1.52 no dip between pictures
-                Log.Info($"Wallpaper rotation: scene for '{entry?.Title}' changed with {Core.Models.WallpaperSetStore.EffectName(eff)}"); // v1.53 the effect that actually ran
-            }
-            else { CrossFade(back, bmp is null ? 0 : 1); CrossFade(front, 0); }
+            // v1.54 the set's effect only when the same title's set advanced (timer); a title change is the shared Crossfade
+            bool sameTitle = entry is not null && _tvArtShownFor == entry.Id;
+            var setEffect = effect is RotationEffect eff && sameTitle && bmp is not null && front.Source is not null && front.Opacity > 0.5 ? eff : (RotationEffect?)null;
+            RunTvArtTransition(back, front, bmp is not null, setEffect, entry?.Title ?? wantArt?.Item.Title ?? "(none)");
+            if (setEffect is { } ran) Log.Info($"Wallpaper rotation: scene for '{entry?.Title}' changed with {Core.Models.WallpaperSetStore.EffectName(ran)}"); // v1.53 the effect that actually ran
+            else if (effect is not null && entry is not null) Log.Info($"Wallpaper rotation: scene for '{entry.Title}' changed with the title Crossfade (a return to the title)");
+            _tvArtShownFor = entry?.Id;
             _tvArtFrontA = !_tvArtFrontA;
             if (bmp is not null)
                 Dispatcher.BeginInvoke(() => Log.Info($"TV Mode: backdrop {bmp.PixelWidth}x{bmp.PixelHeight} on {TvArtHost.ActualWidth * VisualTreeHelperDpi():0}px: {(back.LastLimited ? "kept sharp (limited enlargement, colour gradient around it)" : "fills the screen")}"), DispatcherPriority.Background);
         }, TaskScheduler.FromCurrentSynchronizationContext());
 
         static Color Darken(Color c) => Color.FromRgb((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55));
-        void CrossFade(UIElement e, double to)
-        {
-            if (!Animate || DebugNoFx("art")) { e.BeginAnimation(OpacityProperty, null); e.Opacity = to; return; }
-            e.BeginAnimation(OpacityProperty, new DoubleAnimation(to, Ms(300)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut } });
-        }
     }
 }

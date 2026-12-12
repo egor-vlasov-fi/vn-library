@@ -2321,6 +2321,8 @@ public partial class MainWindow : Window
     private Guid? _noteEntryId;
     private FrameworkElement? _noteOpener;
     private (Guid Id, string? Part)? _noteReturn;
+    /// <summary>v1.54 run when the note editor closes (TV game menu: back to its Notes section).</summary>
+    private Action? _noteThen;
 
     /// <summary>Open the note editor for one edition. Only ever opened by the user (Continue row or the game's menu).</summary>
     private void OpenNoteEditor(EntryViewModel target, FrameworkElement? opener)
@@ -2365,6 +2367,8 @@ public partial class MainWindow : Window
         // Focus goes back to where the editor was opened from (the same Continue row button, or the game's cover).
         var opener = _noteOpener; _noteOpener = null;
         var ret = _noteReturn; _noteReturn = null;
+        if (_noteThen is { } then && _tv) { _noteThen = null; Dispatcher.BeginInvoke(then, DispatcherPriority.Loaded); return; } // v1.54 back to the game menu
+        _noteThen = null;
         Dispatcher.BeginInvoke(() =>
         {
             if (ret is { } r && FocusRecent(_vm.Entries.FirstOrDefault(x => x.Id == r.Id), r.Part)) return;

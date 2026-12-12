@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Automation;
@@ -197,9 +197,22 @@ public partial class MainWindow
     private FramedImage? _peImg;
     private TextBlock? _peInfo;
     private (EntryViewModel Vm, string File, string? Source, Action Back, (int W, int H) Size)? _peFor;
+    /// <summary>v1.54 the poster belongs to a saved Want to read work (Wishlist.SetArt), not to a library card.</summary>
+    private WantToReadItem? _peWant;
+    private string? _peSourceUrl;
     private bool PosterEditOpen => _pe is { Visibility: Visibility.Visible };
     private const double PeW = 520, PeH = 780;
 
+    private Button? _peFrame;
+    private StackPanel? _peBar;
+    private TextBlock? _peError;
+    private Action? _peSaved;
+
+    /// <summary>
+    /// v1.54 two focus places: the picture (D-pad and the left stick move it; A goes to the buttons) and the button row (Left / Right
+    /// choose, A presses, Up goes back to the picture). LB / RB zoom, X resets and B cancels from either. v1.53 sent every press to the
+    /// crop: A always saved, so Zoom in / Zoom out / Reset / Cancel could not be reached with a controller.
+    /// </summary>
     private void EnsurePosterEditor()
     {
         if (_pe is not null) return;
@@ -207,40 +220,58 @@ public partial class MainWindow
         AutomationProperties.SetName(_pe, "Poster editor");
         _peImg = new FramedImage { ForceFit = ArtFit.Fill, MaxUpscale = 0, AllowPan = true, Width = PeW, Height = PeH };
         AutomationProperties.SetName(_peImg, "Poster frame");
+        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(FramedImage.FramingProperty, typeof(FramedImage)).AddValueChanged(_peImg, (_, _) => { if (PosterEditOpen) PeInfo(); }); // mouse drag too
         var card = new Border { Width = PeW, Height = PeH, CornerRadius = new CornerRadius(16), ClipToBounds = true, Child = _peImg, BorderThickness = new Thickness(2), BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)) };
         RoundClip.SetRadius(card, 16);
+        // the picture is a focus place of its own (white ring when the controller moves it)
+        _peFrame = new Button { Style = (Style)FindResource("TvShotFrame"), Content = card, Tag = "peframe", Focusable = true, Cursor = Cursors.SizeAll, HorizontalAlignment = HorizontalAlignment.Center }; // the ring hugs the 2:3 card
+        AutomationProperties.SetName(_peFrame, "Poster picture: move it");
+        _peFrame.PreviewMouseLeftButtonDown += (_, _) => PadNavigator.SetFocus(_peFrame); // a click (or drag) on the picture only moves it
+        _peFrame.MouseWheel += (_, e) => { e.Handled = true; PeZoom(e.Delta > 0 ? ProfileFraming.ZoomStep : 1 / ProfileFraming.ZoomStep, "wheel"); };
         var title = new TextBlock { FontSize = 30, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Text = "Poster", Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Center };
         _peInfo = new TextBlock { FontSize = 19, Foreground = new SolidColorBrush(Color.FromRgb(0xEA, 0xDF, 0xD9)), Margin = new Thickness(0, 0, 0, 18), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
+        _peError = new TextBlock { FontSize = 21, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x80)), Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 900, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetName(_peError, "Poster editor error");
         Button B(string text, string tag, Action run, bool accent = false)
         {
             var b = new Button { Style = (Style)FindResource(accent ? "TvAccentButton" : "TvButton"), Tag = tag, Height = 56, FontSize = 20, Padding = new Thickness(22, 0, 22, 0), Margin = new Thickness(8, 0, 8, 0), Content = text };
             AutomationProperties.SetName(b, text); b.Click += (_, _) => run(); return b;
         }
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 22, 0, 0), Children =
+        _peBar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 22, 0, 0), Children =
         {
             B("Zoom out", "pezoomout", () => PeZoom(1 / ProfileFraming.ZoomStep, "button")), B("Zoom in", "pezoomin", () => PeZoom(ProfileFraming.ZoomStep, "button")),
             B("Reset", "pereset", () => PeReset("button")), B("Save poster", "pesave", () => SavePoster("button"), accent: true), B("Cancel", "pecancel", () => ClosePosterEditor("Cancel", saved: false)),
         } };
-        var col = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, _peInfo, card, bar }, LayoutTransform = TvScale };
+        var col = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, _peInfo, _peFrame, _peBar, _peError }, LayoutTransform = TvScale };
         _pe.Children.Add(col);
         Panel.SetZIndex(_pe, 905);
         Grid.SetRowSpan(_pe, 2);
         TvRoot.Children.Add(_pe);
+        // the left stick moves the picture wherever focus is (analog: slow for a light push)
+        _pad.LeftStickMoved += (x, y, dt) => { if (PosterEditOpen) PePan(x * dt * PeW * 1.4, y * dt * PeW * 1.4); };
     }
 
-    /// <summary>The poster editor on a picture: the card's own 2:3 frame, Fill, pan (drag, D-pad, stick), zoom, reset; Save keeps the crop.</summary>
-    private void OpenPosterEditor(EntryViewModel vm, string poolFile, string? source, Action back, ArtFraming? start = null)
+    private Button PeButton(string tag) => _peBar!.Children.OfType<Button>().First(b => b.Tag as string == tag);
+    private bool PeOnFrame => ReferenceEquals(PadNavigator.FocusOf(this), _peFrame);
+
+    /// <summary>The poster editor on a picture: the card's own 2:3 frame, Fill, pan (drag, D-pad, stick), zoom, reset; Save keeps the crop.
+    /// <paramref name="back"/> runs on Cancel; <paramref name="saved"/> (else <paramref name="back"/>) after a successful save.</summary>
+    private void OpenPosterEditor(EntryViewModel vm, string poolFile, string? source, Action back, ArtFraming? start = null, Action? saved = null, WantToReadItem? want = null, string? sourceUrl = null)
     {
+        _peWant = want; _peSourceUrl = sourceUrl;
         var path = S.Paths.ResolveArt(poolFile);
-        if (path is null || !File.Exists(path) || Art.PixelSize(path) is not { } px) { _vm.SetStatus("That picture isn't available."); return; }
+        if (path is null || !File.Exists(path) || Art.PixelSize(path) is not { } px) { _vm.SetStatus("That picture isn't available."); ShowTvToast("That picture isn't available", ok: false); back(); return; }
         if (TvSheetOpen) CloseTvSheet("poster editor", null);
         EnsurePosterEditor();
         _peFor = (vm, poolFile, source, back, (px.Width, px.Height));
+        _peSaved = saved;
         _peImg!.Source = Art.Load(path, 1600);
-        _peImg.Framing = (start ?? (string.Equals(vm.Model.CoverFile, poolFile, StringComparison.OrdinalIgnoreCase) ? vm.Model.CoverFraming : null) ?? ArtFraming.Default) with { Fit = ArtFit.Fill };
+        _peImg.Framing = (start ?? (want is null && string.Equals(vm.Model.CoverFile, poolFile, StringComparison.OrdinalIgnoreCase) ? vm.Model.CoverFraming : null) ?? ArtFraming.Default) with { Fit = ArtFit.Fill };
+        _peError!.Visibility = Visibility.Collapsed;
         _pe!.Visibility = Visibility.Visible;
+        _pad.LeftStickCaptured = true;
         PeInfo();
-        PadNavigator.SetFocus(_pe.Children.OfType<StackPanel>().First().Children.OfType<StackPanel>().Last().Children.OfType<Button>().First(b => b.Tag is "pesave"));
+        PadNavigator.SetFocus(_peFrame!);
         Log.Info($"Poster editor: '{vm.Title}' {poolFile} {px.Width}x{px.Height}");
         QueueTvHints();
     }
@@ -249,7 +280,9 @@ public partial class MainWindow
     {
         if (_peFor is not { } p || _peImg is null) return;
         var (x, y, w, h) = PosterCrop.SourceRect(p.Size.W, p.Size.H, _peImg.Framing);
-        _peInfo!.Text = $"{p.Vm.Title} · picture {p.Size.W}×{p.Size.H} · the card shows {w}×{h} · zoom {(_peImg.Framing?.Zoom ?? 1) * 100:0}%\nDrag or use the D-pad to move, LB / RB to zoom, X to reset, A to save.";
+        bool room = w < p.Size.W || h < p.Size.H;
+        _peInfo!.Text = $"{p.Vm.Title} · picture {p.Size.W}×{p.Size.H} · the card shows {w}×{h} · zoom {(_peImg.Framing?.Zoom ?? 1) * 100:0}%"
+            + (room ? "" : "\nThe whole picture fits the card: zoom in to move it.");
     }
 
     private void PeZoom(double factor, string how)
@@ -267,30 +300,81 @@ public partial class MainWindow
         PeInfo();
     }
 
-    private void PeReset(string how) { _peImg!.Framing = ArtFraming.Default; PeInfo(); Log.Info($"Poster editor: reset ({how})"); }
+    private void PeReset(string how) { _peImg!.Framing = ArtFraming.Default with { Fit = ArtFit.Fill }; PeInfo(); Log.Info($"Poster editor: reset ({how})"); }
 
+    /// <summary>Saves the crop. On success the card's poster changes at once, the editor closes, the invoking screen comes back with
+    /// "Poster saved"; on failure the editor stays open with the reason.</summary>
     private void SavePoster(string how)
     {
         if (_peFor is not { } p) return;
         var vm = p.Vm; var fr = (_peImg!.Framing ?? ArtFraming.Default).Normalize() with { Fit = ArtFit.Fill };
+        if (_peWant is { } want) { SaveWantPoster(want, p, fr, how); return; }
+        var (oldFile, oldFraming) = (vm.Model.CoverFile, vm.Model.CoverFraming);
         vm.Model.CoverFile = p.File; // the pool file itself: no second copy
         vm.Model.CoverFraming = fr.IsDefault ? ArtFraming.Default : fr;
+        bool ok;
+        try { ok = DebugEnv("VNLIBRARY_DEBUG_POSTER_SAVE_FAIL") != "1" && SaveLibrary(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Warn($"Poster editor: save failed ({ex.Message})"); ok = false; }
+        if (!ok)
+        {
+            vm.Model.CoverFile = oldFile; vm.Model.CoverFraming = oldFraming;
+            _peError!.Text = "The poster couldn't be saved (the library file could not be written). Nothing changed; try Save poster again.";
+            _peError.Visibility = Visibility.Visible;
+            Log.Warn($"Poster editor: '{vm.Title}' save failed ({how}); editor kept open");
+            PadNavigator.SetFocus(PeButton("pesave"));
+            return;
+        }
         if (GamesActive) MarkGsCustomCover(vm);
         vm.RefreshArtwork();
-        SaveLibrary();
+        RefreshPosterEverywhere(vm);
         var (x, y, w, h) = PosterCrop.SourceRect(p.Size.W, p.Size.H, fr);
         Log.Info($"Poster editor: '{vm.Title}' poster saved from {p.File} crop {x},{y} {w}x{h} (focus {fr.FocusX:0.000},{fr.FocusY:0.000}, zoom {fr.Zoom:0.00}, {how})");
         _vm.SetStatus($"Poster saved for {vm.Title}.");
         ClosePosterEditor("saved", saved: true);
+        ShowTvToast("Poster saved", ok: true, sub: vm.Title);
+    }
+
+    /// <summary>v1.54 a saved poster shows at once wherever the card is drawn (Cover is bound everywhere; Game Shelf Details and the
+    /// Steam-view pages draw their own copies).</summary>
+    private void RefreshPosterEverywhere(EntryViewModel vm)
+    {
+        foreach (var other in AllCards().Where(v => v.Id == vm.Id && !ReferenceEquals(v, vm))) other.RefreshArtwork();
+        if (GsDetailsOpen && GdEntry()?.Id == vm.Id) RenderGsDetails();
+    }
+
+    /// <summary>v1.54 a saved-only Want to read work: the framed picture becomes its own poster (kept by Update from VNDB); no library entry.</summary>
+    private void SaveWantPoster(WantToReadItem want, (EntryViewModel Vm, string File, string? Source, Action Back, (int W, int H) Size) p, ArtFraming fr, string how)
+    {
+        var path = S.Paths.ResolveArt(p.File);
+        bool ok = path is not null && File.Exists(path) && DebugEnv("VNLIBRARY_DEBUG_POSTER_SAVE_FAIL") != "1"
+            && Wishlist.SetArt(want.VnId, WantArtSlot.Poster, path, _peSourceUrl ?? want.PosterArt?.SourceUrl ?? p.Source, fr.IsDefault ? ArtFraming.Default : fr);
+        if (!ok)
+        {
+            _peError!.Text = "The poster couldn't be saved (the file could not be written). Nothing changed; try Save poster again.";
+            _peError.Visibility = Visibility.Visible;
+            Log.Warn($"Poster editor: Want to read {want.VnId} save failed ({how}); editor kept open");
+            PadNavigator.SetFocus(PeButton("pesave"));
+            return;
+        }
+        var (x, y, w, h) = PosterCrop.SourceRect(p.Size.W, p.Size.H, fr);
+        Log.Info($"Poster editor: Want to read {want.VnId} '{want.Title}' poster saved from {p.File} crop {x},{y} {w}x{h} (zoom {fr.Zoom:0.00}, {how}); not added to the library");
+        if (_tv && _tvPage == LibraryPage.WantToRead) ReloadWant(want.VnId, keepScroll: true);
+        _vm.SetStatus($"Poster saved for {want.Title}.");
+        ClosePosterEditor("saved", saved: true);
+        ShowTvToast("Poster saved", ok: true, sub: want.Title);
     }
 
     private void ClosePosterEditor(string how, bool saved)
     {
         if (_pe is null || _peFor is not { } p) return;
+        _peWant = null; _peSourceUrl = null;
         _pe.Visibility = Visibility.Collapsed; _peImg!.Source = null; _peFor = null;
+        _pad.LeftStickCaptured = false;
+        var after = saved ? _peSaved ?? p.Back : p.Back;
+        _peSaved = null;
         if (!saved) Log.Info($"Poster editor: closed ({how}); poster unchanged");
         if (GsDetailsOpen && GdEntry() == p.Vm) RenderGsDetails();
-        p.Back();
+        after();
         QueueTvHints();
     }
 
@@ -298,18 +382,35 @@ public partial class MainWindow
     {
         if (!PosterEditOpen) return false;
         double step = ProfileFraming.Nudge * 2 * PeW;
+        var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        bool onFrame = ReferenceEquals(f, _peFrame) || f is null || !_pe!.IsAncestorOf(f);
         switch (cmd)
         {
-            case NavCommand.Left or NavCommand.StickLeft or NavCommand.StickLeftRepeat: PePan(-step, 0); break;
-            case NavCommand.Right or NavCommand.StickRight or NavCommand.StickRightRepeat: PePan(step, 0); break;
-            case NavCommand.Up: PePan(0, -step); break;
-            case NavCommand.Down: PePan(0, step); break;
             case NavCommand.PrevTab: PeZoom(1 / ProfileFraming.ZoomStep, "LB"); break;
             case NavCommand.NextTab: PeZoom(ProfileFraming.ZoomStep, "RB"); break;
             case NavCommand.Menu: PeReset("X"); break;
-            case NavCommand.Accept: SavePoster("A"); break;
             case NavCommand.Back: ClosePosterEditor("B", saved: false); break;
+            case NavCommand.StickLeft or NavCommand.StickLeftRepeat: PePan(-step, 0); break;   // stick marks (when not captured as analog)
+            case NavCommand.StickRight or NavCommand.StickRightRepeat: PePan(step, 0); break;
+            case NavCommand.Left when onFrame: PePan(-step, 0); break;
+            case NavCommand.Right when onFrame: PePan(step, 0); break;
+            case NavCommand.Up when onFrame: PePan(0, -step); break;
+            case NavCommand.Down when onFrame: PePan(0, step); break;
+            case NavCommand.Accept when onFrame:
+                PadNavigator.SetFocus(PeButton("pesave"));
+                Log.Info("Poster editor: A on the picture → the buttons (Save poster)");
+                break;
+            case NavCommand.Up: PadNavigator.SetFocus(_peFrame!); break;
+            case NavCommand.Left or NavCommand.Right:
+            {
+                var bar = _peBar!.Children.OfType<Button>().ToList();
+                int at = bar.IndexOf(f as Button ?? bar[0]), to = Math.Clamp(at + (cmd == NavCommand.Right ? 1 : -1), 0, bar.Count - 1);
+                PadNavigator.SetFocus(bar[to]);
+                break;
+            }
+            case NavCommand.Accept when f is Button b: PadNavigator.Activate(b); break;
         }
+        QueueTvHints();
         return true;
     }
 
@@ -325,7 +426,8 @@ public partial class MainWindow
             case Key.OemPlus or Key.Add: return HandlePosterEditPad(NavCommand.NextTab);
             case Key.OemMinus or Key.Subtract: return HandlePosterEditPad(NavCommand.PrevTab);
             case Key.R: return HandlePosterEditPad(NavCommand.Menu);
-            case Key.Enter: return HandlePosterEditPad(NavCommand.Accept);
+            case Key.Enter or Key.Space: return HandlePosterEditPad(NavCommand.Accept);
+            case Key.Tab: PadNavigator.SetFocus(PeOnFrame ? PeButton("pesave") : _peFrame!); QueueTvHints(); return true;
             case Key.Escape or Key.Back: return HandlePosterEditPad(NavCommand.Back);
         }
         return true;
@@ -333,11 +435,19 @@ public partial class MainWindow
 
     private IEnumerable<(string Pad, string Key, string Text, Action Run)> PosterEditHints()
     {
-        yield return ("", "Arrows", "Move", () => { });
+        if (PeOnFrame)
+        {
+            yield return ("", "Arrows", "Move picture", () => { });
+            yield return ("A", "Enter", "Buttons", () => HandlePosterEditPad(NavCommand.Accept));
+        }
+        else
+        {
+            yield return ("A", "Enter", PadNavigator.FocusOf(this) is Button fb ? AutomationProperties.GetName(fb) : "Select", () => HandlePosterEditPad(NavCommand.Accept));
+            yield return ("", "↑", "Move picture", () => HandlePosterEditPad(NavCommand.Up));
+        }
         yield return ("LB", "−", "Zoom out", () => HandlePosterEditPad(NavCommand.PrevTab));
         yield return ("RB", "+", "Zoom in", () => HandlePosterEditPad(NavCommand.NextTab));
         yield return ("X", "R", "Reset", () => HandlePosterEditPad(NavCommand.Menu));
-        yield return ("A", "Enter", "Save poster", () => HandlePosterEditPad(NavCommand.Accept));
         yield return ("B", "Esc", "Cancel", () => HandlePosterEditPad(NavCommand.Back));
     }
 
@@ -394,6 +504,8 @@ public partial class MainWindow
             list.Add(new BgHit(BgSource.Official, "steam" + app, cap, cap, $"https://store.steampowered.com/app/{app}", 0, 0, null));
         if (AllGameMeta.FirstOrDefault(m => m.EntryId == vm.Id)?.CatalogId is { } cid && S.Games.ReadInfo(cid) is { CoverUrl: { } cu } info && cu.StartsWith("https://", StringComparison.Ordinal))
             list.Add(new BgHit(BgSource.Official, "catalog" + cid, cu, cu.Replace("/t_cover_big/", "/t_1080p/"), info.SourceUrl ?? cu, 0, 0, null));
+        if (f.Want is { ImageUrl: { } wu, CoverHidden: false } wi && wu.StartsWith("https://", StringComparison.Ordinal)) // v1.54 a saved work's VNDB cover
+            list.Add(new BgHit(BgSource.Official, "vndb" + wi.VnId, wu, wu, wi.VndbUrl, 0, 0, null));
         if (vm.Model.Vndb?.CoverUrl is { } vu && vu.StartsWith("https://", StringComparison.Ordinal) && !(vm.Model.Vndb.CoverSensitive && S.Settings.HideNsfwArtwork))
             list.Add(new BgHit(BgSource.Official, "vndb" + vm.Model.VndbId, vu, vu, $"https://vndb.org/{vm.Model.VndbId}", 0, 0, null));
         if (_bgFind != f || list.Count == 0) return;
@@ -436,6 +548,6 @@ public partial class MainWindow
         {
             if (_bgFind != f) return;
             if (from == "results" && f.Hits.Count > 0) ResumeBgResults(f); else RenderBgFind("go");
-        });
+        }, saved: () => { if (_bgFind == f) CloseBgFind(f); f.Back(); }, want: f.Want, sourceUrl: h.PageUrl.Length > 0 ? h.PageUrl : h.OriginalUrl); // v1.54 saved: the search closes, back to where it was opened
     }
 }

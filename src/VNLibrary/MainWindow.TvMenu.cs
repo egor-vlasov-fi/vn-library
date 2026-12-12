@@ -38,6 +38,7 @@ public partial class MainWindow
     private void OpenTvGameSheet(EntryViewModel vm, FrameworkElement anchor, string part, Guid? rowId, string? focusKey = null)
     {
         if (GamesActive && SteamViewGame(vm.Id) is not null) { OpenSteamViewCardSheet(vm, anchor, part, rowId); return; } // v1.48 a Steam view card
+        if (_tv) { OpenGameMenu(vm, anchor, part, rowId, focusKey); return; } // v1.54 the two-column Game menu (the sheets below stay for reference only)
         var restore = TvGameRestore(vm, part, rowId);
         int queued = _queue.IndexOf(vm.Id);
         int inCollections = _vm.Collections.Of(vm.Id).Count();
@@ -100,6 +101,7 @@ public partial class MainWindow
     /// <summary>Artwork &amp; more: the less-used actions, grouped.</summary>
     private void OpenTvGameMore(EntryViewModel vm, FrameworkElement anchor, string part, Guid? rowId, string? focusKey = null)
     {
+        if (_tv) { OpenGameMenu(vm, anchor, part, rowId, focusKey, GmSectionOf(focusKey) ?? GmSec.Artwork); return; } // v1.54
         var restore = TvGameRestore(vm, part, rowId);
         bool linked = !string.IsNullOrWhiteSpace(vm.Model.VndbId);
         var rows = new List<SheetRow>

@@ -54,7 +54,7 @@ public partial class MainWindow
         {
             var b = new Button
             {
-                Style = (Style)FindResource(accent ? "TvAccentButton" : "TvButton"), Tag = tag, Height = 58, FontSize = 21, Padding = new Thickness(22, 0, 22, 0), Margin = new Thickness(14, 0, 0, 0),
+                Style = (Style)FindResource(accent ? "TvAccentButton" : "TvButton"), Tag = tag, Height = 58, FontSize = 21, Padding = new Thickness(22, 0, 22, 0), Margin = new Thickness(14, 4, 0, 4),
                 Content = new StackPanel { Orientation = Orientation.Horizontal, Children =
                 {
                     new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 18, Margin = new Thickness(0, 1, 12, 0), VerticalAlignment = VerticalAlignment.Center },
@@ -76,8 +76,10 @@ public partial class MainWindow
         BuildBgFramingBar((t, tg, g, r, a) => Btn(t, tg, g, r, a)); // v1.52
         BuildBgRotationButton((t, tg, g, r, a) => Btn(t, tg, g, r, a)); // v1.52
         BuildBgKeepButton((t, tg, g, r, a) => Btn(t, tg, g, r, a)); // v1.53 Save to My Artwork
-        var buttons = _bgPvButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { _bgPvApply, _bgPvRetry, _bgPvUi, _bgPvFrame!, _bgPvRotate!, _bgPvKeep!, _bgPvBack, _bgPvSource } };
-        _bgPvBar = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Auto } } };
+        _bgPvAddCur = Btn("Add to current rotation", "bgpvaddcur", "", () => { if (_bgFind is { } f) AddPreviewToCurrentRotation(f); }, accent: true); // v1.54
+        // v1.54 the buttons wrap onto a second line when they don't fit the screen (Add to current rotation made the row too wide at 1080p)
+        var buttons = _bgPvButtons = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { _bgPvAddCur, _bgPvApply, _bgPvRetry, _bgPvUi, _bgPvFrame!, _bgPvRotate!, _bgPvKeep!, _bgPvBack, _bgPvSource } };
+        _bgPvBar = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } } };
         Grid.SetColumn(buttons, 1);
         Grid.SetColumn(_bgPvFrameButtons!, 1);
         _bgPvBar.Children.Add(info); _bgPvBar.Children.Add(buttons); _bgPvBar.Children.Add(_bgPvFrameButtons!);
@@ -191,7 +193,7 @@ public partial class MainWindow
             Log.Info($"Find a background: previewing {h.Source} {h.Id}: verified {px.Item1}x{px.Item2} ({new FileInfo(path).Length / 1024} KB, {sw.ElapsedMilliseconds} ms){(h.Width > 0 && (h.Width != px.Item1 || h.Height != px.Item2) ? $", source claimed {h.Width}x{h.Height}" : "")}");
             UpdateBgPreviewChrome(f);
             if (f.WithUi) ShowBgSceneBehind(f);
-            PadNavigator.SetFocus(_bgPvApply!);
+            PadNavigator.SetFocus(_bgPvAddCur is { Visibility: Visibility.Visible } ac ? ac : _bgPvApply!); // v1.54 with a set playing: Add to current rotation first
             QueueTvHints();
             if (_bgAfterReady is { } after) { _bgAfterReady = null; after(); } // v1.53 Add to rotation straight from a screenshot
         }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -233,6 +235,7 @@ public partial class MainWindow
         bool rotationPicture = f.RotationEntry is not null;
         _bgPvRotate.Visibility = rotationPicture ? Visibility.Collapsed : Visibility.Visible;
         SetBgButtonText(_bgPvApply!, rotationPicture ? "Save framing" : "Apply background");
+        UpdateBgAddCurButton(f, ready, err, rotationPicture); // v1.54
         _bgPvImg!.AllowPan = framing; _bgPvImg.IsHitTestVisible = framing;
         UpdateBgKeepButton(f, ready); // v1.53
         UpdateBgFramingButtons(f);
@@ -257,6 +260,7 @@ public partial class MainWindow
         _bgPvStateBox.VerticalAlignment = ready ? VerticalAlignment.Top : VerticalAlignment.Center;
         _bgPvStateBox.Margin = ready ? new Thickness(0, 40, 0, 0) : new Thickness(0);
         bool showPicture = !f.WithUi;
+        _bgPvBarBox!.MaxWidth = Math.Max(900, TvRoot.ActualWidth / Math.Max(0.1, TvScale.ScaleX) - 48); // v1.54 wraps instead of running off the screen
         _bgPvBarBox!.Margin = new Thickness(0, 0, 0, 28); // v1.53 one toolbar: the launcher's footer is hidden while the preview is open
         _bgPvShade!.Visibility = showPicture ? Visibility.Visible : Visibility.Collapsed;
         _bgPvImg!.Visibility = showPicture ? Visibility.Visible : Visibility.Collapsed;
@@ -366,6 +370,7 @@ public partial class MainWindow
     {
         if (f.PvState != "ready" || f.Previewing is not { } h || f.PreviewFile is not { } file || !File.Exists(file)) return;
         if (f.RotationEntry is not null) { SaveRotationFraming(f); return; } // v1.52
+        if (!f.ApplyOverRotation && f.Want is null && Rot.SetOf(f.Vm.Id) is { } playing) { OpenApplyOverRotation(f, playing); return; } // v1.54 the set would hide it at once
         var e = f.Vm.Model;
         try
         {
@@ -487,7 +492,7 @@ public partial class MainWindow
 /// </summary>
 public partial class MainWindow
 {
-    private StackPanel? _bgPvButtons, _bgPvFrameButtons;
+    private Panel? _bgPvButtons; private StackPanel? _bgPvFrameButtons;
     private Button? _bgPvFrame, _bgPvFrameFill, _bgPvFrameFit, _bgPvFrameDone, _bgPvFrameExtend;
     private bool _bgPvFrameHooked;
 

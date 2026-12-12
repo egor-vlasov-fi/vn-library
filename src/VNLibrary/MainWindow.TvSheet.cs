@@ -434,7 +434,19 @@ public partial class MainWindow
             case NavCommand.Back when _tvSheetBack is { } back:
                 Log.Info($"TV sheet '{_tvSheetName}': B → previous page");
                 Cue(UiCue.Back, "sheet: back to the previous page"); // v1.28
+                int verBack = _tvSheetVersion;
                 back(); // v1.22: a sub-page goes back to its parent page
+                // v1.54 a way back that opens no other sheet (back to a Details frame, the Game menu's control): the sheet goes away
+                // quietly (no restore; the way back already placed focus). Before, it stayed on screen over the place it returned to.
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (!TvSheetOpen || _tvSheetVersion != verBack) return;
+                    _pad.LeftStickCaptured = false;
+                    TvSheet.Visibility = Visibility.Collapsed; FadeTvSheetScrim(); TvSheetRows.Children.Clear(); TvSheetPreview.Content = null; ++_tvSheetVersion;
+                    _tvSheetAnchor = null; _tvSheetBack = null; _tvSheetOnCancel = null;
+                    Log.Info($"TV sheet '{_tvSheetName}' closed (B: its way back opened no other sheet)");
+                    QueueTvHints();
+                }, DispatcherPriority.Background);
                 break;
             case NavCommand.Back or NavCommand.Menu or NavCommand.Details:
                 CloseTvSheet(cmd == NavCommand.Back ? "B" : cmd.ToString(), null);

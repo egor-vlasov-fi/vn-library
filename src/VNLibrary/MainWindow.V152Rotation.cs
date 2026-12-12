@@ -70,13 +70,13 @@ public partial class MainWindow
         // and overlays don't reach here (same subject); titles only passed over while a direction is held never become the subject
         // (the scene waits until the selection rests, see UpdateTvArtForSelection).
         if (entryId is not Guid id) return;
-        bool returned = _rotLastTitle != id;
+        bool returned = _rotLastTitle is not null && _rotLastTitle != id; // v1.54 the first title after start is no return: its remembered picture stays
         _rotLastTitle = id;
         if (Rot.SetOf(id) is not { } set) return;
         if (set.ChangeOnOpen && returned && !RotationPaused)
         {
             Advance(id, set, "poster focus", transition: false); // the scene is about to load it
-            _tvArtEffect = (id, set.Effect); // with the set's own effect (v1.52 always used the plain 300 ms cross-fade here)
+            _tvArtEffect = (id, set.Effect); // noted; v1.54 a return is a title change, so the scene uses the shared title Crossfade
         }
         if (set.IntervalSeconds > 0 && set.Entries.Count(Rot.Available) > 1)
         {
@@ -208,10 +208,20 @@ public partial class MainWindow
         {
             var rel = Rot.Store(file);
             var entry = new WallpaperSetEntry { File = rel, Framing = f.Framing.IsDefault ? null : f.Framing.Normalize(), Width = f.PvSize?.W ?? 0, Height = f.PvSize?.H ?? 0, Source = h.SourceName, Page = h.PageUrl.Length > 0 && !h.PageUrl.StartsWith("data:", StringComparison.Ordinal) ? h.PageUrl : null };
-            set.Entries.Add(entry);
+            var (inSet, added) = WallpaperSetStore.AddUnique(set, entry); // v1.54 never a second copy (rapid A, "already in it")
             if (useForTitle) Assign(f.Vm.Id, set, "Add to rotation");
             Rot.Save();
+            if (!added)
+            {
+                Log.Info($"Wallpaper rotation: {h.Source} {h.Id} is already picture {set.Entries.IndexOf(inSet) + 1} of “{set.Name}” → nothing added ({set.Entries.Count} pictures)");
+                ShowTvToast("Already in this rotation", ok: true, sub: $"“{set.Name}” · {set.Entries.Count} picture{(set.Entries.Count == 1 ? "" : "s")}");
+                _vm.SetStatus($"Already in “{set.Name}” ({set.Entries.Count} picture{(set.Entries.Count == 1 ? "" : "s")}); nothing added.");
+                BackToBgPreview(f);
+                return;
+            }
+            foreach (var card in Rot.Doc.Assigned.Where(kv => kv.Value == set.Id).Select(kv => kv.Key).ToList()) RefreshRotationShown(card);
             Log.Info($"Wallpaper rotation: {h.Source} {h.Id} ({entry.Width}x{entry.Height}, {DescribeBgFraming(f.Framing)}) added to “{set.Name}” as picture {set.Entries.Count} → {rel}{(useForTitle ? $"; used by '{f.Vm.Title}'" : "")}");
+            ShowTvToast($"Added to “{set.Name}”", ok: true, sub: $"{set.Entries.Count} picture{(set.Entries.Count == 1 ? "" : "s")}");
             _vm.SetStatus($"Added to “{set.Name}” ({set.Entries.Count} picture{(set.Entries.Count == 1 ? "" : "s")}). Apply background still sets a single picture.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -272,17 +282,17 @@ public partial class MainWindow
     }
 
     /// <summary>One set: its pictures (A: move, frame, remove), Add from search / a file / screenshots, playback, assignment, rename, delete.</summary>
-    private void OpenRotationSetSheet(WallpaperSet set, EntryViewModel vm, FrameworkElement anchor, Action outerBack, string? focusKey)
+    private void OpenRotationSetSheet(WallpaperSet set, EntryViewModel vm, FrameworkElement anchor, Action outerBack, string? focusKey, Action? setBack = null)
     {
-        void Again(string k) => OpenRotationSetSheet(set, vm, anchor, outerBack, k);
-        void Back() => OpenRotationSheet(vm, anchor, outerBack, "edit" + set.Id.ToString("N"));
+        void Again(string k) => OpenRotationSetSheet(set, vm, anchor, outerBack, k, setBack);
+        void Back() { if (setBack is not null) setBack(); else OpenRotationSheet(vm, anchor, outerBack, "edit" + set.Id.ToString("N")); } // v1.54 opened from the game menu: back to it
         var rows = new List<SheetRow> { new(null, false, $"Pictures · {set.Entries.Count}", false, "", () => { }) { Heading = true } };
         for (int i = 0; i < set.Entries.Count; i++)
         {
             var e = set.Entries[i];
             var path = Rot.Resolve(e);
             bool ok = path is not null && File.Exists(path);
-            rows.Add(new SheetRow(null, false, $"{i + 1}. {(e.Width > 0 ? $"{e.Width}×{e.Height}" : "Picture")}", false, $"Picture {i + 1} of {set.Entries.Count}", () => OpenRotationEntrySheet(set, e, vm, anchor, outerBack))
+            rows.Add(new SheetRow(null, false, $"{i + 1}. {(e.Width > 0 ? $"{e.Width}×{e.Height}" : "Picture")}", false, $"Picture {i + 1} of {set.Entries.Count}", () => OpenRotationEntrySheet(set, e, vm, anchor, outerBack, setBack is null ? null : k => Again(k)))
             {
                 Key = "e" + e.Id.ToString("N"), Opens = true, Sub = $"{e.Source ?? "local"} · {(e.Framing is { } fr ? DescribeBgFraming(fr) : "centred, Fill")}", Note = ok ? null : "Missing",
                 ThumbShape = SheetThumb.Wide, Thumb = ok ? () => Task.FromResult<string?>(path) : null, Glyph = ok ? null : "",
@@ -319,16 +329,16 @@ public partial class MainWindow
             width: Math.Clamp(TvLayoutWidth() - 200, 640, 1060), hintColumn: true);
     }
 
-    private void OpenRotationEntrySheet(WallpaperSet set, WallpaperSetEntry e, EntryViewModel vm, FrameworkElement anchor, Action outerBack)
+    private void OpenRotationEntrySheet(WallpaperSet set, WallpaperSetEntry e, EntryViewModel vm, FrameworkElement anchor, Action outerBack, Action<string>? toMenu = null)
     {
-        void Back(string k) => OpenRotationSetSheet(set, vm, anchor, outerBack, k);
+        void Back(string k) { if (toMenu is not null) toMenu(k); else OpenRotationSetSheet(set, vm, anchor, outerBack, k); } // v1.54 the game menu's thumbnails come back to themselves
         int i = set.Entries.IndexOf(e);
         var path = Rot.Resolve(e);
         var rows = new List<SheetRow>
         {
             new(null, false, "Move up", false, "Move up", () => { WallpaperSetStore.Move(set, e.Id, -1); Rot.Save(); Log.Info($"Wallpaper rotation: “{set.Name}” picture moved to {set.Entries.IndexOf(e) + 1}"); Back("e" + e.Id.ToString("N")); }) { Key = "up", Glyph = "", Enabled = i > 0 },
             new(null, false, "Move down", false, "Move down", () => { WallpaperSetStore.Move(set, e.Id, 1); Rot.Save(); Log.Info($"Wallpaper rotation: “{set.Name}” picture moved to {set.Entries.IndexOf(e) + 1}"); Back("e" + e.Id.ToString("N")); }) { Key = "down", Glyph = "", Enabled = i < set.Entries.Count - 1 },
-            new(null, false, "Adjust framing…", false, "Adjust framing", () => FrameRotationEntry(set, e, vm, anchor, outerBack)) { Key = "frame", Glyph = "", Enabled = path is not null && File.Exists(path), Note = e.Framing is { } fr ? DescribeBgFraming(fr) : "Centred, Fill" },
+            new(null, false, "Adjust framing…", false, "Adjust framing", () => FrameRotationEntry(set, e, vm, anchor, outerBack, toMenu)) { Key = "frame", Glyph = "", Enabled = path is not null && File.Exists(path), Note = e.Framing is { } fr ? DescribeBgFraming(fr) : "Centred, Fill" },
             new(null, false, "Remove from set", false, "Remove from set", () => RemoveRotationEntry(set, e, () => Back(i < set.Entries.Count ? "e" + set.Entries[Math.Min(i, set.Entries.Count - 1)].Id.ToString("N") : "search"))) { Key = "remove", Glyph = MenuGlyphs.Remove, Note = "The file stays while another set or card uses it" },
         };
         OpenTvSheet($"Picture {i + 1} of {set.Entries.Count}", $"{e.Source ?? "local"} · {e.Width}×{e.Height}", rows, anchor, "wallpaper entry", back: () => Back("e" + e.Id.ToString("N")), onCancel: () => Back("e" + e.Id.ToString("N")), hintColumn: true,
@@ -379,7 +389,14 @@ public partial class MainWindow
         try
         {
             var rel = Rot.Store(file);
-            set.Entries.Add(new WallpaperSetEntry { File = rel, Width = px.Width, Height = px.Height, Source = source, Page = page });
+            var (inSet, added) = WallpaperSetStore.AddUnique(set, new WallpaperSetEntry { File = rel, Width = px.Width, Height = px.Height, Source = source, Page = page }); // v1.54
+            if (!added)
+            {
+                Log.Info($"Wallpaper rotation: {source} {rel} is already picture {set.Entries.IndexOf(inSet) + 1} of “{set.Name}” → nothing added");
+                ShowTvToast("Already in this rotation", ok: true, sub: $"“{set.Name}” · {set.Entries.Count} pictures");
+                _vm.SetStatus($"Already in “{set.Name}”; nothing added.");
+                return false;
+            }
             Rot.Save();
             foreach (var card in Rot.Doc.Assigned.Where(kv => kv.Value == set.Id).Select(kv => kv.Key).ToList()) RefreshRotationShown(card);
             Log.Info($"Wallpaper rotation: {source} {px.Width}x{px.Height} added to “{set.Name}” as picture {set.Entries.Count} → {rel}");
@@ -425,10 +442,10 @@ public partial class MainWindow
     }
 
     /// <summary>A set picture's own framing, on the same full-screen preview (Save framing instead of Apply background).</summary>
-    private void FrameRotationEntry(WallpaperSet set, WallpaperSetEntry e, EntryViewModel vm, FrameworkElement anchor, Action outerBack)
+    private void FrameRotationEntry(WallpaperSet set, WallpaperSetEntry e, EntryViewModel vm, FrameworkElement anchor, Action outerBack, Action<string>? toMenu = null)
     {
         if (Rot.Resolve(e) is not { } path || !File.Exists(path)) return;
-        void Back() => OpenRotationEntrySheet(set, e, vm, anchor, outerBack);
+        void Back() => OpenRotationEntrySheet(set, e, vm, anchor, outerBack, toMenu);
         CleanBgPreviews(null);
         var q = ImageSearch.ShortTitle(vm.Title) is { Length: > 0 } st ? st : vm.Title;
         var f = _bgFind = new BgFind { Vm = vm, Anchor = anchor, Back = Back, Vn = !GamesActive, Query = q, DefaultQuery = q, RotationSet = set, RotationEntry = e, StartFraming = e.Framing };

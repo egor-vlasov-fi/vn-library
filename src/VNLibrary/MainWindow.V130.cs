@@ -1,7 +1,9 @@
 ﻿using System.Windows;
 using VNLibrary.Core;
 using VNLibrary.Core.Input;
+using VNLibrary.Core.Models;
 using VNLibrary.Services;
+using VNLibrary.ViewModels;
 
 namespace VNLibrary;
 
@@ -25,7 +27,7 @@ public partial class MainWindow
     }
 
     /// <summary>Something covers the five pages (a sheet, a viewer, Settings, Details…): the header row isn't reachable.</summary>
-    private bool TvPageCovered => TvVsOpen || SeriesOpen || GsDetailsOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvRefineOpen || TvDdOpen || TvSheetOpen || TvDetailsOpen || ShuffleOpen
+    private bool TvPageCovered => GameMenuOpen || TvVsOpen || SeriesOpen || GsDetailsOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvRefineOpen || TvDdOpen || TvSheetOpen || TvDetailsOpen || ShuffleOpen
         || NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible || DescriptionOverlay.Visibility == Visibility.Visible
         || ViewerOverlay.Visibility == Visibility.Visible || PickerOverlay.Visibility == Visibility.Visible || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
@@ -36,6 +38,7 @@ public partial class MainWindow
     {
         var before = PadNavigator.FocusOf(this) as FrameworkElement;
         bool overlay = TvPageCovered;
+        if (before is not null && TvFilterBar.IsAncestorOf(before)) _tvToolbarLast = before; // v1.54 Down from the header comes back to it
         if (!overlay && InTvHeader(before) && cmd is NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right)
         {
             if (_tvTransition) return true;
@@ -64,10 +67,36 @@ public partial class MainWindow
                 if (to >= 0 && to != i) { PadNavigator.SetFocus(row[to]); OnTvFocus(row[to]); }
                 break;
             case NavCommand.Down:
+                if (FocusTvToolbarBelow(f)) break; // v1.54 header → toolbar → covers, in the order they are drawn
                 LeaveTvHeader("Down");
                 break;
         }
         QueueTvHints();
+    }
+
+    /// <summary>
+    /// v1.54 Down from the header on the Library page lands on the toolbar (search, filters, view, sort…) between it and the
+    /// covers: the one remembered there, else the one nearest below the header button. Down from the toolbar then reaches the
+    /// selected cover. Before, Down jumped over the toolbar to the remembered cover while Up went cover → toolbar → header.
+    /// </summary>
+    private FrameworkElement? _tvToolbarLast;
+
+    private bool FocusTvToolbarBelow(FrameworkElement from)
+    {
+        if (_tvPage != LibraryPage.Library || !TvFilterBar.IsVisible || TvCollectionsOpen || DiscoverOpen || GsPageShown || TvDetailsOpen) return false;
+        var items = PadNavigator.Collect(TvFilterBar, null).Where(e => e.IsVisible && e.IsEnabled).ToList();
+        if (items.Count == 0) return false;
+        FrameworkElement? target = _tvToolbarLast is { } last && items.Contains(last) ? last : _tvFocus is { Id: null, Part: var p } ? items.FirstOrDefault(e => e.Tag as string == p) : null;
+        if (target is null)
+        {
+            double cx;
+            try { cx = from.TranslatePoint(new Point(from.ActualWidth / 2, 0), TvRoot).X; } catch (InvalidOperationException) { cx = 0; }
+            target = items.OrderBy(e => { try { var q = e.TranslatePoint(new Point(e.ActualWidth / 2, 0), TvRoot); return Math.Abs(q.X - cx); } catch (InvalidOperationException) { return double.MaxValue; } }).First();
+        }
+        PadNavigator.SetFocus(target);
+        OnTvFocus(target);
+        Log.Info($"TV header: Down → toolbar {PadNavigator.DescribeFocus(this)}");
+        return true;
     }
 
     /// <summary>Back from the header to the page, where it was.</summary>
@@ -75,6 +104,14 @@ public partial class MainWindow
     {
         RestoreTvFocus(_tvFocus is { Part: "settings" or "desktop" or "window" or "profile" or "phonesync" } ? null : _tvFocus);
         if (PadNavigator.FocusOf(this) is FrameworkElement f && InTvHeader(f)) FocusTvGame(null, "cover");
+        if (PadNavigator.FocusOf(this) is FrameworkElement f2 && InTvHeader(f2))
+        {
+            // v1.54 nothing the page remembered is shown: the page's top-most visible control (never stuck in the header)
+            var first = PadNavigator.Collect(TvPages, e => InTvHeader(e)).Where(e => e.IsVisible)
+                .OrderBy(e => { try { return e.TranslatePoint(new Point(), TvPages).Y; } catch (InvalidOperationException) { return double.MaxValue; } }).FirstOrDefault();
+            Log.Warn($"TV header: {how} found no remembered target (page {_tvPage}, tab {CurrentTvTab}, key {_tvFocus}, queue open {_tvQueueOpen}) → {(first is null ? "nothing" : $"{first.GetType().Name} '{System.Windows.Automation.AutomationProperties.GetName(first)}' ({first.Tag})")}");
+            if (first is not null) { PadNavigator.SetFocus(first); OnTvFocus(first); TvReveal(first); }
+        }
         Log.Info($"TV header: {how} → {PadNavigator.DescribeFocus(this)}");
         QueueTvHints();
     }

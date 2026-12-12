@@ -700,6 +700,9 @@ public partial class MainWindow
         public string Label { get; } = label;
         public bool HasLabel => Label.Length > 0;
         internal bool Requested;
+        /// <summary>v1.54 a My Artwork picture (its pool file and item): never cached with the screenshots; A opens its actions.</summary>
+        internal string? ArtPath;
+        internal Guid ArtItem;
         /// <summary>v1.49 the picture is VNDB's small thumbnail (about 136 px), standing in until the full screenshot is on this PC.</summary>
         internal bool Standin;
         private bool _isCurrent;
@@ -716,6 +719,7 @@ public partial class MainWindow
     /// </summary>
     private void LoadTvShots(EntryViewModel vm, ShotSource source)
     {
+        if (source == ShotSource.Art) { LoadTvArtFrames(vm); return; } // v1.54 the third tab
         ++_tvShotsVersion;
         bool mine = source == ShotSource.Mine;
         var gallery = vm.Gallery.ToList();
@@ -836,7 +840,8 @@ public partial class MainWindow
                 bool standin = false;
                 try
                 {
-                    if (f.Personal) { if (f.Index < personal.Count && System.IO.File.Exists(personal[f.Index].Path)) b = Art.LoadUpTo(personal[f.Index].Path, cell); }
+                    if (f.ArtPath is { } ap) b = Art.LoadUpTo(ap, cell); // v1.54 My Artwork
+                    else if (f.Personal) { if (f.Index < personal.Count && System.IO.File.Exists(personal[f.Index].Path)) b = Art.LoadUpTo(personal[f.Index].Path, cell); }
                     else if (f.Index < gallery.Count)
                     {
                         var g = gallery[f.Index];
@@ -854,7 +859,7 @@ public partial class MainWindow
         }).ContinueWith(t =>
         {
             if (t.IsFaulted) return;
-            foreach (var (f, b, standin) in t.Result) if (!standin) KeepDetailsThumb(vm.Id, f.Personal, f.Index, b); // v1.38.1 for the next open (v1.49 never a stand-in)
+            foreach (var (f, b, standin) in t.Result) if (!standin && f.ArtPath is null) KeepDetailsThumb(vm.Id, f.Personal, f.Index, b); // v1.38.1 for the next open (v1.49 never a stand-in)
             if (v != _tvShotsVersion || !TvDetailsOpen || !ReferenceEquals(TvDetails.DataContext, vm)) return;
             AfterTvDetailsSettled(() =>
             {
@@ -870,6 +875,7 @@ public partial class MainWindow
     {
         if ((sender as FrameworkElement)?.DataContext is not TvShot shot || TvDetails.DataContext is not EntryViewModel vm) return;
         _tvStripFocus = shot.Index;
+        if (shot.ArtPath is not null) { OpenTvArtFrame(vm, shot); return; } // v1.54 My Artwork: its actions (open, background, rotation, poster, remove)
         _tvViewerFromStrip = shot.Personal;
         OpenTvViewer(vm, shot.Index, shot.Personal, sender as IInputElement);
     }
@@ -917,7 +923,7 @@ public partial class MainWindow
         {
             PadNavigator.Collect(TvDetailsActions, null).Where(b => b.IsVisible).ToList(),
             PadNavigator.Collect(TvDetailsMinor, null).Where(b => b.IsVisible).ToList(),
-            new FrameworkElement[] { TvShotTabMine, TvShotTabVndb }.Where(b => b.IsVisible).ToList(),
+            TvShotTabs(),
         };
         bool inStrip = f.DataContext is TvShot && TvDetailsShots.IsAncestorOf(f);
         int row = inStrip ? 3 : rows.FindIndex(r => r.Contains(f));
@@ -954,7 +960,7 @@ public partial class MainWindow
         QueueTvHints();
         return target;
 
-        FrameworkElement? CheckedTab() => TvShotTabMine.IsChecked == true ? TvShotTabMine : TvShotTabVndb;
+        FrameworkElement? CheckedTab() => CheckedShotTab();
         static FrameworkElement? Remembered(FrameworkElement? last, List<FrameworkElement> row) => last is not null && row.Contains(last) ? last : row.FirstOrDefault();
     }
 
@@ -992,10 +998,11 @@ public partial class MainWindow
         bool canRead = TvSynopsisAvailable; // v1.32 Y: the full Synopsis
         string? a = (f?.Tag as string) switch
         {
-            "dplay" => "Play", "dclose" => "Close details", "dmore" => "Read more", "dshot" => _tvGallery ? "Fullscreen" : "View screenshot", "dstatus" => "Set status",
+            "dplay" => "Play", "dclose" => "Close details", "dmore" => "Read more", "dshot" => (f?.DataContext as TvShot)?.ArtPath is not null ? "Picture actions" : _tvGallery ? "Fullscreen" : "View screenshot", "dstatus" => "Set status",
             "dnote" => (TvDetails.DataContext as EntryViewModel)?.NoteActionText ?? "Note",
-            "dtabv" => TvShotTabVndb.IsChecked == true ? null : "Show VNDB screenshots",
+            "dtabv" => TvShotTabVndb.IsChecked == true ? null : "Show official screenshots",
             "dtabm" => TvShotTabMine.IsChecked == true ? null : "Show my screenshots",
+            "dtaba" => TvMyArtTab.IsChecked == true ? null : "Show My Artwork",
             "ddseries" => "Open series", // v1.38.1
             _ => null,
         };

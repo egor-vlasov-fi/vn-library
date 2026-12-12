@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -143,7 +143,7 @@ public partial class MainWindow
     /// <summary>Focus the rail on <paramref name="vm"/> (else the selected game, else the first cover).</summary>
     private bool FocusTvRail(EntryViewModel? vm)
     {
-        if (_railPosters.Count == 0) return false;
+        if (_railPosters.Count == 0 || TvRecentClip.Visibility != Visibility.Visible) return false; // v1.54 never a hidden cover
         var p = TvRailPoster(vm) ?? TvRailPoster(_vm.Selected) ?? _railPosters[0];
         return SelectTvRail(_railPosters.IndexOf(p), "focus");
     }
@@ -244,6 +244,15 @@ public partial class MainWindow
     private void TvQueueEntry_Click(object sender, RoutedEventArgs e) => SetTvQueueOpen(!_tvQueueOpen, "Play Next entry", focus: true);
 
     /// <summary>Open (the ordered posters, focus on the first or the remembered one) or close (focus back on the entry) Play Next.</summary>
+    /// <summary>v1.54 the Play Next state set without sound, motion or focus (a shelf switch restores the shelf's own state).</summary>
+    private void SetTvQueueOpenQuiet(bool open)
+    {
+        _tvQueueOpen = open;
+        TvQueueSection.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        TvRecentInfo.Visibility = TvRecentClip.Visibility = !open && _tvRecent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvQueueEntryChevron.Text = open ? "" : "";
+    }
+
     private void SetTvQueueOpen(bool open, string how, bool focus)
     {
         bool changed = open != _tvQueueOpen;

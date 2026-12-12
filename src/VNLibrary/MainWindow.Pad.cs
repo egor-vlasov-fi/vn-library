@@ -172,6 +172,20 @@ public partial class MainWindow : IPadHost
         return IntPtr.Zero;
     }
 
+    /// <summary>v1.54 verification: the visible element with this x:Name or code-set Name (the Game menu's controls).</summary>
+    private FrameworkElement? DebugFindNamed(string name)
+    {
+        FrameworkElement? found = null;
+        void Walk(DependencyObject d)
+        {
+            if (found is not null) return;
+            if (d is FrameworkElement fe && fe.IsVisible && fe.Name == name) { found = fe; return; }
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) Walk(VisualTreeHelper.GetChild(d, i));
+        }
+        Walk(this);
+        return found;
+    }
+
     /// <summary>v1.50 verification: the visible element whose Tag is <paramref name="tag"/> (the rect hook's fallback).</summary>
     private FrameworkElement? DebugFindTag(string tag)
     {
@@ -240,11 +254,31 @@ public partial class MainWindow : IPadHost
         if (verb == "pickimage" && DebugHooks) { DebugPickImage = name.Length == 0 ? null : name; Log.Info($"Debug: next image pick = {name}"); return; } // v1.51 verification
         if (verb == "pickexe" && DebugHooks) { Views.EditEntryWindow.DebugPickExe = name.Length == 0 ? null : name; Log.Info($"Debug: next executable pick = {name}"); return; } // v1.45 verification
         if (verb == "gdentry" && DebugHooks && GamesActive && GameVms.FirstOrDefault(v => v.Title == name) is { } gdvm) { OpenGsDetailsForEntry(gdvm, null, "debug hook"); return; } // v1.47 verification: a library game's Details
-        if (verb == "rect" && ((name == "focus" && DebugHooks ? PadNavigator.FocusOf(this) as FrameworkElement : null) ?? FindName(name) as FrameworkElement ?? DebugFindTag(name)) is FrameworkElement rel && rel.IsVisible) // v1.52 rect:focus = the focused element // v1.50 or a Tag // v1.49 measurement: an element's bounds in the window's device pixels
+        if (verb == "rect" && ((name == "focus" && DebugHooks ? PadNavigator.FocusOf(this) as FrameworkElement : null) ?? FindName(name) as FrameworkElement ?? DebugFindTag(name) ?? DebugFindNamed(name)) is FrameworkElement rel && rel.IsVisible) // v1.52 rect:focus = the focused element // v1.50 or a Tag // v1.49 measurement: an element's bounds in the window's device pixels
         {
             var dpiR = VisualTreeHelper.GetDpi(this);
             var r = rel.TransformToAncestor(this).TransformBounds(new Rect(0, 0, rel.ActualWidth, rel.ActualHeight));
             Log.Info($"Debug rect ({name}): {r.X * dpiR.DpiScaleX:0},{r.Y * dpiR.DpiScaleY:0},{r.Width * dpiR.DpiScaleX:0},{r.Height * dpiR.DpiScaleY:0}{(rel is System.Windows.Controls.Image { Source: System.Windows.Media.Imaging.BitmapSource rbs } ? $" source {rbs.PixelWidth}x{rbs.PixelHeight}" : "")}");
+            return;
+        }
+        if (verb == "rect") { Log.Warn($"Debug rect ({name}): not found"); return; } // v1.54 never falls through to focusing it
+        if (verb == "captions") // v1.54 verification: every shown card caption box (title, top, height, bottom) in device pixels
+        {
+            var dpiC = VisualTreeHelper.GetDpi(this);
+            var list = new List<string>();
+            void WalkC(DependencyObject d)
+            {
+                if (d is Border { IsVisible: true } bd && System.Windows.Automation.AutomationProperties.GetName(bd) is "Cover caption" or "Want caption")
+                {
+                    var r = bd.TransformToAncestor(this).TransformBounds(new Rect(0, 0, bd.ActualWidth, bd.ActualHeight));
+                    string t = (bd.DataContext as EntryViewModel)?.Title ?? (bd.DataContext as WantCard)?.Title ?? "?";
+                    list.Add($"{t}|{r.X * dpiC.DpiScaleX:0}|{r.Y * dpiC.DpiScaleY:0}|{r.Height * dpiC.DpiScaleY:0}|{(r.Y + r.Height) * dpiC.DpiScaleY:0}");
+                    return;
+                }
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) WalkC(VisualTreeHelper.GetChild(d, i));
+            }
+            WalkC(this);
+            Log.Info($"Debug captions ({name}): {string.Join(" ;; ", list)}");
             return;
         }
         if (verb == "where") { Log.Info($"Debug where ({name}): focus {PadNavigator.DescribeFocus(this)}"); return; } // v1.45 verification: where focus is now

@@ -54,6 +54,11 @@ public partial class MainWindow
     private int _gdVer, _gdShotIdx = -1, _gdBackVer;
     private string? _gdFocusKey;
     private List<string> _gdShotFiles = new();
+    /// <summary>v1.54 the gallery tab shown (Vndb = the official screenshots) and its tab row; My Artwork items when that tab is shown.</summary>
+    private ShotSource? _gdSrc;
+    private bool _gdSrcChosen;
+    private StackPanel? _gdTabs;
+    private List<MyArtworkItem> _gdArtItems = new();
     private string? _gdBackFor;
 
     private bool GsDetailsOpen => _gdRoot is { Visibility: Visibility.Visible };
@@ -168,13 +173,11 @@ public partial class MainWindow
         _gdShotsHead.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
         _gdShotCount = new TextBlock { FontSize = 23, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         _gdShotCount.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
-        shotsHead.Children.Add(_gdShotsHead); shotsHead.Children.Add(_gdShotCount);
-        // v1.53 My Artwork beside the screenshots heading (a library game's kept pictures)
-        _gdMyArt = new Button { Style = (Style)FindResource("TvButton"), Tag = "gda-myart", Height = 46, FontSize = 19, Padding = new Thickness(16, 0, 16, 0), HorizontalAlignment = HorizontalAlignment.Center,
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { new TextBlock { Text = "My Artwork" } } } };
-        AutomationProperties.SetName(_gdMyArt, "My Artwork (game details)");
-        _gdMyArt.Click += (_, _) => { if (GdEntry() is { } ge) OpenMyArtwork(ge, _gdMyArt, () => Dispatcher.BeginInvoke(() => { UpdateMyArtCounts(ge); if (_gdMyArt.IsVisible) PadNavigator.SetFocus(_gdMyArt); }, DispatcherPriority.Loaded)); };
-        shotsHead.Children.Add(_gdMyArt);
+        // v1.54 three tabs (Official screenshots, My screenshots, My Artwork) instead of a heading and a separate My Artwork button
+        _gdShotsHead.Visibility = Visibility.Collapsed;
+        _gdTabs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(-14, 0, 0, 0) };
+        AutomationProperties.SetName(_gdTabs, "Game details gallery tabs");
+        shotsHead.Children.Add(_gdShotsHead); shotsHead.Children.Add(_gdTabs); shotsHead.Children.Add(_gdShotCount);
         right.Children.Add(shotsHead);
         // the large screenshot: the whole frame (its own aspect ratio), the box around it filled with the frame's edge colours
         _gdBox = new Border { CornerRadius = new CornerRadius(14), ClipToBounds = true, BorderThickness = new Thickness(1.5), Background = new SolidColorBrush(Color.FromArgb(0x66, 0x0B, 0x08, 0x09)) };
@@ -285,6 +288,7 @@ public partial class MainWindow
         if (!wasOpen) _gdAnchor = from;
         _gdFocusKey = null;
         _gdShotIdx = -1;
+        _gdSrc = null; _gdSrcChosen = false; // v1.54 a new title picks its first tab with pictures
         _gdRoot!.Visibility = Visibility.Visible;
         CloseGdBig(null); CloseGdRead(null);
         RenderGsDetails();
@@ -522,6 +526,8 @@ public partial class MainWindow
         var want = GameWant(id);
         var anchor = _gdActions!.Children.OfType<FrameworkElement>().FirstOrDefault(x => x.Tag is "gda-more") ?? (FrameworkElement)_gdActions;
         var primary = GdPrimary(entry, id, want)?.Key;
+        // v1.54 a saved card: the same Game menu as X on its poster (plus this page's catalog actions)
+        if (entry is not null && SteamViewGame(entry.Id) is null && _tv) { OpenGameMenu(entry, anchor, "gda-more", null, focusKey, fromGsDetails: true); return; }
         var rows = new List<SheetRow>();
         void Row(string label, string glyph, string key, Action run, string? note = null, bool opens = false) =>
             rows.Add(new SheetRow(null, false, label, false, label, run) { Glyph = glyph, Key = key, Note = note, Opens = opens });
@@ -648,10 +654,18 @@ public partial class MainWindow
     private void BuildGdShots(GameInfo? info)
     {
         _gdShots!.Children.Clear();
-        _gdShotFiles = info?.Shots.Select(s => s.File).OfType<string>().Where(f => S.Paths.ResolveArt(f) is { } p && File.Exists(p)).ToList() ?? new();
+        var official = info?.Shots.Select(s => s.File).OfType<string>().Where(f => S.Paths.ResolveArt(f) is { } p && File.Exists(p)).ToList() ?? new();
+        var ge = GdEntry();
+        bool saved = ge is not null && SteamViewGame(ge.Id) is null;
+        var mine = ge?.Personal.Select(p => p.Path).Where(File.Exists).ToList() ?? new();
+        var artItems = saved ? MyArt.For(ArtOwner(ge!)).Where(a => S.Paths.ResolveArt(a.File) is { } ap && File.Exists(ap)).ToList() : new();
+        // the first tab with pictures until the user picks one (the catalog's screenshots may still be loading on the first render)
+        if (!_gdSrcChosen || _gdSrc is null) _gdSrc = official.Count > 0 || _gdInfo is null && GdId() is not null ? ShotSource.Vndb : mine.Count > 0 ? ShotSource.Mine : artItems.Count > 0 ? ShotSource.Art : ShotSource.Vndb;
+        if (_gdSrc == ShotSource.Art && !saved) _gdSrc = ShotSource.Vndb;
+        _gdArtItems = _gdSrc == ShotSource.Art ? artItems : new();
+        _gdShotFiles = _gdSrc switch { ShotSource.Mine => mine, ShotSource.Art => artItems.Select(a => S.Paths.ResolveArt(a.File)!).ToList(), _ => official };
+        BuildGdTabs(official.Count, ge is null ? -1 : mine.Count, saved ? artItems.Count : -1, info is null ? "Official" : GameIds.SourceName(info.Id));
         int n = _gdShotFiles.Count;
-        _gdShotsHead!.Text = info is null ? "Screenshots" : $"{GameIds.SourceName(info.Id)} screenshots";
-        if (_gdMyArt is not null) { _gdMyArt.Visibility = GdEntry() is { } me && SteamViewGame(me.Id) is null ? Visibility.Visible : Visibility.Collapsed; UpdateMyArtCounts(GdEntry()); } // v1.53
         for (int i = 0; i < n; i++)
         {
             int idx = i;
@@ -660,14 +674,14 @@ public partial class MainWindow
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
             var face = new Border { CornerRadius = new CornerRadius(8), ClipToBounds = true, Background = DiscoverFaceBrush, Child = new Grid { Children = { fill, img } } };
             var b = new Button { Style = (Style)FindResource("TvRailCard"), Tag = "gdshot", Width = 200, Height = 112, Margin = new Thickness(0, 0, GdThumbGap, 0), Content = face, DataContext = idx };
-            AutomationProperties.SetName(b, $"Screenshot {i + 1} of {n}");
-            // the mouse: a click picks it, a second click opens it; the controller: focus picks it, A opens it
-            b.Click += (_, _) => { SelectGdShot(idx, focus: true); OpenGdBig(idx, "thumbnail"); };
+            AutomationProperties.SetName(b, _gdSrc == ShotSource.Art ? $"My Artwork {i + 1} of {n}" : _gdSrc == ShotSource.Mine ? $"My screenshot {i + 1} of {n}" : $"Screenshot {i + 1} of {n}");
+            // the mouse: a click picks it, a second click opens it; the controller: focus picks it, A opens it (My Artwork: its actions)
+            b.Click += (_, _) => { SelectGdShot(idx, focus: true); if (_gdSrc == ShotSource.Art) OpenGdArtItem(idx); else OpenGdBig(idx, "thumbnail"); };
             b.GotFocus += (_, _) => { if (_gdShotIdx != idx) SelectGdShot(idx, focus: false); RevealGdThumb(b); QueueTvHints(); };
             _gdShots.Children.Add(b);
             LoadGdShot(_gdShotFiles[i], 480, (bmp, edges) => { img.Source = bmp; fill.Background = EdgeFill(edges); });
         }
-        if (n > 0) Log.Info($"Game Details: {n} screenshot(s) for {info!.Id} ({info.Shots.Count} listed)");
+        if (n > 0) Log.Info($"Game Details: {ShotSourceName(_gdSrc.Value)}: {n} picture(s){(info is null ? "" : $" for {info.Id} ({info.Shots.Count} listed)")}");
         SelectGdShot(n == 0 ? -1 : Math.Clamp(_gdShotIdx, 0, n - 1), focus: false);
     }
 
@@ -700,7 +714,12 @@ public partial class MainWindow
             _gdShotIdx = -1;
             _gdBoxImg!.Source = null; _gdBoxFill!.Background = null;
             _gdShotCount!.Text = "";
-            _gdShotsNote!.Text = _gdInfo is null ? (GdId() is null ? "No screenshots yet: match the game to the catalog." : "Getting the details…") : "No screenshots saved for this game.";
+            _gdShotsNote!.Text = _gdSrc switch
+            {
+                ShotSource.Mine => "No screenshots of your own yet. Screenshots you take in the game (Steam's F12 or VN Library's capture key) appear here.",
+                ShotSource.Art => "No artwork kept for this game yet. Save a background or a picture you found to My Artwork (Game menu › Artwork) and it appears here.",
+                _ => _gdInfo is null ? (GdId() is null ? "No screenshots yet: match the game to the catalog." : "Getting the details…") : "No screenshots saved for this game.",
+            };
             _gdShotsNote.Visibility = Visibility.Visible;
             return;
         }
@@ -1031,6 +1050,19 @@ public partial class MainWindow
                 case NavCommand.Left when i > 0: PadNavigator.SetFocus(thumbs[i - 1]); break;
                 case NavCommand.Left: if (actions.LastOrDefault() is { } a0) PadNavigator.SetFocus(a0); break; // v1.50 the actions are one row: its right end
                 case NavCommand.Right when i < thumbs.Count - 1: PadNavigator.SetFocus(thumbs[i + 1]); break;
+                case NavCommand.Up: FocusGdTab(); break; // v1.54 the gallery tabs
+            }
+        }
+        else if (tag.StartsWith("gdtab-", StringComparison.Ordinal))
+        {
+            var tabs = GdTabButtons();
+            int i = tabs.IndexOf((FrameworkElement)f);
+            switch (cmd)
+            {
+                case NavCommand.Left when i > 0: PadNavigator.SetFocus(tabs[i - 1]); break;
+                case NavCommand.Left: if (actions.LastOrDefault() is { } a1) PadNavigator.SetFocus(a1); break;
+                case NavCommand.Right when i < tabs.Count - 1: PadNavigator.SetFocus(tabs[i + 1]); break;
+                case NavCommand.Down: if (thumbs.ElementAtOrDefault(Math.Max(0, _gdShotIdx)) is { } t0) PadNavigator.SetFocus(t0); else FocusGdAction(null); break;
                 case NavCommand.Up: if (_gdIgdb!.IsVisible) PadNavigator.SetFocus(_gdIgdb); break;
             }
         }
@@ -1044,14 +1076,14 @@ public partial class MainWindow
                 case NavCommand.Right when i >= 0 && i < actions.Count - 1: PadNavigator.SetFocus(actions[i + 1]); break;
                 case NavCommand.Up or NavCommand.Down when GdActionLine(actions, (Button)f, cmd == NavCommand.Up ? -1 : 1) is { } other: PadNavigator.SetFocus(other); break;
                 case NavCommand.Up: if (_gdIgdb!.IsVisible) PadNavigator.SetFocus(_gdIgdb); break;
-                case NavCommand.Right: if (thumbs.ElementAtOrDefault(Math.Max(0, _gdShotIdx)) is { } t) PadNavigator.SetFocus(t); else if (_gdIgdb!.IsVisible) PadNavigator.SetFocus(_gdIgdb); break;
+                case NavCommand.Right: if (thumbs.ElementAtOrDefault(Math.Max(0, _gdShotIdx)) is { } t) PadNavigator.SetFocus(t); else if (!FocusGdTab() && _gdIgdb!.IsVisible) PadNavigator.SetFocus(_gdIgdb); break;
             }
         }
         else if (tag == "gda-igdb")
         {
             switch (cmd)
             {
-                case NavCommand.Down: if (thumbs.ElementAtOrDefault(Math.Max(0, _gdShotIdx)) is { } t) PadNavigator.SetFocus(t); else FocusGdAction(null); break;
+                case NavCommand.Down: if (!FocusGdTab()) { if (thumbs.ElementAtOrDefault(Math.Max(0, _gdShotIdx)) is { } t) PadNavigator.SetFocus(t); else FocusGdAction(null); } break;
                 case NavCommand.Left: FocusGdAction(null); break;
             }
         }

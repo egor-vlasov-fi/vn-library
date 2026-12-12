@@ -460,7 +460,7 @@ public partial class MainWindow
         var host = TvSettingsOpen && !TvControllerOpen && !TvSheetOpen ? TvSetHints : TvHints;
         // v1.53 the footer (90 % opaque, above the pages) covered Settings' own hint row, so A / B there were barely visible; and in the
         // background preview it added a second A / Y / B strip under the preview's toolbar. It steps aside in both cases.
-        TvFooter.Visibility = ReferenceEquals(host, TvSetHints) || BgPreviewOpen || PosterEditOpen ? Visibility.Hidden : Visibility.Visible;
+        TvFooter.Visibility = ReferenceEquals(host, TvSetHints) || BgPreviewOpen || PosterEditOpen || GameMenuOpen ? Visibility.Hidden : Visibility.Visible;
         TvHints.Children.Clear(); TvSetHints.Children.Clear();
         foreach (var h in hints)
         {
@@ -805,15 +805,18 @@ public partial class MainWindow
     /// <summary>Counts on both tabs (no file access) and the source that opens first.</summary>
     private void PrepareTvShots(EntryViewModel vm, bool keepSource = false)
     {
-        int vndb = vm.Gallery.Count, mine = vm.Personal.Count;
-        if (!keepSource) { _tvShotSource = ShotSourcePick.Default(vndb, mine, _tvShotChoice); _galPos.Clear(); } // v1.33 a new title starts at its first pictures
+        int vndb = vm.Gallery.Count, mine = vm.Personal.Count, art = MyArtCount(vm);
+        if (!keepSource) { _tvShotSource = ShotSourcePick.Default(vndb, mine, _tvShotChoice, art); _galPos.Clear(); } // v1.33 a new title starts at its first pictures
         TvShotCountVndb.Text = vndb.ToString();
         TvShotCountMine.Text = mine.ToString();
-        System.Windows.Automation.AutomationProperties.SetName(TvShotTabVndb, $"VNDB screenshots, {vndb} (details)");
+        System.Windows.Automation.AutomationProperties.SetName(TvShotTabVndb, $"Official screenshots, {vndb} (details)");
+        TvMyArtCount.Text = art.ToString();
+        System.Windows.Automation.AutomationProperties.SetName(TvMyArtTab, $"My Artwork, {art} (details)");
         System.Windows.Automation.AutomationProperties.SetName(TvShotTabMine, $"My screenshots, {mine} (details)");
         _tvSyncingShotTabs = true;
         TvShotTabVndb.IsChecked = _tvShotSource == ShotSource.Vndb;
         TvShotTabMine.IsChecked = _tvShotSource == ShotSource.Mine;
+        TvMyArtTab.IsChecked = _tvShotSource == ShotSource.Art;
         _tvSyncingShotTabs = false;
         UpdateTvShotTabGlyphs(); // v1.33
     }
@@ -821,11 +824,11 @@ public partial class MainWindow
     private void TvShotTab_Checked(object sender, RoutedEventArgs e)
     {
         if (_tvSyncingShotTabs || TvDetails.DataContext is not EntryViewModel vm) return;
-        var src = ReferenceEquals(sender, TvShotTabMine) ? ShotSource.Mine : ShotSource.Vndb;
+        var src = ReferenceEquals(sender, TvShotTabMine) ? ShotSource.Mine : ReferenceEquals(sender, TvMyArtTab) ? ShotSource.Art : ShotSource.Vndb;
         _tvShotChoice = src;
         if (src == _tvShotSource) return;
         _tvShotSource = src;
-        Log.Info($"TV Mode: details screenshots → {(src == ShotSource.Mine ? "My screenshots" : "VNDB")} for '{vm}'");
+        Log.Info($"TV Mode: details gallery → {ShotSourceName(src)} for '{vm}'");
         LoadTvShots(vm, src);
         QueueTvHints();
     }

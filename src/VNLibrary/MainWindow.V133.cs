@@ -62,7 +62,7 @@ public partial class MainWindow
     /// <summary>Each source's last picture while this title's Details is open (cleared when another title opens).</summary>
     private readonly Dictionary<ShotSource, int> _galPos = new();
 
-    private bool TvBothShotSources => TvDetails.DataContext is EntryViewModel vm && vm.Gallery.Count > 0 && vm.Personal.Count > 0;
+    private bool TvBothShotSources => TvDetails.DataContext is EntryViewModel vm && new[] { vm.Gallery.Count, vm.Personal.Count, MyArtCount(vm) }.Count(n => n > 0) > 1; // v1.54 two or more of the three
 
     /// <summary>LB / RB glyphs beside My screenshots / VNDB: Gallery View, controller prompts, and only when both have pictures.</summary>
     private void UpdateTvShotTabGlyphs()
@@ -72,36 +72,6 @@ public partial class MainWindow
         TvShotTabVndbRb.Content = on ? PadGlyph("RB", 0.8) : null;
         TvShotTabMineLb.Visibility = TvShotTabMineLb.Content is null ? Visibility.Collapsed : Visibility.Visible;
         TvShotTabVndbRb.Visibility = TvShotTabVndbRb.Content is null ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    /// <summary>
-    /// Gallery View Details: LB selects My screenshots and RB selects VNDB (each returns to its own last picture); focus stays in
-    /// Details (on the same kind of control: a thumbnail → the source's current thumbnail, a source tab → the selected tab).
-    /// With one source, it stays selected and the bumpers do nothing here. Legacy View keeps LB / RB as tab switches (false).
-    /// </summary>
-    private bool TvGallerySourceKey(NavCommand cmd)
-    {
-        if (!_tvGallery) return false;
-        string key = cmd == NavCommand.PrevTab ? "LB" : "RB";
-        if (_tvReadMore) { Log.Info($"TV Gallery: {key} ignored (full synopsis open)"); return true; }
-        if (!TvBothShotSources) { Log.Info($"TV Gallery: {key} ignored (one screenshot source: {(_tvShotSource == ShotSource.Mine ? "My screenshots" : "VNDB")} stays)"); return true; }
-        var src = cmd == NavCommand.PrevTab ? ShotSource.Mine : ShotSource.Vndb;
-        if (src == _tvShotSource) { Log.Info($"TV Gallery: {key} → source already {(src == ShotSource.Mine ? "My screenshots" : "VNDB")}"); return true; }
-        var f = PadNavigator.FocusOf(this) as FrameworkElement;
-        bool inStrip = f is { DataContext: TvShot } && TvDetailsShots.IsAncestorOf(f);
-        bool onTab = ReferenceEquals(f, TvShotTabMine) || ReferenceEquals(f, TvShotTabVndb);
-        var tab = src == ShotSource.Mine ? TvShotTabMine : TvShotTabVndb;
-        tab.IsChecked = true; // TvShotTab_Checked loads the source at its remembered picture
-        Cue(UiCue.Navigate, "screenshot source");
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (!TvDetailsOpen) return;
-            if (inStrip && !FocusTvFrame(_galIndex < 0 ? 0 : _galIndex)) PadNavigator.SetFocus(tab);
-            else if (onTab) PadNavigator.SetFocus(tab);
-            Log.Info($"TV Gallery: {key} → {(src == ShotSource.Mine ? "My screenshots" : "VNDB")} at {(_galIndex < 0 ? "none" : $"{_galIndex + 1} / {_tvFrames.Count}")}; focus {PadNavigator.DescribeFocus(this)}");
-            QueueTvHints();
-        }, DispatcherPriority.Loaded);
-        return true;
     }
 
     // ---------- v1.33 Discover: opaque posters and the focused suggestion's own backdrop ----------

@@ -55,6 +55,10 @@ public partial class MainWindow
         public MyArtworkItem? FromMyArt;
         /// <summary>v1.53 Find a poster: portrait results by default, poster sizes, the edition's own covers first, results open the poster editor.</summary>
         public bool Poster;
+        /// <summary>v1.54 Find a poster for a saved-only Want to read work: the poster is saved as the work's own poster (never a library entry).</summary>
+        public WantToReadItem? Want;
+        /// <summary>v1.54 the user chose "Use as single background" over the title's wallpaper set (the set stops for this title).</summary>
+        public bool ApplyOverRotation;
         public BgShape Shape = BgShape.Landscape;
         public (int W, int H) Min = (0, 0);
         public required FrameworkElement Anchor;

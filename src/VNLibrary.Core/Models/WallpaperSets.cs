@@ -154,6 +154,35 @@ public sealed class WallpaperSetStore
     public static WallpaperSetEntry? CurrentOf(WallpaperSet set, Guid? current, Func<WallpaperSetEntry, bool> available) =>
         set.Entries.FirstOrDefault(e => e.Id == current && available(e)) ?? set.Entries.FirstOrDefault(available);
 
+    /// <summary>v1.54 same pool file (the pool names files by content, so the same picture always has the same relative path).</summary>
+    public static bool SameFile(string? a, string? b)
+    {
+        static string N(string p) => p.Replace('/', '\\').TrimStart('\\').ToLowerInvariant();
+        if (a is null || b is null) return false;
+        string na = N(a), nb = N(b);
+        if (na == nb) return true;
+        // pool files are named by their content hash; the extension follows the route the picture came in by (a picked ".png" that
+        // is really a JPEG, the preview's ".jpg" copy of the same bytes), so the same content is the same hash whatever the extension
+        string pool = Folder.ToLowerInvariant() + "\\";
+        return na.StartsWith(pool, StringComparison.Ordinal) && nb.StartsWith(pool, StringComparison.Ordinal)
+            && Path.GetFileNameWithoutExtension(na) == Path.GetFileNameWithoutExtension(nb);
+    }
+
+    /// <summary>v1.54 the set's entry for this stored file, if the picture is already in the set.</summary>
+    public static WallpaperSetEntry? Find(WallpaperSet set, string file) => set.Entries.FirstOrDefault(e => SameFile(e.File, file));
+
+    /// <summary>
+    /// v1.54 adds a picture to a set unless the same stored picture is already in it. Every add path goes through here, so choosing a
+    /// set marked "already in it" (or pressing A again before the page redraws) never makes a second copy. The same picture can still
+    /// be in other sets. Returns the set's entry (the existing one when nothing was added) and whether it was added.
+    /// </summary>
+    public static (WallpaperSetEntry Entry, bool Added) AddUnique(WallpaperSet set, WallpaperSetEntry entry)
+    {
+        if (Find(set, entry.File) is { } existing) return (existing, false);
+        set.Entries.Add(entry);
+        return (entry, true);
+    }
+
     /// <summary>Moves an entry one place (−1 up, +1 down); false at the ends.</summary>
     public static bool Move(WallpaperSet set, Guid entryId, int dir)
     {

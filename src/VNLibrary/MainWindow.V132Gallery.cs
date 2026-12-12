@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -140,7 +140,7 @@ public partial class MainWindow
         if (shot.Image is not null) TvGalleryPreview.Source = shot.Image; // the thumbnail first: no empty frame while the full one loads
         if (TvDetails.DataContext is not EntryViewModel vm) return;
         // v1.38.1 the full picture decoded before (earlier open / ahead): shown at once, nothing loads
-        if (CachedDetailsLarge(vm.Id, shot.Personal, shot.Index) is { } ready) { TvGalleryPreview.Source = ready; TouchDetailsPics(vm.Id); return; }
+        if (shot.ArtPath is null && CachedDetailsLarge(vm.Id, shot.Personal, shot.Index) is { } ready) { TvGalleryPreview.Source = ready; TouchDetailsPics(vm.Id); return; }
         var gallery = vm.Gallery.ToList();
         var personal = vm.Personal.ToList();
         var shots = S.Screenshots;
@@ -152,11 +152,13 @@ public partial class MainWindow
         var standin = shot.Image as BitmapSource;
         bool upgradeCell = shot.Standin;
         int cell = TvDevicePixels(FrameW, 240, 1280);
-        var src = !mine && at < gallery.Count ? gallery[at] : null;
+        string? artPath = shot.ArtPath; // v1.54 My Artwork
+        var src = artPath is null && !mine && at < gallery.Count ? gallery[at] : null;
         Task.Run(async () =>
         {
             string? path = null;
-            if (mine) path = at < personal.Count && System.IO.File.Exists(personal[at].Path) ? personal[at].Path : null;
+            if (artPath is not null) path = System.IO.File.Exists(artPath) ? artPath : null;
+            else if (mine) path = at < personal.Count && System.IO.File.Exists(personal[at].Path) ? personal[at].Path : null;
             else if (at < gallery.Count) path = shots.TryGet(gallery[at].Url) ?? await shots.GetAsync(gallery[at].Url);
             var big = path is not null ? Art.LoadUpTo(path, frameW) : null;
             // the strip cell's stand-in (VNDB's thumbnail) gives way to the full screenshot now that it is on this PC
@@ -164,8 +166,8 @@ public partial class MainWindow
             return (Big: big, Small: small, File: path is not null ? Art.PixelSize(path) : null);
         }).ContinueWith(t =>
         {
-            if (t.IsCompletedSuccessfully && t.Result.Big is BitmapSource kept) KeepDetailsLarge(vm.Id, mine, at, kept); // v1.38.1 for the next open
-            if (t.IsCompletedSuccessfully && t.Result.Small is BitmapSource cellBmp) { shot.Image = cellBmp; shot.Standin = false; KeepDetailsThumb(vm.Id, mine, at, cellBmp); }
+            if (t.IsCompletedSuccessfully && t.Result.Big is BitmapSource kept && artPath is null) KeepDetailsLarge(vm.Id, mine, at, kept); // v1.38.1 for the next open
+            if (t.IsCompletedSuccessfully && t.Result.Small is BitmapSource cellBmp && artPath is null) { shot.Image = cellBmp; shot.Standin = false; KeepDetailsThumb(vm.Id, mine, at, cellBmp); }
             if (t.IsCompletedSuccessfully && t.Result.Big is BitmapSource shown)
                 Log.Info($"TV Gallery: {(mine ? "mine" : "VNDB")} {at + 1}/{(mine ? personal.Count : gallery.Count)}{(src is not null ? $" {src.Url} (VNDB {src.Width}x{src.Height})" : "")}: file {t.Result.File?.Width}x{t.Result.File?.Height},"
                     + $" decoded {shown.PixelWidth}x{shown.PixelHeight} for a {frameW}-pixel-wide frame{(standin is not null ? $"; stand-in first {standin.PixelWidth}x{standin.PixelHeight}" : "")}{(t.Result.Small is not null ? "; strip cell upgraded from the VNDB thumbnail" : "")}");
@@ -201,7 +203,7 @@ public partial class MainWindow
     private FrameworkElement? TvGalleryNavMove(FrameworkElement f, NavCommand cmd)
     {
         var actions = PadNavigator.Collect(TvDetailsActions, null).Where(b => b.IsVisible).ToList();
-        var tabs = new FrameworkElement[] { TvShotTabMine, TvShotTabVndb }.Where(b => b.IsVisible).ToList();
+        var tabs = TvShotTabs();
         bool inStrip = f.DataContext is TvShot && TvDetailsShots.IsAncestorOf(f);
         FrameworkElement? target = null;
         if (inStrip)
@@ -249,6 +251,6 @@ public partial class MainWindow
         QueueTvHints();
         return target;
 
-        FrameworkElement? CheckedTab() => TvShotTabMine.IsChecked == true ? TvShotTabMine : TvShotTabVndb;
+        FrameworkElement? CheckedTab() => CheckedShotTab();
     }
 }

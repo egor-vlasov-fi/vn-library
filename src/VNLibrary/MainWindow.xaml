@@ -2671,19 +2671,36 @@
                                         <!-- v1.21: every caption in the list shares one row structure (title, edition, status, play time) through
                                              shared-size rows, so the dark blocks in a row start and end at the same height and each line sits at
                                              the same place on every card; a missing line is left blank. -->
+                                        <!-- v1.54 one caption layout per view (Game Shelf, VN Library, Want to read): every box in a view has the same rows through
+                                             shared sizes, so the boxes in a row have one height and their bottoms line up; the title has room for two
+                                             lines; edition, status and play time each keep their own place. A card with only a title centres it in the
+                                             box (GTA V, Silent Hill 2), so the box still looks intentional. Full titles stay in Details. -->
                                         <Border Margin="-14,12,-14,0" Padding="10,8,10,10" CornerRadius="14" Background="{DynamicResource T_CC150F11}" AutomationProperties.Name="Cover caption">
                                             <Grid>
                                                 <Grid.RowDefinitions>
-                                                    <!-- v1.53 compact captions: each card's dark block is only as tall as its own lines (a title-only card
-                                                         such as GTA V no longer carries empty rows); posters still line up, they sit at the top of each card -->
-                                                    <RowDefinition Height="Auto" />
-                                                    <RowDefinition Height="Auto" />
-                                                    <RowDefinition Height="Auto" />
-                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="56" />
+                                                    <RowDefinition Height="Auto" SharedSizeGroup="TvCapEdition" />
+                                                    <RowDefinition Height="Auto" SharedSizeGroup="TvCapStatus" />
+                                                    <RowDefinition Height="Auto" SharedSizeGroup="TvCapPlay" />
                                                 </Grid.RowDefinitions>
                                                 <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifSubheadingFont}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"
                                                            LineHeight="28" LineStackingStrategy="BlockLineHeight" TextAlignment="Center" TextWrapping="Wrap" MaxHeight="56" TextTrimming="WordEllipsis"
-                                                           Foreground="{DynamicResource T_FFF8F1EC}" />
+                                                           Foreground="{DynamicResource T_FFF8F1EC}" AutomationProperties.Name="Caption title">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Style.Triggers>
+                                                                <MultiDataTrigger>
+                                                                    <MultiDataTrigger.Conditions>
+                                                                        <Condition Binding="{Binding HasEditionCue}" Value="False" />
+                                                                        <Condition Binding="{Binding HasStatus}" Value="False" />
+                                                                        <Condition Binding="{Binding HasCoverPlayText}" Value="False" />
+                                                                    </MultiDataTrigger.Conditions>
+                                                                    <Setter Property="Grid.RowSpan" Value="4" />
+                                                                </MultiDataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                                 <TextBlock Grid.Row="1" Text="{Binding EditionCue}" Margin="0,4,0,0" FontSize="18" TextAlignment="Center" TextTrimming="CharacterEllipsis"
                                                            Foreground="{DynamicResource T_FFEADFD9}" Visibility="{Binding HasEditionCue, Converter={StaticResource BoolVis}}" />
                                                 <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0" Visibility="{Binding HasStatus, Converter={StaticResource BoolVis}}"
@@ -2694,7 +2711,7 @@
                                                 <DockPanel Grid.Row="3" HorizontalAlignment="Center" Margin="0,6,0,0" Visibility="{Binding HasCoverPlayText, Converter={StaticResource BoolVis}}"
                                                             AutomationProperties.Name="{Binding PlayInfoText, StringFormat=Play time: {0}}">
                                                     <TextBlock Style="{StaticResource Icon}" Text="&#xE823;" FontSize="17" Margin="0,2,8,0" VerticalAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
-                                                    <TextBlock Text="{Binding CoverPlayDisplayText}" FontSize="18.5" VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
+                                                    <TextBlock Text="{Binding CoverPlayDisplayText}" FontSize="18.5" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" Foreground="{DynamicResource T_FFEADFD9}" />
                                                 </DockPanel>
                                             </Grid>
                                         </Border>
@@ -2786,15 +2803,16 @@
                                                     <Image Source="{Binding Cover}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
                                                 </Grid>
                                             </Button>
-                                            <Border Margin="-6,12,-6,0" Padding="10,8,10,10" CornerRadius="14" Background="{DynamicResource T_CC150F11}">
+                                            <Border Margin="-6,12,-6,0" Padding="10,8,10,10" CornerRadius="14" Background="{DynamicResource T_CC150F11}" AutomationProperties.Name="Want caption">
                                                 <Grid>
+                                                    <!-- v1.54 the same caption rules as the Library: two title lines reserved, one shared state row -->
                                                     <Grid.RowDefinitions>
-                                                        <RowDefinition Height="Auto" SharedSizeGroup="TvWantCapTitle" />
+                                                        <RowDefinition Height="56" />
                                                         <RowDefinition Height="Auto" SharedSizeGroup="TvWantCapState" />
                                                     </Grid.RowDefinitions>
                                                     <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifSubheadingFont}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"
                                                                LineHeight="28" LineStackingStrategy="BlockLineHeight" TextAlignment="Center" TextWrapping="Wrap" MaxHeight="56" TextTrimming="WordEllipsis"
-                                                               Foreground="{DynamicResource T_FFF8F1EC}" />
+                                                               Foreground="{DynamicResource T_FFF8F1EC}" AutomationProperties.Name="Caption title" />
                                                     <TextBlock Grid.Row="1" Text="{Binding StateText}" Margin="0,4,0,0" FontSize="18" TextAlignment="Center" TextTrimming="CharacterEllipsis"
                                                                Foreground="{DynamicResource T_FFEADFD9}" />
                                                 </Grid>
@@ -3252,32 +3270,32 @@
                             <StackPanel.RenderTransform><TranslateTransform x:Name="TvDetailsStripShift" /></StackPanel.RenderTransform>
                             <Grid Margin="20,0,0,0">
                                 <StackPanel x:Name="TvDetailsShotsHeader" Orientation="Horizontal">
-                                    <TextBlock Text="Screenshots" FontSize="34" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" Margin="0,0,30,0" />
+                                    <TextBlock Text="Gallery" FontSize="34" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource T_FFF8F1EC}" Margin="0,0,30,0" />
                                     <StackPanel x:Name="TvDetailsShotTabs" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <RadioButton x:Name="TvShotTabMine" Tag="dtabm" GroupName="TvShotSource" Style="{StaticResource TvTextTab}" Checked="TvShotTab_Checked"
-                                                     AutomationProperties.Name="My screenshots (details)">
+                                        <!-- v1.54 three tabs in one group: the official screenshots (VNDB), your own, and My Artwork (was a button that opened a sheet) -->
+                                        <RadioButton x:Name="TvShotTabVndb" Tag="dtabv" GroupName="TvShotSource" Style="{StaticResource TvTextTab}" Checked="TvShotTab_Checked"
+                                                     AutomationProperties.Name="Official screenshots (details)">
                                             <StackPanel Orientation="Horizontal">
                                                 <ContentControl x:Name="TvShotTabMineLb" Focusable="False" IsTabStop="False" Margin="0,0,10,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                                                <TextBlock Text="Official screenshots" />
+                                                <TextBlock x:Name="TvShotCountVndb" Margin="9,0,0,0" Opacity="0.7" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton x:Name="TvShotTabMine" Tag="dtabm" GroupName="TvShotSource" Style="{StaticResource TvTextTab}" Checked="TvShotTab_Checked" Margin="10,0,0,0"
+                                                     AutomationProperties.Name="My screenshots (details)">
+                                            <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="My screenshots" />
                                                 <TextBlock x:Name="TvShotCountMine" Margin="9,0,0,0" Opacity="0.7" />
                                             </StackPanel>
                                         </RadioButton>
-                                        <RadioButton x:Name="TvShotTabVndb" Tag="dtabv" GroupName="TvShotSource" Style="{StaticResource TvTextTab}" Checked="TvShotTab_Checked" Margin="10,0,0,0"
-                                                     AutomationProperties.Name="VNDB screenshots (details)">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="VNDB" />
-                                                <TextBlock x:Name="TvShotCountVndb" Margin="9,0,0,0" Opacity="0.7" />
-                                                <ContentControl x:Name="TvShotTabVndbRb" Focusable="False" IsTabStop="False" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
-                                            </StackPanel>
-                                        </RadioButton>
-                                        <!-- v1.53 My Artwork beside the screenshot sources: the title's kept pictures -->
-                                        <Button x:Name="TvMyArtTab" Tag="dtabart" Style="{StaticResource TvButton}" Click="TvMyArtTab_Click" Margin="16,0,0,0" Height="50" FontSize="21" Padding="18,0"
-                                                AutomationProperties.Name="My Artwork (details)">
+                                        <RadioButton x:Name="TvMyArtTab" Tag="dtaba" GroupName="TvShotSource" Style="{StaticResource TvTextTab}" Checked="TvShotTab_Checked" Margin="10,0,0,0"
+                                                     AutomationProperties.Name="My Artwork (details)">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="My Artwork" />
                                                 <TextBlock x:Name="TvMyArtCount" Margin="9,0,0,0" Opacity="0.7" />
+                                                <ContentControl x:Name="TvShotTabVndbRb" Focusable="False" IsTabStop="False" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
                                             </StackPanel>
-                                        </Button>
+                                        </RadioButton>
                                     </StackPanel>
                                     <!-- v1.29: next to the tabs, over the dark side (never on bright art at the right edge) -->
                                     <TextBlock x:Name="TvDetailsShotsCount" VerticalAlignment="Center" FontSize="24" FontWeight="SemiBold" Margin="30,0,0,0" Foreground="{DynamicResource T_FFF8F1EC}" Focusable="False" />

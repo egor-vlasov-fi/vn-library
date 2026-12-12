@@ -41,6 +41,9 @@ public partial class MainWindow
         public LibraryFilter Filter = LibraryFilter.None;
         public string Search = "";
         public bool Known;
+        /// <summary>v1.54 Continue's Play Next opened on this shelf. One shared flag let Game Shelf's open queue (it opens itself when
+        /// nothing was played) hide VN Library's rail: focus then went to the hidden rail covers and Down never left the header.</summary>
+        public bool QueueOpen;
     }
     private readonly Dictionary<Shelf, ShelfMemory> _shelfMem = new() { [Shelf.Vn] = new(), [Shelf.Games] = new() };
 
@@ -140,6 +143,7 @@ public partial class MainWindow
         _shelfSwitching = true;
         mem.Selected = _vm.Selected?.Id;
         mem.Filter = _vm.Filter; mem.Search = _vm.SearchText;
+        mem.QueueOpen = _tvQueueOpen;
         // 2. close what belongs to this shelf's pages
         if (_tv) CloseShelfLayers();
         // 3. swap the data (one Reset each)
@@ -158,6 +162,7 @@ public partial class MainWindow
         else _vm.LoadCollections(_colGames ?? new CollectionSet(Array.Empty<LibraryCollection>()), _colGamesActive);
         _vm.Selected = (next.Selected is Guid sid ? _vm.Entries.FirstOrDefault(x => x.Id == sid) : null) ?? _vm.View.Cast<EntryViewModel>().FirstOrDefault();
         SyncPlayNext();
+        SetTvQueueOpenQuiet(next.QueueOpen && _vm.PlayNext.Count > 0); // v1.54 each shelf's own Play Next state
         // 4. remember the choice
         S.Settings.ActiveShelf = ShelfNames.ToSetting(to);
         _settingsSave?.Stop(); _settingsSave?.Start();
