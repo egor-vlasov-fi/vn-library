@@ -52,6 +52,7 @@ public sealed class PreviewSidecar
         "activeShelf", "gameTvLastPage", "gameLastSelectedEntry", "profileFavoriteGame", // v1.45
         "gameSteamView", // v1.48
         "tvWallpaperDim", // v1.53
+        "tvPageViews", // v1.56
     ];
 
     /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>

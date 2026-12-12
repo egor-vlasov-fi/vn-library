@@ -110,6 +110,7 @@ public partial class MainWindow
     /// <summary>Back on the My Collections tab: the tile focused last (or the first one).</summary>
     private void FocusTvCollectionTile(Guid? id)
     {
+        if (WallPage == "Collections" && FocusWall(CollectionTiles().FirstOrDefault(t => t.Id == id))) return; // v1.56 the Wallpaper view
         var tiles = TvCollectionsGrid.Children.OfType<Button>().ToList();
         if (tiles.Count == 0) return;
         var t = tiles.FirstOrDefault(b => b.DataContext is CollectionTile ct && ct.Id == id) ?? tiles[0];

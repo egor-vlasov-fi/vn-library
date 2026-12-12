@@ -157,33 +157,82 @@ public partial class MainWindow
     private void BuildBgRotationButton(Func<string, string, string, Action, bool, Button> btn) =>
         _bgPvRotate = btn("Add to rotation…", "bgpvrotate", "", () => { if (_bgFind is { } f) OpenAddToRotation(f, null); }, false);
 
-    /// <summary>The verified original goes into a set (its own local copy, with this framing). The preview stays open afterwards.</summary>
+    /// <summary>
+    /// The verified original goes into a set (its own local copy, with this framing). The preview stays open afterwards.
+    /// v1.56 the direct action comes first: with no rotation, <b>Create rotation for “title”</b> makes a set named after the title,
+    /// adds this picture with its framing and assigns the set, in one action; with a rotation playing, <b>Add to current rotation</b>.
+    /// Resume (a set this title had before), the other sets and New named set… stay available for alternate presets (adding there
+    /// doesn't change what the title plays). The v1.52 "Use the set for this title" checkbox is gone.
+    /// </summary>
     private void OpenAddToRotation(BgFind f, string? focusKey, bool? useForTitle = null)
     {
         if (f.PvState != "ready" || f.PreviewFile is not { } file || f.Previewing is not { } h) return;
-        bool assigned = Rot.SetOf(f.Vm.Id) is not null;
-        bool use = useForTitle ?? !assigned;
+        var cur = Rot.SetOf(f.Vm.Id);
         _bgPv!.Visibility = Visibility.Hidden; // the sheet sits under the full-screen page; the page comes back as it was
         var rows = new List<SheetRow>();
-        foreach (var set in Rot.Doc.Sets)
+        bool InSet(WallpaperSet s) => s.Entries.Any(e => Rot.Resolve(e) is { } p && SameFile(p, file));
+        string Count(WallpaperSet s) => $"{s.Entries.Count} picture{(s.Entries.Count == 1 ? "" : "s")}";
+        if (cur is null)
+        {
+            rows.Add(new(null, false, $"Create rotation for {f.Vm.Title}", false, $"Create rotation for {f.Vm.Title}", () => CreateRotationFromPreview(f))
+                { Key = "create", Primary = true, Glyph = "\uE710", Note = "New set with this picture, used now" });
+            var (resume, inferred, _) = WallpaperSetStore.ResumeCandidate(Rot.Doc, f.Vm.Id, f.Vm.Title);
+            if (resume is not null)
+                rows.Add(new(null, false, $"Resume “{resume.Name}”", false, $"Resume {resume.Name}", () => AddPreviewToSet(f, resume, true))
+                    { Key = "resume", Glyph = MenuGlyphs.Play, Note = $"{Count(resume)}{(InSet(resume) ? " · already in it" : "")} · {(inferred ? "named like this title" : "used before")}" });
+        }
+        else
+            rows.Add(new(null, false, "Add to current rotation", false, $"Add to current rotation, {cur.Name}", () => AddPreviewToSet(f, cur, true))
+                { Key = "current", Primary = true, Glyph = "\uE710", Note = $"“{cur.Name}” · {Count(cur)}{(InSet(cur) ? " · already in it" : "")}" });
+        var others = Rot.Doc.Sets.Where(s => s != cur).ToList();
+        if (others.Count > 0) rows.Add(new(null, false, "Other sets (alternate presets)", false, "", () => { }) { Heading = true });
+        foreach (var set in others)
         {
             var s = set;
-            bool has = s.Entries.Any(e => Rot.Resolve(e) is { } p && SameFile(p, file));
-            rows.Add(new SheetRow(null, false, s.Name, Rot.SetOf(f.Vm.Id) == s, $"Add to {s.Name}", () => AddPreviewToSet(f, s, use))
-                { Key = s.Id.ToString("N"), Glyph = "", SavedText = "This title", Note = $"{s.Entries.Count} picture{(s.Entries.Count == 1 ? "" : "s")}{(has ? " · already in it" : "")}" });
+            rows.Add(new SheetRow(null, false, s.Name, false, $"Add to {s.Name}", () => AddPreviewToSet(f, s, false))
+                { Key = s.Id.ToString("N"), Glyph = "\uE8B9", Note = $"{Count(s)}{(InSet(s) ? " · already in it" : "")} · used by {Rot.UsedBy(s.Id)}" });
         }
-        rows.Add(new(null, false, "New set…", false, "New wallpaper set", () => AskName("New wallpaper set", f.Vm.Title, "Create", name =>
+        rows.Add(new(null, false, "New named set…", false, "New named wallpaper set", () => AskName("New wallpaper set", UniqueSetName(f.Vm.Title), "Create", name =>
         {
-            var s = new WallpaperSet { Name = name.Trim().Length > 0 ? name.Trim() : f.Vm.Title };
+            var s = new WallpaperSet { Name = name.Trim().Length > 0 ? name.Trim() : UniqueSetName(f.Vm.Title) };
             Rot.Doc.Sets.Add(s);
-            Log.Info($"Wallpaper rotation: set “{s.Name}” created from the preview");
-            AddPreviewToSet(f, s, use);
-        }, () => OpenAddToRotation(f, "new", use), maxLength: 60)) { Key = "new", Glyph = "", Primary = Rot.Doc.Sets.Count == 0, Note = "Name it, then this picture is its first" });
-        rows.Add(new(null, false, $"Use the set for {f.Vm.Title}", use, "Use the set for this title", () => OpenAddToRotation(f, "use", !use))
-            { Key = "use", Stay = true, SavedText = "On", Glyph = "", Note = assigned ? $"Now: {Rot.SetOf(f.Vm.Id)!.Name}" : "Plays in the Library and Details" });
+            Log.Info($"Wallpaper rotation: set “{s.Name}” created from the preview (named)");
+            AddPreviewToSet(f, s, false);
+        }, () => OpenAddToRotation(f, "new"), maxLength: 60)) { Key = "new", Glyph = "\uE710", Note = cur is null ? "A preset to use later" : "Kept beside the current one" });
         var thumb = new Image { Height = 150, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 0, 14), Source = _bgPvImg?.Source, HorizontalAlignment = HorizontalAlignment.Center };
-        OpenTvSheet("Add to rotation", $"{h.SourceName} · {(f.PvSize is { } px ? $"{px.W}×{px.H}" : h.Dimensions)} · {DescribeBgFraming(f.Framing)}", rows, _bgPvRotate!, "wallpaper add", focusKey: focusKey,
+        OpenTvSheet("Add to rotation", $"{h.SourceName} · {(f.PvSize is { } px ? $"{px.W}×{px.H}" : h.Dimensions)} · {DescribeBgFraming(f.Framing)}", rows, _bgPvRotate!, "wallpaper add", focusKey: focusKey ?? (cur is null ? "create" : "current"),
             onCancel: () => BackToBgPreview(f), width: Math.Clamp(TvLayoutWidth() - 240, 640, 1000), hintColumn: true, preview: thumb);
+    }
+
+    private long _rotCreateAt;
+    private Guid? _rotCreateFor;
+
+    /// <summary>v1.56 one action: a set named after the title, this picture (with its framing) as its first, assigned to the title.
+    /// A repeated press (double A, a second click before the sheet closed) never makes a second set: within 2 s, or once the title
+    /// already plays a set, the picture goes to that set instead.</summary>
+    private void CreateRotationFromPreview(BgFind f)
+    {
+        long now = Environment.TickCount64;
+        if (Rot.SetOf(f.Vm.Id) is { } already)
+        {
+            Log.Info($"Wallpaper rotation: Create rotation for '{f.Vm.Title}' pressed again → it already plays “{already.Name}” (no second set)");
+            AddPreviewToSet(f, already, true);
+            return;
+        }
+        if (_rotCreateFor == f.Vm.Id && now - _rotCreateAt < 2000) { Log.Info("Wallpaper rotation: Create rotation ignored (repeated input)"); return; }
+        _rotCreateFor = f.Vm.Id; _rotCreateAt = now;
+        var s = new WallpaperSet { Name = UniqueSetName(f.Vm.Title) };
+        Rot.Doc.Sets.Add(s);
+        Log.Info($"Wallpaper rotation: Create rotation for '{f.Vm.Title}' → set “{s.Name}” (one action: picture + framing + assignment)");
+        AddPreviewToSet(f, s, true);
+    }
+
+    /// <summary>The title as a set name; "Title (2)" when a set already has that name.</summary>
+    private string UniqueSetName(string title)
+    {
+        string name = title.Trim().Length > 0 ? title.Trim() : "Wallpapers";
+        if (!Rot.Doc.Sets.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))) return name;
+        for (int i = 2; ; i++) { var n = $"{name} ({i})"; if (!Rot.Doc.Sets.Any(x => string.Equals(x.Name, n, StringComparison.OrdinalIgnoreCase))) return n; }
     }
 
     private static bool SameFile(string a, string b)
@@ -257,40 +306,74 @@ public partial class MainWindow
 
     // ---------- Wallpaper rotation… (the title's artwork menu) ----------
 
-    /// <summary>Which set this title plays (or none), new sets, and the way into each set.</summary>
+    /// <summary>
+    /// Which set this title plays (or none), and new sets. v1.56 each set is listed once, with its picture count, how many titles use
+    /// it and the active checkmark: A assigns it to this title; Right (or a click on its chevron) opens its actions (Edit, Rename,
+    /// Save set to My Artwork, Delete) without changing the assignment, and B there comes back to the same row.
+    /// </summary>
     private void OpenRotationSheet(EntryViewModel vm, FrameworkElement anchor, Action back, string? focusKey = null)
     {
         var mine = Rot.SetOf(vm.Id);
         var rows = new List<SheetRow>
         {
-            new(null, false, "Use for this title", false, "", () => { }) { Heading = true },
             new(null, false, "None (single background)", mine is null, "No wallpaper set", () => { Assign(vm.Id, null, "menu"); OpenRotationSheet(vm, anchor, back, "none"); })
-                { Key = "none", Stay = true, SavedText = "Selected", Glyph = "", Note = string.IsNullOrEmpty(vm.Model.BackgroundFile) ? "Automatic artwork" : "Its own background" },
+                { Key = "none", Stay = true, SavedText = "Selected", Glyph = "\uE91B", Note = string.IsNullOrEmpty(vm.Model.BackgroundFile) ? "Automatic artwork" : "Its own background" },
         };
         foreach (var set in Rot.Doc.Sets)
         {
             var s = set;
-            int avail = s.Entries.Count(Rot.Available);
-            rows.Add(new SheetRow(null, false, s.Name, mine == s, $"Use {s.Name}", () => { Assign(vm.Id, s, "menu"); OpenRotationSheet(vm, anchor, back, "use" + s.Id.ToString("N")); })
-                { Key = "use" + s.Id.ToString("N"), Stay = true, SavedText = "Selected", Glyph = "",
-                  Note = $"{s.Entries.Count} picture{(s.Entries.Count == 1 ? "" : "s")}{(avail < s.Entries.Count ? $", {s.Entries.Count - avail} missing" : "")} · used by {Rot.UsedBy(s.Id)}" });
+            int avail = s.Entries.Count(Rot.Available), used = Rot.UsedBy(s.Id);
+            string key = "use" + s.Id.ToString("N");
+            rows.Add(new SheetRow(null, false, s.Name, mine == s, $"Use {s.Name}", () => { Assign(vm.Id, s, "Choose a set"); OpenRotationSheet(vm, anchor, back, key); })
+            {
+                Key = key, Stay = true, SavedText = "Selected", Glyph = "\uE8B9",
+                Note = $"{s.Entries.Count} picture{(s.Entries.Count == 1 ? "" : "s")}{(avail < s.Entries.Count ? $" ({s.Entries.Count - avail} missing)" : "")} · used by {used} title{(used == 1 ? "" : "s")}",
+                Side = () => OpenRotationSetActions(s, vm, anchor, back), SideName = "Set actions",
+            });
         }
-        rows.Add(new(null, false, "Sets", false, "", () => { }) { Heading = true });
-        foreach (var set in Rot.Doc.Sets)
+        rows.Add(new(null, false, "New set…", false, "New wallpaper set", () => AskName("New wallpaper set", UniqueSetName(vm.Title), "Create", name =>
         {
-            var s = set;
-            rows.Add(new(null, false, $"Edit “{s.Name}”…", false, $"Edit {s.Name}", () => OpenRotationSetSheet(s, vm, anchor, back, null))
-                { Key = "edit" + s.Id.ToString("N"), Glyph = MenuGlyphs.Edit, Opens = true, Note = $"{(s.Order == RotationOrder.Shuffle ? "Shuffle" : "In order")} · {WallpaperSetStore.IntervalName(s.IntervalSeconds)} · {WallpaperSetStore.EffectName(s.Effect)}" });
-        }
-        rows.Add(new(null, false, "New set…", false, "New wallpaper set", () => AskName("New wallpaper set", vm.Title, "Create", name =>
-        {
-            var s = new WallpaperSet { Name = name.Trim().Length > 0 ? name.Trim() : vm.Title };
+            var s = new WallpaperSet { Name = name.Trim().Length > 0 ? name.Trim() : UniqueSetName(vm.Title) };
             Rot.Doc.Sets.Add(s); Rot.Save();
             Log.Info($"Wallpaper rotation: set “{s.Name}” created");
             OpenRotationSetSheet(s, vm, anchor, back, "search");
-        }, () => OpenRotationSheet(vm, anchor, back, "new"), maxLength: 60)) { Key = "new", Glyph = "", Note = "Then add pictures" });
-        OpenTvSheet("Wallpaper rotation", vm.Title, rows, anchor, "wallpaper rotation", back: back, focusKey: focusKey, onCancel: back,
+        }, () => OpenRotationSheet(vm, anchor, back, "new"), maxLength: 60)) { Key = "new", Glyph = "\uE710", Note = "Then add pictures" });
+        OpenTvSheet("Choose a set", $"{vm.Title} · A uses a set · → its actions", rows, anchor, "wallpaper rotation", back: back, focusKey: focusKey, onCancel: back,
             width: Math.Clamp(TvLayoutWidth() - 200, 640, 1060), hintColumn: true);
+    }
+
+    /// <summary>v1.56 a set's actions from Choose a set (the title's assignment is left as it is). B: the same row of Choose a set.</summary>
+    private void OpenRotationSetActions(WallpaperSet set, EntryViewModel vm, FrameworkElement anchor, Action outerBack, string? focusKey = null)
+    {
+        string rowKey = "use" + set.Id.ToString("N");
+        void BackToList() => OpenRotationSheet(vm, anchor, outerBack, Rot.Doc.Sets.Contains(set) ? rowKey : null);
+        void Again(string k) => OpenRotationSetActions(set, vm, anchor, outerBack, k);
+        int used = Rot.UsedBy(set.Id);
+        int unsaved = SetPicturesNotInMyArt(set, vm);
+        var rows = new List<SheetRow>
+        {
+            new(null, false, "Edit…", false, $"Edit {set.Name}", () => OpenRotationSetSheet(set, vm, anchor, outerBack, null, setBack: () => Again("edit")))
+                { Key = "edit", Glyph = MenuGlyphs.Edit, Opens = true, Note = "Pictures, framing, playback" },
+            new(null, false, "Rename…", false, $"Rename {set.Name}", () => AskName("Rename set", set.Name, "Rename", n =>
+            {
+                if (n.Trim().Length > 0) { Log.Info($"Wallpaper rotation: set “{set.Name}” renamed “{n.Trim()}”"); set.Name = n.Trim(); }
+                Rot.Save(); Again("rename");
+            }, () => Again("rename"), maxLength: 60)) { Key = "rename", Glyph = "\uE8AC" },
+            new(null, false, "Save set to My Artwork", false, "Save set to My Artwork", () => { SaveSetToMyArtwork(set, vm, () => Again("saveset")); })
+                { Key = "saveset", Stay = true, Glyph = MenuGlyphs.Save, Enabled = set.Entries.Count > 0,
+                  Note = set.Entries.Count == 0 ? "No pictures yet" : unsaved == 0 ? "All already saved" : $"{unsaved} of {set.Entries.Count} not saved" },
+            new(null, false, "Delete…", false, $"Delete {set.Name}", () => OpenTvSheet($"Delete “{set.Name}”?",
+                used == 0 ? "No title uses this set. Pictures used elsewhere are kept."
+                    : $"{used} title{(used == 1 ? " uses" : "s use")} this set; {(used == 1 ? "it goes" : "they go")} back to {(used == 1 ? "its" : "their")} own background. Pictures used elsewhere are kept.",
+            [
+                new(null, false, "Delete set", false, "Delete set", () => DeleteRotationSet(set, () => OpenRotationSheet(vm, anchor, outerBack, null))) { Glyph = MenuGlyphs.Remove, Key = "delete", Note = used == 0 ? "Unused" : $"Used by {used}" },
+                new(null, false, "Keep it", false, "Keep the set", () => Again("delete")) { Glyph = MenuGlyphs.Back, Key = "keep" },
+            ], anchor, "wallpaper delete", back: () => Again("delete"), focusKey: "keep", onCancel: () => Again("delete"), hintColumn: true))
+                { Key = "delete", Glyph = MenuGlyphs.Remove, Note = $"Used by {used} title{(used == 1 ? "" : "s")}" },
+        };
+        Log.Info($"Wallpaper rotation: actions for “{set.Name}” (assignment of '{vm.Title}' unchanged: {Rot.SetOf(vm.Id)?.Name ?? "none"})");
+        OpenTvSheet($"“{set.Name}”", $"{set.Entries.Count} picture{(set.Entries.Count == 1 ? "" : "s")} · used by {used} title{(used == 1 ? "" : "s")}{(Rot.SetOf(vm.Id) == set ? $" · {vm.Title} uses it" : "")}",
+            rows, anchor, "wallpaper set actions", back: BackToList, focusKey: focusKey, onCancel: BackToList, hintColumn: true);
     }
 
     /// <summary>One set: its pictures (A: move, frame, remove), Add from search / a file / screenshots, playback, assignment, rename, delete.</summary>

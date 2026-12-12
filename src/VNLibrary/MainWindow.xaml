@@ -374,15 +374,18 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <Ellipse x:Name="Glow" Margin="-11" StrokeThickness="9" Stroke="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False">
+                            <Ellipse x:Name="Glow" Margin="-16" StrokeThickness="9" Stroke="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False">
                                 <Ellipse.Effect><BlurEffect Radius="12" /></Ellipse.Effect>
                             </Ellipse>
+                            <!-- v1.56 a dark backing disc with a visible light outline: reads as a button on bright artwork too -->
+                            <Ellipse x:Name="Back" Margin="-6" Fill="#EB0E0A0C" Stroke="#C7F4ECE7" StrokeThickness="2" IsHitTestVisible="False" />
                             <ContentPresenter />
-                            <Ellipse x:Name="Bd" StrokeThickness="1.5" Stroke="{DynamicResource T_40F4ECE7}" IsHitTestVisible="False" />
-                            <Ellipse x:Name="Ring" Margin="-7" StrokeThickness="4" Stroke="White" Opacity="0" IsHitTestVisible="False" />
+                            <Ellipse x:Name="Bd" StrokeThickness="1.5" Stroke="#99000000" IsHitTestVisible="False" />
+                            <!-- focus: the white ring outside the backing, plus the accent glow (clearly unlike the resting outline) -->
+                            <Ellipse x:Name="Ring" Margin="-12" StrokeThickness="4" Stroke="White" Opacity="0" IsHitTestVisible="False" />
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Stroke" Value="{DynamicResource T_8CF4ECE7}" /></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Stroke" Value="White" /></Trigger>
                             <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.85" /></Trigger>
                             <Trigger Property="IsFocused" Value="True">
                                 <Setter TargetName="Ring" Property="Opacity" Value="1" />
@@ -2298,7 +2301,7 @@
                             <TextBlock x:Name="TvClock" FontSize="26" Foreground="{DynamicResource T_FFF8F1EC}" VerticalAlignment="Center" />
                         </Border>
                         <!-- v1.43 My Profile (local): the avatar, or the name's initial on the accent colour -->
-                        <Button x:Name="TvProfileButton" Tag="profile" Style="{StaticResource TvAvatarButton}" Click="TvProfile_Click" Width="56" Height="56" Margin="0,0,22,0"
+                        <Button x:Name="TvProfileButton" Tag="profile" Style="{StaticResource TvAvatarButton}" Click="TvProfile_Click" Width="52" Height="52" Margin="6,0,28,0"
                                 VerticalAlignment="Center" AutomationProperties.Name="My Profile" ToolTip="My Profile">
                             <Grid>
                                 <Ellipse x:Name="TvAvatarFill" Fill="{DynamicResource AccentBrush}" />
@@ -2596,6 +2599,15 @@
                                     <TextBlock x:Name="TvWishlistButtonText" Text="Want to read" />
                                 </StackPanel>
                             </Button>
+                            <!-- v1.56 View: Rail / Wallpaper (Play Next in the bottom strip, kept per shelf) -->
+                            <Button x:Name="TvQueueViewButton" Tag="qview" Style="{StaticResource TvButton}" Click="TvPageView_Click" Margin="0,6,18,6" Height="56" FontSize="21" Padding="20,0"
+                                    AutomationProperties.Name="Continue view">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="18" Margin="0,1,12,0" Foreground="{DynamicResource MutedBrush}" />
+                                    <TextBlock x:Name="TvQueueViewButtonText" Text="View: Grid" VerticalAlignment="Center" />
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="13" Margin="14,2,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                         </WrapPanel>
                         </StackPanel>
                         </StackPanel>
@@ -2738,6 +2750,15 @@
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Style="{StaticResource Icon}" Text="&#xE8CB;" FontSize="18" Margin="0,1,12,0" Foreground="{DynamicResource MutedBrush}" />
                                     <TextBlock x:Name="TvWantSortText" Text="Sort: Recently saved" VerticalAlignment="Center" />
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="13" Margin="14,2,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <!-- v1.56 View: Grid / Wallpaper (kept per shelf) -->
+                            <Button x:Name="TvWantViewButton" Tag="wview" Style="{StaticResource TvButton}" Click="TvPageView_Click" Margin="16,0,0,0" Height="58" FontSize="21" Padding="20,0"
+                                    AutomationProperties.Name="Want to read view">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="18" Margin="0,1,12,0" Foreground="{DynamicResource MutedBrush}" />
+                                    <TextBlock x:Name="TvWantViewButtonText" Text="View: Grid" VerticalAlignment="Center" />
                                     <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="13" Margin="14,2,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
@@ -2930,7 +2951,7 @@
                         <!-- v1.51 no page-wide backing: the scene wallpaper runs continuously behind the tabs, tiles and footer (the old
                              55 % BgBrush border started under the tabs and drew a seam); contrast is handled on the labels and controls -->
                         <StackPanel Margin="20,0,0,0">
-                            <TextBlock Text="My Collections" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="46">
+                            <TextBlock x:Name="TvCollectionsTitle" Text="My Collections" FontFamily="{StaticResource SerifDisplayFont}" FontStyle="Italic" FontWeight="SemiBold" FontSize="46">
                                 <TextBlock.Effect><DropShadowEffect BlurRadius="14" ShadowDepth="0" Opacity="0.9" Color="#0B0809" /></TextBlock.Effect>
                             </TextBlock>
                             <TextBlock x:Name="TvCollectionsSub" FontSize="22" Margin="0,6,0,0" Foreground="{DynamicResource T_FFEADFD9}" TextWrapping="Wrap">
@@ -2952,6 +2973,15 @@
                                         <TextBlock x:Name="TvColSortText" Text="Sort: Name" />
                                     </StackPanel>
                                 </Button>
+                                <!-- v1.56 View: Grid / Wallpaper (kept per shelf) -->
+                                <Button x:Name="TvColViewButton" Tag="colview" Style="{StaticResource TvButton}" Click="TvPageView_Click" Margin="0,0,18,6" Height="56" FontSize="21" Padding="20,0"
+                                    AutomationProperties.Name="Collections view">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="18" Margin="0,1,12,0" Foreground="{DynamicResource MutedBrush}" />
+                                    <TextBlock x:Name="TvColViewButtonText" Text="View: Grid" VerticalAlignment="Center" />
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="13" Margin="14,2,0,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                             </WrapPanel>
                         </StackPanel>
                         <ScrollViewer x:Name="TvCollectionsScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
@@ -3627,9 +3657,10 @@
                 </Grid>
                 <!-- v1.30 Discover Refine (reference: refine-tags-midnight-train): Source / Tags / Options with LB / RB; illustrated tag cards;
                      Find suggestions from every section. B leaves without changing the search. -->
-                <Grid x:Name="TvRefinePage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV Discover refine">
+                <!-- v1.56 down to the window's bottom edge (the footer row too): one solid dark surface behind the hints, no bright strip -->
+                <Grid x:Name="TvRefinePage" Grid.RowSpan="3" Visibility="Collapsed" AutomationProperties.Name="TV Discover refine">
                     <Border Background="#FF0B0809" />
-                    <Grid x:Name="TvRefineCard" Margin="72,28,72,18">
+                    <Grid x:Name="TvRefineCard" Margin="72,28,72,112">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -3787,9 +3818,10 @@
                         </Grid>
                     </Grid>
                 </Grid>
-                <Grid x:Name="TvControllerPage" Grid.RowSpan="2" Visibility="Collapsed" AutomationProperties.Name="TV controller settings">
+                <!-- v1.56 the modal scrim covers the whole viewport (the footer row too); the card stays above the hints -->
+                <Grid x:Name="TvControllerPage" Grid.RowSpan="3" Visibility="Collapsed" AutomationProperties.Name="TV controller settings">
                     <Border Background="#B3080506" />
-                    <Border x:Name="TvControllerCard" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MaxWidth="1500" MaxHeight="960" Margin="60,20" CornerRadius="24" c:RoundClip.Radius="24"
+                    <Border x:Name="TvControllerCard" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MaxWidth="1500" MaxHeight="960" Margin="60,20,60,112" CornerRadius="24" c:RoundClip.Radius="24"
                             Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource T_40F2A488}" BorderThickness="1.5">
                         <Border x:Name="TvControllerHost" />
                     </Border>
@@ -4267,6 +4299,11 @@
                     <Button x:Name="ViewerUseBg" Style="{StaticResource OutlineButton}" Height="40" Padding="14,0" Margin="0,0,8,0" Click="ViewerUseBg_Click" Visibility="Collapsed"
                             AutomationProperties.Name="Use as background" ToolTip="Use this picture as the title's background (you frame it first)">
                         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" FontSize="14" Margin="0,0,9,0" /><TextBlock Text="Use as background" /></StackPanel>
+                    </Button>
+                    <!-- v1.56 My Artwork in the viewer: its picture actions (background, rotation, poster, remove); ≡ on a controller -->
+                    <Button x:Name="ViewerArtMenu" Style="{StaticResource OutlineButton}" Height="40" Padding="14,0" Margin="0,0,8,0" Click="ViewerArtMenu_Click" Visibility="Collapsed"
+                            AutomationProperties.Name="Picture actions" ToolTip="Use as background, add to a rotation, use as poster, remove (≡ on a controller)">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE712;" FontSize="14" Margin="0,0,9,0" /><TextBlock Text="Picture actions…" /></StackPanel>
                     </Button>
                     <Button x:Name="ViewerHide" Style="{StaticResource OutlineButton}" Height="40" Padding="14,0" Click="ViewerHide_Click"
                             AutomationProperties.Name="Hide controls" ToolTip="Only the picture (H, or Y on a controller); press again to show">

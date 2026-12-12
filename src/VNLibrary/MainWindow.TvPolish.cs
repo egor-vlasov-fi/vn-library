@@ -259,6 +259,7 @@ public partial class MainWindow
             Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
             Add("B", "Esc", "Close", () => CloseShuffle("footer"));
         }
+        else if (!TvSheetOpen && !TvDetailsOpen && !GsDetailsOpen && !ProfileOpen && WallHints(f, (p, k, t, r) => { if (t.Length == 0) return; if (!pad && k.Length == 0) return; Add(pad ? p : "", pad && p.Length > 0 ? "" : k, t, r); })) { } // v1.56 the Wallpaper view
         else if (GsDetailsOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem)) // v1.45 Game Details
         {
             foreach (var (hp, hk, ht, hr) in GsDetailsHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
@@ -360,6 +361,7 @@ public partial class MainWindow
         {
             string choose = (f as Button) is { } fb && TvSheetRows.IsAncestorOf(fb) ? System.Windows.Automation.AutomationProperties.GetName(fb) : "";
             Add("A", "Enter", choose.Length is > 0 and <= 28 ? choose : "Choose", Cmd(NavCommand.Accept)); // v1.25: the real action when it's short
+            if ((f as Button) is { } sfb && _sheetSide.TryGetValue(sfb, out var sideHint)) Add("", "→", sideHint.Name, () => HandleTvSheetPad(NavCommand.Right)); // v1.56
             if (_tvSheetShortcuts.ContainsKey("Y")) Add("Y", "I", "Details", Cmd(NavCommand.Details));
             if (_tvSheetShortcuts.ContainsKey("X")) Add("X", "Menu", "More actions", Cmd(NavCommand.Menu));
             if (_tvSheetName == "steam import" && _steamPick is { Selected.Count: > 0 } sp) Add("≡", "", $"Import {sp.Selected.Count}", () => SteamPickMenuImport("hint")); // v1.53
@@ -374,6 +376,7 @@ public partial class MainWindow
                 if (!_viewerClean && ViewerToolbar.IsAncestorOf(f ?? this)) Add("A", "Enter", f is null ? "Choose" : System.Windows.Automation.AutomationProperties.GetName(f), Cmd(NavCommand.Accept));
                 else if (!_viewerClean) Add("", "↓", ViewerUseBg.IsVisible ? "Picture actions" : "Copy / save", () => HandleViewerPad(NavCommand.Down));
                 Add("Y", "H", _viewerClean ? "Show controls" : "Hide controls", () => HandleViewerPad(NavCommand.Details));
+                if (_viewerArtActions is not null && !_viewerClean) Add("≡", "", "Picture actions", () => OpenViewerArtActions("footer")); // v1.56 My Artwork
             }
             Add("B", "Esc", ViewerOverlay.Visibility == Visibility.Visible && _viewerClean ? "Show controls" : "Close", ViewerOverlay.Visibility == Visibility.Visible ? () => HandleViewerPad(NavCommand.Back) : CloseOverlays);
         }
@@ -405,6 +408,7 @@ public partial class MainWindow
                 "collections" => "Choose collection",
                 "clearfilter" => "Clear search and status",
                 "libsort" or "wsort" => "Choose sort", // v1.36
+                "libview" or "wview" or "colview" or "qview" or "gsview" => "Choose view", // v1.56
                 "allgames" => "Show all games",
                 // v1.23 Want to read page
                 "wcover" => WantPosterAction.OpensDetails(S.Settings.TvWantPosterAction) ? "Details" : "Choose", // v1.43 poster action

@@ -474,6 +474,7 @@ public partial class MainWindow
     private bool FocusWantCard(WantCard? c)
     {
         c = c is not null && _wantCards.Contains(c) ? c : _want is { } w && _wantCards.Contains(w) ? w : _wantCards.FirstOrDefault();
+        if (_tv && c is not null && WallPage == "Want" && !GsPageShown && FocusWall(c)) return true; // v1.56 the Wallpaper view
         if (c is null)
         {
             var empty = _tv ? WantFiltering ? TvWantSearchBox : (FrameworkElement)TvWantDiscoverButton : WantDiscoverButton; // v1.40 no matches: the query

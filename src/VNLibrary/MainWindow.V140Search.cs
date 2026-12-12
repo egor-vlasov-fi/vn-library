@@ -103,7 +103,7 @@ public partial class MainWindow
     private bool WantToolbarMove(FrameworkElement f, NavCommand cmd)
     {
         if (!TvWantToolbar.IsAncestorOf(f)) return false;
-        var row = new FrameworkElement[] { TvWantSortButton, TvWantSearchBox, TvWantSearchClear, TvWantVndbSearch, TvWantPhone }.Where(x => x.IsVisible).ToList();
+        var row = new FrameworkElement[] { TvWantSortButton, TvWantViewButton, TvWantSearchBox, TvWantSearchClear, TvWantVndbSearch, TvWantPhone }.Where(x => x.IsVisible).ToList();
         int at = row.IndexOf(f);
         switch (cmd)
         {

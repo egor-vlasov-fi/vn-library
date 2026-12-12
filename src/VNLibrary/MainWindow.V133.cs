@@ -123,11 +123,13 @@ public partial class MainWindow
         if (!TvDiscoverPage.IsVisible) return false;
         var r = DiscoverArtRow;
         _dArtId = r?.Result.Vn.Id;
+        ApplyTvDim(); // v1.53 (Discover's blurred cover below keeps its own stronger dim: it is a colour field, not a wallpaper)
+        // v1.56 no suggestion of its own (nothing found yet, or back from My Profile): the last title's wallpaper stays, with its
+        // framing. Before, this dropped to a flat neutral field that also stayed after the profile round trip.
+        if (r is null) { RestoreLastTitleArt("Discover, no suggestion selected"); return true; }
         // Drop the previous picture now (a short fade), so nothing from another title lingers.
         foreach (var layer in new[] { TvArtA, TvArtB }) FadeArt(layer, 0, 160);
-        ApplyTvDim(); // v1.53 (Discover's blurred cover below keeps its own stronger dim: it is a colour field, not a wallpaper)
         SetDiscoverGradient(null);
-        if (r is null) { Log.Info("TV Discover backdrop: no suggestion selected → neutral dark"); return true; }
         string id = r.Result.Vn.Id, title = r.Title;
         var shots = S.Screenshots;
         string? coverUrl = r.CoverUrl;
@@ -140,7 +142,7 @@ public partial class MainWindow
         }).ContinueWith(t =>
         {
             if (v != _tvArtVersion || !_tv || !TvDiscoverPage.IsVisible) return; // another title by now: dropped
-            if (!t.IsCompletedSuccessfully || t.Result.Soft is not { } soft) { Log.Info($"TV Discover backdrop: '{title}' ({id}) → neutral dark (no cover)"); return; }
+            if (!t.IsCompletedSuccessfully || t.Result.Soft is not { } soft) { RestoreLastTitleArt($"Discover, '{title}' ({id}) has no cover"); return; } // v1.56
             var brush = new ImageBrush(soft) { Stretch = Stretch.UniformToFill }; brush.Freeze();
             TvArtGradient.Background = brush;
             // A strong dim (stronger again for a light cover) keeps posters, titles and reasons readable.
@@ -149,6 +151,19 @@ public partial class MainWindow
             Log.Info($"TV Discover backdrop: '{title}' ({id}) → its own cover, blurred (brightness {t.Result.Lum:0.00}, dim {a * 100 / 255}%)");
         }, TaskScheduler.FromCurrentSynchronizationContext());
         return true;
+    }
+
+    /// <summary>v1.56 the fallback for a page without a title of its own: the wallpaper shown last (its layer, framing, palette and
+    /// the normal dimming) comes back; any title selected later replaces it through <see cref="UpdateTvArt"/>.</summary>
+    private void RestoreLastTitleArt(string why)
+    {
+        var shown = _tvArtFrontA ? TvArtA : TvArtB; // after UpdateTvArt's flip, the "front" layer is the one showing
+        var other = _tvArtFrontA ? TvArtB : TvArtA;
+        if (_tvArtLastGradient is { } g) TvArtGradient.Background = g;
+        ApplyTvDim();
+        if (shown.Source is null && other.Source is not null) (shown, other) = (other, shown);
+        if (shown.Source is not null) { FadeArt(shown, 1, 160); FadeArt(other, 0, 160); }
+        Log.Info($"TV backdrop: {why} → keeps the last title wallpaper{(shown.Source is null ? " (none shown yet: its colours)" : "")}");
     }
 
     private static double Luminance(BitmapSource b)

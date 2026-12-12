@@ -23,7 +23,7 @@ namespace VNLibrary;
 /// </summary>
 public partial class MainWindow
 {
-    private bool LibCarousel => string.Equals(S.Settings.TvLibraryView, "Carousel", StringComparison.OrdinalIgnoreCase);
+    private bool LibCarousel => string.Equals(PageView("Library"), "Carousel", StringComparison.OrdinalIgnoreCase); // v1.56 per shelf
     private Controls.CoverCarousel? _libCarouselField;
     private Controls.CoverCarousel LibCar => _libCarouselField ??= new(() => TvMotion, MotionEase, Dispatcher) { Geometry = Rail with { Centered = true }, KeepBefore = 6, KeepAfter = 6 };
     private bool _libCarHooked, _libCarDirty = true;
@@ -206,26 +206,23 @@ public partial class MainWindow
         TvLibCarCaption.Show(vm, n > 1 ? $"{index + 1} / {n}" : null);
     }
 
-    /// <summary>View: Grid ⇄ Carousel. The selected title stays selected (and in view) in the other view; focus stays on the button.</summary>
-    private void TvLibView_Click(object sender, RoutedEventArgs e)
+    /// <summary>v1.56 View: a choice of Grid, Carousel and Wallpaper (MainWindow.V156Wallpaper.cs).</summary>
+    private void TvLibView_Click(object sender, RoutedEventArgs e) => OpenPageViewSheet("Library", (FrameworkElement)sender);
+
+    /// <summary>Switch the Library between Grid and Carousel (Wallpaper is applied by <see cref="ApplyPageView"/>); the selected title stays selected.</summary>
+    private void ApplyLibraryLayout(EntryViewModel? sel)
     {
-        var sel = (PadNavigator.FocusOf(this) as FrameworkElement)?.DataContext as EntryViewModel ?? _vm.Selected;
-        S.Settings.TvLibraryView = LibCarousel ? "Grid" : "Carousel";
-        S.SaveSettings();
-        UpdateLibViewButton();
         if (LibCarousel) { RebuildLibCarousel(); if (sel is not null) LibCarouselFocusTarget(sel); }
         UpdateTvEmptyStates();
-        if (!LibCarousel && sel is not null && TvPart(TvLibraryList, sel, "cover") is { } g) TvReveal(g);
-        Cue(UiCue.Confirm, "library view");
-        Log.Info($"TV Library view → {S.Settings.TvLibraryView} (selected '{sel?.Title}')");
-        QueueTvHints();
+        if (!LibCarousel && !WallOn && sel is not null && TvPart(TvLibraryList, sel, "cover") is { } g) TvReveal(g);
     }
 
     private void UpdateLibViewButton()
     {
-        TvLibViewText.Text = LibCarousel ? "View: Carousel" : "View: Grid";
-        TvLibViewIcon.Text = LibCarousel ? "" : "";
-        AutomationProperties.SetName(TvLibViewButton, LibCarousel ? "Library view: Carousel. Press for Grid" : "Library view: Grid. Press for Carousel");
+        string v = PageView("Library");
+        TvLibViewText.Text = $"View: {v}";
+        TvLibViewIcon.Text = v switch { "Carousel" => "", "Wallpaper" => "", _ => "" };
+        AutomationProperties.SetName(TvLibViewButton, $"Library view: {v}. Press to choose Grid, Carousel or Wallpaper");
     }
 
     // ---------- Discover rail: the carousel's emphasis on the selected poster ----------

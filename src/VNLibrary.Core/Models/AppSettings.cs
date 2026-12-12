@@ -117,6 +117,9 @@ public sealed class AppSettings
     public string? TvLastPage { get; set; }
     /// <summary>v1.31 TV Library view: "Grid" (default) or "Carousel" (preview-only: kept in the preview sidecar).</summary>
     public string TvLibraryView { get; set; } = "Grid";
+    /// <summary>v1.56 the view chosen per TV page and shelf ("vn:Library" → "Wallpaper", "games:Want" → "Grid"…); a missing Library key
+    /// falls back to <see cref="TvLibraryView"/> (preview sidecar only).</summary>
+    public Dictionary<string, string> TvPageViews { get; set; } = new();
     /// <summary>v1.32 TV Details layout: "Legacy" (default; the layout existing profiles have) or "Gallery" (preview sidecar only).</summary>
     public string TvDetailsLayout { get; set; } = "Legacy";
     /// <summary>v1.34 Discover's saved "Start from" (see <see cref="Vndb.DiscoverBasis"/>): "none", "favorites" or "vn:v24"; null =

@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -481,8 +481,76 @@ public partial class MainWindow
         var b = ProfTile(key, g, $"{label}, {count}", help, run);
         b.Height = _profDense ? 150 : 200; b.Margin = new Thickness(0, 0, 22, 0);
         b.BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
-        LoadTileArt(key, img);
+        // v1.56 the members' own posters (custom covers and saved framing included), up to three portrait covers; none: a clear empty state
+        g.Children.Insert(g.Children.IndexOf(img) + 1, SkyTilePosters(key));
         return b;
+    }
+
+    /// <summary>v1.56 the posters a wide Collections tile shows: the same covers the shelves and the My Collections mosaic use
+    /// (EntryViewModel.Cover, Wishlist.Cover, the Game Shelf card cover), bound so a late cover still arrives.</summary>
+    private FrameworkElement SkyTilePosters(string key)
+    {
+        var covers = new List<(object Source, string Path, string Title)>();
+        switch (key)
+        {
+            case "favorites":
+                foreach (var e in _vm.Entries.Where(e => e.Model.Favorite).OrderByDescending(e => e.EffectiveLastPlayedUtc ?? e.Model.AddedUtc).Take(3)) covers.Add((e, nameof(EntryViewModel.Cover), e.Title));
+                break;
+            case "queue":
+                foreach (var e in _queue.Items.Select(q => _vm.Entries.FirstOrDefault(x => x.Id == q.Id)).OfType<EntryViewModel>().Take(3)) covers.Add((e, nameof(EntryViewModel.Cover), e.Title));
+                break;
+            case "want":
+                foreach (var w in SortedWishlist().Take(3))
+                {
+                    var card = _wantCards.FirstOrDefault(c => c.VnId == w.VnId);
+                    if (card?.Cover is not null) covers.Add((card, nameof(WantCard.Cover), w.Title));
+                    else covers.Add((new WantCard { Item = w, Cover = Wishlist.Cover(w, 300) }, nameof(WantCard.Cover), w.Title));
+                }
+                break;
+            case "gwant":
+                foreach (var w in _gdoc.Want.Take(3)) { var c = GsCardFor(w.Id, w.Title, w.Year, w.Note, w.CoverUrl, null, w.CoverFile); covers.Add((c, nameof(GsCard.Cover), w.Title)); }
+                break;
+        }
+        var host = new Grid { IsHitTestVisible = false, ClipToBounds = true };
+        if (covers.Count == 0)
+        {
+            var empty = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 18, 22, 0), Opacity = 0.85 };
+            empty.Children.Add(new TextBlock { Style = (Style)FindResource("Icon"), Text = key == "queue" ? "\uE8B1" : key == "favorites" ? "\uE734" : "\uE8A4", FontSize = 34, HorizontalAlignment = HorizontalAlignment.Right, Foreground = Brushes.White });
+            empty.Children.Add(new TextBlock { Text = "Empty", FontSize = 20, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Foreground = Brushes.White });
+            System.Windows.Automation.AutomationProperties.SetName(empty, "No titles yet");
+            host.Children.Add(empty);
+            Log.Info($"My Profile: {key} tile → empty state");
+            return host;
+        }
+        // portrait covers along the right side of the tile (the label keeps the lower left); each keeps the 2:3 poster shape
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 12, 12) };
+        void Fit()
+        {
+            double h = Math.Max(40, host.ActualHeight - 24), w = host.ActualWidth;
+            double cw = h * 2 / 3;
+            int n = row.Children.Count;
+            if (w > 0) cw = Math.Min(cw, (w - 24 - (n - 1) * 8) / Math.Max(1, n));
+            foreach (FrameworkElement c in row.Children) { c.Width = Math.Max(20, cw); c.Height = cw * 1.5; }
+        }
+        for (int i = 0; i < covers.Count; i++)
+        {
+            var (src, path, title) = covers[i];
+            var img = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            img.SetBinding(Image.SourceProperty, new System.Windows.Data.Binding(path) { Source = src });
+            var face = new Grid { Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x15, 0x0F, 0x11)) };
+            face.Children.Add(new TextBlock { Text = title, FontSize = 14, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6), Foreground = Brushes.White, Opacity = 0.8 });
+            face.Children.Add(img);
+            var card = new Border { CornerRadius = new CornerRadius(8), Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0), BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
+                Child = face, VerticalAlignment = VerticalAlignment.Top };
+            Controls.RoundClip.SetRadius(card, 8);
+            System.Windows.Automation.AutomationProperties.SetName(card, $"Poster: {title}");
+            row.Children.Add(card);
+        }
+        host.Children.Add(row);
+        host.SizeChanged += (_, _) => Fit();
+        Log.Info($"My Profile: {key} tile → {covers.Count} member poster(s): {string.Join(" | ", covers.Select(c => c.Title))}");
+        return host;
     }
 
     /// <summary>A tile's artwork (a library or saved title's wide art, else its cover), decoded small off the UI thread; it fades in.

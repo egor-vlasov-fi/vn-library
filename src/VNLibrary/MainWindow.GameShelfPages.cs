@@ -156,6 +156,10 @@ public partial class MainWindow
             _gsBar.Children.Add(GsBarButton("Search the catalog", MenuGlyphs.Search, "gsfind", () => { GoTvTab(TvTab.Discover, "Want to play › Search"); FocusGsSearch(); }, primary: _gdoc.Want.Count == 0));
             _gsBar.Children.Add(GsBarButton("Add by hand…", MenuGlyphs.Edit, "gsmanual", () => AddManualWantGame("Want to play")));
             _gsBar.Children.Add(GsBarButton(_gsSyncRunning ? "Syncing…" : "Sync from phone", MenuGlyphs.Phone, "gssync", () => _ = GameShelfSyncNowAsync("Want to play › Sync from phone"))); // v1.46
+            Button? viewB = null; // v1.56 View: Grid / Wallpaper (Want to play, kept per shelf)
+            viewB = GsBarButton($"View: {PageView("Want")}", "\uEB9F", "gsview", () => OpenPageViewSheet("Want", viewB!));
+            AutomationProperties.SetName(viewB, $"Want to play view: {PageView("Want")}");
+            _gsBar.Children.Add(viewB);
             foreach (var w in _gdoc.Want)
             {
                 var entry = GameShelfRules.EntryFor(w, GameVms.Select(v => v.Model), AllGameMeta);
@@ -430,6 +434,7 @@ public partial class MainWindow
     private void GsRestoreFocus(string? part)
     {
         if (!GsPageShown) return;
+        if (WallPage == "Want" && part is not ("gssearch" or "gsgo") && FocusWall(null)) return; // v1.56 the Wallpaper view
         _gsRoot!.UpdateLayout();
         var cards = GsCardButtons();
         var id = _gsTab is { } t ? _gsFocusId.GetValueOrDefault(t) : null;
@@ -557,7 +562,7 @@ public partial class MainWindow
     {
         if (f.Tag is "gscard" && _gsTab == TvTab.Discover) { PadNavigator.SetFocus(_gsSearch!); return; }
         if (_gsFromProfile && _gsTab == TvTab.Want) { GsBackToProfile("B"); return; }
-        if (f.Tag is "gscard" && _gsBar!.Children.OfType<Button>().FirstOrDefault() is { } first) { PadNavigator.SetFocus(first); _gsScroll?.ScrollToVerticalOffset(0); return; }
+        if (f.Tag is "gscard" && _gsBar!.Children.OfType<Button>().FirstOrDefault() is { } first && !InWall(f)) { PadNavigator.SetFocus(first); _gsScroll?.ScrollToVerticalOffset(0); return; }
         var tab = TvTabButton(CurrentTvTab);
         PadNavigator.SetFocus(tab); OnTvFocus(tab);
     }

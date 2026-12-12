@@ -694,7 +694,7 @@ public partial class MainWindow
 
     /// <summary>v1.55 every picture of the set into this title's My Artwork in one action: the pool files are reused (no copies), pictures
     /// already there are skipped, and the count added is reported. The set's own framing stays with the set entries.</summary>
-    private void SaveSetToMyArtwork(WallpaperSet set, EntryViewModel vm)
+    private void SaveSetToMyArtwork(WallpaperSet set, EntryViewModel vm, Action? after = null)
     {
         int added = 0, skipped = 0, missing = 0;
         foreach (var e in set.Entries)
@@ -708,7 +708,7 @@ public partial class MainWindow
         string msg = added == 0 ? $"All {skipped} picture{(skipped == 1 ? " is" : "s are")} already in My Artwork" : $"{added} picture{(added == 1 ? "" : "s")} added to My Artwork";
         ShowTvToast(msg, ok: missing == 0, sub: $"“{set.Name}”{(skipped > 0 && added > 0 ? $" · {skipped} already there" : "")}{(missing > 0 ? $" · {missing} missing" : "")}");
         _vm.SetStatus($"{msg} for {vm.Title}.");
-        GmRefresh("saveset");
+        if (after is not null) after(); else GmRefresh("saveset"); // v1.56 also from Choose a set › its actions
     }
 
     /// <summary>The set's pictures as large thumbnails (the one on screen now is marked). A: move, frame or remove it.</summary>

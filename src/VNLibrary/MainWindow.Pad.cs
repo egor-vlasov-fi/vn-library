@@ -302,7 +302,7 @@ public partial class MainWindow : IPadHost
         if (verb == "click" && found is System.Windows.Controls.RadioButton rb) { rb.IsChecked = true; PadNavigator.SetFocus(rb); }
         else if (verb == "click" && found is System.Windows.Controls.CheckBox cb) { cb.IsChecked = cb.IsChecked != true; PadNavigator.SetFocus(cb); }
         else if (verb == "click" && found is System.Windows.Controls.Primitives.ButtonBase bb) { PadNavigator.SetFocus(bb); bb.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, bb)); }
-        else PadNavigator.SetFocus(found);
+        else { PadNavigator.SetFocus(found); if (InWall(found)) OnTvFocus(found); } // v1.56 a strip poster becomes the selection
         Log.Info($"Debug {verb}: '{name}' → focus {PadNavigator.DescribeFocus(this)}");
     }
 
@@ -372,6 +372,7 @@ public partial class MainWindow : IPadHost
         if (FrameEditorOpen) { HandleFramePad(cmd); return true; } // v1.31 artwork framing (above the viewer it came from)
         if (_tv && HandleWelcomePad(cmd)) return true;    // v1.26 welcome screen: Start (≡) starts, it doesn't open the Window menu
         if (cmd == NavCommand.Window && TvSheetOpen && SteamPickMenuImport("Menu button")) return true; // v1.53 ≡ = Import in the Steam picker
+        if (cmd == NavCommand.Window && !TvSheetOpen && ViewerOverlay.Visibility == Visibility.Visible && _viewerArtActions is not null) { OpenViewerArtActions("≡"); return true; } // v1.56 My Artwork viewer: Picture actions
         if (cmd == NavCommand.Window)
         {
             // v1.20 Menu ≡: the Window menu (minimize / maximize / exit), from anywhere but the note editor (it is typing).

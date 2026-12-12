@@ -427,6 +427,7 @@ public partial class MainWindow
             foreach (var el in new UIElement[] { TvLibraryEmpty, TvNoResults, TvFilterBar, TvCollectionHead, TvWantPage, TvWantEmpty, TvContinueScroll, TvContinueEmpty, TvLibraryScroll, TvLibCarousel })
                 el.Visibility = Visibility.Collapsed;
         }
+        RefreshWall(); // v1.56 the Wallpaper view (it hides the page's own grid while it shows)
         LayoutTvQueue(); // v1.27 Play Next poster row
         UpdateTvTabs();  // v1.27 five tabs
         // v1.29: while Details rests on top, the page under it stays hidden from focus (it rises again when Details closes).
@@ -512,6 +513,7 @@ public partial class MainWindow
     private void OnTvFocus(FrameworkElement? f)
     {
         if (f is null || !_tv) return;
+        if (InWall(f)) { WallFocused(f, "focus"); QueueTvHints(); return; } // v1.56 the Wallpaper view's strip
         if (f.DataContext is EntryViewModel vm && f.Tag is string part && (TvRecentList.IsAncestorOf(f) || TvLibraryList.IsAncestorOf(f)))
         {
             _tvFocus = (vm.Id, part);
@@ -545,6 +547,7 @@ public partial class MainWindow
         // v1.35 a focus request queued for a page that Discover has since replaced (welcome → Library, then the Discover tab at once)
         // would put focus on a hidden cover under Discover: dropped.
         if (_tv && DiscoverOpen) { Log.Info($"TV Mode: focus on {_tvPage} ({part}) dropped: Discover is open"); return false; }
+        if (_tv && WallOn && WallFocusFor(vm, part)) return true; // v1.56 the Wallpaper view: the strip's poster
         if (_tvPage == LibraryPage.WantToRead) return FocusWantCard(null); // v1.23: the selected saved work (or Discover when empty)
         if (_tvPage == LibraryPage.Continue && part.StartsWith('q') && _vm.PlayNext.Count > 0)
             return FocusQueue(vm?.Id, part); // v1.18 a Play Next row
@@ -584,6 +587,7 @@ public partial class MainWindow
     /// <summary>Scroll just enough to show the whole Continue row (or the cover with its caption) plus room for the outline.</summary>
     private void TvReveal(FrameworkElement el)
     {
+        if (InWall(el) || InWallActions(el)) return; // v1.56 the strip keeps its own poster in view
         if (TvWantPanelScroll.IsAncestorOf(el)) { TvPanelReveal(TvWantPanelScroll, TvWantPanelContent, el, ReferenceEquals(el, TvWantPrimary)); return; }
         Dispatcher.BeginInvoke(() =>
         {
@@ -755,6 +759,7 @@ public partial class MainWindow
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inHeader = f is not null && TvHeader.IsAncestorOf(f) && f.IsVisible; // v1.27: the header is the same on every tab
         // v1.44.1 Details over these tabs (opened from My Profile) gets the input, not the tab page under it
+        if (!inHeader && !TvDetailsOpen && WallPad(f, cmd)) { QueueTvHints(); return true; } // v1.56 the Wallpaper view (strip, Continue actions, Down from the toolbar)
         if (TvCollectionsOpen && !inHeader && !TvDetailsOpen) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
         if (DiscoverOpen && !inHeader && !TvDetailsOpen) { HandleTvDiscoverPad(cmd); return true; }       // v1.27 Discover tab
         if (GsPageShown && !inHeader && !TvDetailsOpen) { HandleGsPagePad(cmd); return true; }           // v1.45 Want to play / Discover games
@@ -770,6 +775,7 @@ public partial class MainWindow
                 case NavCommand.Details when _tvReadMore: SetTvReadMore(false, "Y"); break;
                 case NavCommand.Details when TvSynopsisAvailable: _tvReadOpener = inPanel ? f : null; SetTvReadMore(true, "Y"); break;
                 case NavCommand.Details: break;
+                case NavCommand.Menu when inPanel && f!.Tag is "dshot" && f.DataContext is TvShot { ArtPath: not null } artShot && TvDetails.DataContext is EntryViewModel artVm: OpenTvArtFrame(artVm, artShot); break; // v1.56 My Artwork: its picture actions
                 case NavCommand.Menu when inPanel && f!.Tag is "dshot": OpenTvShotSheet(f); break; // v1.25 picture actions on its thumbnail
                 case NavCommand.Menu when _tvReadMore: break;
                 case NavCommand.Menu: OpenTvGameMenu(inPanel && f!.Tag is "dplay" or "dmore" or "dnote" or "dstatus" or "dclose" ? f : TvDetailsPlay); break;
@@ -877,9 +883,9 @@ public partial class MainWindow
         if (f.Tag is "cover" or "allgames" or "noresultsclear" && _tvPage == LibraryPage.Library && (_vm.ActiveCollectionId is not null || _tvColSub)) { OpenTvCollectionsPage(_vm.ActiveCollectionId, "B in a collection"); return; }
         // v1.29: B in opened Play Next closes it (focus on its entry); with nothing played yet the entry is all there is
         if (TvQueueSection.IsAncestorOf(f) && _tvPage == LibraryPage.Continue) { SetTvQueueOpen(false, "B", focus: true); return; }
-        if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle") { FocusTvGame(null, _tvRecent.Count > 0 ? "rcover" : "qposter"); return; }
+        if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle" or "qview") { FocusTvGame(null, _tvRecent.Count > 0 ? "rcover" : "qposter"); return; }
         if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort" or "libview" or "gsadd" or "gssteam") { FocusTvGame(null, "cover"); return; }
-        if (f.Tag is "wsort") { FocusWantCard(null); return; } // v1.36
+        if (f.Tag is "wsort" or "wview") { FocusWantCard(null); return; } // v1.36 (v1.56 View)
         if (ReferenceEquals(f, TvShelfSwitch) || ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvProfileButton) || IsTvTabButton(f))
         {
             LeaveTvHeader("B"); // v1.30: never back onto a header button
@@ -975,6 +981,8 @@ public partial class MainWindow
     // ---------- Artwork ----------
 
     /// <summary>The focused game's artwork behind TV Mode: wide art fills the screen; a cover or no art gives its colours as a gradient.</summary>
+    private Brush? _tvArtLastGradient;
+
     private void UpdateTvArt()
     {
         if (!_tv) return;
@@ -983,7 +991,8 @@ public partial class MainWindow
         if (ShowTvDiscoverArt(v)) return; // v1.33 Discover: the focused suggestion's own backdrop
         if (ShowTvFocusArt(v)) return; // v1.50 Game Shelf Want to play / Discover: the focused poster's art
         var wantArt = WantArtSubject(); // v1.23: on Want to read, the focused saved work's cached wide art (or the theme)
-        var entry = _tvPage == LibraryPage.WantToRead ? null : _vm.Selected?.Model;
+        var entry = WallPage == "Collections" ? _wallArtEntry?.Model : _tvPage == LibraryPage.WantToRead ? null : _vm.Selected?.Model; // v1.56 a collection tile: its member's wallpaper
+        if (entry is null && wantArt is null) { RestoreLastTitleArt($"{CurrentTvTab} has no title selected"); return; } // v1.56 keep the last title's wallpaper
         NoteRotationSubject(entry?.Id); // v1.52 wallpaper rotation: a new title may change picture on open, and gets its own timer
         var effect = _tvArtEffect is { } te && te.Id == entry?.Id ? te.Effect : (RotationEffect?)null; _tvArtEffect = null;
         var paths = S.Paths; var shots = S.Screenshots;
@@ -1012,7 +1021,7 @@ public partial class MainWindow
             ApplyTvDim(); // v1.53 one dimming layer (the v1.21 footer backing is gone; the footer has its own)
             SetTvContrastTint(bmp is null && choice is null ? null : m);
             if (ui) Log.Info($"TV Mode: backdrop for '{entry?.Title}' shows game UI at the bottom (artwork unchanged; dimming {(WallpaperDimOn ? "on" : "off")})");
-            TvArtGradient.Background = new LinearGradientBrush(new GradientStopCollection
+            TvArtGradient.Background = _tvArtLastGradient = new LinearGradientBrush(new GradientStopCollection
             {
                 new(ThemeService.Map(Darken(l)), 0), new(ThemeService.Map(Darken(m)), 0.55), new(ThemeService.Map(Darken(r)), 1),
             }, 0);

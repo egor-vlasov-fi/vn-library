@@ -1670,7 +1670,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>One picture in the viewer: a VNDB screenshot (via the screenshot cache) or a personal file.</summary>
-    private sealed record ViewerItem(VndbImage? Vndb, PersonalShot? Personal);
+    private sealed record ViewerItem(VndbImage? Vndb, PersonalShot? Personal, string? File = null, string? Label = null); // v1.56 File: a My Artwork picture
     private List<ViewerItem> _viewerItems = new();
     private int _viewerIndex, _viewerVersion;
     private IInputElement? _focusBeforeOverlay;
@@ -1722,6 +1722,12 @@ public partial class MainWindow : Window
             var thumbPath = shot.Thumbnail is { } tu ? S.Screenshots.TryGet(tu) : null;
             ViewerImage.Source = thumbPath is null ? null : Art.Load(thumbPath, 480);
         }
+        else if (item.File is { } artFile)
+        {
+            ViewerCaption.Text = $"{counter}   ·   My Artwork   ·   {item.Label}";
+            ViewerImage.Source = null;
+            _ = artFile;
+        }
         else
         {
             var p = item.Personal!;
@@ -1735,8 +1741,9 @@ public partial class MainWindow : Window
                 var path = await S.Screenshots.GetAsync(sh.Url);
                 return path is null ? null : Art.Load(path, Math.Min(decode, sh.Width));
             }
-            var full = Art.Load(item.Personal!.Path, 0); // native size: the capture's own resolution
-            return full is { PixelWidth: > 0 } && full.PixelWidth > decode ? Art.Load(item.Personal.Path, decode) : full;
+            string local = item.File ?? item.Personal!.Path; // v1.56 My Artwork: the kept file itself
+            var full = Art.Load(local, 0); // native size: the capture's own resolution
+            return full is { PixelWidth: > 0 } && full.PixelWidth > decode ? Art.Load(local, decode) : full;
         }).ContinueWith(t =>
         {
             if (v != _viewerVersion || ViewerOverlay.Visibility != Visibility.Visible) return;
@@ -1747,6 +1754,7 @@ public partial class MainWindow : Window
             }
             ViewerImage.Source = t.Result;
             ViewerLoading.Visibility = Visibility.Collapsed;
+            if (item.File is { } af && Art.PixelSize(af) is { } apx) ViewerCaption.Text = $"{counter}   ·   {apx.Width}×{apx.Height}   ·   My Artwork   ·   {item.Label}";
             if (item.Personal is { } pp)
             {
                 var (w, h) = Art.PixelSize(pp.Path) ?? (t.Result.PixelWidth, t.Result.PixelHeight);
@@ -1824,6 +1832,7 @@ public partial class MainWindow : Window
         ViewerOverlay.Visibility = Visibility.Collapsed;
         ++_viewerVersion;
         ViewerImage.Source = null;
+        if (wasViewer && _viewerArtClose is { } artBack) { int at = _viewerIndex; EndArtViewer(); artBack(at); return; } // v1.56 My Artwork: back to its frame
         // v1.24: Technical details opened from the TV game menu: back to that menu row.
         if (wasDetails && _tvOverlayReturn is { } back && _tv) { _tvOverlayReturn = null; back(); return; }
         _tvOverlayReturn = null;

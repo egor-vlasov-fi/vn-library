@@ -49,7 +49,13 @@ public partial class MainWindow
         /// <summary>v1.44.1 an already decoded picture (a library cover in memory) instead of <see cref="Thumb"/>.</summary>
         public ImageSource? ThumbImage { get; init; }
         public SheetThumb ThumbShape { get; init; } = SheetThumb.Wide;
+        /// <summary>v1.56 a second action on the row: Right on the controller / keyboard, or a click on its chevron (A keeps <see cref="Choose"/>).</summary>
+        public Action? Side { get; init; }
+        public string SideName { get; init; } = "Actions";
     }
+
+    /// <summary>v1.56 the rows' side actions (Right / the chevron).</summary>
+    private readonly Dictionary<Button, (Action Run, string Name)> _sheetSide = new();
 
     private enum SheetThumb { Wide, Poster, Round }
 
@@ -89,6 +95,7 @@ public partial class MainWindow
         TvSheetSubtitle.Visibility = subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvSheetRows.Children.Clear();
         _tvSheetShortcuts.Clear();
+        _sheetSide.Clear();
         _sheetLabels.Clear();
         _sheetRowKeys.Clear();
         TvSheetScroll.ScrollToTop();
@@ -161,7 +168,7 @@ public partial class MainWindow
             if (hintColumn && r.Note is { Length: > 0 } hint && !cols.Stacked)
             {
                 var ht = new TextBlock { Text = hint, FontSize = 22, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Right, HorizontalAlignment = HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 0, 1), Foreground = (Brush)FindResource("T_FFEADFD9") };
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, r.Side is null ? 0 : 52, 1), Foreground = (Brush)FindResource("T_FFEADFD9") }; // v1.56 room for the side chevron
                 Grid.SetColumn(ht, 2);
                 grid.Children.Add(ht);
                 right.HorizontalAlignment = HorizontalAlignment.Right;
@@ -205,7 +212,16 @@ public partial class MainWindow
                     },
                 });
             }
-            if (r.Opens)
+            if (r.Side is { } side)
+            {
+                // v1.56 the chevron is its own target: a click there opens the row's actions (the row's own click is not raised)
+                var chev = new Border { Background = Brushes.Transparent, Padding = new Thickness(14, 6, 6, 6), Margin = new Thickness(r.Saved ? 6 : 0, 0, -6, 0), Cursor = Cursors.Hand, ToolTip = r.SideName,
+                    Child = new TextBlock { Text = "\uE76C", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 22, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC") } };
+                System.Windows.Automation.AutomationProperties.SetName(chev, $"{r.SideName}: {r.Label}");
+                chev.PreviewMouseLeftButtonDown += (_, e) => { e.Handled = true; Log.Info($"TV sheet '{_tvSheetName}': chevron → {r.SideName} of '{r.Label}'"); side(); };
+                right.Children.Add(chev);
+            }
+            else if (r.Opens)
                 right.Children.Add(new TextBlock { Text = "\uE76C", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 20, Margin = new Thickness(r.Saved ? 14 : 0, 2, 0, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("MutedBrush") });
             Grid.SetColumn(right, 2);
             grid.Children.Add(right);
@@ -218,6 +234,7 @@ public partial class MainWindow
             var fullLabel = r.Label;
             _sheetLabels[row] = (label, fullLabel);
             if (r.Key is { } rowKey) _sheetRowKeys[row] = rowKey;
+            if (r.Side is { } sideRun) _sheetSide[row] = (sideRun, r.SideName);
             row.GotFocus += (_, _) => ShowSheetFullName(label, fullLabel); // logical focus too (an inactive window)
             row.LostFocus += (_, _) => ShowSheetFullName(null, null);
             row.MouseEnter += (_, _) => ShowSheetFullName(label, fullLabel);
@@ -427,6 +444,11 @@ public partial class MainWindow
                 PadNavigator.SetFocus(rows[next]);
                 if (next == 0) TvSheetScroll.ScrollToTop(); // v1.22: a group heading above the first row comes back into view
                 break;
+            case NavCommand.Right when i >= 0 && _sheetSide.TryGetValue(rows[i], out var sideAct): // v1.56 the row's actions
+                Log.Info($"TV sheet '{_tvSheetName}': Right → {sideAct.Name} of '{System.Windows.Automation.AutomationProperties.GetName(rows[i])}'");
+                Cue(UiCue.Confirm, "sheet row actions");
+                sideAct.Run();
+                break;
             case NavCommand.Accept:
                 if (i >= 0) PadNavigator.Activate(rows[i]);
                 else if (rows.Count > 0) PadNavigator.SetFocus(rows[0]);
@@ -465,7 +487,8 @@ public partial class MainWindow
             case Key.Down: HandleTvSheetPad(NavCommand.Down); return true;
             case Key.Enter or Key.Space: HandleTvSheetPad(NavCommand.Accept); return true;
             case Key.Escape or Key.Back: HandleTvSheetPad(NavCommand.Back); return true; // v1.22: Esc on a sub-page = back
-            case Key.Tab or Key.Left or Key.Right: return true; // focus stays in the sheet
+            case Key.Right: HandleTvSheetPad(NavCommand.Right); return true; // v1.56 a row's actions
+            case Key.Tab or Key.Left: return true; // focus stays in the sheet
         }
         return false;
     }

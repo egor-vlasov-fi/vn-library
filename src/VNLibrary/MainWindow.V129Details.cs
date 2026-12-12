@@ -189,6 +189,7 @@ public partial class MainWindow
         };
         // v1.44.1 Details opened from My Profile while Discover or My Collections was the tab: that page leaves with the rest (it
         // drew under Details and took its input before)
+        if (_wallHost is not null) parts = [.. parts, _wallHost]; // v1.56 the Wallpaper view's strip leaves with the page
         return _tvDetailsTabUnder is { } tab ? [.. parts, tab] : parts;
     }
 
@@ -875,7 +876,7 @@ public partial class MainWindow
     {
         if ((sender as FrameworkElement)?.DataContext is not TvShot shot || TvDetails.DataContext is not EntryViewModel vm) return;
         _tvStripFocus = shot.Index;
-        if (shot.ArtPath is not null) { OpenTvArtFrame(vm, shot); return; } // v1.54 My Artwork: its actions (open, background, rotation, poster, remove)
+        if (shot.ArtPath is not null) { OpenTvArtViewer(vm, shot.Index, sender as IInputElement); return; } // v1.56 My Artwork: the full-screen viewer (≡ / X: its actions)
         _tvViewerFromStrip = shot.Personal;
         OpenTvViewer(vm, shot.Index, shot.Personal, sender as IInputElement);
     }

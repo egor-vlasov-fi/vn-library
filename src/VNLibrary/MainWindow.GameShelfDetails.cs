@@ -676,7 +676,7 @@ public partial class MainWindow
             var b = new Button { Style = (Style)FindResource("TvRailCard"), Tag = "gdshot", Width = 200, Height = 112, Margin = new Thickness(0, 0, GdThumbGap, 0), Content = face, DataContext = idx };
             AutomationProperties.SetName(b, _gdSrc == ShotSource.Art ? $"My Artwork {i + 1} of {n}" : _gdSrc == ShotSource.Mine ? $"My screenshot {i + 1} of {n}" : $"Screenshot {i + 1} of {n}");
             // the mouse: a click picks it, a second click opens it; the controller: focus picks it, A opens it (My Artwork: its actions)
-            b.Click += (_, _) => { SelectGdShot(idx, focus: true); if (_gdSrc == ShotSource.Art) OpenGdArtItem(idx); else OpenGdBig(idx, "thumbnail"); };
+            b.Click += (_, _) => { SelectGdShot(idx, focus: true); if (_gdSrc == ShotSource.Art) OpenGdArtViewer(idx); else OpenGdBig(idx, "thumbnail"); }; // v1.56 My Artwork: the full-screen viewer
             b.GotFocus += (_, _) => { if (_gdShotIdx != idx) SelectGdShot(idx, focus: false); RevealGdThumb(b); QueueTvHints(); };
             _gdShots.Children.Add(b);
             LoadGdShot(_gdShotFiles[i], 480, (bmp, edges) => { img.Source = bmp; fill.Background = EdgeFill(edges); });
