@@ -56,8 +56,14 @@
     }
     function card(i) {
       const meta = [i.status, fmtPlay(i.playMinutes)].filter(Boolean).join(' · ') || (i.year ? String(i.year) : '');
-      const img = i.cover ? h('img', { src: i.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })
-        : h('div', { class: 'lib-ph', text: i.coverHidden ? 'Cover hidden' : i.title });
+      // v1.58 a cover that can't load (a guessed store address, an expired link) becomes the same clean title tile as a missing one
+      const ph = () => h('div', { class: 'lib-ph' }, h('span', { text: i.title }), i.coverHidden ? h('small', { text: 'Cover hidden' }) : null);
+      let img;
+      if (i.cover) {
+        img = h('img', { src: i.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', decoding: 'async' });
+        img.addEventListener('load', () => img.classList.add('ok'));
+        img.addEventListener('error', () => { const box = img.parentNode; img.remove(); if (box) box.prepend(ph()); });
+      } else img = ph();
       const open = () => {
         if (i.shelf !== 'games' && i.vnId) V().openDetails(i.vnId, 'library', { id: i.vnId, title: i.title, cover: i.cover });
         else if (i.shelf === 'games' && i.gameId && V().gOpenDetails) { V().go('search'); V().gOpenDetails(i.gameId, 'search', { id: i.gameId, title: i.title, cover: i.cover }); }
@@ -93,16 +99,68 @@
     prompt(what, text);
   }
 
+  async function copyCode(text, btn) {
+    const label = btn.querySelector('.pair-copied');
+    let ok = false;
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); ok = true; } } catch (_) { ok = false; }
+    if (!ok) {
+      // older Telegram clients: a selected hidden field and the legacy copy command
+      try { const t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0'; document.body.append(t); t.select(); ok = document.execCommand('copy'); t.remove(); } catch (_) { ok = false; }
+    }
+    if (ok) { L.copied = text; if (label) label.textContent = 'Copied'; btn.classList.add('copied'); V().haptic('success'); V().toast('Pairing code copied'); }
+    else { L.copyFail = text; if (label) label.textContent = 'Couldn\'t copy · select the code'; V().toast('Copying isn\'t allowed here. Select the code and copy it.'); }
+  }
+
   function section(title, ...kids) {
     const { h } = V();
     return h('section', { class: 'acct-sec' }, h('h2', { text: title }), kids);
   }
 
+  /** v1.58 the Telegram user (name, photo) when the client shares it; the account's name otherwise. */
+  function tgUser() {
+    try { const u = V().tg && V().tg.initDataUnsafe && V().tg.initDataUnsafe.user; return u || null; } catch (_) { return null; }
+  }
+
+  function avatar(name) {
+    const { h } = V();
+    const u = tgUser();
+    const letters = String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+    const box = h('div', { class: 'acct-avatar', 'aria-hidden': 'true' }, h('span', { text: letters }));
+    if (u && typeof u.photo_url === 'string' && /^https:\/\//.test(u.photo_url)) {
+      const im = h('img', { src: u.photo_url, alt: '', referrerpolicy: 'no-referrer' });
+      im.addEventListener('load', () => box.classList.add('has-photo'));
+      im.addEventListener('error', () => im.remove());
+      box.append(im);
+    }
+    return box;
+  }
+
+  /** v1.58 compact numbers from the library the PC already shared (nothing new is asked of the PC). */
+  function stats() {
+    const lib = L.lib;
+    if (!lib || !lib.synced) return null;
+    const vn = lib.items.filter((i) => (i.shelf || 'vn') === 'vn').length, games = lib.items.filter((i) => i.shelf === 'games').length;
+    const min = lib.items.reduce((s, i) => s + (i.playMinutes || 0), 0);
+    return [vn ? `${vn} visual novel${vn === 1 ? '' : 's'}` : null, games ? `${games} game${games === 1 ? '' : 's'}` : null, min ? `${Math.round(min / 60)} h played` : null]
+      .filter(Boolean).join(' · ');
+  }
+
   function renderAccount() {
     const { h, fill, $, ago } = V();
     const me = L.me;
-    $('acct-sub').textContent = `${me.name} · ${me.owner ? 'owner' : 'invited'}`;
+    const u = tgUser();
+    const display = (u && [u.first_name, u.last_name].filter(Boolean).join(' ')) || me.name;
+    $('acct-sub').textContent = me.owner ? 'Owner of this VN Library' : 'Invited member';
+    if (!L.lib) { V().api('library').then((lib) => { L.lib = lib; if (document.body.contains($('acct-body'))) renderAccount(); }, () => { }); }
     const kids = [];
+    const devs = me.devices || [];
+    // the owner's main PC uses the service's connection code (not a paired device): its shared library shows that it is connected
+    const paired = devs.length > 0 || !!me.librarySynced;
+    const st = stats();
+    kids.push(h('section', { class: 'acct-head' }, avatar(display),
+      h('div', { class: 'acct-who' }, h('div', { class: 'acct-name', text: display }),
+        h('div', { class: 'acct-role', text: `${me.owner ? 'Owner' : 'Member'}${me.name && me.name !== display ? ` · ${me.name}` : ''}` }),
+        st ? h('div', { class: 'acct-stats', text: st }) : null)));
     // pairing a PC
     const pairBox = h('div', { class: 'pair' });
     function drawPair() {
@@ -114,8 +172,13 @@
       }
       const left = Math.max(0, Math.round((Date.parse(p.expiresUtc) - Date.now()) / 1000));
       if (!left) { L.pairing = null; drawPair(); return; }
+      // v1.58 tap the code itself to copy it ("Copied" only after the clipboard accepted it)
+      const codeBtn = h('button', { type: 'button', class: 'pair-code', 'aria-label': `Pairing code ${p.display.split('').join(' ')}. Tap to copy` }, h('span', { text: p.display }),
+        h('small', { class: 'pair-copied', text: L.copied === p.display ? 'Copied' : L.copyFail === p.display ? 'Couldn\'t copy · select the code' : 'Tap to copy' }));
+      if (L.copied === p.display) codeBtn.classList.add('copied');
+      codeBtn.addEventListener('click', () => copyCode(p.display, codeBtn));
       fill(pairBox,
-        h('div', { class: 'pair-code', text: p.display, 'aria-label': `Pairing code ${p.display.split('').join(' ')}` }),
+        codeBtn,
         h('p', { class: 'pair-exp', text: `Works once · expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` }),
         h('ol', { class: 'pair-steps' },
           h('li', { text: 'On your PC open VN Library, then TV Mode › Settings › Add from phone.' }),
@@ -134,14 +197,25 @@
       } catch (e) { V().toast(e.message); }
     }
     drawPair();
-    kids.push(section('Connect a PC', pairBox));
-    // paired PCs
-    const devs = me.devices || [];
-    kids.push(section('Your PCs', devs.length ? h('div', { class: 'list' }, devs.map((d) => h('div', { class: 'row' },
-      h('div', { class: 'txt' }, h('div', { class: 't', text: d.device || 'PC' }), h('div', { class: 'm', text: `Paired ${ago(d.createdUtc)}${d.lastUsedUtc ? ` · last sync ${ago(d.lastUsedUtc)}` : ''}` })),
-      h('button', { type: 'button', class: 'btn quiet small', text: 'Remove', onclick: () => confirmThen(`Remove “${d.device}”? That PC stops syncing until it is paired again.`, async () => { await V().api(`devices/${d.id}/revoke`, { method: 'POST', body: {} }); loadAccount(); }) })))) :
-      h('p', { class: 'muted', text: me.owner ? 'Your main PC uses the connection code from the service setup (not listed here). PCs paired with a code appear here.' : 'No PC paired yet.' })));
-    kids.push(section('Library', h('p', { class: 'muted', text: me.librarySynced ? `Shared by your PC ${ago(me.libraryReceivedUtc)}.` : 'Not shared by a PC yet.' })));
+    // v1.58 paired: the PCs and their last sync first, a smaller "Add another PC"; not paired: connecting a PC is the main action
+    const pcRows = devs.map((d) => h('div', { class: 'row pc-row' },
+      h('div', { class: 'pc-dot ok', 'aria-hidden': 'true' }),
+      h('div', { class: 'txt' }, h('div', { class: 't', text: d.device || 'PC' }),
+        h('div', { class: 'm', text: `Paired${d.lastUsedUtc ? ` · last sync ${ago(d.lastUsedUtc)}` : ` ${ago(d.createdUtc)} · not synced yet`}` })),
+      h('button', { type: 'button', class: 'btn quiet small', text: 'Remove', onclick: () => confirmThen(`Remove “${d.device}”? That PC stops syncing until it is paired again.`, async () => { await V().api(`devices/${d.id}/revoke`, { method: 'POST', body: {} }); loadAccount(); }) })));
+    if (me.librarySynced && !devs.length) pcRows.push(h('div', { class: 'row pc-row' }, h('div', { class: 'pc-dot ok', 'aria-hidden': 'true' }),
+      h('div', { class: 'txt' }, h('div', { class: 't', text: 'Main PC' }), h('div', { class: 'm', text: `Connected with the service code · last shared ${ago(me.libraryReceivedUtc)}` }))));
+    if (paired) {
+      kids.push(section('Your PCs', h('div', { class: 'list' }, pcRows),
+        me.librarySynced ? h('p', { class: 'muted small', text: `Library shared ${ago(me.libraryReceivedUtc)}.` }) : null));
+      const addBox = h('div', { class: 'add-pc' });
+      const open = () => { fill(addBox, h('h2', { text: 'Add another PC' }), pairBox); };
+      if (L.pairing) open();
+      else fill(addBox, h('button', { type: 'button', class: 'btn quiet add-pc-btn', text: '＋ Add another PC', onclick: () => { open(); } }));
+      kids.push(h('section', { class: 'acct-sec compact' }, addBox));
+    } else {
+      kids.push(section('Connect a PC', pairBox));
+    }
     if (me.owner) kids.push(ownerSection());
     fill($('acct-body'), kids);
   }
