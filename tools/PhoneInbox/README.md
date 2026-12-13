@@ -198,6 +198,49 @@ minutes after a change, then every 12 s; never while hidden or when nothing wait
 parts are redrawn in place: the details action area, the Queue list and badge, the shelf. An open card or gallery is not
 replaced and scroll positions stay. Returning to the app, switching tabs and every tap check at once.
 
+## Friends: several libraries on one service (v1.57)
+
+One deployment serves several people. Each has their own queue, Want to read / Want to play, library and collections; nobody sees or
+changes anyone else's. Nothing to set per friend: no Railway variable changes, no Telegram ids to type.
+
+**How it works.** The owner is the Telegram account in `TELEGRAM_ALLOWED_USER_ID` (unchanged). Each account has its own SQLite file:
+the owner keeps the existing `/data/vnl-inbox.sqlite3`, friends get `/data/accounts/<n>.sqlite3`, and the registry is
+`/data/accounts.sqlite3`. A request's account always comes from a verified credential: a launcher's token (the owner's
+`VNL_API_TOKEN`, or a paired PC's own token, stored only as a SHA-256 hash) or Telegram's signed Mini App initData. Ids in a request
+(item numbers, titles, op ids) are looked up inside that account's own file only.
+
+**Invite a friend (owner).** Mini App › Account (person icon, top right) › **Create invitation** › Share in Telegram. The link
+(`https://t.me/<bot>?start=inv_…`) works **once**, expires after **72 hours**, and can be cancelled in the same list until it is used.
+The friend opens it, taps **Accept invitation**, and the Mini App creates their account (checked with Telegram's signature; a link
+someone else already used, an expired or a cancelled one is refused). The owner can **Remove access** later (their data stays on the
+volume; their PCs stop syncing). There is no open sign-up: without an invitation the bot ignores a stranger and the Mini App says it
+is private.
+
+**Pair a PC (anyone).** Mini App › Account › **Make a pairing code** shows an 8-character code (e.g. `K7QM-4TZP`), valid **once** for
+**10 minutes**. On the PC: VN Library › TV Settings › Add from phone › **Pair with code**. If VN Library doesn't know the service
+address it asks for it (type `https://<service> K7QM-4TZP`), or use **Copy full code for the PC** (`vnlpair1:…`) with Paste connection
+code. Wrong codes are rate-limited (12 per address per 10 minutes). Paired PCs are listed under Account › Your PCs (Remove revokes one).
+
+**Offline and retries.** Adds from the phone wait on the service until that account's PC syncs; they show as *Waiting for PC* and turn
+*Saved* only after that PC acknowledged them. Retried requests (same opId) and repeated taps never queue twice; a lost acknowledgement
+is repeated by the PC on its next sync without importing twice.
+
+**Library page.** VN Library 1.57+ uploads, after each sync, the titles of both shelves (title, VNDB / store id, edition, status,
+favourite, play time, last played, year), a public cover address (VNDB / Steam / IGDB only) and collection names with their members.
+Executables, paths, saves, screenshots and your own artwork files never leave the PC.
+
+### Deploying the multi-account version (Railway)
+
+* **No new variables are required.** Optional: `VNL_PUBLIC_URL` (already used; with it, or `RAILWAY_PUBLIC_DOMAIN`, the Mini App also
+  shows the full pairing code with the address). Existing variables keep their meaning.
+* **Storage**: the same volume at `/data`. New files appear beside the queue: `accounts.sqlite3` (+ `-wal`/`-shm`) and `accounts/`.
+* **Migration**: automatic and in place on the first start: the registry is created and the existing queue file is registered as the
+  owner's account. Nothing is copied, renamed or rewritten; the owner's PC keeps working with its existing connection code.
+  Before deploying, take a volume backup (Railway › service › Volume › Backups › Back up now).
+* **Rollback**: redeploy the previous commit. The older version ignores `accounts.sqlite3` and `accounts/`, so the owner's queue
+  works exactly as before; friends can't sign in until the new version is back (their data stays on the volume).
+* **Bot**: the menu button for a friend's chat is set when they accept the invitation. One poller per bot token, as before.
+
 ## Run it on this PC (local test)
 
 ```powershell
