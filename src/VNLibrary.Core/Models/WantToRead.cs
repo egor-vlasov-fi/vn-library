@@ -368,4 +368,7 @@ public static class WantPage
 
     /// <summary>Screenshots that may be the page's wide artwork: the library's automatic-backdrop rule (suitable, near-safe, wide).</summary>
     public static IEnumerable<VndbImage> ArtCandidates(WantToReadItem item) => ScreenshotPicker.HeroCandidates(item.Screenshots);
+
+    /// <summary>v1.58 smaller landscape screenshots for the TV backdrop when no wide one exists (<see cref="ScreenshotPicker.FallbackCandidates"/>).</summary>
+    public static IEnumerable<VndbImage> ArtFallbacks(WantToReadItem item) => ScreenshotPicker.FallbackCandidates(item.Screenshots);
 }

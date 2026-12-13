@@ -249,8 +249,8 @@ public partial class MainWindow
         // v1.34 the rail's own position ("7 / 12"), at the right of its heading; a linked work says what it is instead
         TvDdCount.Text = _ddTrail.Count > 0 ? $"{DdTrailLabel} of {_ddTrail.Peek().Title}" : $"{_ddIndex + 1} / {_ddList.Count}";
         AutomationProperties.SetName(TvDdCount, _ddTrail.Count > 0 ? TvDdCount.Text : $"{(_ddWant ? "Saved title" : "Suggestion")} {_ddIndex + 1} of {_ddList.Count}");
-        TvDdCrumb.Text = (_ddWant ? "WANT TO READ  /  DETAILS" : "DISCOVER  /  DETAILS") + (_ddTrail.Count > 0 ? $"  /  {DdTrailLabel.ToUpperInvariant()}" : "");
-        TvDdRailHead.Text = _ddTrail.Count > 0 ? DdTrailLabel : _ddWant ? "Want to read" : "Suggestions";
+        TvDdCrumb.Text = (_ddWant ? "WANT TO READ  /  DETAILS" : _seriesReturnId is not null && _ddTrail.Count == 0 ? "SERIES  /  DETAILS" : "DISCOVER  /  DETAILS") /* v1.58 the route that opened it */ + (_ddTrail.Count > 0 ? $"  /  {DdTrailLabel.ToUpperInvariant()}" : "");
+        TvDdRailHead.Text = _ddTrail.Count > 0 ? DdTrailLabel : _ddWant ? "Want to read" : _seriesReturnId is not null ? "Series part" : _ddStandalone ? "Title" : "Suggestions"; // v1.58 a part opened from Series is not a suggestion
         TvDdTitle.Text = r.Title;
         TvDdTags.Text = r.Reason;
         TvDdSynopsis.Text = "Getting the synopsis from VNDB…";
@@ -1037,7 +1037,7 @@ public partial class MainWindow
         else if (f is Button b && (TvDdActions.IsAncestorOf(b) || TvDdLinks.IsAncestorOf(b)))
             yield return ("A", "Enter", System.Windows.Automation.AutomationProperties.GetHelpText(b) is { Length: > 0 } h ? h : System.Windows.Automation.AutomationProperties.GetName(b), () => HandleTvDdPad(NavCommand.Accept));
         if (DdSynopsisAvailable && tag != "ddmore") yield return ("Y", "I", "Read more", () => HandleTvDdPad(NavCommand.Details));
-        yield return ("B", "Esc", _ddTrail.Count > 0 ? $"Back to {_ddTrail.Peek().Title}" : _ddWant ? "Back to Want to read" : "Back to Discover", () => HandleTvDdPad(NavCommand.Back));
+        yield return ("B", "Esc", DdBackText, () => HandleTvDdPad(NavCommand.Back));
     }
 
     private bool TvDdKey(KeyEventArgs e)

@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -37,9 +37,9 @@ public partial class MainWindow
         TvDdPosterHost.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (!on) { TvDdPosterImg.Source = TvDdPosterSoft.Source = null; return; }
         double layoutH = 1080 / Math.Max(0.5, S.Settings.TvUiScale);
-        double h = layoutH >= 1000 ? 225 : 186;
+        var (pw, h) = DetailsPoster.Want(layoutH); // v1.49 a little larger (was 150×225 / 124×186)
         TvDdPosterHost.Height = h;
-        TvDdPosterHost.Width = Math.Round(h * Wishlist.PosterAspect);
+        TvDdPosterHost.Width = pw;
         TvDdPosterHost.Margin = new Thickness(0, 6, layoutH >= 1000 ? 28 : 22, 0);
         var cover = r!.Cover;
         var item = Wishlist.Get(r.Result.Vn.Id);
@@ -184,8 +184,7 @@ public partial class MainWindow
         if (sel is not null && _vm.Selected != sel && _tvLibrary.Contains(sel)) _vm.Selected = sel; // the same title stays selected
         if (LibCarousel)
         {
-            RebuildLibCarousel(); // keeps the selected title by identity and updates "3 / 12"
-            if (sel is not null && _tvLibrary.IndexOf(sel) is int ci and >= 0 && ci != LibCar.Index) { LibCar.Index = ci; LibCar.Place(animate: false); UpdateLibCarouselInfo(); }
+            if (sel is not null) LibCarouselFocusTarget(sel);
         }
         else if (sel is not null) Dispatcher.BeginInvoke(() => { if (TvPart(TvLibraryList, sel, "cover") is { } g) TvReveal(g); }, DispatcherPriority.Loaded);
         Cue(UiCue.Confirm, "library sort");

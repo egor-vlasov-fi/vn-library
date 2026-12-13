@@ -30,6 +30,8 @@ public partial class MainWindow
     private string _steamViewNote = "";
     private DateTime? _steamOwnedFetched;
     private int _steamViewVer;
+    private CancellationTokenSource? _steamRefresh;
+    private SteamShelfMode _steamRefreshMode;
     private bool _steamViewBusy;
     private Button? _gsSteamButton;
 
@@ -69,9 +71,9 @@ public partial class MainWindow
             : mode == SteamShelfMode.Owned ? $"{owned} more, not installed" : "Installed + the rest of the account";
         var rows = new List<SheetRow>
         {
-            new(null, false, "Off", mode == SteamShelfMode.Off, "Steam games off", () => SetSteamMode(SteamShelfMode.Off, "sheet")) { Glyph = "", Key = "off", SavedText = "Showing", Note = "Only saved cards" },
-            new(null, false, "Installed", mode == SteamShelfMode.Installed, "Installed Steam games", () => SetSteamMode(SteamShelfMode.Installed, "sheet")) { Glyph = "", Key = "installed", SavedText = "Showing", Note = mode == SteamShelfMode.Installed ? $"{inst} shown" : "Play through Steam" },
-            new(null, false, "All owned", mode == SteamShelfMode.Owned, "All owned Steam games", () => SetSteamMode(SteamShelfMode.Owned, "sheet")) { Glyph = "", Key = "owned", SavedText = "Showing", Note = ownedNote },
+            new(null, false, "Off", mode == SteamShelfMode.Off, "Steam games off", () => SetSteamMode(SteamShelfMode.Off, "sheet")) { Glyph = "", Key = "off", SavedText = "Selected", Note = "Only saved cards" },
+            new(null, false, "Installed", mode == SteamShelfMode.Installed, "Installed Steam games", () => SetSteamMode(SteamShelfMode.Installed, "sheet")) { Glyph = "", Key = "installed", SavedText = "Selected", Note = mode == SteamShelfMode.Installed ? $"{inst} shown" : "Play through Steam" },
+            new(null, false, "All owned", mode == SteamShelfMode.Owned, "All owned Steam games", () => SetSteamMode(SteamShelfMode.Owned, "sheet")) { Glyph = "", Key = "owned", SavedText = "Selected", Note = ownedNote },
             new(null, false, SteamOwned.HasKey ? "Change Steam Web API key…" : "Enter Steam Web API key…", false, "Steam Web API key", () => AskSteamKey(anchor)) { Glyph = "", Key = "key", Note = "Kept on this PC only" },
         };
         if (mode != SteamShelfMode.Off) rows.Add(new(null, false, "Refresh Steam games", false, "Refresh Steam games", () => _ = ApplySteamViewAsync("Refresh")) { Glyph = "", Key = "refresh" });
@@ -101,16 +103,47 @@ public partial class MainWindow
                 if (SteamMode != SteamShelfMode.Owned) SetSteamMode(SteamShelfMode.Owned, "key entered"); else _ = ApplySteamViewAsync("key entered");
             }
             catch (ArgumentException ex) { _vm.SetStatus(ex.Message, error: true); Log.Info("Steam account: the text entered isn't a Web API key"); }
-        }, () => { if (anchor.IsVisible) PadNavigator.SetFocus(anchor); }, maxLength: 64, freeText: true);
+        }, () => { if (anchor.IsVisible) PadNavigator.SetFocus(anchor); Log.Info("Steam account: key entry cancelled"); }, maxLength: 64, freeText: true, secret: true,
+           note: (SteamOwned.HasKey ? "A key is saved on this PC; it isn't shown. Entering a new one replaces it. " : "")
+                 + "Copy your key from steamcommunity.com/dev/apikey, then press Paste (or Ctrl+V). Done saves it; B or Esc cancels."); // v1.50
     }
 
     /// <summary>Scans (and for All owned, asks Steam), then shows the result: cards added, updated or taken away in place.</summary>
     private async Task ApplySteamViewAsync(string why)
     {
+        var requested = SteamMode;
+        if (_steamRefresh is not null && _steamRefreshMode == requested && why is not ("key entered" or "key forgotten")) return;
+        _steamRefresh?.Cancel();
+        var refresh = new CancellationTokenSource();
+        _steamRefresh = refresh;
+        _steamRefreshMode = requested;
+        try { await RefreshSteamViewAsync(why, refresh.Token); }
+        catch (OperationCanceledException) when (refresh.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (_steamRefresh == refresh) _vm.SetStatus("Steam games could not be refreshed.", error: true);
+            Log.Warn($"Steam refresh failed ({ex.GetType().Name})");
+        }
+        finally
+        {
+            if (_steamRefresh == refresh)
+            {
+                _steamRefresh = null;
+                _steamViewBusy = false;
+                UpdateSteamButton();
+            }
+            refresh.Dispose();
+        }
+    }
+
+    private async Task RefreshSteamViewAsync(string why, CancellationToken token)
+    {
         int ver = ++_steamViewVer;
         var mode = SteamMode;
         _steamViewBusy = mode != SteamShelfMode.Off; UpdateSteamButton();
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        var probe = StartSteamViewProbe(sw);
+        using var probeCancellation = probe is null ? default : token.Register(() => Dispatcher.BeginInvoke(probe.Stop));
         List<SteamApp> installed = new();
         SteamOwnedList? owned = null;
         var state = SteamOwnedState.Ok;
@@ -125,18 +158,39 @@ public partial class MainWindow
                 var r = debugInstalled is { Length: > 0 } d ? d : S.DetectSteamRoot();
                 var apps = r is null ? new List<SteamApp>() : SteamLibraryScanner.Scan(r).Apps.ToList();
                 SteamOwnedList? o = null; var st = SteamOwnedState.Ok; bool fr = false;
-                if (mode == SteamShelfMode.Owned) (o, st, fr) = await svc.RefreshAsync(SteamOwnedService.AccountId(r)).ConfigureAwait(false);
+                if (mode == SteamShelfMode.Owned)
+                    (o, st, fr) = await svc.RefreshAsync(SteamOwnedService.AccountId(r), token).ConfigureAwait(false);
                 return (apps, o, st, fr, r);
             });
         }
-        if (ver != _steamViewVer) return;
-        _steamViewBusy = false;
+        var fetchMs = sw.ElapsedMilliseconds;
+        if (ver != _steamViewVer || token.IsCancellationRequested) { probe?.Stop(); return; }
         _steamOwnedState = mode == SteamShelfMode.Owned ? state : SteamOwnedState.Ok;
         _steamOwnedFetched = owned?.FetchedUtc;
         var vnApps = VnModels.Where(e => e.SteamAppId is int).Select(e => e.SteamAppId!.Value).ToList();
         var savedVms = GameVms.Where(v => !_steamView.ContainsKey(v.Id)).ToList();
-        var result = SteamShelfView.Build(mode, installed, owned?.Games, savedVms.Select(v => v.Model), _gdoc.Meta, vnApps, _gdoc.Want, id => S.Games.ReadInfo(id));
-        ApplySteamViewResult(result, root);
+        // Snapshot the identity fields before reading cached catalog metadata on the worker.
+        var saved = savedVms.Select(v => new LibraryEntry { Id = v.Id, SteamAppId = v.Model.SteamAppId }).ToArray();
+        var meta = _gdoc.Meta.Select(m => new GameEntryMeta { EntryId = m.EntryId, AlsoIds = m.AllIds().ToList() }).ToArray();
+        var want = _gdoc.Want.Select(w => new GameWantItem { Id = w.Id }).ToArray();
+        var catalog = S.Games;
+        var wantInfo = new Dictionary<string, GameInfo?>();
+        var result = mode == SteamShelfMode.Off ? new SteamShelfResult() : await Task.Run(() =>
+            SteamShelfView.Build(mode, installed, owned?.Games, saved, meta, vnApps, want, id =>
+            {
+                if (!wantInfo.TryGetValue(id, out var info)) wantInfo[id] = info = catalog.ReadInfo(id);
+                return info;
+            }));
+        if (ver != _steamViewVer || token.IsCancellationRequested) { probe?.Stop(); return; }
+        // Cards can be saved or linked while Steam is responding.
+        var coveredNow = GameVms.Where(v => !_steamView.ContainsKey(v.Id)).Select(v => v.Model.SteamAppId).OfType<int>().ToHashSet();
+        foreach (var m in _gdoc.Meta)
+            foreach (var id in m.AllIds())
+                if (id.StartsWith("steam:", StringComparison.Ordinal) && int.TryParse(id.AsSpan(6), out int app)) coveredNow.Add(app);
+        result.Shown.RemoveAll(g => coveredNow.Contains(g.AppId));
+        var mergeMs = sw.ElapsedMilliseconds - fetchMs;
+        ApplySteamViewResult(result, root, wantInfo);
+        FinishSteamViewProbe(probe, sw, fetchMs, mergeMs);
         _steamViewNote = mode switch
         {
             SteamShelfMode.Off => "",
@@ -149,31 +203,31 @@ public partial class MainWindow
             + $"; shown {result.Shown.Count} (installed {result.Shown.Count(g => g.Installed)}), covered by saved cards [{string.Join(",", result.CoveredBySaved.Order())}], VN Library {result.InVnLibrary.Count}"
             + $", Want to play linked [{string.Join(", ", result.Shown.Where(g => g.WantId is not null).Select(g => $"{g.AppId}→{g.WantId}"))}]");
         if (mode == SteamShelfMode.Owned && state != SteamOwnedState.Ok && why.StartsWith("mode", StringComparison.Ordinal)) _vm.SetStatus(SteamOwnedService.Explain(state));
-        UpdateSteamButton();
-        if (TvSheetOpen && _tvSheetName == "steam view" && _tvSheetAnchor is { } a) OpenSteamViewSheet(a, SteamShelfView.Setting(mode).ToLowerInvariant());
     }
 
-    private void ApplySteamViewResult(SteamShelfResult result, string? root)
+    private void ApplySteamViewResult(SteamShelfResult result, string? root, Dictionary<string, GameInfo?> wantInfo)
     {
         var want = result.Shown.ToDictionary(g => g.EntryId);
         var list = GamesActive ? null : _shelfGames;
-        IEnumerable<EntryViewModel> current = GamesActive ? _vm.Entries.ToList() : _shelfGames.ToList();
+        var current = GamesActive ? _vm.Entries.ToList() : _shelfGames.ToList();
+        var known = current.ToDictionary(v => v.Id);
         int removed = 0, added = 0;
         foreach (var vm in current.Where(v => _steamView.ContainsKey(v.Id) && !want.ContainsKey(v.Id)).ToList())
         {
-            if (list is null) _vm.Entries.Remove(vm); else list.Remove(vm);
+            current.Remove(vm);
             _steamView.Remove(vm.Id); _steamViewMeta.Remove(vm.Id); _queue.Remove(vm.Id);
+            CancelSteamCover(vm);
             removed++;
         }
-        var have = current.Select(v => v.Id).ToHashSet();
+
         foreach (var g in result.Shown)
         {
             var meta = new GameEntryMeta { EntryId = g.EntryId, CatalogId = g.WantId ?? $"steam:{g.AppId}", CatalogTitle = g.Name, AlsoIds = [$"steam:{g.AppId}"] };
-            if (g.WantId is { } wid && S.Games.ReadInfo(wid) is { } wi) { meta.Year = wi.Year; meta.CatalogTitle = wi.Title; }
+            if (g.WantId is { } wid && wantInfo.GetValueOrDefault(wid) is { } wi) { meta.Year = wi.Year; meta.CatalogTitle = wi.Title; }
             _steamViewMeta[g.EntryId] = meta;
-            if (have.Contains(g.EntryId))
+            if (known.TryGetValue(g.EntryId, out var u))
             {
-                if (_steamView.TryGetValue(g.EntryId, out var old) && old.Installed != g.Installed && current.FirstOrDefault(v => v.Id == g.EntryId) is { } u)
+                if (_steamView.TryGetValue(g.EntryId, out var old) && old.Installed != g.Installed)
                 {
                     u.Model.SteamInstallDir = g.InstallPath; u.Model.SteamLibraryPath = g.LibraryPath; u.Refresh();
                 }
@@ -186,51 +240,130 @@ public partial class MainWindow
                 Id = g.EntryId, Title = g.Name, ImportedTitle = g.Name, Edition = "Steam", Source = EntrySource.Steam, SteamAppId = g.AppId,
                 SteamInstallDir = g.InstallPath, SteamLibraryPath = g.LibraryPath, RemapperEnabled = false,
             };
-            var wantItem = g.WantId is { } w ? GameWant(w) : null;
-            string? cover = root is not null ? SteamArtwork.FindCached(root, g.AppId).Cover : null;
-            cover ??= wantItem?.CoverFile is { } wc && S.Paths.ResolveArt(wc) is { } wp && File.Exists(wp) ? wp : null;
-            cover ??= CachedCoverFile($"steam:{g.AppId}") is { } cc ? S.Paths.ResolveArt(cc) : null;
-            entry.CoverFile = cover;
-            var vm = new EntryViewModel(entry);
-            if (list is null) _vm.Entries.Add(vm); else list.Add(vm);
+            var vm = new EntryViewModel(entry, deferArtwork: true);
+            current.Add(vm);
             added++;
-            if (cover is null) QueueSteamCover(vm, g.AppId);
         }
-        if (added > 0 || removed > 0) RefreshTvLists("Steam games");
+        _steamArtworkRoot = root;
+        if (added > 0 || removed > 0)
+        {
+            if (list is null) _vm.Entries.ReplaceAll(current);
+            else { list.Clear(); list.AddRange(current); }
+        }
         if (_vm.Selected is null || !_vm.Entries.Contains(_vm.Selected)) _vm.Selected = _vm.View.Cast<EntryViewModel>().FirstOrDefault();
-        if (GsPageShown) RebuildGsKeepFocus();
+        if (_vm.Selected is { } selected) RequestSteamCover(selected);
+        if (GsPageShown && (added > 0 || removed > 0) && !GsDetailsOpen) RebuildGsKeepFocus();
         Log.Info($"Game Shelf: Steam view cards +{added} −{removed}; {_steamView.Count} shown (nothing saved to games.json)");
     }
 
+    private DispatcherTimer? StartSteamViewProbe(System.Diagnostics.Stopwatch clock)
+    {
+        if (DebugEnv("VNLIBRARY_DEBUG_STEAM_TIMING") != "1") return null;
+        long last = clock.ElapsedMilliseconds;
+        long max = 0;
+        var timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(10) };
+        timer.Tick += (_, _) =>
+        {
+            long now = clock.ElapsedMilliseconds;
+            max = Math.Max(max, now - last);
+            last = now;
+            timer.Tag = max;
+        };
+        timer.Start();
+        return timer;
+    }
+
+    private void FinishSteamViewProbe(DispatcherTimer? timer, System.Diagnostics.Stopwatch clock, long fetchMs, long mergeMs)
+    {
+        if (timer is null) return;
+        long commit = clock.ElapsedMilliseconds;
+        Dispatcher.BeginInvoke(() =>
+        {
+            timer.Stop();
+            Log.Info($"Steam timing: scan/fetch/parse {fetchMs} ms; merge {mergeMs} ms; collection {commit - fetchMs - mergeMs} ms; total through layout {clock.ElapsedMilliseconds} ms; max input dispatcher interval {timer.Tag ?? 0} ms");
+        }, DispatcherPriority.ApplicationIdle);
+    }
+
+    private string? _steamArtworkRoot;
+    private readonly Dictionary<EntryViewModel, CancellationTokenSource> _steamCoverJobs = new();
     private readonly SemaphoreSlim _steamCoverGate = new(3);
 
-    /// <summary>A card without Steam's cached art gets Steam's library capsule (600×900) into the game cache, three at a time.</summary>
-    private void QueueSteamCover(EntryViewModel vm, int appId)
+    private void SteamCardArtworkAvailable(object sender, RoutedEventArgs e)
     {
+        if (sender is FrameworkElement { DataContext: EntryViewModel vm }) RequestSteamCover(vm);
+    }
+
+    private void SteamCardArtworkUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: EntryViewModel vm } && !ReferenceEquals(_vm.Selected, vm))
+            CancelSteamCover(vm);
+    }
+
+    private void CancelSteamCover(EntryViewModel vm)
+    {
+        if (_steamCoverJobs.Remove(vm, out var job)) job.Cancel();
+    }
+
+    private void RequestSteamCover(EntryViewModel vm)
+    {
+        if (SteamViewGame(vm.Id) is not { } game || vm.Model.CoverFile is not null || _steamCoverJobs.ContainsKey(vm)) return;
+        var job = new CancellationTokenSource();
+        _steamCoverJobs.Add(vm, job);
+        _ = LoadSteamCoverAsync(vm, game, job);
+    }
+
+    /// <summary>A card without Steam's cached art gets Steam's library capsule (600×900) into the game cache, three at a time.</summary>
+    private async Task LoadSteamCoverAsync(EntryViewModel vm, SteamShelfGame game, CancellationTokenSource job)
+    {
+        int appId = game.AppId;
+        var root = _steamArtworkRoot;
+        var wantCover = game.WantId is { } id ? S.Paths.ResolveArt(GameWant(id)?.CoverFile) : null;
         var dir = S.Games.CacheDir($"steam:{appId}");
         var file = Path.Combine(dir, "cover.jpg");
         var catalog = S.Catalog;
-        _ = Task.Run(async () =>
+        var token = job.Token;
+        bool fixture = DebugEnv("VNLIBRARY_DEBUG_STEAM_API") is { Length: > 0 };
+        bool timing = DebugEnv("VNLIBRARY_DEBUG_STEAM_TIMING") == "1";
+        try
         {
-            await _steamCoverGate.WaitAsync().ConfigureAwait(false);
-            try
+            var art = await Task.Run(async () =>
             {
-                if (File.Exists(file)) return file;
-                Directory.CreateDirectory(dir);
-                var url = $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg";
-                return await catalog.DownloadFileAsync(url, file).ConfigureAwait(false) ? file : null;
+                await _steamCoverGate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    if (root is not null && SteamArtwork.FindCached(root, appId).Cover is { } cached) return cached;
+                    if (wantCover is not null && File.Exists(wantCover)) return wantCover;
+                    if (File.Exists(file)) return file;
+                    if (fixture) return null;
+                    Directory.CreateDirectory(dir);
+                    return await DownloadSteamCapsuleAsync(catalog, appId, file, token).ConfigureAwait(false) ? file : null; // v1.53
+                }
+                finally { _steamCoverGate.Release(); }
+            });
+            if (art is not null && !job.IsCancellationRequested)
+            {
+                vm.Model.CoverFile = art;
+                vm.RefreshArtwork();
             }
-            finally { _steamCoverGate.Release(); }
-        }).ContinueWith(t =>
+            if (timing) Log.Info($"Steam artwork: AppID {appId} {(art is null ? "no local art" : "cover loaded")}");
+        }
+        catch (OperationCanceledException) when (job.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (t.IsCompletedSuccessfully && t.Result is { } f && _steamView.ContainsKey(vm.Id)) { vm.Model.CoverFile = f; vm.Refresh(); }
-        }, TaskScheduler.FromCurrentSynchronizationContext());
+            Log.Warn($"Steam artwork: AppID {appId} ({ex.GetType().Name})");
+        }
+        finally
+        {
+            if (_steamCoverJobs.GetValueOrDefault(vm) == job) _steamCoverJobs.Remove(vm);
+            job.Dispose();
+        }
     }
 
     /// <summary>Keep on Game Shelf: the view card becomes a saved card (same id; its AppID then covers it on every refresh).</summary>
     private void KeepSteamViewGame(EntryViewModel vm, string how)
     {
         if (!_steamView.Remove(vm.Id, out var g)) return;
+        vm.Model.SteamOwnershipLinked = true;
         if (_steamViewMeta.Remove(vm.Id, out var meta)) { _gdoc.Meta.RemoveAll(m => m.EntryId == vm.Id); _gdoc.Meta.Add(meta); }
         if (g.WantId is { } w && GameWant(w) is { } item) item.EntryId = vm.Id;
         SaveGameShelf($"kept Steam {g.AppId}");

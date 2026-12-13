@@ -203,6 +203,16 @@ public interface IInboxApi
 
     /// <summary>v1.42 between syncs: how many adds and removals wait (cheap). Null when unknown.</summary>
     Task<(int Open, int Changes)?> WaitingAsync(CancellationToken ct) => Task.FromResult<(int, int)?>(null);
+
+    /// <summary>v1.57: replaces the service's copy of the library and collections (titles, ids, status, play time, public cover
+    /// addresses: no paths or files). False when the service is older (nothing to do then).</summary>
+    Task<bool> PutLibraryAsync(JsonObject snapshot, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>v1.58 the cover thumbnails the last <see cref="PutLibraryAsync"/> said the service doesn't have (by content hash).</summary>
+    IReadOnlyList<string> MissingCovers => [];
+
+    /// <summary>v1.58 uploads cover thumbnails (small JPEGs named by their hash); the count the service stored.</summary>
+    Task<int> PutCoversAsync(IReadOnlyList<(string Hash, byte[] Data)> covers, CancellationToken ct) => Task.FromResult(0);
 }
 
 /// <summary>
@@ -273,6 +283,28 @@ public sealed class InboxHttpApi : IInboxApi, IDisposable
         if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotImplemented) return false;
         Ensure(r);
         return true;
+    }
+
+    public async Task<bool> PutLibraryAsync(JsonObject snapshot, CancellationToken ct)
+    {
+        using var r = await _http.PutAsync("v1/library", new StringContent(snapshot.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotImplemented) return false; // before 1.57
+        Ensure(r);
+        // v1.58 the thumbnails it still needs (a 1.57 service sends none)
+        try { MissingCovers = (JsonNode.Parse(await r.Content.ReadAsStringAsync(ct))?["missingCovers"] as JsonArray ?? []).Select(x => (string?)x).OfType<string>().ToList(); }
+        catch (System.Text.Json.JsonException) { MissingCovers = []; }
+        return true;
+    }
+
+    public IReadOnlyList<string> MissingCovers { get; private set; } = [];
+
+    public async Task<int> PutCoversAsync(IReadOnlyList<(string Hash, byte[] Data)> covers, CancellationToken ct)
+    {
+        var arr = new JsonArray(covers.Select(c => (JsonNode)new JsonObject { ["hash"] = c.Hash, ["data"] = Convert.ToBase64String(c.Data) }).ToArray());
+        using var r = await _http.PutAsync("v1/covers", new StringContent(new JsonObject { ["covers"] = arr }.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotImplemented) return 0; // before 1.58
+        Ensure(r);
+        return (int?)JsonNode.Parse(await r.Content.ReadAsStringAsync(ct))?["stored"] ?? 0;
     }
 
     public async Task<List<InboxChange>?> PendingChangesAsync(CancellationToken ct)

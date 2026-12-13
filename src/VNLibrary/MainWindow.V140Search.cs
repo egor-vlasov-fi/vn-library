@@ -54,7 +54,9 @@ public partial class MainWindow
         if (!TvWantToolbar.IsLoaded) return;
         TvWantSortCount.Visibility = Visibility.Visible;
         TvWantToolbar.UpdateLayout();
-        double avail = TvWantScroll.ActualWidth > 0 ? TvWantScroll.ActualWidth - TvWantToolbar.Margin.Left : TvWantToolbar.ActualWidth;
+        // v1.58 the toolbar's own room: the whole page in the Wallpaper view (it spans the hidden panel's column), else the poster column
+        double avail = Grid.GetColumnSpan(TvWantToolbar) > 1 && TvWantPage.ActualWidth > 0 ? TvWantPage.ActualWidth - TvWantToolbar.Margin.Left
+            : TvWantScroll.ActualWidth > 0 ? TvWantScroll.ActualWidth - TvWantToolbar.Margin.Left : TvWantToolbar.ActualWidth;
         double used = TvWantToolbar.Children.OfType<FrameworkElement>().Where(c => c.IsVisible).Sum(c => c.ActualWidth + c.Margin.Left + c.Margin.Right);
         if (used > avail) TvWantSortCount.Visibility = Visibility.Collapsed;
     }
@@ -103,7 +105,7 @@ public partial class MainWindow
     private bool WantToolbarMove(FrameworkElement f, NavCommand cmd)
     {
         if (!TvWantToolbar.IsAncestorOf(f)) return false;
-        var row = new FrameworkElement[] { TvWantSortButton, TvWantSearchBox, TvWantSearchClear, TvWantVndbSearch, TvWantPhone }.Where(x => x.IsVisible).ToList();
+        var row = new FrameworkElement[] { TvWantSortButton, TvWantViewButton, TvWantSearchBox, TvWantSearchClear, TvWantVndbSearch, TvWantPhone }.Where(x => x.IsVisible).ToList();
         int at = row.IndexOf(f);
         switch (cmd)
         {

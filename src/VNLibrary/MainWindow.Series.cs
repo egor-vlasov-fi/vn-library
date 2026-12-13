@@ -156,6 +156,7 @@ public partial class MainWindow
         if (!SeriesOpen) return;
         _seriesVer++;
         _seriesRoot!.Visibility = Visibility.Collapsed;
+        MinCoverClosed("Series"); // v1.58.1
         _seriesRows!.Children.Clear();
         _seriesCards.Clear();
         _seriesCoverAsked.Clear();
@@ -220,10 +221,11 @@ public partial class MainWindow
         if (_seriesRoot is not null) return;
         var host = (Grid)TvDdPage.Parent;
         _seriesRoot = new Grid { Visibility = Visibility.Collapsed };
-        Grid.SetRowSpan(_seriesRoot, 2);
+        Grid.SetRowSpan(_seriesRoot, 3);
         AutomationProperties.SetName(_seriesRoot, "Series shelf");
         var back = new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x08, 0x09)), Tag = "seriesback" };
         _seriesRoot.Children.Add(back);
+        _seriesRoot.Children.Add(_vnSeriesBackdrop = NewSeriesBackdrop("VN Series")); // v1.50 the focused part's art (Lighting no longer hides it)
         // a soft wash of the focused cover behind the rows (two layers that cross-fade); never over the text column's contrast
         _seriesGlowA = new Image { Stretch = Stretch.UniformToFill, Opacity = 0, IsHitTestVisible = false };
         _seriesGlowB = new Image { Stretch = Stretch.UniformToFill, Opacity = 0, IsHitTestVisible = false };
@@ -233,8 +235,8 @@ public partial class MainWindow
             g.Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 60, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance };
             _seriesRoot.Children.Add(g);
         }
-        _seriesRoot.Children.Add(new Border { Tag = "seriesshade", IsHitTestVisible = false, Background = new LinearGradientBrush(Color.FromArgb(0xE6, 0x0B, 0x08, 0x09), Color.FromArgb(0xB8, 0x0B, 0x08, 0x09), 90) });
-        var card = new Grid { Margin = new Thickness(72, 26, 72, 110) }; // v1.38.1 (was 34; small cards 164×246 → 148×222): two rows fit at Default
+        var shade = SeriesShade(); shade.Tag = "seriesshade"; _seriesRoot.Children.Add(shade); // v1.50 lighter: the art shows on the right
+        var card = new Grid { Margin = new Thickness(72, 26, 72, 204) }; // v1.38.1 (was 34; small cards 164×246 → 148×222): two rows fit at Default
         card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         card.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -250,10 +252,11 @@ public partial class MainWindow
         Grid.SetRow(head, 1); card.Children.Add(head);
         // v1.39 the sections are side-by-side columns (heading above its cards) on one horizontal strip; it scrolls sideways
         // (and, only when a UI size leaves too little height, vertically) so the focused card is always whole in view.
-        var scroll = _seriesScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false, Margin = new Thickness(-24, 0, -24, 0) };
-        _seriesRows = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 14, 24, 16) };
+        var scroll = _seriesScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false, Margin = new Thickness(-40, 0, -40, 0) };
+        _seriesRows = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(48, 14, 40, 16) }; // v1.50 room for the first card's ring
         scroll.Content = _seriesRows;
         Grid.SetRow(scroll, 2); card.Children.Add(scroll);
+        EnsureSeriesOverflow(card); // v1.52 "N more" markers, a position track and mouse drag
         _seriesRoot.Children.Add(card);
         // v1.38.1 directly above the Details page and BELOW everything declared after it (the choice sheet, viewer, keyboard…):
         // appended last, the shelf covered a part's choices sheet, which then took A/B unseen ("A Choose / B Close", no Details).
@@ -335,7 +338,7 @@ public partial class MainWindow
                 item.Children.Add(info);
                 SetSeriesBadge(b, p.Current ? "Current" : owned ? "In library" : demoOnly ? "Demo" : saved ? "Saved" : null);
                 b.Click += (_, _) => OpenSeriesPartSheet(p, b);
-                b.GotFocus += (_, _) => { _seriesFocusId = p.Id; RevealSeriesPart(b, label, item); SeriesGlow(row.Cover); QueueTvHints(); };
+                b.GotFocus += (_, _) => { _seriesFocusId = p.Id; RevealSeriesPart(b, label, item); SeriesBackdropFollow(p.Id, row); QueueTvHints(); };
                 line.Children.Add(item);
                 if (arrows && i < r.Parts.Count - 1)
                 {
@@ -351,6 +354,7 @@ public partial class MainWindow
             _seriesRows.Children.Add(column);
         }
         Dispatcher.BeginInvoke(() => { if (SeriesOpen && !TvSheetOpen) FocusSeriesPart(keep); }, DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(UpdateSeriesOverflow, DispatcherPriority.ContextIdle); // v1.52
     }
 
     private ScrollViewer? _seriesScroll;
@@ -372,8 +376,10 @@ public partial class MainWindow
             double left = b.TranslatePoint(new Point(0, 0), _seriesRows).X + m.Left - ring;
             double right = b.TranslatePoint(new Point(b.ActualWidth, 0), _seriesRows).X + m.Left + ring;
             double vw = sv.ViewportWidth, ax = sv.HorizontalOffset, tx = ax;
-            if (right <= vw) tx = 0;
-            else if (right > ax + vw) tx = right - vw;
+            // v1.52 a peek of the next card (when there is one), so a long strip always shows that it goes on
+            double peek = ReferenceEquals(SeriesButtons().LastOrDefault(), b) ? 0 : Math.Min(SeriesW * 0.35, Math.Max(0, vw - (right - left)) / 2);
+            if (right + peek <= vw) tx = 0;
+            else if (right + peek > ax + vw) tx = right + peek - vw;
             if (left < tx) tx = Math.Max(0, left);
             if (Math.Abs(tx - ax) > 0.5) sv.ScrollToHorizontalOffset(tx);
             // vertical: the column heading down to the caption
@@ -552,6 +558,7 @@ public partial class MainWindow
         if (p.Current && string.Equals(p.Id, _seriesId, StringComparison.OrdinalIgnoreCase)) { CloseSeries("current part's Details"); return; }
         var row = SeriesCard(p);
         _seriesReturnId = p.Id;
+        _seriesReturnOffset = _seriesScroll?.HorizontalOffset; // v1.52 the strip comes back exactly where it was
         _seriesRoot!.Visibility = Visibility.Collapsed; // kept as it is: B returns here
         Log.Info($"Series: Details of {p.Id} '{p.Title}' ({(TvDdOpen ? "from Details" : "from the library's Details")})");
         var node = SeriesKnown().GetValueOrDefault(p.Id); // v1.38.2 the cover URL too, so Save in this Details stores it (as the sheet's Save does)
@@ -581,6 +588,9 @@ public partial class MainWindow
         _seriesFocusId = id;
         _seriesRoot.Visibility = Visibility.Visible;
         BuildSeries(SeriesBuilder.Build(_seriesId, SeriesKnown()), "from VNDB"); // states may have changed in Details (saved, linked)
+        if (_seriesReturnOffset is double back)
+            Dispatcher.BeginInvoke(() => { _seriesScroll?.ScrollToHorizontalOffset(back); UpdateSeriesOverflow(); if (DebugHooks) Log.Info($"Series: scroll restored to {back:0}"); }, DispatcherPriority.ContextIdle);
+        _seriesReturnOffset = null;
         Log.Info($"Series: back on the shelf at {id} ({how})");
         QueueTvHints();
         return true;

@@ -44,6 +44,9 @@ public partial class MainWindow
         bool first = !_tvDetailsOpenedOnce;
         _tvDetailsOpenedOnce = true;
         UpdateTvDetailsSeries(vm); // v1.38
+        LoadStoreFor(vm, "Details opened"); // v1.58.1 Steam store data (cached now, fresh in the background)
+        UpdateTvDetailsSteam(vm);
+        UpdateMyArtCounts(vm); // v1.53
         _tvDetailsFinishClose?.Invoke();
         if (TvDetailsOpen) CloseTvDetails("replaced", refocus: false, animate: false);
         _tvDetailsReturn = null; // v1.24: set again by the game menu when it opened Details
@@ -56,6 +59,7 @@ public partial class MainWindow
         ApplyTvDetailsLayout(); // v1.32 Legacy View or Gallery View (TV Mode › Details layout)
         if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm;
         TvDetails.DataContext = vm;
+        TvDetailsPosterImage.Source = vm.Cover;
         WatchTvDetails(vm);
         FillTvDetailsText(vm);
         RefreshSaves(vm, "TV Details opened"); // v1.23 Phase 5A
@@ -64,6 +68,7 @@ public partial class MainWindow
         ResetReadMoreVisuals();
         TvDetailsWide.Visibility = TvDetailsCoverHost.Visibility = Visibility.Collapsed;
         TvDetailsWide.Source = null; TvDetailsCover.Source = null;
+        if (_tvDetailsUnder is not null) _tvDetailsUnder.Source = null; _tvDetailsArtAspect = null; // v1.50
         TvDetailsArtTint.Background = new SolidColorBrush(Color.FromRgb(0x1C, 0x16, 0x19));
         PrepareTvShots(vm);
         int v = ++_tvDetailsVersion;
@@ -186,6 +191,7 @@ public partial class MainWindow
         };
         // v1.44.1 Details opened from My Profile while Discover or My Collections was the tab: that page leaves with the rest (it
         // drew under Details and took its input before)
+        if (_wallHost is not null) parts = [.. parts, _wallHost]; // v1.56 the Wallpaper view's strip leaves with the page
         return _tvDetailsTabUnder is { } tab ? [.. parts, tab] : parts;
     }
 
@@ -236,6 +242,7 @@ public partial class MainWindow
         var under = TvDetailsUnderlay(page);
         _tvDetailsClosing = true;
         ShowTvDetailsCrumb(false); // the tabs are back at once (the page is coming back)
+        MinCoverLeaving("Details"); // v1.58.1 over Minimal: no tabs, toolbar or hints bar during the exit animation
         bool finished = false;
         void Finish()
         {
@@ -260,6 +267,7 @@ public partial class MainWindow
             _tvReadMore = false;
             ResetReadMoreVisuals();
             ShowTvDetailsCrumb(false);
+            _tvHeaderRoom = 0; FitTvHeader(); // v1.53 the tabs are back: fit the header for them (the fit made in Details left it overflowing)
             UpdateTvEmptyStates();
             TvRoot.UpdateLayout();
             if (refocus && menuReturn is not null && from is { } mf && mf.Page == _tvPage)
@@ -267,6 +275,7 @@ public partial class MainWindow
                 menuReturn();
                 Log.Info($"TV Mode: details closed ({how}); back to the game menu");
             }
+            else if (refocus && from is { } && MinRestoreDetailsFocus($"details closed ({how})")) { } // v1.58.1 Minimal: its Details button
             else if (refocus && from is { } f && f.Page == _tvPage)
             {
                 FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == f.Id), f.Part);
@@ -333,11 +342,16 @@ public partial class MainWindow
     {
         double w = TvRoot.ActualWidth, h = TvRoot.ActualHeight;
         if (w <= 0 || h <= 0) return;
-        TvDetailsArtFrame.Width = w * 0.76;
+        // v1.50 wide art keeps its proportions: the frame grows to the picture's own width at full height (right-aligned), so a
+        // banner isn't cropped at the screen edge; its left part fades out under the text column instead
+        TvDetailsArtFrame.Width = Math.Clamp(_tvDetailsArtAspect is double asp ? h * asp : 0, w * 0.76, w);
         TvDetailsArtFrame.Height = h;
+        LayoutTvDetailsBand(w, h); // v1.50 very wide art (a banner): whole, across the top
         double ch = h * 0.70;
-        TvDetailsCoverFrame.Height = ch;
-        TvDetailsCoverFrame.Width = ch * 0.70;
+        var cover = TvDetailsCover.Source;
+        double aspect = cover is { Width: > 0, Height: > 0 } ? cover.Width / cover.Height : 0.70;
+        TvDetailsCoverFrame.Width = Math.Min(ch * aspect, w * 0.56);
+        TvDetailsCoverFrame.Height = TvDetailsCoverFrame.Width / aspect;
         TvDetailsCoverHost.Margin = new Thickness(0, 0, w * 0.12, h * 0.04);
         var bg = (TvRoot.TryFindResource("BgBrush") as SolidColorBrush)?.Color ?? Color.FromRgb(0x15, 0x0F, 0x11);
         var ink = Color.FromRgb((byte)(bg.R * 0.7), (byte)(bg.G * 0.7), (byte)(bg.B * 0.7)); // matte: a little darker than the theme ground
@@ -347,7 +361,8 @@ public partial class MainWindow
         try { edge = Math.Clamp(TvDetailsTop.TranslatePoint(new Point(TvDetailsTop.ActualWidth, 0), TvRoot).X / w, 0.3, 0.8); } catch (InvalidOperationException) { }
         TvDetailsLeftScrim.Background = new LinearGradientBrush(new GradientStopCollection
         {
-            new(A(0.97), 0), new(A(0.93), edge * 0.72), new(A(0.80), edge), new(A(0.34), Math.Min(1, edge + 0.13)), new(A(0), Math.Min(1, edge + 0.28)),
+            // v1.50 a broader, smoother fade (no flat block ending abruptly)
+            new(A(0.96), 0), new(A(0.90), edge * 0.70), new(A(0.76), edge), new(A(0.48), Math.Min(1, edge + 0.12)), new(A(0.20), Math.Min(1, edge + 0.26)), new(A(0), Math.Min(1, edge + 0.40)),
         }, new Point(0, 0), new Point(1, 0));
         double stripTop = h * 0.66;
         if (!_tvGallery) try { stripTop = TvDetailsShotsSection.TranslatePoint(new Point(), TvRoot).Y; } catch (InvalidOperationException) { }
@@ -375,22 +390,42 @@ public partial class MainWindow
             int native = choice.Path is not null && Art.PixelSize(choice.Path) is { } px ? px.Width : 0;
             int decode = (int)Math.Min(3840, frameW);
             if (native > 0) decode = Math.Min(decode, native);
-            BitmapSource? wide = choice.Display == HeroDisplay.Wide && choice.Path is not null ? LoadCached(choice.Path, decode) : null;
+            // v1.50 a screenshot (or a picture with game UI / text) is decoded smaller and mildly blurred: a background, not a
+            // picture to read; the gallery's own frames stay sharp. Everything else keeps its full detail.
+            // a custom background smaller than a wallpaper is usually a game screenshot set as background (Tsui no Sora Remake): soft too
+            bool shot = choice.Kind == HeroArtKind.Screenshot || (choice.Kind == HeroArtKind.Background && native is > 0 and < 2400);
+            bool ui = choice.Display == HeroDisplay.Wide && choice.Path is not null && (shot || choice.Kind == HeroArtKind.Background) && Art.GameUi(choice.Path)?.HasUi == true;
+            BitmapSource? wide = choice.Display == HeroDisplay.Wide && choice.Path is not null
+                ? (shot || ui ? Art.LoadSoft(choice.Path, Math.Min(decode, 1280), ui ? 3 : 2) : LoadCached(choice.Path, decode)) : null;
+            BitmapSource? under = wide is not null ? Art.LoadSoft(choice.Path, 160, 6) : null; // fills around a picture that can't cover the frame
             string? coverPath = paths.ResolveArt(entry.EffectiveCoverFile) is { } cp && System.IO.File.Exists(cp) ? cp : null;
-            BitmapSource? cover = wide is null && coverPath is not null ? Art.LoadCover(coverPath, 900) : null;
+            BitmapSource? cover = coverPath is not null ? Art.LoadUpTo(coverPath, 900) : null;
             var colors = Palette(choice.Path ?? coverPath);
-            return (Wide: wide, Framing: choice.Framing, Cover: cover, Kind: choice.Kind, Colors: colors, Ms: sw.Elapsed.TotalMilliseconds);
+            return (Wide: wide, Framing: choice.Framing, Cover: cover, Kind: choice.Kind, Colors: colors, Ms: sw.Elapsed.TotalMilliseconds, Under: under, Soft: shot || ui, Ui: ui,
+                Aspect: choice.Size.Width > 0 && choice.Size.Height > 0 ? (double?)choice.Size.Width / choice.Size.Height : null);
         }).ContinueWith(t =>
         {
             if (t.IsFaulted) { Log.Warn($"Details art for '{vm}' failed: {t.Exception?.GetBaseException().Message}"); return; }
             if (v != _tvDetailsVersion || !TvDetailsOpen || !ReferenceEquals(TvDetails.DataContext, vm)) return; // another game by now
             var r = t.Result;
+            TvDetailsPosterImage.Source = (ImageSource?)r.Cover ?? vm.Cover;
             var (l, m, rr) = r.Colors;
             static Color Scale(Color c, double k) => Color.FromRgb((byte)(c.R * k), (byte)(c.G * k), (byte)(c.B * k));
             TvDetailsArtTint.Background = new LinearGradientBrush(new GradientStopCollection
             {
-                new(ThemeService.Map(Scale(l, 0.30)), 0), new(ThemeService.Map(Scale(m, 0.42)), 0.55), new(ThemeService.Map(Scale(rr, 0.55)), 1),
+                new(ThemeService.Map(Scale(l, 0.36)), 0), new(ThemeService.Map(Scale(m, 0.46)), 0.55), new(ThemeService.Map(Scale(rr, 0.55)), 1), // v1.50 the image's own colours behind the text
             }, 0);
+            // v1.50 explicit framing keeps the 76 % frame; automatic wide art (not a 4:3 screenshot) takes its own width
+            // v1.52 a chosen wallpaper covers the page with its own framing (Fill or Fit, zoom, position), as in the Library scene and the preview
+            bool customBg = r.Kind == HeroArtKind.Background;
+            _tvDetailsWholeWallpaper = customBg;
+            TvDetailsWide.ForceFit = customBg && r.Framing?.Fit is ArtFit.Fit or ArtFit.Extend ? null : ArtFit.Fill;
+            TvDetailsWide.MaxUpscale = customBg ? 0 : 3.2; TvDetailsWide.MaxOverflow = customBg ? 0 : 2.2;
+            TvDetailsWide.SoftEdges = customBg;
+            TvDetailsWide.BlendExposedEdges = false;
+            _tvDetailsArtAspect = r.Wide is not null && r.Framing is null && r.Kind != HeroArtKind.Screenshot ? r.Aspect : null;
+            EnsureTvDetailsUnder();
+            _tvDetailsUnder!.Source = r.Under;
             LayoutTvDetailsBackdrop(); // the theme may follow this game's artwork: the matte gradients take its ground colour
             if (r.Wide is not null)
             {
@@ -402,9 +437,10 @@ public partial class MainWindow
             {
                 TvDetailsCover.Source = (ImageSource?)r.Cover ?? vm.Cover;
                 TvDetailsCoverHost.Visibility = Visibility.Visible;
+                LayoutTvDetailsBackdrop();
             }
             if (Environment.TickCount64 > _tvDetailsSettleAt) FadeInPicture(r.Wide is not null ? TvDetailsArtFrame : TvDetailsCoverHost);
-            Log.Info($"TV Mode: details art for '{vm}': {(r.Wide is not null ? $"wide {r.Kind} {r.Wide.PixelWidth}x{r.Wide.PixelHeight}" : r.Cover is not null ? "cover (fallback, large on the right)" : "generated cover")}, decoded in {r.Ms:0} ms off the UI thread");
+            Log.Info($"TV Mode: details art for '{vm}': {(r.Wide is not null ? $"wide {r.Kind} {r.Wide.PixelWidth}x{r.Wide.PixelHeight}{(r.Soft ? $" (mildly blurred{(r.Ui ? ", game UI" : "")})" : "")}, frame {TvDetailsArtFrame.Width * VisualTreeHelperDpi():0}px{(_tvDetailsArtAspect is null ? "" : " (own proportions)")}" : r.Cover is not null ? "cover (fallback, large on the right)" : "generated cover")}, decoded in {r.Ms:0} ms off the UI thread");
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
@@ -669,6 +705,11 @@ public partial class MainWindow
         public string Label { get; } = label;
         public bool HasLabel => Label.Length > 0;
         internal bool Requested;
+        /// <summary>v1.54 a My Artwork picture (its pool file and item): never cached with the screenshots; A opens its actions.</summary>
+        internal string? ArtPath;
+        internal Guid ArtItem;
+        /// <summary>v1.49 the picture is VNDB's small thumbnail (about 136 px), standing in until the full screenshot is on this PC.</summary>
+        internal bool Standin;
         private bool _isCurrent;
         /// <summary>v1.32 Gallery View: the thumbnail shown large (an accent bar; focus is the ring).</summary>
         public bool IsCurrent { get => _isCurrent; set => Set(ref _isCurrent, value); }
@@ -683,6 +724,7 @@ public partial class MainWindow
     /// </summary>
     private void LoadTvShots(EntryViewModel vm, ShotSource source)
     {
+        if (source == ShotSource.Art) { LoadTvArtFrames(vm); return; } // v1.54 the third tab
         ++_tvShotsVersion;
         bool mine = source == ShotSource.Mine;
         var gallery = vm.Gallery.ToList();
@@ -792,37 +834,42 @@ public partial class MainWindow
         var gallery = vm.Gallery.ToList();
         var personal = vm.Personal.ToList();
         var shots = S.Screenshots;
+        int cell = TvDevicePixels(FrameW, 240, 1280); // v1.49 the cell's own pixels: decoded no wider than the file (never enlarged by the decoder)
         Task.Run(async () =>
         {
-            var pics = new List<(TvShot Frame, BitmapSource? Bmp)>();
+            var pics = new List<(TvShot Frame, BitmapSource? Bmp, bool Standin)>();
             foreach (var f in want)
             {
                 if (v != _tvShotsVersion) break;
                 BitmapSource? b = null;
+                bool standin = false;
                 try
                 {
-                    if (f.Personal) { if (f.Index < personal.Count && System.IO.File.Exists(personal[f.Index].Path)) b = Art.Load(personal[f.Index].Path, 640); }
+                    if (f.ArtPath is { } ap) b = Art.LoadUpTo(ap, cell); // v1.54 My Artwork
+                    else if (f.Personal) { if (f.Index < personal.Count && System.IO.File.Exists(personal[f.Index].Path)) b = Art.LoadUpTo(personal[f.Index].Path, cell); }
                     else if (f.Index < gallery.Count)
                     {
                         var g = gallery[f.Index];
                         string? p = shots.TryGet(g.Url);
-                        if (p is null && g.Thumbnail is { } tu) p = shots.TryGet(tu) ?? await shots.GetAsync(tu);
-                        if (p is not null && System.IO.File.Exists(p)) b = Art.Load(p, 640);
+                        // VNDB's thumbnail only stands in (the strip stays light: no full download for the strip itself); the cell
+                        // gets the full screenshot once it is on this PC (shown large, or an earlier visit)
+                        if (p is null && g.Thumbnail is { } tu) { p = shots.TryGet(tu) ?? await shots.GetAsync(tu); standin = p is not null; }
+                        if (p is not null && System.IO.File.Exists(p)) b = Art.LoadUpTo(p, cell);
                     }
                 }
                 catch (Exception ex) { Log.Warn($"Details frame {f.Index + 1} failed: {ex.Message}"); }
-                pics.Add((f, b));
+                pics.Add((f, b, standin));
             }
             return pics;
         }).ContinueWith(t =>
         {
             if (t.IsFaulted) return;
-            foreach (var (f, b) in t.Result) KeepDetailsThumb(vm.Id, f.Personal, f.Index, b); // v1.38.1 for the next open
+            foreach (var (f, b, standin) in t.Result) if (!standin && f.ArtPath is null) KeepDetailsThumb(vm.Id, f.Personal, f.Index, b); // v1.38.1 for the next open (v1.49 never a stand-in)
             if (v != _tvShotsVersion || !TvDetailsOpen || !ReferenceEquals(TvDetails.DataContext, vm)) return;
             AfterTvDetailsSettled(() =>
             {
                 if (v != _tvShotsVersion) return;
-                foreach (var (f, b) in t.Result) f.Image = b;
+                foreach (var (f, b, standin) in t.Result) { f.Image = b; f.Standin = standin && b is not null; }
                 int missing = t.Result.Count(r => r.Bmp is null);
                 if (missing > 0) Log.Info($"TV Mode: {missing} of {t.Result.Count} filmstrip pictures unavailable (offline or missing files)");
             });
@@ -833,6 +880,7 @@ public partial class MainWindow
     {
         if ((sender as FrameworkElement)?.DataContext is not TvShot shot || TvDetails.DataContext is not EntryViewModel vm) return;
         _tvStripFocus = shot.Index;
+        if (shot.ArtPath is not null) { OpenTvArtViewer(vm, shot.Index, sender as IInputElement); return; } // v1.56 My Artwork: the full-screen viewer (≡ / X: its actions)
         _tvViewerFromStrip = shot.Personal;
         OpenTvViewer(vm, shot.Index, shot.Personal, sender as IInputElement);
     }
@@ -880,7 +928,7 @@ public partial class MainWindow
         {
             PadNavigator.Collect(TvDetailsActions, null).Where(b => b.IsVisible).ToList(),
             PadNavigator.Collect(TvDetailsMinor, null).Where(b => b.IsVisible).ToList(),
-            new FrameworkElement[] { TvShotTabMine, TvShotTabVndb }.Where(b => b.IsVisible).ToList(),
+            TvShotTabs(),
         };
         bool inStrip = f.DataContext is TvShot && TvDetailsShots.IsAncestorOf(f);
         int row = inStrip ? 3 : rows.FindIndex(r => r.Contains(f));
@@ -897,6 +945,10 @@ public partial class MainWindow
                 var r0 = rows[row];
                 int k = r0.IndexOf(f) + (cmd == NavCommand.Right ? 1 : -1);
                 if (k >= 0 && k < r0.Count) target = r0[k];
+                break;
+            // v1.55 Play / Read more / Series wrap onto lines: Up / Down first move between the row's rendered lines
+            case NavCommand.Up or NavCommand.Down when row <= 1 && WrapLineMove(rows[row], f, cmd == NavCommand.Up ? -1 : 1) is { } line:
+                target = line;
                 break;
             case NavCommand.Down:
                 if (row == 0) target = Remembered(_tvDetailsLastMinor, rows[1]) ?? CheckedTab();
@@ -917,7 +969,7 @@ public partial class MainWindow
         QueueTvHints();
         return target;
 
-        FrameworkElement? CheckedTab() => TvShotTabMine.IsChecked == true ? TvShotTabMine : TvShotTabVndb;
+        FrameworkElement? CheckedTab() => CheckedShotTab();
         static FrameworkElement? Remembered(FrameworkElement? last, List<FrameworkElement> row) => last is not null && row.Contains(last) ? last : row.FirstOrDefault();
     }
 
@@ -955,10 +1007,11 @@ public partial class MainWindow
         bool canRead = TvSynopsisAvailable; // v1.32 Y: the full Synopsis
         string? a = (f?.Tag as string) switch
         {
-            "dplay" => "Play", "dclose" => "Close details", "dmore" => "Read more", "dshot" => _tvGallery ? "Fullscreen" : "View screenshot", "dstatus" => "Set status",
+            "dplay" => "Play", "dclose" => "Close details", "dmore" => "Read more", "dshot" => (f?.DataContext as TvShot)?.ArtPath is not null ? "Picture actions" : _tvGallery ? "Fullscreen" : "View screenshot", "dstatus" => "Set status",
             "dnote" => (TvDetails.DataContext as EntryViewModel)?.NoteActionText ?? "Note",
-            "dtabv" => TvShotTabVndb.IsChecked == true ? null : "Show VNDB screenshots",
+            "dtabv" => TvShotTabVndb.IsChecked == true ? null : "Show official screenshots",
             "dtabm" => TvShotTabMine.IsChecked == true ? null : "Show my screenshots",
+            "dtaba" => TvMyArtTab.IsChecked == true ? null : "Show My Artwork",
             "ddseries" => "Open series", // v1.38.1
             _ => null,
         };

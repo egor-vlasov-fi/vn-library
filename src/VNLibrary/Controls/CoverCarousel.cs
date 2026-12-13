@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -46,12 +46,20 @@ public sealed class CoverCarousel(Func<MotionLevel> motion, IEasingFunction ease
         foreach (var p in Items) { p.Width = Geometry.Width; p.Height = Geometry.Height; Canvas.SetTop(p, Geometry.Top); p.RenderTransformOrigin = Origin; }
     }
 
-    public void Place(bool animate)
+    /// <summary>
+    /// v1.53 the glide while a direction is held or reversed (moves under 470 ms apart: the previous glide still in flight). The full glide (460 ms at Motion Full) is
+    /// longer than the 120 ms hold-to-repeat, so each step restarted it before the last one landed and the selected cover trailed the
+    /// input by most of a cover, and kept travelling after release or a reversal. A rapid move glides in at most this long.
+    /// </summary>
+    public const int RapidGlideMs = 140;
+
+    public void Place(bool animate, bool rapid = false)
     {
         int n = Items.Count;
         if (n == 0) return;
         Index = Math.Clamp(Index, 0, n - 1);
         int ms = animate ? Motion.StripGlide(motion()) : 0;
+        if (rapid && ms > RapidGlideMs) ms = RapidGlideMs;
         var dur = TimeSpan.FromMilliseconds(ms);
         for (int i = 0; i < n; i++)
         {

@@ -148,6 +148,16 @@ public partial class MainWindow
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             };
         }
+        if (button is "▲" or "▼" or "◀" or "▶" or "◀▶" or "✛")
+        {
+            // v1.58 a D-pad direction (Minimal's Up for Browse, Left / Right for titles, framing buttons): a neutral rounded cap with the arrow
+            return new Border
+            {
+                MinWidth = 36 * scale, Height = 36 * scale, CornerRadius = new CornerRadius(9 * scale), Padding = new Thickness(6 * scale, 0, 6 * scale, 0), Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x34, 0x36)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1.5),
+                Child = new TextBlock { Text = button, FontSize = 14 * scale, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            };
+        }
         var c = button switch { "A" => XboxA, "B" => XboxB, "X" => XboxX, _ => XboxY };
         return new Border
         {
@@ -212,6 +222,46 @@ public partial class MainWindow
             Add("≡", "Enter", "Done", () => HandleOskPad(NavCommand.Window));
             Add("B", "Esc", OskKeepsOnBack ? "Close keyboard" : "Cancel", () => HandleOskPad(NavCommand.Back));
         }
+        else if (PosterEditOpen && !TvSheetOpen) // v1.53 poster editor
+        {
+            foreach (var (hp, hk, ht, hr) in PosterEditHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
+        else if (BgPreviewOpen && !TvSheetOpen && _bgFind is { CropMode: true } cropf) // v1.58 Crop
+        {
+            foreach (var (hp, hk, ht, hr) in BgCropHints(cropf)) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
+        }
+        else if (BgPreviewOpen && !TvSheetOpen && _bgFind is { FramingMode: true } bgf) // v1.52 Adjust framing
+        {
+            if (bgf.Framing.Fit != ArtFit.Fit) Add(pad ? "LS" : "", "Arrows", pad ? "Move picture" : "Move", () => { }); // v1.55 Fit doesn't move (v1.58 the stick moves it; the D-pad picks buttons)
+            if (pad) Add("✛", "", "Buttons", () => { });
+            Add("LB", "−", "Zoom out", () => HandleBgPreviewPad(NavCommand.PrevTab));
+            Add("RB", "+", "Zoom in", () => HandleBgPreviewPad(NavCommand.NextTab));
+            Add("Y", "F", bgf.Framing.Fit switch { ArtFit.Fill => "Fit whole image", ArtFit.Fit => "Soft extend", _ => "Fill" }, () => HandleBgPreviewPad(NavCommand.Details)); // v1.53 three fits
+            Add("X", "R", "Reset", () => HandleBgPreviewPad(NavCommand.Menu));
+            // v1.55 A presses the toolbar button that has focus (a click put it there), else Done
+            Add("A", "Enter", f is Button fb && _bgPvFrameButtons?.IsAncestorOf(fb) == true ? System.Windows.Automation.AutomationProperties.GetName(fb) : "Done", () => HandleBgPreviewPad(NavCommand.Accept));
+            Add("B", "Esc", "Cancel", () => HandleBgPreviewPad(NavCommand.Back));
+        }
+        else if (BgPreviewOpen && !TvSheetOpen) // v1.51 background preview
+        {
+            Add("A", "Enter", "Select", () => HandleBgPreviewPad(NavCommand.Accept));
+            if (_bgFind is { PvState: "ready", WithUi: var ui }) Add("Y", "", ui ? "Hide interface" : "Show with interface", () => HandleBgPreviewPad(NavCommand.Details));
+            Add("B", "Esc", "Back", () => HandleBgPreviewPad(NavCommand.Back));
+        }
+        else if (BgWebOpen && !TvSheetOpen) // v1.51 web image search (the page itself: mouse)
+        {
+            Add("A", "", "Toolbar", () => HandleBgWebPad(NavCommand.Accept));
+            if (_bgFind?.WebPick is not null) Add("Y", "", "Use selected image", () => HandleBgWebPad(NavCommand.Details));
+            Add("B", "", "Back to picker", () => HandleBgWebPad(NavCommand.Back));
+        }
+        else if (BgResultsOpen && !TvSheetOpen) // v1.50 background search results
+        {
+            var bf = PadNavigator.FocusOf(this) as FrameworkElement;
+            bool onHit = bf is { Tag: "bghit" }, onBar = bf is not null && _bgToolbar?.IsAncestorOf(bf) == true;
+            Add("A", "Enter", onHit ? "Preview full screen" : bf is Button bb && !BgChooserShown ? System.Windows.Automation.AutomationProperties.GetName(bb) : "Choose", () => HandleBgResultsPad(NavCommand.Accept));
+            if (!BgChooserShown) Add("≡", "Tab", onBar ? "Back to results" : "Toolbar", () => HandleBgResultsPad(NavCommand.Window)); // v1.55 the toolbar from any result
+            Add("B", "Esc", BgChooserShown ? "Back to search" : _bgFind is { SgdbPickedByUser: true, Choices.Count: > 1 } ? "Back to games" : "Back to search", () => HandleBgResultsPad(NavCommand.Back));
+        }
         else if (NoteOverlay.Visibility == Visibility.Visible)
         {
             Add("A", "", "Select", Cmd(NavCommand.Accept));
@@ -224,6 +274,7 @@ public partial class MainWindow
             Add("A", "Enter", "Choose", Cmd(NavCommand.Accept));
             Add("B", "Esc", "Close", () => CloseShuffle("footer"));
         }
+        else if (!TvSheetOpen && !TvDetailsOpen && !GsDetailsOpen && !ProfileOpen && WallHints(f, (p, k, t, r) => { if (t.Length == 0) return; if (!pad && k.Length == 0) return; Add(pad ? p : "", pad && p.Length > 0 ? "" : k, t, r); })) { } // v1.56 the Wallpaper view
         else if (GsDetailsOpen && !TvSheetOpen && f is not (MenuItem or ComboBoxItem)) // v1.45 Game Details
         {
             foreach (var (hp, hk, ht, hr) in GsDetailsHints()) { if (!pad && hk.Length == 0) continue; Add(pad ? hp : "", pad && hp.Length > 0 ? "" : hk, ht, hr); }
@@ -325,8 +376,10 @@ public partial class MainWindow
         {
             string choose = (f as Button) is { } fb && TvSheetRows.IsAncestorOf(fb) ? System.Windows.Automation.AutomationProperties.GetName(fb) : "";
             Add("A", "Enter", choose.Length is > 0 and <= 28 ? choose : "Choose", Cmd(NavCommand.Accept)); // v1.25: the real action when it's short
+            if ((f as Button) is { } sfb && _sheetSide.TryGetValue(sfb, out var sideHint)) Add("", "→", sideHint.Name, () => HandleTvSheetPad(NavCommand.Right)); // v1.56
             if (_tvSheetShortcuts.ContainsKey("Y")) Add("Y", "I", "Details", Cmd(NavCommand.Details));
             if (_tvSheetShortcuts.ContainsKey("X")) Add("X", "Menu", "More actions", Cmd(NavCommand.Menu));
+            if (_tvSheetName == "steam import" && _steamPick is { Selected.Count: > 0 } sp) Add("≡", "", $"Import {sp.Selected.Count}", () => SteamPickMenuImport("hint")); // v1.53
             Add("B", "Esc", _tvSheetBack is null ? "Close" : "Back", () => HandleTvSheetPad(NavCommand.Back)); // v1.22: sub-pages go back
         }
         else if (DetailsOverlay.Visibility == Visibility.Visible || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
@@ -338,6 +391,7 @@ public partial class MainWindow
                 if (!_viewerClean && ViewerToolbar.IsAncestorOf(f ?? this)) Add("A", "Enter", f is null ? "Choose" : System.Windows.Automation.AutomationProperties.GetName(f), Cmd(NavCommand.Accept));
                 else if (!_viewerClean) Add("", "↓", ViewerUseBg.IsVisible ? "Picture actions" : "Copy / save", () => HandleViewerPad(NavCommand.Down));
                 Add("Y", "H", _viewerClean ? "Show controls" : "Hide controls", () => HandleViewerPad(NavCommand.Details));
+                if (_viewerArtActions is not null && !_viewerClean) Add("≡", "", "Picture actions", () => OpenViewerArtActions("footer")); // v1.56 My Artwork
             }
             Add("B", "Esc", ViewerOverlay.Visibility == Visibility.Visible && _viewerClean ? "Show controls" : "Close", ViewerOverlay.Visibility == Visibility.Visible ? () => HandleViewerPad(NavCommand.Back) : CloseOverlays);
         }
@@ -369,6 +423,7 @@ public partial class MainWindow
                 "collections" => "Choose collection",
                 "clearfilter" => "Clear search and status",
                 "libsort" or "wsort" => "Choose sort", // v1.36
+                "libview" or "wview" or "colview" or "qview" or "gsview" => "Choose view", // v1.56
                 "allgames" => "Show all games",
                 // v1.23 Want to read page
                 "wcover" => WantPosterAction.OpensDetails(S.Settings.TvWantPosterAction) ? "Details" : "Choose", // v1.43 poster action
@@ -413,6 +468,7 @@ public partial class MainWindow
                 "wsearch" => WantFiltering ? "Clear search" : "Back to posters", // v1.40
                 "wcover" when WantFiltering => "Back to search",
                 _ when ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvProfileButton) || IsTvTabButton(f) => DiscoverOpen ? "Back to Discover" : TvCollectionsOpen ? "Back to collections" : "Back to games",
+                _ when MinTripHere => "Back to Minimal", // v1.58 a page opened from Browse
                 _ => "Exit TV Mode…",
             };
             if (pad) Add("B", "", back, Cmd(NavCommand.Back));
@@ -424,8 +480,16 @@ public partial class MainWindow
         }
 
         // v1.32 Settings shows its hints inside its own surface (the page covers the footer row)
-        var host = TvSettingsOpen && !TvControllerOpen && !TvSheetOpen ? TvSetHints : TvHints;
-        TvHints.Children.Clear(); TvSetHints.Children.Clear();
+        var host = TvSettingsOpen && !TvControllerOpen && !TvSheetOpen ? TvSetHints : BgResultsOpen && !TvSheetOpen && !BgPreviewOpen && _bgHints is not null ? _bgHints : TvHints; // v1.55 the results page's own footer
+        // v1.53 the footer (90 % opaque, above the pages) covered Settings' own hint row, so A / B there were barely visible; and in the
+        // background preview it added a second A / Y / B strip under the preview's toolbar. It steps aside in both cases.
+        TvFooter.Visibility = ReferenceEquals(host, TvSetHints) || BgPreviewOpen || PosterEditOpen || GameMenuOpen || BgResultsOpen || WallpaperViewerOpen ? Visibility.Hidden : Visibility.Visible;
+        WallFooter(WallOn && _wallHost is { Visibility: Visibility.Visible } && !TvDetailsOpen && !TvSheetOpen && !TvSettingsOpen); // v1.57 compact over the Wallpaper view
+        SyncMinimalChrome(); // v1.58 Minimal: no hints bar (a contextual hint by the title instead)
+        if (_minChromeApplied || _minLeaving) TvFooter.Visibility = Visibility.Collapsed;
+        else if (_wallFooterCompact && TvFooter.Visibility == Visibility.Visible) TvFooter.Visibility = Visibility.Hidden; // v1.58.1 Wallpaper view: no hints bar (shortcuts unchanged; strip and caption sit lower)
+        SyncWallStatus(); // v1.58.1 the latest status as a compact pill while the hints bar is hidden
+        TvHints.Children.Clear(); TvSetHints.Children.Clear(); _bgHints?.Children.Clear();
         foreach (var h in hints)
         {
             string glyph = pad ? h.Pad : h.Key;
@@ -435,14 +499,16 @@ public partial class MainWindow
         }
         string said = string.Join("; ", hints.Select(h => $"{(pad ? h.Pad : h.Key)}: {h.Text}"));
         System.Windows.Automation.AutomationProperties.SetHelpText(host, said);
-        if (DebugHooks && said != _hintsLogged) { _hintsLogged = said; Log.Info($"Hints{(ReferenceEquals(host, TvSetHints) ? " (Settings surface)" : "")}: {said}"); } // v1.32 verification
+        if (DebugHooks && said != _hintsLogged) { _hintsLogged = said; Log.Info($"Hints{(ReferenceEquals(host, TvSetHints) ? " (Settings surface)" : ReferenceEquals(host, _bgHints) ? " (results footer)" : "")}: {said}"); } // v1.32 verification
     }
 
     private FrameworkElement HintView(string glyph, string text, bool padGlyph, Action run)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(padGlyph ? PadGlyph(glyph) : KeyGlyph(glyph));
-        row.Children.Add(new TextBlock { Text = text, FontSize = 20, Margin = new Thickness(12, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("TextBrush") });
+        var hintText = new TextBlock { Text = text, FontSize = 20, Margin = new Thickness(12, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center };
+        hintText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush"); // v1.50 follows the footer's own look (My Profile)
+        row.Children.Add(hintText);
         var b = new Border { Child = row, Margin = new Thickness(0, 0, 34, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = text };
         // Mouse: the hint does what the button does (on press: the prompts may switch to keyboard glyphs right after).
         b.MouseLeftButtonDown += (_, e) => { e.Handled = true; Dispatcher.BeginInvoke(run, DispatcherPriority.Input); };
@@ -754,6 +820,7 @@ public partial class MainWindow
     {
         if (sender is not EntryViewModel vm || !TvDetailsOpen || !ReferenceEquals(TvDetails.DataContext, vm)) return;
         FillTvDetailsText(vm);
+        if (e.PropertyName == nameof(EntryViewModel.Store)) StoreArrivedInDetails(vm); // v1.58.1
         // A screenshot taken (or VNDB data arriving) while the panel is open: counts and tiles follow.
         if (e.PropertyName is nameof(EntryViewModel.PersonalThumbs) or nameof(EntryViewModel.ShotThumbs) or nameof(EntryViewModel.HasScreenshots))
         {
@@ -767,15 +834,18 @@ public partial class MainWindow
     /// <summary>Counts on both tabs (no file access) and the source that opens first.</summary>
     private void PrepareTvShots(EntryViewModel vm, bool keepSource = false)
     {
-        int vndb = vm.Gallery.Count, mine = vm.Personal.Count;
-        if (!keepSource) { _tvShotSource = ShotSourcePick.Default(vndb, mine, _tvShotChoice); _galPos.Clear(); } // v1.33 a new title starts at its first pictures
+        int vndb = vm.Gallery.Count, mine = vm.Personal.Count, art = MyArtCount(vm);
+        if (!keepSource) { _tvShotSource = ShotSourcePick.Default(vndb, mine, _tvShotChoice, art); _galPos.Clear(); } // v1.33 a new title starts at its first pictures
         TvShotCountVndb.Text = vndb.ToString();
         TvShotCountMine.Text = mine.ToString();
-        System.Windows.Automation.AutomationProperties.SetName(TvShotTabVndb, $"VNDB screenshots, {vndb} (details)");
+        System.Windows.Automation.AutomationProperties.SetName(TvShotTabVndb, $"Official screenshots, {vndb} (details)");
+        TvMyArtCount.Text = art.ToString();
+        System.Windows.Automation.AutomationProperties.SetName(TvMyArtTab, $"My Artwork, {art} (details)");
         System.Windows.Automation.AutomationProperties.SetName(TvShotTabMine, $"My screenshots, {mine} (details)");
         _tvSyncingShotTabs = true;
         TvShotTabVndb.IsChecked = _tvShotSource == ShotSource.Vndb;
         TvShotTabMine.IsChecked = _tvShotSource == ShotSource.Mine;
+        TvMyArtTab.IsChecked = _tvShotSource == ShotSource.Art;
         _tvSyncingShotTabs = false;
         UpdateTvShotTabGlyphs(); // v1.33
     }
@@ -783,11 +853,11 @@ public partial class MainWindow
     private void TvShotTab_Checked(object sender, RoutedEventArgs e)
     {
         if (_tvSyncingShotTabs || TvDetails.DataContext is not EntryViewModel vm) return;
-        var src = ReferenceEquals(sender, TvShotTabMine) ? ShotSource.Mine : ShotSource.Vndb;
+        var src = ReferenceEquals(sender, TvShotTabMine) ? ShotSource.Mine : ReferenceEquals(sender, TvMyArtTab) ? ShotSource.Art : ShotSource.Vndb;
         _tvShotChoice = src;
         if (src == _tvShotSource) return;
         _tvShotSource = src;
-        Log.Info($"TV Mode: details screenshots → {(src == ShotSource.Mine ? "My screenshots" : "VNDB")} for '{vm}'");
+        Log.Info($"TV Mode: details gallery → {ShotSourceName(src)} for '{vm}'");
         LoadTvShots(vm, src);
         QueueTvHints();
     }
@@ -902,7 +972,9 @@ public partial class MainWindow
         // nothing narrows it the collection header already says it, so it isn't repeated here.
         bool inCollection = _vm.ActiveCollectionId is Guid acg;
         if (inCollection) all = _vm.CollectionCount((Guid)_vm.ActiveCollectionId!);
-        TvFilterCount.Text = shown == all && criteria.Length == 0 ? (inCollection ? "" : $"{all} {(all == 1 ? "edition" : "editions")}") : $"{shown} of {all}{criteria}";
+        string noun = GamesActive ? (all == 1 ? "game" : "games") : (all == 1 ? "edition" : "editions"); // v1.52 Game Shelf counts games
+        TvFilterCount.Text = shown == all && criteria.Length == 0 ? (inCollection ? "" : $"{all} {noun}") : $"{shown} of {all}{criteria}";
+        TvFilterCountPill.Visibility = TvFilterCount.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         TvNoResultsText.Text = searching && _vm.HasStatusFilter ? $"Nothing titled \"{_vm.SearchText.Trim()}\" with status {_vm.StatusFilterLabel}."
             : searching ? $"Nothing matches \"{_vm.SearchText.Trim()}\"."
             : _vm.HasStatusFilter ? $"No editions with status {_vm.StatusFilterLabel}." : "No editions match the current filter.";

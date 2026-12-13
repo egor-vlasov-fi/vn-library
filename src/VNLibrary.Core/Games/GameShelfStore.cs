@@ -71,6 +71,16 @@ public sealed class GameShelfStore
         catch (Exception ex) when (ex is JsonException or IOException) { Log.Warn($"Game cache: {f} unreadable ({ex.Message})"); return null; }
     }
 
+    /// <summary>v1.49 the cached series of a game (cache\games\&lt;id&gt;\series.json), or null.</summary>
+    public GameSeries? ReadSeries(string id) => GameSeriesRules.Read(Path.Combine(CacheDir(id), "series.json"));
+
+    public void WriteSeries(GameSeries s)
+    {
+        var dir = CacheDir(s.Id);
+        Directory.CreateDirectory(dir);
+        JsonFile.Write(Path.Combine(dir, "series.json"), s);
+    }
+
     public void WriteInfo(GameInfo info)
     {
         var dir = CacheDir(info.Id);

@@ -1,3 +1,4 @@
+﻿using System.IO;
 ﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -90,6 +91,7 @@ public partial class MainWindow
         _setSection = Math.Max(0, _setSections.FindIndex(s => s.Key == _setLastSection));
         ShowSetSection(_setSection);
         TvSettingsPage.Visibility = Visibility.Visible;
+        if (!_vm.StatusIsError) _vm.SetStatus(""); // v1.53 a library notice ("Loaded 6 editions.") has nothing to do with Settings
         Cue(UiCue.Confirm, "Settings opened");
         if (Animate) PanelEntrance(TvSettingsCard, 180, 16);
         Dispatcher.BeginInvoke(() =>
@@ -101,9 +103,55 @@ public partial class MainWindow
         }, DispatcherPriority.Loaded);
     }
 
+    /// <summary>v1.52 run instead of the usual focus return when Settings closes (Find a background › Set up SteamGridDB comes back to its picker).</summary>
+    private Action? _tvSettingsAfterClose;
+
+    /// <summary>v1.52 Settings opened on one section by another page; <paramref name="after"/> takes over when it closes.</summary>
+    private void OpenTvSettingsAt(string section, string? row, FrameworkElement focus, string how, Action after)
+    {
+        _setLastSection = section;
+        if (row is not null) _setLastRow[section] = row;
+        _tvSettingsAfterClose = after;
+        OpenTvSettings(focus, how);
+    }
+
+    private List<SetRow> IntegrationRows() =>
+    [
+        new SetRow { Key = "sgdbkey", Label = "SteamGridDB API key", Kind = SetKind.Action, Verb = SgdbKeys.HasKey ? "Change key" : "Enter key",
+            Run = () => AskName("SteamGridDB API key", "", "Save", k =>
+            {
+                try { SgdbKeys.Save(k); Log.Info("Settings: SteamGridDB key saved (DPAPI)"); _vm.SetStatus("SteamGridDB key saved on this PC."); }
+                catch (ArgumentException ex) { _vm.SetStatus(ex.Message, error: true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { _vm.SetStatus($"The key couldn't be saved: {ex.Message}", error: true); }
+                if (TvSettingsOpen) { RebuildSetRows(); Dispatcher.BeginInvoke(() => FocusSetRow("sgdbkey"), DispatcherPriority.Loaded); }
+            }, () => { if (TvSettingsOpen) FocusSetRow("sgdbkey"); }, maxLength: 80, freeText: true, secret: true,
+               note: (SgdbKeys.HasKey ? "A key is saved on this PC; it isn't shown. Entering a new one replaces it. " : "") + "steamgriddb.com → Preferences → API. Paste (or Ctrl+V), then Done. Kept only on this PC."),
+            Value = () => SgdbKeys.HasKey ? "Saved on this PC" : "Not set",
+            Help = () => "Find a background uses it for SteamGridDB game artwork (heroes). The key is encrypted for your Windows account and stored only on this PC; it is never shown, logged or backed up. Wallhaven and Danbooru work without it." },
+        // v1.53 Wallpaper Abyss (Alpha Coders) API key, like SteamGridDB's
+        new SetRow { Key = "ackey", Label = "Wallpaper Abyss API key", Kind = SetKind.Action, Verb = AcKeys.HasKey ? "Change key" : "Enter key",
+            Run = () => AskName("Wallpaper Abyss API key", "", "Save", k =>
+            {
+                try { AcKeys.Save(k); Log.Info("Settings: Wallpaper Abyss key saved (DPAPI)"); _vm.SetStatus("Wallpaper Abyss key saved on this PC."); }
+                catch (ArgumentException ex) { _vm.SetStatus(ex.Message, error: true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { _vm.SetStatus($"The key couldn't be saved: {ex.Message}", error: true); }
+                if (TvSettingsOpen) { RebuildSetRows(); Dispatcher.BeginInvoke(() => FocusSetRow("ackey"), DispatcherPriority.Loaded); }
+            }, () => { if (TvSettingsOpen) FocusSetRow("ackey"); }, maxLength: 80, freeText: true, secret: true,
+               note: (AcKeys.HasKey ? "A key is saved on this PC; it isn't shown. Entering a new one replaces it. " : "") + "api.alphacoders.com → your account → API key. Paste (or Ctrl+V), then Done. Kept only on this PC."),
+            Value = () => AcKeys.HasKey ? "Saved on this PC" : "Not set",
+            Help = () => "Optional. Find a background can search Wallpaper Abyss (Alpha Coders) wallpapers with it. Encrypted for your Windows account, stored only on this PC, never shown, logged or backed up. Without it the other sources work as before." },
+        new SetRow { Key = "acforget", Label = "Remove Wallpaper Abyss key", Kind = SetKind.Action, Verb = "Remove", Visible = () => AcKeys.HasKey,
+            Run = () => { AcKeys.Forget(); Log.Info("Settings: Wallpaper Abyss key removed"); _vm.SetStatus("Wallpaper Abyss key removed from this PC."); RebuildSetRows(); Dispatcher.BeginInvoke(() => FocusSetRow("ackey"), DispatcherPriority.Loaded); },
+            Help = () => "Wallpaper Abyss stays in the Sources list and asks for a key again when chosen." },
+        new SetRow { Key = "sgdbforget", Label = "Remove SteamGridDB key", Kind = SetKind.Action, Verb = "Remove", Visible = () => SgdbKeys.HasKey,
+            Run = () => { SgdbKeys.Forget(); Log.Info("Settings: SteamGridDB key removed"); _vm.SetStatus("SteamGridDB key removed from this PC."); RebuildSetRows(); Dispatcher.BeginInvoke(() => FocusSetRow("sgdbkey"), DispatcherPriority.Loaded); },
+            Help = () => "SteamGridDB stays available in Find a background, and asks for a key again when chosen." },
+    ];
+
     private void CloseTvSettings()
     {
         if (_tvSettings is not { } dlg) return;
+        var after = _tvSettingsAfterClose; _tvSettingsAfterClose = null;
         var from = _tvSettingsFrom;
         _tvSettings = null; _tvSettingsFrom = null; _setPicker = null;
         dlg.StopScrollGlide();
@@ -113,6 +161,7 @@ public partial class MainWindow
         Cue(UiCue.Back, "Settings closed");
         ApplySettingsAfterClose();
         if (dlg.ImportRequested is { } importFile) { Dispatcher.BeginInvoke(() => OpenImportPreview(importFile, from?.Focus), DispatcherPriority.Loaded); return; }
+        if (after is not null) { Dispatcher.BeginInvoke(() => { if (_tv) after(); }, DispatcherPriority.Loaded); return; }
         Dispatcher.BeginInvoke(() =>
         {
             if (!_tv) return;
@@ -172,6 +221,10 @@ public partial class MainWindow
                 new SetRow { Key = "bgpic", Label = "Background picture", Kind = SetKind.Action, Verb = "Choose picture", Run = () => PickSetPicture(d, d.TvBgChoose, "Background picture"),
                     Value = () => string.IsNullOrWhiteSpace(S.Settings.TvBackgroundImage) ? "None" : System.IO.Path.GetFileName(S.Settings.TvBackgroundImage),
                     Help = () => HintOf(d.TvBgStatus), Visible = () => d.TvBgImage.IsChecked == true },
+                // v1.53 one dimming layer for every wallpaper (artwork, My picture, rotations), the preview and after Apply
+                new SetRow { Key = "wallpaperdim", Label = "Dim wallpapers", Kind = SetKind.Toggle, Get = () => S.Settings.TvWallpaperDim,
+                    Set = v => SetWallpaperDim(v, "Settings"),
+                    Help = () => "On: one even dimming layer over the whole wallpaper, the same on every page and in the background preview. Off: wallpapers keep their own brightness; tabs, the clock and captions keep their own small backings so they stay readable." },
                 // v1.38.1 OLED Black and Cinematic Lighting moved to Appearance (Theme + Cinematic Lighting); same saved settings
                 // v1.38 idle screen
                 new SetRow { Key = "idle", Label = "Idle screen", Kind = SetKind.Toggle, Get = () => S.Settings.TvIdleScreen,
@@ -258,6 +311,7 @@ public partial class MainWindow
                 new SetRow { Key = "steamplay", Label = "Play time", Kind = SetKind.Note, Help = () => d.SteamPlayText.Text, Value = () => d.SteamPlayText.Text },
             ]),
             new("phone", "Add from phone", PhoneSettingsRows), // v1.40 the Telegram inbox
+            new("integrations", "Integrations", IntegrationRows), // v1.52 SteamGridDB key (moved out of Find a background)
             new("data", "Data", () =>
             [
                 new SetRow { Key = "datafolder", Label = "Open data folder", Kind = SetKind.Action, Verb = "Open folder", Run = () => Click(d.OpenDataButton),
@@ -270,6 +324,7 @@ public partial class MainWindow
                     Help = () => d.BackupStatus.Text is { Length: > 0 } st ? st : "Choose a backup to preview. Nothing changes until you confirm." },
                 new SetRow { Key = "about", Label = "About", Kind = SetKind.Note, Help = () => d.AboutText.Text, Value = () => d.AboutText.Text },
             ]),
+            new("about", "About & updates", AboutRows), // v1.57 Check for updates (GitHub Releases)
         ];
 
         SetRow Toggle(string key, string label, CheckBox c, Func<string> help, Func<bool>? enabled = null) => new()

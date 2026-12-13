@@ -42,6 +42,23 @@ public static class ScreenshotPicker
     /// <remarks>v1.39 with Hide NSFW artwork on, only near-safe pictures; off, any wide one (the safest still come first).</remarks>
     public static IEnumerable<VndbImage> HeroCandidates(IEnumerable<VndbImage> shots) =>
         Gallery(shots).Where(s => (!ArtFilter.HideNsfw || (s.Sexual < 0.5 && s.Violence < 0.5)) && Models.HeroArt.IsWide(new Models.ImageSize(s.Width, s.Height)));
+
+    /// <summary>v1.58 the smallest landscape screenshot that may stand in for a missing wallpaper (TV backdrop only).</summary>
+    public const int FallbackMinWidth = 640;
+    public const double FallbackMinAspect = 1.3;
+
+    /// <summary>
+    /// v1.58 TV backdrop fallback when a title has no wallpaper and no screenshot passes <see cref="HeroCandidates"/> (Soukou Akki
+    /// Muramasa's are all 1024×576, under the 1200 px minimum, so its scene fell back to the plain theme): landscape screenshots of
+    /// the same title at least 640 px wide, same content filter, safest and largest first. Portrait or square images never qualify.
+    /// </summary>
+    public static IEnumerable<VndbImage> FallbackCandidates(IEnumerable<VndbImage>? shots)
+    {
+        var hero = HeroCandidates(shots ?? []).Select(s => s.Url).ToHashSet(StringComparer.Ordinal);
+        return Gallery(shots).Where(s => !hero.Contains(s.Url) && (!ArtFilter.HideNsfw || (s.Sexual < 0.5 && s.Violence < 0.5))
+            && s.Width >= FallbackMinWidth && (double)s.Width / s.Height >= FallbackMinAspect)
+            .OrderBy(s => Math.Round(s.Sexual + s.Violence, 1)).ThenByDescending(s => s.Width);
+    }
 }
 
 /// <summary>Language lists for display.</summary>

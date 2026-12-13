@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -234,6 +234,7 @@ public partial class MainWindow
     /// <summary>Focus a queue row's button (fallbacks: Play, then the row itself / Remove). Null id: the first row.</summary>
     private bool FocusQueue(Guid? id, string part)
     {
+        if (_tv && WallPage == "Continue" && _tvPage == LibraryPage.Continue) return WallFocusFor(null, part, id); // v1.56 the Wallpaper view
         if (_vm.PlayNext.Count == 0) return FocusPickButton();
         var row = (id is Guid g ? _vm.PlayNext.FirstOrDefault(r => r.Id == g) : null) ?? _vm.PlayNext[0];
         FrameworkElement? target = null;
@@ -271,6 +272,7 @@ public partial class MainWindow
     {
         if (f is null) return null;
         if (TvRecentList.IsAncestorOf(f) || TvLibraryList.IsAncestorOf(f) || TvLibCarouselCanvas.IsAncestorOf(f)) return f.DataContext as EntryViewModel; // v1.31 carousel
+        if (InWall(f)) return f.DataContext as EntryViewModel ?? (f.DataContext as PlayNextRowViewModel)?.Entry; // v1.56 the Wallpaper view
         if (TvPlayNextList.IsAncestorOf(f) || TvQueueBar.IsAncestorOf(f)) return (f.DataContext as PlayNextRowViewModel)?.Entry;
         return null;
     }

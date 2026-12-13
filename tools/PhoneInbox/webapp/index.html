@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <meta name="referrer" content="no-referrer">
 <title>VN Library</title>
-<link rel="stylesheet" href="app.css?v=3">
+<link rel="stylesheet" href="app.css?v=4">
 <script src="https://telegram.org/js/telegram-web-app.js?59"></script>
 </head>
 <body>
@@ -15,6 +15,10 @@
   <div class="shelfbar" role="tablist" aria-label="Shelf">
     <button type="button" class="shelf" id="shelf-vn" role="tab" data-shelf="vn" aria-selected="true">VN Library</button>
     <button type="button" class="shelf" id="shelf-games" role="tab" data-shelf="games" aria-selected="false">Game Shelf</button>
+    <!-- v1.57 your account: pair a PC, invitations (owner) -->
+    <button type="button" class="acct-btn" id="acct-open" aria-label="Account and PCs">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.8 20c.9-3.6 3.8-5.6 7.2-5.6s6.3 2 7.2 5.6"/></svg>
+    </button>
   </div>
   <main id="views">
     <!-- Search -->
@@ -51,6 +55,17 @@
       <div class="scroll" id="queue-scroll">
         <div id="queue-body"></div>
       </div>
+    </section>
+
+    <!-- v1.57 Library: the titles VN Library on your PC shared (this shelf), with your collections -->
+    <section class="view" id="v-library" data-tab="library" aria-label="Library" hidden>
+      <header class="pagehead"><h1 id="lib-title">Library</h1><p class="sub" id="lib-sub"></p></header>
+      <div class="scroll" id="lib-scroll"><div id="lib-body"></div></div>
+    </section>
+    <!-- v1.57 Account: this account's PCs (pairing) and, for the owner, invitations -->
+    <section class="view" id="v-account" data-tab="account" aria-label="Account" hidden>
+      <header class="pagehead"><h1>Account</h1><p class="sub" id="acct-sub"></p></header>
+      <div class="scroll" id="acct-scroll"><div id="acct-body"></div></div>
     </section>
 
     <!-- v1.45 Game Shelf: Search, Want to play, Queue, Details -->
@@ -103,6 +118,10 @@
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r=".6"/><circle cx="4.5" cy="12" r=".6"/><circle cx="4.5" cy="18" r=".6"/></svg>
       <span>Queue</span><b class="badge" id="queue-badge" hidden></b>
     </button>
+    <button type="button" class="tab" data-go="library">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="16" rx="1"/><path d="m16.6 5.2 4 15"/></svg>
+      <span>Library</span>
+    </button>
   </nav>
 </div>
 
@@ -119,6 +138,7 @@
 
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <div id="gate" hidden></div>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
+<script src="account.js?v=1"></script>
 </body>
 </html>

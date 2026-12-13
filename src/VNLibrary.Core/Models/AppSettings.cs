@@ -92,6 +92,15 @@ public sealed class AppSettings
     /// </summary>
     public bool TvCinematicLighting { get; set; }
     /// <summary>
+    /// v1.53 TV Mode › Dim wallpapers: one uniform dimming layer over the whole background (on, the default, as before) or the
+    /// wallpaper at its own brightness (off; tabs, the clock and captions keep their own compact backings). Preview sidecar only.
+    /// </summary>
+    public bool TvWallpaperDim { get; set; } = true;
+    /// <summary>v1.57 updates: "Stable" (default: full releases only) or "Preview" (opt-in: prereleases too).</summary>
+    public string UpdateChannel { get; set; } = "Stable";
+    /// <summary>v1.57 the GitHub repository ("owner/name") whose Releases are the update feed; null = VNLibrary.defaults.json's updateRepo.</summary>
+    public string? UpdateRepo { get; set; }
+    /// <summary>
     /// v1.39 Settings → Appearance "Hide NSFW artwork": off by default (covers and screenshots VNDB flags are shown like any other
     /// artwork); on, they are hidden everywhere (the pre-v1.39 rule). A saved choice is always kept. Preview sidecar only.
     /// </summary>
@@ -112,6 +121,9 @@ public sealed class AppSettings
     public string? TvLastPage { get; set; }
     /// <summary>v1.31 TV Library view: "Grid" (default) or "Carousel" (preview-only: kept in the preview sidecar).</summary>
     public string TvLibraryView { get; set; } = "Grid";
+    /// <summary>v1.56 the view chosen per TV page and shelf ("vn:Library" → "Wallpaper", "games:Want" → "Grid"…); a missing Library key
+    /// falls back to <see cref="TvLibraryView"/> (preview sidecar only).</summary>
+    public Dictionary<string, string> TvPageViews { get; set; } = new();
     /// <summary>v1.32 TV Details layout: "Legacy" (default; the layout existing profiles have) or "Gallery" (preview sidecar only).</summary>
     public string TvDetailsLayout { get; set; } = "Legacy";
     /// <summary>v1.34 Discover's saved "Start from" (see <see cref="Vndb.DiscoverBasis"/>): "none", "favorites" or "vn:v24"; null =

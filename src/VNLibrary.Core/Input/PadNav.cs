@@ -1,4 +1,4 @@
-using VNLibrary.Core.Models;
+﻿using VNLibrary.Core.Models;
 
 namespace VNLibrary.Core.Input;
 
@@ -71,8 +71,13 @@ public sealed class PadNavInput
         _stick = null;
     }
 
+    /// <summary>v1.53 the last <see cref="Update"/> produced a hold-to-repeat move (not a fresh press): the UI may drop it when a
+    /// previous move is still waiting, so a stalled frame never builds a backlog that keeps moving after release or reversal.</summary>
+    public bool LastWasRepeat { get; private set; }
+
     public void Update(in GamepadSnapshot s, double dt, List<NavCommand> output)
     {
+        LastWasRepeat = false;
         if (!s.Connected) { Disarm(); return; }
         ulong buttons = s.Buttons;
         var stick = StickDirection(s);
@@ -116,6 +121,7 @@ public sealed class PadNavInput
             if (_repeatIn <= 0)
             {
                 output.Add(Mark(held, fromStick, repeat: true));
+                LastWasRepeat = true;
                 _repeatIn += RepeatInterval;
                 if (_repeatIn <= 0) _repeatIn = RepeatInterval; // a long stall repeats once, never in a burst
             }

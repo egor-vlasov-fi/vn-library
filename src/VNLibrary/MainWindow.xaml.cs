@@ -120,6 +120,9 @@ public partial class MainWindow : Window
             switch (e.PropertyName)
             {
                 case nameof(MainViewModel.Selected):
+                    if (_shotsHeldBy is { } held && !ReferenceEquals(held, _vm.Selected)) held.ReleaseShots(); // v1.57 only the selected title keeps decoded gallery tiles
+                    _shotsHeldBy = _vm.Selected;
+                    if (!GamesActive) LoadStoreFor(_vm.Selected, "selected"); // v1.58.1 Steam store data for a title VNDB has nothing for
                     foreach (var en in _vm.Entries) en.IsCurrent = ReferenceEquals(en, _vm.Selected);
                     // A search or filter hid the selected edition: show the first one still on the shelf instead of a blank area.
                     if (_vm.Selected is null && !_vm.IsEmpty)
@@ -134,7 +137,7 @@ public partial class MainWindow : Window
                     UpdateGallery(selectionChanged: true);
                     HiddenNotice.Visibility = Visibility.Collapsed;
                     QueueBackToSelected();
-                    UpdateTvArt();
+                    UpdateTvArtForSelection();
                     break;
                 case nameof(MainViewModel.Featured):
                             break;
@@ -1032,6 +1035,7 @@ public partial class MainWindow : Window
 
     // ---------- Featured artwork ----------
 
+    private EntryViewModel? _shotsHeldBy; // v1.57
     private int _heroVersion;
     private string? _heroKey;
     private bool _heroFrontIsA = true;
@@ -1054,6 +1058,26 @@ public partial class MainWindow : Window
             if (FollowArtwork) ThemeService.Apply(ThemePalette.Neutral);
             ShowHero(ThemedNeutral(), null, null);
             ShowAmbient(null, null);
+            return;
+        }
+        if (_tv && entry is not null)
+        {
+            // v1.57 TV Mode covers the Desktop featured area: v1.56 still decoded its banner, glass and backdrop for every title the TV
+            // selection passed. Only the artwork theme (Follow novel artwork also colours TV Mode) is kept here; leaving TV Mode runs
+            // the full path again for the selected title.
+            _heroKey = null;
+            if (!FollowArtwork) return;
+            var tpaths = S.Paths; var tshots = S.Screenshots; var te = entry;
+            Task.Run(() =>
+            {
+                if (v != Volatile.Read(ref _heroVersion)) return null;
+                var c = ResolveHeroArt(te, tpaths, tshots, allowDownload: false);
+                return ThemeFor(c.Path);
+            }).ContinueWith(t =>
+            {
+                if (t.IsFaulted || t.Result is not { } th || v != _heroVersion || !FollowArtwork) return;
+                try { ThemeService.Apply(th); } catch (Exception ex) { Log.Error("Applying the artwork theme failed", ex); }
+            }, TaskScheduler.FromCurrentSynchronizationContext());
             return;
         }
         var dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
@@ -1107,13 +1131,39 @@ public partial class MainWindow : Window
     /// The featured artwork of one edition (<see cref="HeroArt.Pick"/>, with the path of a VNDB screenshot resolved through the
     /// screenshot cache). Runs off the UI thread; shared by the banner and the Continue Playing strip.
     /// </summary>
-    public static HeroArtChoice ResolveHeroArt(LibraryEntry entry, Core.Storage.AppPaths paths, ScreenshotCache screenshots, bool allowDownload = true)
+    public static HeroArtChoice ResolveHeroArt(LibraryEntry entry, Core.Storage.AppPaths paths, ScreenshotCache screenshots, bool allowDownload = true, bool screenshotFallback = false)
     {
-        string? background = paths.ResolveArt(entry.BackgroundFile), banner = paths.ResolveArt(entry.BannerFile), cover = paths.ResolveArt(entry.EffectiveCoverFile);
+        var c0 = ResolveHeroArtCore(entry, paths, screenshots, allowDownload);
+        // v1.58 TV scene: no wallpaper and no wide screenshot → a smaller landscape screenshot of the same title (cached only here),
+        // never the portrait cover stretched across the screen (the cover's colours remain the gradient when there is none)
+        if (!screenshotFallback || c0.Display == HeroDisplay.Wide) return c0;
+        foreach (var shot in ScreenshotPicker.FallbackCandidates(entry.Vndb?.Screenshots).Take(4))
+            if (screenshots.TryGet(shot.Url) is { } p)
+                return new HeroArtChoice(HeroArtKind.Screenshot, HeroDisplay.Wide, p, shot.Url, new ImageSize(shot.Width, shot.Height), Art.GameUi(p) is { HasUi: true } ui ? GameUiDetector.CropAway(ui) : null);
+        return c0;
+    }
+
+    private static HeroArtChoice ResolveHeroArtCore(LibraryEntry entry, Core.Storage.AppPaths paths, ScreenshotCache screenshots, bool allowDownload)
+    {
+        // v1.50 a background being previewed (Find a background…) stands in for the saved one until Apply or Cancel
+        bool preview = BgPreview.TryGetValue(entry.Id, out var previewFile);
+        // v1.52 a wallpaper set's current picture stands in for the single background (an empty or unavailable set: the background)
+        (string Path, ArtFraming? Framing) rot = default;
+        bool rotation = !preview && RotationShown.TryGetValue(entry.Id, out rot) && File.Exists(rot.Path);
+        string? background = preview ? previewFile : rotation ? rot.Path : paths.ResolveArt(entry.BackgroundFile), banner = paths.ResolveArt(entry.BannerFile), cover = paths.ResolveArt(entry.EffectiveCoverFile);
         static ImageSize? Size(string? p) => Art.PixelSize(p) is { } s ? new ImageSize(s.Width, s.Height) : null;
         bool explicitBanner = entry.BannerIsExplicit;
         var shots = entry.Vndb?.Screenshots?.ToList();
-        var choice = HeroArt.Pick(background, Size(background), entry.BackgroundFraming, banner, Size(banner), entry.BannerFraming, shots, cover, Size(cover), explicitBanner);
+        var bgFraming = preview ? BgPreviewFraming.GetValueOrDefault(entry.Id) : rotation ? rot.Framing : entry.BackgroundFraming; // v1.52 the framing being tried / the set picture's
+        var choice = HeroArt.Pick(background, Size(background), bgFraming, banner, Size(banner), entry.BannerFraming, shots, cover, Size(cover), explicitBanner);
+        // v1.53 a Game Shelf card with no background, set or banner: its automatic background (a clean Steam screenshot first, then
+        // Steam's hero, then the catalog's screenshots), instead of only its poster's colours
+        if (choice.Display != HeroDisplay.Wide && GameAutoShots.TryGetValue(entry.Id, out var auto) && auto.Length > 0)
+        {
+            string? pick = null;
+            foreach (var p in auto.Take(5)) { if (!File.Exists(p)) continue; pick ??= p; if (Art.GameUi(p) is not { HasUi: true }) { pick = p; break; } }
+            if (pick is not null && Size(pick) is { } ps) return new HeroArtChoice(HeroArtKind.Screenshot, HeroDisplay.Wide, pick, null, ps, null);
+        }
         if (choice.Kind == HeroArtKind.Screenshot)
         {
             // v1.21: an automatic screenshot backdrop should be clean. Prefer the first candidate without game UI (text box,
@@ -1656,7 +1706,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>One picture in the viewer: a VNDB screenshot (via the screenshot cache) or a personal file.</summary>
-    private sealed record ViewerItem(VndbImage? Vndb, PersonalShot? Personal);
+    private sealed record ViewerItem(VndbImage? Vndb, PersonalShot? Personal, string? File = null, string? Label = null); // v1.56 File: a My Artwork picture
     private List<ViewerItem> _viewerItems = new();
     private int _viewerIndex, _viewerVersion;
     private IInputElement? _focusBeforeOverlay;
@@ -1708,6 +1758,12 @@ public partial class MainWindow : Window
             var thumbPath = shot.Thumbnail is { } tu ? S.Screenshots.TryGet(tu) : null;
             ViewerImage.Source = thumbPath is null ? null : Art.Load(thumbPath, 480);
         }
+        else if (item.File is { } artFile)
+        {
+            ViewerCaption.Text = $"{counter}   ·   My Artwork   ·   {item.Label}";
+            ViewerImage.Source = null;
+            _ = artFile;
+        }
         else
         {
             var p = item.Personal!;
@@ -1721,8 +1777,9 @@ public partial class MainWindow : Window
                 var path = await S.Screenshots.GetAsync(sh.Url);
                 return path is null ? null : Art.Load(path, Math.Min(decode, sh.Width));
             }
-            var full = Art.Load(item.Personal!.Path, 0); // native size: the capture's own resolution
-            return full is { PixelWidth: > 0 } && full.PixelWidth > decode ? Art.Load(item.Personal.Path, decode) : full;
+            string local = item.File ?? item.Personal!.Path; // v1.56 My Artwork: the kept file itself
+            var full = Art.Load(local, 0); // native size: the capture's own resolution
+            return full is { PixelWidth: > 0 } && full.PixelWidth > decode ? Art.Load(local, decode) : full;
         }).ContinueWith(t =>
         {
             if (v != _viewerVersion || ViewerOverlay.Visibility != Visibility.Visible) return;
@@ -1733,6 +1790,7 @@ public partial class MainWindow : Window
             }
             ViewerImage.Source = t.Result;
             ViewerLoading.Visibility = Visibility.Collapsed;
+            if (item.File is { } af && Art.PixelSize(af) is { } apx) ViewerCaption.Text = $"{counter}   ·   {apx.Width}×{apx.Height}   ·   My Artwork   ·   {item.Label}";
             if (item.Personal is { } pp)
             {
                 var (w, h) = Art.PixelSize(pp.Path) ?? (t.Result.PixelWidth, t.Result.PixelHeight);
@@ -1810,6 +1868,7 @@ public partial class MainWindow : Window
         ViewerOverlay.Visibility = Visibility.Collapsed;
         ++_viewerVersion;
         ViewerImage.Source = null;
+        if (wasViewer && _viewerArtClose is { } artBack) { int at = _viewerIndex; EndArtViewer(); artBack(at); return; } // v1.56 My Artwork: back to its frame
         // v1.24: Technical details opened from the TV game menu: back to that menu row.
         if (wasDetails && _tvOverlayReturn is { } back && _tv) { _tvOverlayReturn = null; back(); return; }
         _tvOverlayReturn = null;
@@ -2040,15 +2099,22 @@ public partial class MainWindow : Window
 
     private void ImportSteam_Click(object sender, RoutedEventArgs e)
     {
+        if (_tv && !GamesActive) { OpenTvSteamImport(TvAddButton.IsVisible ? TvAddButton : PadNavigator.FocusOf(this) as FrameworkElement ?? TvRoot, null, "VN Library Add", _ => { }); return; } // v1.50 TV: the in-app picker
         var existing = SteamImportRules.SteamAppIds(_vm.Entries.Select(x => x.Model));
         var dlg = new SteamImportWindow(existing) { Owner = this };
         if (dlg.ShowDialog() != true || dlg.Imported.Count == 0) return;
+        CommitSteamImport(dlg.Imported, "dialog");
+    }
+
+    /// <summary>The chosen Steam editions into the active library (Desktop dialog and v1.50 TV picker); returns the added ones.</summary>
+    private List<EntryViewModel> CommitSteamImport(List<LibraryEntry> imported, string how)
+    {
         // v1.19: enforced here too (the library may have changed while the window was open).
-        var imports = SteamImportRules.WithoutDuplicates(_vm.Entries.Select(x => x.Model), dlg.Imported, out var skipped);
+        var imports = SteamImportRules.WithoutDuplicates(_vm.Entries.Where(x => !_steamView.ContainsKey(x.Id)).Select(x => x.Model), imported, out var skipped);
         foreach (var d in skipped) Log.Info($"Steam import: AppID {d.SteamAppId} ('{d.Title}') is already in the library; skipped");
-        if (imports.Count == 0) { _vm.SetStatus("Those Steam titles are already in your library."); return; }
-        EntryViewModel? first = null;
         var added = new List<EntryViewModel>();
+        if (imports.Count == 0) { _vm.SetStatus("Those Steam titles are already in your library."); return added; }
+        EntryViewModel? first = null;
         foreach (var entry in imports)
         {
             entry.ImportedTitle ??= entry.Title; // the Steam name stays searchable after a rename
@@ -2060,6 +2126,8 @@ public partial class MainWindow : Window
         _ = ClassifyDemosAsync("Steam import", added); // v1.39 a demo is marked at once (Steam's app type)
         if (first is not null) ShowInLibrary(first);
         if (SaveLibrary()) _vm.SetStatus($"Imported {imports.Count} Steam {(imports.Count == 1 ? "title" : "titles")}.{(skipped.Count > 0 ? $" {skipped.Count} already in your library were skipped." : "")}");
+        Log.Info($"Steam import ({how}): {added.Count} added [{string.Join(", ", added.Select(a => a.Model.SteamAppId))}], {skipped.Count} skipped, into {(GamesActive ? "Game Shelf" : "VN Library")}");
+        return added;
     }
 
     private void Edit_Click(object sender, RoutedEventArgs e)
@@ -2298,6 +2366,8 @@ public partial class MainWindow : Window
     private Guid? _noteEntryId;
     private FrameworkElement? _noteOpener;
     private (Guid Id, string? Part)? _noteReturn;
+    /// <summary>v1.54 run when the note editor closes (TV game menu: back to its Notes section).</summary>
+    private Action? _noteThen;
 
     /// <summary>Open the note editor for one edition. Only ever opened by the user (Continue row or the game's menu).</summary>
     private void OpenNoteEditor(EntryViewModel target, FrameworkElement? opener)
@@ -2342,6 +2412,8 @@ public partial class MainWindow : Window
         // Focus goes back to where the editor was opened from (the same Continue row button, or the game's cover).
         var opener = _noteOpener; _noteOpener = null;
         var ret = _noteReturn; _noteReturn = null;
+        if (_noteThen is { } then && _tv) { _noteThen = null; Dispatcher.BeginInvoke(then, DispatcherPriority.Loaded); return; } // v1.54 back to the game menu
+        _noteThen = null;
         Dispatcher.BeginInvoke(() =>
         {
             if (ret is { } r && FocusRecent(_vm.Entries.FirstOrDefault(x => x.Id == r.Id), r.Part)) return;
@@ -2355,9 +2427,10 @@ public partial class MainWindow : Window
     /// <summary>Start one edition, resolved by id (two editions may share a title).</summary>
     private void Launch(EntryViewModel target, string origin)
     {
-        if (GamesActive && SteamViewGame(target.Id) is { Installed: false } sv) { InstallInSteam(sv.AppId, target.Title, origin); return; } // v1.48 owned, not installed
+        if (GamesActive && target.Model.SteamAppId is int ownedApp && SteamNeedsInstall(target)) { InstallInSteam(ownedApp, target.Title, origin); return; }
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == target.Id);
         if (vm is null) return;
+        if (GamesActive && HasNoLaunch(vm.Model)) { Log.Info($"Play {vm.Id} ('{vm}') from {origin}: no executable linked; offering Link a local copy"); OpenGsLinkCopy(vm, $"Play from {origin}"); return; } // v1.50
         ClaimCue(); // v1.28: Play gives the launch cue (once the game is handed off) or nothing, never Confirm
         Log.Info($"Play {vm.Id} ('{vm}') from {origin}{(ReferenceEquals(vm, _vm.Selected) ? "" : " (not the selected edition)")}");
         var ctx = CaptureReturnContext(vm, origin);

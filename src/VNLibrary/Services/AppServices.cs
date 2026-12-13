@@ -31,9 +31,18 @@ public sealed class AppServices
     /// <summary>v1.45 Game Shelf's catalog (Steam, GOG, Wikidata / Wikipedia); created on first use (no network at startup).</summary>
     public Core.Games.GameCatalog Catalog => _catalog ??= new Core.Games.GameCatalog(OfflineHandler.When());
     private Core.Games.GameCatalog? _catalog;
+    /// <summary>v1.52 wallpaper rotations (wallpaper-sets.json, pictures in art/rotations); loaded on first use.</summary>
+    public WallpaperSetStore Rotations { get { if (_rotations is null) { _rotations = new WallpaperSetStore(Paths); _rotations.Load(); } return _rotations; } }
+    private WallpaperSetStore? _rotations;
     /// <summary>Downloaded VNDB screenshots, kept between sessions.</summary>
     public ScreenshotCache Screenshots => _screenshots ??= new ScreenshotCache(Paths.Root);
     private ScreenshotCache? _screenshots;
+    /// <summary>v1.58.1 Steam store details (appdetails, the full game of a demo, news) for entries VNDB has nothing for; cached in
+    /// cache\steam-store. VNLIBRARY_DEBUG_STEAM_STORE (verification only) points both Steam APIs at a local stand-in.</summary>
+    public Core.Steam.SteamStoreReader SteamStore => _steamStore ??= Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_STEAM_STORE") is { Length: > 0 } fake
+        ? new Core.Steam.SteamStoreReader(System.IO.Path.Combine(Paths.Root, "cache", "steam-store"), OfflineHandler.When()) { StoreApi = fake.TrimEnd('/'), WebApi = fake.TrimEnd('/') }
+        : new Core.Steam.SteamStoreReader(System.IO.Path.Combine(Paths.Root, "cache", "steam-store"), OfflineHandler.When());
+    private Core.Steam.SteamStoreReader? _steamStore;
 
     private GameSession? _session;
     public GameSession? ActiveSession => _session;

@@ -264,6 +264,16 @@ public partial class MainWindow
         double offset = back ? _tvCollectionsScroll : 0;
         TvCollectionsScroll.UpdateLayout();
         TvCollectionsScroll.ScrollToVerticalOffset(offset); // v1.25: back from a collection: where the overview was
+        if (WallPage == "Collections" && (focus is null || focus.DataContext is CollectionTile))
+        {
+            // v1.56 the Wallpaper view: the same tile in the bottom strip
+            var ft2 = (focus?.DataContext as CollectionTile) ?? tiles.FirstOrDefault(x => x.Id == focusId) ?? tiles.FirstOrDefault();
+            if (ft2 is not null) _tvColLast = ft2.Id;
+            _wallBuilt = null; RefreshWall();
+            Dispatcher.BeginInvoke(() => { if (TvCollectionsOpen && !TvSheetOpen) { FocusWall(ft2); QueueTvHints(); } }, DispatcherPriority.Loaded);
+            Log.Info($"TV My Collections opened ({how}, Wallpaper view): focus '{ft2?.Name}'");
+            return;
+        }
         var first = focus ?? TvCollectionsGrid.Children.OfType<Button>().First(b => b.IsVisible);
         if (first.DataContext is CollectionTile ft) _tvColLast = ft.Id;
         PadNavigator.SetFocus(first);

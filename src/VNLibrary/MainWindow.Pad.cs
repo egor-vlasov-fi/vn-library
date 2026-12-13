@@ -172,9 +172,39 @@ public partial class MainWindow : IPadHost
         return IntPtr.Zero;
     }
 
+    /// <summary>v1.54 verification: the visible element with this x:Name or code-set Name (the Game menu's controls).</summary>
+    private FrameworkElement? DebugFindNamed(string name)
+    {
+        FrameworkElement? found = null;
+        void Walk(DependencyObject d)
+        {
+            if (found is not null) return;
+            if (d is FrameworkElement fe && fe.IsVisible && fe.Name == name) { found = fe; return; }
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) Walk(VisualTreeHelper.GetChild(d, i));
+        }
+        Walk(this);
+        return found;
+    }
+
+    /// <summary>v1.50 verification: the visible element whose Tag is <paramref name="tag"/> (the rect hook's fallback).</summary>
+    private FrameworkElement? DebugFindTag(string tag)
+    {
+        FrameworkElement? found = null;
+        void Walk(DependencyObject d)
+        {
+            if (found is not null) return;
+            if (d is FrameworkElement fe && fe.IsVisible && fe.Tag is string t && t == tag) { found = fe; return; }
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) Walk(VisualTreeHelper.GetChild(d, i));
+        }
+        Walk(this);
+        return found;
+    }
+
     /// <summary>v1.45 verification: sets the text of a TextBox found by x:Name or automation name (owned dialogs first).</summary>
     private void DebugSetText(string name, string value)
     {
+        if (OskOpen && _oskTarget is TextBox ot && System.Windows.Automation.AutomationProperties.GetName(ot) == name) // v1.51 the on-screen keyboard's field
+        { ot.Text = value; UpdateOskText(); Log.Info($"Debug settext (keyboard): '{name}' = '{value}'"); return; }
         TextBox? found = null;
         void Walk(DependencyObject d)
         {
@@ -196,18 +226,94 @@ public partial class MainWindow : IPadHost
         if (colon < 0) return;
         string verb = text[..colon], name = text[(colon + 1)..];
         if (verb == "refbounds") { LogRefBounds(); return; } // v1.38
+        if (verb == "padhold") { _pad.SimulateHold(name); return; }
+        if (verb == "carlag") { CarouselLag.Report(name); return; } // v1.53
+        if (verb == "xf" && FindName(name) is FrameworkElement xe) // v1.53 verification: transforms and offsets of an element and its ancestors
+        {
+            var parts = new List<string>();
+            for (DependencyObject? d = xe; d is not null && !ReferenceEquals(d, TvRoot); d = System.Windows.Media.VisualTreeHelper.GetParent(d))
+                if (d is FrameworkElement fe && (fe.RenderTransform is { } rt && !rt.Value.IsIdentity || fe.Opacity < 1 || fe.Name.Length > 0))
+                    parts.Add($"{(fe.Name.Length > 0 ? fe.Name : fe.GetType().Name)}[rt {fe.RenderTransform?.Value.OffsetX:0},{fe.RenderTransform?.Value.OffsetY:0} o{fe.Opacity:0.00} at {fe.TranslatePoint(new Point(), TvRoot).Y:0}]");
+            Log.Info($"Debug xf ({name}): {string.Join(" < ", parts)}");
+            return;
+        } // v1.53 latency: a held direction through the real input path
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
         if (verb == "dd" && DebugHooks) { _ = DebugOpenDiscoverDetails(name); return; } // v1.39 verification: Discover Details of one VNDB work
+        if (verb == "steamimport" && DebugHooks && name == "menu") { Log.Info("Debug: Add › Import from Steam (the menu item's handler)"); ImportSteam_Click(this, new RoutedEventArgs()); return; } // v1.50 verification
         if (verb == "steamimport" && DebugHooks && int.TryParse(name, out int importApp)) { var ids = ImportFromSteam(importApp, this); Log.Info($"Debug: Steam import of {importApp}: {ids.Count} edition(s)"); return; } // v1.39 verification: the import dialog with the AppID ticked
         if (verb == "inboxcode" && DebugHooks) { ConnectPhone(name, "debug hook"); return; } // v1.40 verification: connect without the clipboard
         if (verb == "inboxsync" && DebugHooks) { _ = SyncPhoneAsync("debug hook"); return; } // v1.40
         if (verb == "lstick" && DebugHooks && name.Split(',') is [var lx, var ly, var lms] && float.TryParse(lx, System.Globalization.CultureInfo.InvariantCulture, out var fx)
             && float.TryParse(ly, System.Globalization.CultureInfo.InvariantCulture, out var fy) && int.TryParse(lms, out var ims)) { _pad.SimulateLeftAnalog(fx, fy, ims); return; } // v1.44.2 verification: the analog left stick
         if (verb == "type" && DebugHooks) { DebugType(name); return; } // v1.48 verification: characters through KeyDown → TextInput, as a keyboard types them
+        if (verb == "ctrlkey" && DebugHooks && Enum.TryParse<Key>(name, out var ck)) { _debugCtrl = true; try { DebugKey(ck); } finally { _debugCtrl = false; } return; } // v1.50 verification: Ctrl+<key> (Ctrl+V)
         if (verb == "key" && DebugHooks && Enum.TryParse<Key>(name, out var dk)) { DebugKey(dk); return; } // v1.43 verification: a key through WPF's keyboard input
         if (verb == "settext" && DebugHooks && name.IndexOf('=') is int eq and > 0) { DebugSetText(name[..eq], name[(eq + 1)..]); return; } // v1.45 verification: a text field's text (dialogs included)
+        if (verb == "bgwebclick" && DebugHooks) { DebugBgWebClick(name); return; } // v1.51 verification
+        if (verb == "mouseheld" && DebugHooks) { DebugMouseHeld = name == "1"; Log.Info($"Debug: left button held = {DebugMouseHeld}"); return; } // v1.52 verification (posted mouse drags)
+        if (verb == "pickimage" && DebugHooks) { DebugPickImage = name.Length == 0 ? null : name; Log.Info($"Debug: next image pick = {name}"); return; } // v1.51 verification
         if (verb == "pickexe" && DebugHooks) { Views.EditEntryWindow.DebugPickExe = name.Length == 0 ? null : name; Log.Info($"Debug: next executable pick = {name}"); return; } // v1.45 verification
         if (verb == "gdentry" && DebugHooks && GamesActive && GameVms.FirstOrDefault(v => v.Title == name) is { } gdvm) { OpenGsDetailsForEntry(gdvm, null, "debug hook"); return; } // v1.47 verification: a library game's Details
+        if (verb == "rect" && ((name == "focus" && DebugHooks ? PadNavigator.FocusOf(this) as FrameworkElement : null) ?? FindName(name) as FrameworkElement ?? DebugFindTag(name) ?? DebugFindNamed(name)) is FrameworkElement rel && rel.IsVisible) // v1.52 rect:focus = the focused element // v1.50 or a Tag // v1.49 measurement: an element's bounds in the window's device pixels
+        {
+            var dpiR = VisualTreeHelper.GetDpi(this);
+            var r = rel.TransformToAncestor(this).TransformBounds(new Rect(0, 0, rel.ActualWidth, rel.ActualHeight));
+            Log.Info($"Debug rect ({name}): {r.X * dpiR.DpiScaleX:0},{r.Y * dpiR.DpiScaleY:0},{r.Width * dpiR.DpiScaleX:0},{r.Height * dpiR.DpiScaleY:0}{(rel is System.Windows.Controls.Image { Source: System.Windows.Media.Imaging.BitmapSource rbs } ? $" source {rbs.PixelWidth}x{rbs.PixelHeight}" : "")}");
+            return;
+        }
+        if (verb == "rect") { Log.Warn($"Debug rect ({name}): not found"); return; } // v1.54 never falls through to focusing it
+        if (verb == "captions") // v1.54 verification: every shown card caption box (title, top, height, bottom) in device pixels
+        {
+            var dpiC = VisualTreeHelper.GetDpi(this);
+            var list = new List<string>();
+            void WalkC(DependencyObject d)
+            {
+                if (d is Border { IsVisible: true } bd && System.Windows.Automation.AutomationProperties.GetName(bd) is "Cover caption" or "Want caption")
+                {
+                    var r = bd.TransformToAncestor(this).TransformBounds(new Rect(0, 0, bd.ActualWidth, bd.ActualHeight));
+                    string t = (bd.DataContext as EntryViewModel)?.Title ?? (bd.DataContext as WantCard)?.Title ?? "?";
+                    list.Add($"{t}|{r.X * dpiC.DpiScaleX:0}|{r.Y * dpiC.DpiScaleY:0}|{r.Height * dpiC.DpiScaleY:0}|{(r.Y + r.Height) * dpiC.DpiScaleY:0}");
+                    return;
+                }
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) WalkC(VisualTreeHelper.GetChild(d, i));
+            }
+            WalkC(this);
+            Log.Info($"Debug captions ({name}): {string.Join(" ;; ", list)}");
+            return;
+        }
+        if (verb == "mem") // v1.57 measurement: bytes held by the image caches and the view models' covers
+        {
+            static long B(System.Windows.Media.ImageSource? i) => i is System.Windows.Media.Imaging.BitmapSource b ? (long)b.PixelWidth * b.PixelHeight * 4 : 0;
+            long covers = 0; int nc = 0;
+            foreach (var e in _shelfVn.Concat(_shelfGames).Concat(_vm.Entries).Distinct()) { var c = e.CoverIfLoaded; if (c is not null) { covers += B(c); nc++; } }
+            long bg; lock (_bgCache) bg = _bgCache.Values.Sum(x => B(x));
+            long dt = _detailsThumbs.Values.Sum(x => B(x)) + _detailsLarge.Values.Sum(x => B(x));
+            long sheet; lock (_sheetThumbs) sheet = _sheetThumbs.Values.Sum(x => B(x));
+            Log.Info($"Debug mem ({name}): covers {nc} = {covers >> 20} MB, bg cache {_bgCache.Count} = {bg >> 20} MB, details pics {dt >> 20} MB, sheet thumbs {sheet >> 20} MB, focus backdrops {Controls.FocusBackdrop.CachedBytes() >> 20} MB, wall faces {_wallRealized.Count}/{_wallItems.Count}, render tier {System.Windows.Media.RenderCapability.Tier >> 16}, mode {(PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource)?.CompositionTarget?.RenderMode}");
+            return;
+        }
+        if (verb == "gc") // v1.57 measurement: what stays after a full collection (retained) versus garbage not collected yet
+        {
+            using var pr = System.Diagnostics.Process.GetCurrentProcess();
+            long before = pr.PrivateMemorySize64;
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            pr.Refresh();
+            Log.Info($"Debug gc ({name}): private {before / 1048576} → {pr.PrivateMemorySize64 / 1048576} MB, working set {pr.WorkingSet64 / 1048576} MB, managed heap {GC.GetTotalMemory(false) / 1048576} MB");
+            return;
+        }
+        if (verb == "hit" && DebugHooks && name.Split(',') is [var hx, var hy]) // v1.58 verification: every visual under a window point (device px)
+        {
+            var dpiH = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+            var hits = new List<string>();
+            System.Windows.Media.VisualTreeHelper.HitTest(this, null, r => { if (r.VisualHit is FrameworkElement hf) hits.Add($"{hf.GetType().Name}:{hf.Name}:{System.Windows.Automation.AutomationProperties.GetName(hf)}"); return System.Windows.Media.HitTestResultBehavior.Continue; },
+                new System.Windows.Media.PointHitTestParameters(new Point(double.Parse(hx) / dpiH.DpiScaleX, double.Parse(hy) / dpiH.DpiScaleY)));
+            Log.Info($"Debug hit ({name}): {string.Join(" | ", hits.Take(12))}");
+            return;
+        }
+        if (verb == "artclear" && DebugHooks) { TvArtA.Source = TvArtB.Source = null; TvArtA.Opacity = TvArtB.Opacity = 0; _tvArtShownFor = null; _lastUsableArt.Clear(); Log.Info("Debug artclear: no scene picture shown (as at a start on a page without a title)"); return; } // v1.58 verification
+        if (verb == "pointer" && DebugHooks && name.Split(',') is [var px, var py] && double.TryParse(px, out var ptx) && double.TryParse(py, out var pty)) { if (MinChrome && !TvSheetOpen) MinPointer(new Point(ptx, pty), "debug pointer"); Log.Info($"Debug pointer: {ptx},{pty} (TV layout units)"); return; } // v1.58 verification: the pointer path of Minimal
+        if (verb == "chromewatch" && DebugHooks && int.TryParse(name, out var cwms)) { DebugChromeWatch(cwms); return; } // v1.58.1 verification: Library chrome per frame over Minimal
+        if (verb is "status" or "statuserr" && DebugHooks) { _vm.SetStatus(name, verb == "statuserr"); Log.Info($"Debug status: {name}"); return; } // v1.58.1 verification
         if (verb == "where") { Log.Info($"Debug where ({name}): focus {PadNavigator.DescribeFocus(this)}"); return; } // v1.45 verification: where focus is now
         if (verb == "demo" && DebugHooks) { _ = ClassifyDemosAsync("debug hook", force: true); return; } // v1.39 verification: check every edition again
 #if DEBUG
@@ -229,7 +335,7 @@ public partial class MainWindow : IPadHost
         if (verb == "click" && found is System.Windows.Controls.RadioButton rb) { rb.IsChecked = true; PadNavigator.SetFocus(rb); }
         else if (verb == "click" && found is System.Windows.Controls.CheckBox cb) { cb.IsChecked = cb.IsChecked != true; PadNavigator.SetFocus(cb); }
         else if (verb == "click" && found is System.Windows.Controls.Primitives.ButtonBase bb) { PadNavigator.SetFocus(bb); bb.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, bb)); }
-        else PadNavigator.SetFocus(found);
+        else { PadNavigator.SetFocus(found); if (InWall(found)) OnTvFocus(found); } // v1.56 a strip poster becomes the selection
         Log.Info($"Debug {verb}: '{name}' → focus {PadNavigator.DescribeFocus(this)}");
     }
 
@@ -292,8 +398,14 @@ public partial class MainWindow : IPadHost
     {
         if (cmd is NavCommand.FramePrev or NavCommand.FrameNext) { HandleStickFrame(cmd); return true; } // v1.35 left stick: screenshots (see StickBrowsesFrames)
         if (OskOpen) { HandleOskPad(cmd); return true; } // v1.25 on-screen keyboard
+        if (!TvSheetOpen && HandleWallpaperViewerPad(cmd)) return true; // v1.55 View current wallpaper
+        if (!TvSheetOpen && HandlePosterEditPad(cmd)) return true; // v1.53 poster editor
+        if (!TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search
+        if (!TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results
         if (FrameEditorOpen) { HandleFramePad(cmd); return true; } // v1.31 artwork framing (above the viewer it came from)
         if (_tv && HandleWelcomePad(cmd)) return true;    // v1.26 welcome screen: Start (≡) starts, it doesn't open the Window menu
+        if (cmd == NavCommand.Window && TvSheetOpen && SteamPickMenuImport("Menu button")) return true; // v1.53 ≡ = Import in the Steam picker
+        if (cmd == NavCommand.Window && !TvSheetOpen && ViewerOverlay.Visibility == Visibility.Visible && _viewerArtActions is not null) { OpenViewerArtActions("≡"); return true; } // v1.56 My Artwork viewer: Picture actions
         if (cmd == NavCommand.Window)
         {
             // v1.20 Menu ≡: the Window menu (minimize / maximize / exit), from anywhere but the note editor (it is typing).

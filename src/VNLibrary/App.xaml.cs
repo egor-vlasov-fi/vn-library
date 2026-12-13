@@ -14,6 +14,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.Length > 0 && e.Args[0] == "--apply-update") { ApplyUpdateMode(e.Args); return; } // v1.57 the updater's second half
         AppPaths paths;
         try { paths = AppPaths.Resolve(e.Args); }
         catch (Exception ex)
@@ -49,6 +50,49 @@ public partial class App : Application
         w.Show();
         // Know when a move/resize drag is in progress, so an error during it never opens a modal dialog mid-drag.
         HwndSource.FromHwnd(new WindowInteropHelper(w).Handle)?.AddHook(SizeMoveHook);
+    }
+
+    /// <summary>
+    /// v1.57 the updater's second half, run by the NEW version from its staging folder: wait for the old instance to exit, swap the
+    /// installation folder (the old one is kept as "&lt;folder&gt;.previous" and restored on any failure), then start the installed
+    /// VN Library again with the arguments it had. Arguments: --apply-update &lt;staged app&gt; &lt;installation&gt; &lt;old pid&gt; [args…].
+    /// </summary>
+    private void ApplyUpdateMode(string[] a)
+    {
+        // the profile this instance used (--data-dir / VNLIBRARY_DATA_DIR), else the default one
+        string root = Environment.GetEnvironmentVariable("VNLIBRARY_DATA_DIR") is { Length: > 0 } ed ? ed
+            : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VNLibrary");
+        int di = Array.IndexOf(a, "--data-dir");
+        if (di >= 4 && di + 1 < a.Length) root = a[di + 1];
+        string log = System.IO.Path.Combine(root, "logs", "update.log");
+        void Note(string m) { try { System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(log)!); System.IO.File.AppendAllText(log, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {m}{Environment.NewLine}"); } catch (System.IO.IOException) { } }
+        string staged = a.Length > 1 ? a[1] : "", install = a.Length > 2 ? a[2] : "";
+        var rest = a.Skip(4).ToArray();
+        string Quote(string x) => x.Contains(' ') || x.Length == 0 ? $"\"{x}\"" : x;
+        try
+        {
+            if (a.Length > 3 && int.TryParse(a[3], out var pid))
+                try { using var old = System.Diagnostics.Process.GetProcessById(pid); if (!old.WaitForExit(60000)) throw new TimeoutException("The running VN Library didn't close within a minute."); } catch (ArgumentException) { }
+            Exception? last = null;
+            for (int i = 0; i < 6; i++) // a file can stay open for a moment after the old process ends (antivirus, Explorer)
+            {
+                try { VNLibrary.Core.Updates.Updater.Apply(staged, install); last = null; break; }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { last = ex; Thread.Sleep(1000); }
+            }
+            if (last is not null) throw last;
+            Note($"Updated {install} from {staged}");
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.IO.Path.Combine(install, "VNLibrary.exe"), string.Join(' ', rest.Select(Quote).Append("--updated"))) { UseShellExecute = false, WorkingDirectory = install });
+        }
+        catch (Exception ex)
+        {
+            Note($"Update failed: {ex}");
+            var exe = System.IO.Path.Combine(install, "VNLibrary.exe");
+            bool runnable = System.IO.File.Exists(exe);
+            if (Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_NO_DIALOGS") != "1")
+                MessageBox.Show($"The update couldn't be installed:\n{ex.Message}\n\n{(runnable ? "Your current version is unchanged and opens again now." : "")}", "VN Library update", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (runnable) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, string.Join(' ', rest.Select(Quote).Append("--update-failed"))) { UseShellExecute = false, WorkingDirectory = install });
+        }
+        Shutdown(0);
     }
 
     /// <summary>v1.26 the arguments this instance started with (a restart reuses them, e.g. --tv and --data-dir).</summary>

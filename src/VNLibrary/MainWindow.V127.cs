@@ -76,6 +76,7 @@ public partial class MainWindow
     private void GoTvTab(TvTab tab, string how)
     {
         var from = CurrentTvTab;
+        if (from != tab && _vm.Status.Length > 0) { Log.Info($"Status cleared on the way to {TvTabTitle(tab)}: “{_vm.Status}”"); _vm.SetStatus(""); } // v1.55 a status belongs to the screen that said it
         var swTab = System.Diagnostics.Stopwatch.StartNew(); // v1.30 hitch measurement
         if (TvDetailsOpen) CloseTvDetails("page changed", refocus: false, animate: false);
         if (GsDetailsOpen) CloseGsDetails("page changed", refocus: false); // v1.45
@@ -109,6 +110,7 @@ public partial class MainWindow
     /// <summary>Back on the My Collections tab: the tile focused last (or the first one).</summary>
     private void FocusTvCollectionTile(Guid? id)
     {
+        if (WallPage == "Collections" && FocusWall(CollectionTiles().FirstOrDefault(t => t.Id == id))) return; // v1.56 the Wallpaper view
         var tiles = TvCollectionsGrid.Children.OfType<Button>().ToList();
         if (tiles.Count == 0) return;
         var t = tiles.FirstOrDefault(b => b.DataContext is CollectionTile ct && ct.Id == id) ?? tiles[0];

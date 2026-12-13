@@ -1,4 +1,4 @@
-namespace VNLibrary.Core.Models;
+﻿namespace VNLibrary.Core.Models;
 
 /// <summary>v1.20 TV pointer: when a mouse message means the user really moved the mouse (not a layout change or a nudge).</summary>
 public static class PointerPolicy
@@ -33,13 +33,15 @@ public static class AboutFit
 }
 
 /// <summary>v1.20 TV Details screenshots: which source tab opens first (the Desktop gallery uses the same rule).</summary>
-public enum ShotSource { Vndb, Mine }
+/// <summary>v1.54 Art: the title's My Artwork, the third gallery tab beside the official screenshots and your own.</summary>
+public enum ShotSource { Vndb, Mine, Art }
 
 public static class ShotSourcePick
 {
     /// <summary>VNDB first when it has screenshots; your own when only those exist (or you chose them for this game).</summary>
-    public static ShotSource Default(int vndbCount, int mineCount, ShotSource? userChoice)
+    public static ShotSource Default(int vndbCount, int mineCount, ShotSource? userChoice, int artCount = 0)
     {
+        if (userChoice == ShotSource.Art) { if (artCount > 0) return ShotSource.Art; userChoice = null; } // v1.54 My Artwork while it has pictures
         if (userChoice is { } c && (c == ShotSource.Vndb ? vndbCount : mineCount) > 0) return c;
         if (vndbCount == 0 && mineCount > 0) return ShotSource.Mine;
         if (mineCount == 0 && vndbCount > 0) return ShotSource.Vndb;

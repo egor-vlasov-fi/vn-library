@@ -59,7 +59,8 @@ public class V148Tests
     [Fact]
     public void Portrait_cover_fills_the_tile_and_wide_art_is_contained()
     {
-        Assert.Equal(PosterFit.Fill, GameArtRules.Poster(810, 1080, 208, 312));   // Cyberpunk 2077 (crop 11%)
+        Assert.Equal(PosterFit.Fit, GameArtRules.Poster(810, 1080, 208, 312));    // v1.52 a 3:4 catalog cover (crop 11%) shows whole
+        Assert.Equal(PosterFit.Fill, GameArtRules.Poster(810, 1080, 208, 312, GameArtRules.CustomCrop)); // a chosen cover keeps the v1.48 fill
         Assert.Equal(PosterFit.Fill, GameArtRules.Poster(600, 900, 208, 312));    // Steam capsule: exact
         Assert.Equal(PosterFit.Contain, GameArtRules.Poster(1920, 1080, 208, 312)); // Cyberpunk Arena's wide art
         Assert.Equal(PosterFit.Contain, GameArtRules.Poster(500, 500, 208, 312));   // square box art: not cropped by a third

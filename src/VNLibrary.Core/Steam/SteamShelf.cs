@@ -130,6 +130,7 @@ public sealed class SteamOwnedService
     private readonly string _root;
     private readonly HttpClient _http;
     private readonly string _base;
+    private readonly SemaphoreSlim _refreshGate = new(1);
 
     public SteamOwnedService(string profileRoot, HttpMessageHandler? handler = null, string? apiBase = null)
     {
@@ -179,6 +180,13 @@ public sealed class SteamOwnedService
     /// <summary>Fetches the account list; on success it is saved and returned, on failure the last good list (or null) and why.</summary>
     public async Task<(SteamOwnedList? List, SteamOwnedState State, bool Fresh)> RefreshAsync(ulong? steamId, CancellationToken ct = default)
     {
+        await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
+        try { return await RefreshCoreAsync(steamId, ct).ConfigureAwait(false); }
+        finally { _refreshGate.Release(); }
+    }
+
+    private async Task<(SteamOwnedList? List, SteamOwnedState State, bool Fresh)> RefreshCoreAsync(ulong? steamId, CancellationToken ct)
+    {
         var cached = LoadCached();
         var key = ReadKey();
         if (key is null) return Done(SteamOwnedState.NoKey);
@@ -186,17 +194,22 @@ public sealed class SteamOwnedService
         var url = $"{_base}/IPlayerService/GetOwnedGames/v1/?key={Uri.EscapeDataString(key)}&steamid={sid}&include_appinfo=1&include_played_free_games=1&format=json";
         try
         {
+            var timing = System.Diagnostics.Stopwatch.StartNew();
             using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
             if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) return Done(SteamOwnedState.InvalidKey);
             if (!resp.IsSuccessStatusCode) { Log.Warn($"Steam account: GetOwnedGames answered {(int)resp.StatusCode}"); return Done(SteamOwnedState.Unreachable); }
             var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            long fetch = timing.ElapsedMilliseconds;
             var (games, state) = Parse(text);
+            Log.Info($"Steam account: HTTP and body {fetch} ms; parse and deduplicate {timing.ElapsedMilliseconds - fetch} ms");
+            ct.ThrowIfCancellationRequested();
             if (state != SteamOwnedState.Ok) return Done(state);
             var list = new SteamOwnedList { SteamId = sid, FetchedUtc = DateTime.UtcNow, Games = games };
             try { JsonFile.Write(CachePath, list); } catch (IOException ex) { Log.Warn($"Steam account: list not cached ({ex.Message})"); }
             LastState = SteamOwnedState.Ok;
             return (list, SteamOwnedState.Ok, true);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
         {
             Log.Warn($"Steam account: GetOwnedGames failed ({ex.GetType().Name})"); // never the URL: it carries the key
@@ -246,7 +259,7 @@ public sealed class SteamOwnedService
     };
 
     /// <summary>Windows DPAPI (current user) through crypt32.</summary>
-    private static class Dpapi
+    internal static class Dpapi
     {
         [StructLayout(LayoutKind.Sequential)] private struct Blob { public int Size; public IntPtr Data; }
         [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]

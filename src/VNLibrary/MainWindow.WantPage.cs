@@ -474,6 +474,7 @@ public partial class MainWindow
     private bool FocusWantCard(WantCard? c)
     {
         c = c is not null && _wantCards.Contains(c) ? c : _want is { } w && _wantCards.Contains(w) ? w : _wantCards.FirstOrDefault();
+        if (_tv && c is not null && WallPage == "Want" && !GsPageShown && FocusWall(c)) return true; // v1.56 the Wallpaper view
         if (c is null)
         {
             var empty = _tv ? WantFiltering ? TvWantSearchBox : (FrameworkElement)TvWantDiscoverButton : WantDiscoverButton; // v1.40 no matches: the query
@@ -619,7 +620,7 @@ public partial class MainWindow
     private void WantMore_Click(object sender, RoutedEventArgs e) => OpenWantMenu(sender as FrameworkElement, "… button");
 
     /// <summary>The work's actions: Desktop context menu, or the couch-sized sheet in TV Mode (X on a poster, or the button).</summary>
-    private void OpenWantMenu(FrameworkElement? anchor, string how)
+    private void OpenWantMenu(FrameworkElement? anchor, string how, string? focusKey = null)
     {
         if (_want is not { } c) return;
         var i = c.Item;
@@ -649,8 +650,24 @@ public partial class MainWindow
             // v1.31 from Details (which has no Open on VNDB / View on Steam / Update buttons) the sheet lists them too
             bool fromDetails = how == "Details";
             var rows = actions.Where(a => fromDetails || (!WantPanelActions.Contains(a.Label) && a.Label != WantRefresh.ButtonText(WantRefreshState(i.VnId))))
-                .Select(a => new SheetRow(null, false, a.Label, false, a.Label, a.Run) { Glyph = a.Glyph, Primary = a.Primary }).ToList();
-            OpenTvSheet(i.Title, "Manage saved title", rows, anchor ?? TvWantMore, "want-actions");
+                .Select(a => new SheetRow(null, false, a.Label, false, a.Label, a.Run) { Glyph = a.Glyph, Primary = a.Primary, Key = a.Label }).ToList();
+            // v1.54 Artwork: the poster can be framed (Edit poster) or replaced (Find a poster) with the library's poster tools, for a
+            // saved-only work too; it stays a Want to read poster (never a library entry) and Update from VNDB keeps it
+            var sheetAnchor = anchor ?? TvWantMore;
+            void Back(string key) => Dispatcher.BeginInvoke(() => { if (_want?.VnId == i.VnId) OpenWantMenu(sheetAnchor, "back from the poster tools", key); }, DispatcherPriority.Loaded);
+            int art = rows.FindIndex(r => r.Label.EndsWith("background…", StringComparison.Ordinal));
+            if (art < 0) art = rows.Count;
+            string? cur = i.PosterArt?.File ?? (i.CoverHidden ? null : i.CoverFile);
+            rows.InsertRange(art,
+            [
+                new(null, false, "Artwork", false, "", () => { }) { Heading = true },
+                new(null, false, "Edit poster", false, "Edit poster", () => EditWantPoster(i, sheetAnchor, () => Back("editposter")))
+                    { Glyph = "", Key = "editposter", Enabled = cur is not null && File.Exists(Path.Combine(S.Paths.Root, cur)), Note = cur is null ? "No cover yet" : i.PosterArt is null ? "The VNDB cover" : "Your poster" },
+                new(null, false, "Find a poster", false, "Find a poster", () => FindWantPoster(i, sheetAnchor, () => Back("findposter"))) { Glyph = "", Key = "findposter", Opens = true, Note = "VNDB cover, fan art, a file" },
+            ]);
+            int rm = rows.FindIndex(r => r.Label == "Remove from Want to read");
+            if (rm > 0) rows.Insert(rm, new(null, false, "Saved title", false, "", () => { }) { Heading = true });
+            OpenTvSheet(i.Title, "Manage saved title", rows, sheetAnchor, "want-actions", focusKey: focusKey);
             return;
         }
         var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu") };
@@ -676,6 +693,28 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(() => menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsEnabled && m.Header is string)?.Focus(), DispatcherPriority.Loaded);
     }
 
+    /// <summary>v1.54 a stand-in card for a saved-only work (the poster tools take a card); it is never added to the library.</summary>
+    private static EntryViewModel WantProxy(WantToReadItem i) =>
+        new(new LibraryEntry { Id = new Guid(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes("want:" + i.VnId))), Title = i.Title, VndbId = i.VnId }, deferArtwork: true);
+
+    /// <summary>v1.54 Edit poster: the current poster (yours, else the cached VNDB cover) in the poster editor.</summary>
+    private void EditWantPoster(WantToReadItem i, FrameworkElement anchor, Action back)
+    {
+        string? rel = i.PosterArt?.File ?? (i.CoverHidden ? null : i.CoverFile);
+        if (rel is null || !File.Exists(Path.Combine(S.Paths.Root, rel))) { ShowTvToast("No poster to edit yet", ok: false, sub: "Find a poster first"); back(); return; }
+        Log.Info($"Want to read: Edit poster for {i.VnId} ({(i.PosterArt is null ? "VNDB cover" : "own poster")})");
+        OpenPosterEditor(WantProxy(i), rel, i.PosterArt is null ? "VNDB cover" : "your poster", back, start: i.PosterArt?.Framing, saved: back, want: i, sourceUrl: i.PosterArt?.SourceUrl ?? i.ImageUrl);
+    }
+
+    /// <summary>v1.54 Find a poster for a saved work: the library's poster search (VNDB's cover first); the chosen one opens in the editor.</summary>
+    private void FindWantPoster(WantToReadItem i, FrameworkElement anchor, Action back)
+    {
+        Log.Info($"Want to read: Find a poster for {i.VnId}");
+        if (TvSheetOpen) CloseTvSheet("find a poster", null);
+        OpenBgFind(WantProxy(i), anchor, back, poster: true);
+        if (_bgFind is { } f) f.Want = i;
+    }
+
     private static readonly HashSet<string> WantPanelActions = ["View on Steam", "Open on VNDB"];
 
     private void WantImportSteam(int appId)
@@ -683,6 +722,20 @@ public partial class MainWindow
         if (_want is not { } c) return;
         var vnId = c.VnId;
         Log.Info($"Want to read: import from Steam requested for {vnId} (AppID {appId})");
+        if (_tv)
+        {
+            // v1.50 TV: the in-app picker with the AppID chosen (the user confirms with Import); the editions are linked as before
+            var anchor = PadNavigator.FocusOf(this) as FrameworkElement ?? TvRoot;
+            OpenTvSteamImport(anchor, appId, "Want to read", added =>
+            {
+                var tvIds = _vm.Entries.Where(x => x.Model.Source == EntrySource.Steam && x.Model.SteamAppId == appId).Select(x => x.Id).ToList();
+                foreach (var id in tvIds) Wishlist.Link(vnId, id);
+                _wantInstalled = null;
+                ReloadWant(vnId, keepScroll: true);
+                _vm.SetStatus(tvIds.Count > 0 ? $"“{c.Title}” is in your library. Keep it in Want to read or remove it." : "Nothing was imported.");
+            });
+            return;
+        }
         var ids = ImportFromSteam(appId, this);
         foreach (var id in ids) Wishlist.Link(vnId, id);
         _wantInstalled = null;
@@ -757,7 +810,7 @@ public partial class MainWindow
     /// cache), so the page can show it offline later. Failures are quiet (the theme background stays).</summary>
     private async Task CacheWantArtAsync(WantToReadItem item)
     {
-        var first = WantPage.ArtCandidates(item).FirstOrDefault();
+        var first = WantPage.ArtCandidates(item).FirstOrDefault() ?? (_tv ? WantPage.ArtFallbacks(item).FirstOrDefault() : null); // v1.58 a smaller screenshot for the TV scene
         if (first is null) return;
         try
         {
@@ -835,6 +888,15 @@ public partial class MainWindow
         }
         if (withUi is { } w)
             return new HeroArtChoice(HeroArtKind.Screenshot, HeroDisplay.Wide, w.Path, w.Shot.Url, new ImageSize(w.Shot.Width, w.Shot.Height), GameUiDetector.CropAway(w.Ui));
+        return HeroArtChoice.None;
+    }
+
+    /// <summary>v1.58 TV only: a smaller landscape screenshot of the same work already in the cache (none wide enough for the rule above).</summary>
+    private static HeroArtChoice ResolveWantFallbackShot(WantToReadItem item, ScreenshotCache screenshots)
+    {
+        foreach (var shot in WantPage.ArtFallbacks(item).Take(6))
+            if (screenshots.TryGet(shot.Url) is { } p)
+                return new HeroArtChoice(HeroArtKind.Screenshot, HeroDisplay.Wide, p, shot.Url, new ImageSize(shot.Width, shot.Height), Art.GameUi(p) is { HasUi: true } ui ? GameUiDetector.CropAway(ui) : null);
         return HeroArtChoice.None;
     }
 

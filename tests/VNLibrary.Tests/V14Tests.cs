@@ -174,9 +174,11 @@ public class HeroArtTests
     [Fact]
     public void A_portrait_custom_background_is_shown_at_its_own_shape()
     {
+        // v1.51: a background the user chose is always a full-window wallpaper (cropped to fill); before, anything under 1.3:1 was
+        // "Portrait" and never drawn as the scene (a 4500×3500 Wallhaven original disappeared from the preview and the Library)
         var pick = HeroArt.Pick("tall.png", new(1280, 2000), null, null, null, null, null, null, null);
         Assert.Equal(HeroArtKind.Background, pick.Kind);
-        Assert.Equal(HeroDisplay.Portrait, pick.Display);
+        Assert.Equal(HeroDisplay.Wide, pick.Display);
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -91,6 +91,7 @@ public partial class MainWindow
         _profTrip = null; // v1.44.2 opened again (back from a page, or from the header): any earlier route is finished
         EnsureProfilePage();
         _profRoot!.Visibility = Visibility.Visible;
+        ApplyFooterLook(_profLook); // v1.50 the whole screen, footer included, in the profile's colours from the first frame
         // v1.44 the processed background is in memory after the first time: shown at once, checked again in the background
         _profPreview = null;
         ShowProfileBackdrop(_profBgBmp, _profBgLook, fade: false);
@@ -119,7 +120,9 @@ public partial class MainWindow
         CoverTvUnderProfile(false);
         _profRoot!.BeginAnimation(OpacityProperty, null);
         _profRoot.Visibility = Visibility.Collapsed;
+        MinCoverClosed("My Profile"); // v1.58.1
         _profCard!.Children.Clear();
+        ApplyFooterLook(null); // v1.50 the Library's palette again (whatever the window's theme is now)
         if (!quiet) Cue(UiCue.Back, "My Profile closed");
         Log.Info($"My Profile closed ({how}); {TvTabName(CurrentTvTab)} under it"); // v1.44.2
         if (!refocus) return;
@@ -143,10 +146,10 @@ public partial class MainWindow
         if (_profRoot is not null) return;
         var host = (Grid)TvDdPage.Parent;
         _profRoot = new Grid { Visibility = Visibility.Collapsed, ClipToBounds = true };
-        Grid.SetRowSpan(_profRoot, 2);
+        Grid.SetRowSpan(_profRoot, 3);
         AutomationProperties.SetName(_profRoot, "My Profile");
         BuildProfileLayers(); // v1.44 background picture (or the built-in backdrop) and its soft overlays
-        _profCard = new Grid { Margin = new Thickness(64, 30, 64, 84) }; // v1.44.1 a little more room for Recently played above the hints
+        _profCard = new Grid { Margin = new Thickness(64, 30, 64, 178) }; // v1.44.1 a little more room for Recently played above the hints
         _profRoot.Children.Add(_profCard);
         // just above the Details page, below the sheets, keyboard and viewer declared after it (they must cover the page)
         host.Children.Insert(host.Children.IndexOf(TvDdPage) + 1, _profRoot);

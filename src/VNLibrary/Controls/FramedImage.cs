@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -32,6 +32,19 @@ public sealed class FramedImage : FrameworkElement
     public double MaxOverflow { get => (double)GetValue(MaxOverflowProperty); set => SetValue(MaxOverflowProperty, value); }
     /// <summary>Whether the last render was limited by <see cref="MaxUpscale"/> (diagnostics).</summary>
     public bool LastLimited { get; private set; }
+    public bool BlendExposedEdges { get; set; }
+
+    /// <summary>
+    /// v1.52 soft edge fill: where the framing leaves part of the frame uncovered (Fit, a banner on a 16:9 screen), that part — and only
+    /// that part — is filled with a blurred extension of the picture's own neighbouring edge (its edge rows or columns, heavily softened),
+    /// and the picture's edge fades into it over a short seam. The picture itself stays sharp, undimmed and unstretched.
+    /// </summary>
+    public bool SoftEdges { get => _softEdges; set { if (_softEdges == value) return; _softEdges = value; InvalidateVisual(); } }
+    private bool _softEdges;
+    /// <summary>Whether the last render filled uncovered edges (diagnostics).</summary>
+    public bool LastSoftFilled { get; private set; }
+    private ImageSource? _edgeFor;
+    private (ImageSource? Top, ImageSource? Bottom, ImageSource? Left, ImageSource? Right) _edges;
 
     public static readonly DependencyProperty AllowPanProperty = DependencyProperty.Register(nameof(AllowPan), typeof(bool), typeof(FramedImage),
         new FrameworkPropertyMetadata(false, (d, _) => ((FramedImage)d).UpdateCursor()));
@@ -45,12 +58,30 @@ public sealed class FramedImage : FrameworkElement
     public double? AutoSubjectX { get; set; }
 
     public ImageSource? Source { get => (ImageSource?)GetValue(SourceProperty); set => SetValue(SourceProperty, value); }
+
+    /// <summary>v1.58 what is drawn: the source, or the part of it the framing's Crop keeps (the file itself is never changed).</summary>
+    public ImageSource? Drawn
+    {
+        get
+        {
+            var src = Source;
+            if (src is not BitmapSource bs || Framing is not { HasCrop: true } f || bs.PixelWidth < 2 || bs.PixelHeight < 2) return src;
+            var key = (bs, f.CropLeft, f.CropTop, f.CropRight, f.CropBottom);
+            if (_cropKey == key && _cropped is not null) return _cropped;
+            var (x, y, w, h) = f.CropPixels(bs.PixelWidth, bs.PixelHeight);
+            try { var c = new CroppedBitmap(bs, new System.Windows.Int32Rect(x, y, w, h)); if (c.CanFreeze) c.Freeze(); _cropped = c; _cropKey = key; }
+            catch (ArgumentException) { return src; }
+            return _cropped;
+        }
+    }
+    private ImageSource? _cropped;
+    private (BitmapSource, double, double, double, double)? _cropKey;
     public ArtFraming? Framing { get => (ArtFraming?)GetValue(FramingProperty); set => SetValue(FramingProperty, value); }
     public ArtFit? ForceFit { get => (ArtFit?)GetValue(ForceFitProperty); set => SetValue(ForceFitProperty, value); }
     public bool AllowPan { get => (bool)GetValue(AllowPanProperty); set => SetValue(AllowPanProperty, value); }
 
     /// <summary>True when the image is cropped here and can be dragged.</summary>
-    public bool CanPan => AllowPan && Source is { Width: > 0, Height: > 0 } s
+    public bool CanPan => AllowPan && Drawn is { Width: > 0, Height: > 0 } s
                           && (BannerTarget is double t
                               ? ArtFramingMath.BannerCanPan(s.Width, s.Height, ActualWidth, ActualHeight, EffectiveFraming, AutoSubjectX, t)
                               : ArtFramingMath.CanPan(s.Width, s.Height, ActualWidth, ActualHeight, EffectiveFraming));
@@ -89,7 +120,7 @@ public sealed class FramedImage : FrameworkElement
     {
         double w = ActualWidth, h = ActualHeight;
         if (AllowPan) dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // whole frame is draggable
-        if (Source is not { Width: > 0, Height: > 0 } src || w <= 0 || h <= 0) return;
+        if (Drawn is not { Width: > 0, Height: > 0 } src || w <= 0 || h <= 0) return;
         dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h)));
         if (BannerTarget is double t)
         {
@@ -108,7 +139,7 @@ public sealed class FramedImage : FrameworkElement
                 MaxOverflow > 0 ? MaxOverflow : double.PositiveInfinity);
             LastLimited = limited;
             int masks = 0;
-            if (limited)
+            if (limited || BlendExposedEdges)
             {
                 // Feather only the sides that end inside the frame, so the picture melts into the gradient behind it.
                 const double feather = 0.16;
@@ -122,9 +153,79 @@ public sealed class FramedImage : FrameworkElement
         else
         {
             var r = ArtFramingMath.Layout(src.Width, src.Height, w, h, EffectiveFraming);
-            dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
+            bool fl = r.X > 0.5, fr = r.X + r.Width < w - 0.5, ft = r.Y > 0.5, fb = r.Y + r.Height < h - 0.5;
+            LastSoftFilled = SoftEdges && src is BitmapSource && (fl || fr || ft || fb);
+            if (!LastSoftFilled) dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
+            else DrawSoftEdges(dc, (BitmapSource)src, r, w, h, fl, fr, ft, fb);
         }
         dc.Pop();
+    }
+
+    /// <summary>The uncovered bands from the picture's own edges (blurred by a tiny decode drawn large), then the sharp picture with its
+    /// exposed sides feathered into them over a short seam.</summary>
+    private void DrawSoftEdges(DrawingContext dc, BitmapSource src, FrameRect r, double w, double h, bool fl, bool fr, bool ft, bool fb)
+    {
+        if (!ReferenceEquals(_edgeFor, src)) { _edges = EdgeStrips(src); _edgeFor = src; _blur = null; }
+        double seam = Math.Clamp(Math.Min(w, h) * 0.035, 12, 64);
+        // v1.53 Soft extension with much of the frame open: a blurred copy of the whole picture covers the frame behind (no
+        // stretched edge smear); the strips below still continue the nearest edge and the sharp picture fades in over a short seam
+        double open = Math.Max(Math.Max(r.X, w - r.X - r.Width) / w, Math.Max(r.Y, h - r.Y - r.Height) / h);
+        if ((Framing?.Fit == ArtFit.Extend) && open > 0.12)
+        {
+            _blur ??= Blurred(src);
+            if (_blur is { } bl)
+            {
+                double k = Math.Max(w / bl.Width, h / bl.Height) * 1.06;
+                dc.DrawImage(bl, new Rect((w - bl.Width * k) / 2, (h - bl.Height * k) / 2, bl.Width * k, bl.Height * k));
+            }
+        }
+        // the bands reach a little under the picture so the fade has colour behind it
+        if (ft && _edges.Top is { } t) dc.DrawImage(t, new Rect(Math.Min(0, r.X), 0, Math.Max(w, r.Width), r.Y + seam));
+        if (fb && _edges.Bottom is { } b) dc.DrawImage(b, new Rect(Math.Min(0, r.X), r.Y + r.Height - seam, Math.Max(w, r.Width), h - r.Y - r.Height + seam));
+        if (fl && _edges.Left is { } l) dc.DrawImage(l, new Rect(0, Math.Min(0, r.Y), r.X + seam, Math.Max(h, r.Height)));
+        if (fr && _edges.Right is { } rt) dc.DrawImage(rt, new Rect(r.X + r.Width - seam, Math.Min(0, r.Y), w - r.X - r.Width + seam, Math.Max(h, r.Height)));
+        int masks = 0;
+        if (fl || fr) { dc.PushOpacityMask(Feather(new Point(r.X, 0), new Point(r.X + r.Width, 0), fl, fr, Math.Min(0.2, seam / Math.Max(1, r.Width)))); masks++; }
+        if (ft || fb) { dc.PushOpacityMask(Feather(new Point(0, r.Y), new Point(0, r.Y + r.Height), ft, fb, Math.Min(0.2, seam / Math.Max(1, r.Height)))); masks++; }
+        dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
+        for (int i = 0; i < masks; i++) dc.Pop();
+    }
+
+    private ImageSource? _blur;
+
+    /// <summary>v1.53 the whole picture reduced to ~40 px wide: drawn large with smooth scaling it is a soft, blurred copy.</summary>
+    private static ImageSource? Blurred(BitmapSource src)
+    {
+        try
+        {
+            double k = 40.0 / Math.Max(1, src.PixelWidth);
+            var small = new TransformedBitmap(src, new ScaleTransform(k, k));
+            var bmp = new WriteableBitmap(small); bmp.Freeze();
+            return bmp;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException) { return null; }
+    }
+
+    /// <summary>Each edge (4 % of the picture) reduced to a few pixels: drawn large with smooth scaling it is a soft continuation of that edge.</summary>
+    private static (ImageSource?, ImageSource?, ImageSource?, ImageSource?) EdgeStrips(BitmapSource src)
+    {
+        try
+        {
+            int pw = src.PixelWidth, ph = src.PixelHeight;
+            if (pw < 8 || ph < 8) return default;
+            int ty = Math.Max(2, ph / 25), tx = Math.Max(2, pw / 25);
+            ImageSource Strip(Int32Rect area, int outW, int outH)
+            {
+                var crop = new CroppedBitmap(src, area);
+                var small = new TransformedBitmap(crop, new ScaleTransform((double)outW / area.Width, (double)outH / area.Height));
+                var bmp = new WriteableBitmap(small);
+                bmp.Freeze();
+                return bmp;
+            }
+            return (Strip(new Int32Rect(0, 0, pw, ty), 16, 2), Strip(new Int32Rect(0, ph - ty, pw, ty), 16, 2),
+                    Strip(new Int32Rect(0, 0, tx, ph), 2, 16), Strip(new Int32Rect(pw - tx, 0, tx, ph), 2, 16));
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException) { return default; }
     }
 
     private static LinearGradientBrush Feather(Point a, Point b, bool fadeStart, bool fadeEnd, double f)
@@ -151,7 +252,7 @@ public sealed class FramedImage : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_dragFrom is not { } from || Source is not { } src) return;
+        if (_dragFrom is not { } from || Drawn is not { } src) return;
         var p = e.GetPosition(this);
         Framing = PanBy(src, p.X - from.X, p.Y - from.Y);
         _dragFrom = p;
@@ -179,7 +280,7 @@ public sealed class FramedImage : FrameworkElement
     /// <summary>Keyboard reframing for the crop preview (arrow keys move by 2% of the frame).</summary>
     public void Nudge(double fx, double fy)
     {
-        if (!CanPan || Source is not { } src) return;
+        if (!CanPan || Drawn is not { } src) return;
         Framing = PanBy(src, -fx * ActualWidth, -fy * ActualHeight);
     }
 
