@@ -3139,8 +3139,9 @@ def clean_library_snapshot(body: dict) -> tuple[list[dict], list[dict], str | No
         if not isinstance(c, dict):
             continue
         ids = [str(i)[:64] for i in (c.get("ids") or []) if str(i)[:64] in seen][:20000]
+        rev = str(c.get("rev") or "")
         cols.append({"id": str(c.get("id") or "")[:64], "name": str(c.get("name") or "Collection")[:120], "shelf": "games" if c.get("shelf") == "games" else "vn",
-                     "ids": ids, "smart": bool(c.get("smart"))})
+                     "ids": ids, "smart": bool(c.get("smart")), "rev": rev if re.fullmatch(r"[0-9a-f]{8,40}", rev) else None})  # v1.60 the PC's revision
     gen = body.get("generatedUtc")
     return items, cols, (str(gen)[:40] if gen else None)
 
@@ -3482,15 +3483,15 @@ def share_payload(body: dict) -> dict | None:
     if kind == "title":
         it = share_item(body.get("title") or {})
         return {"kind": "title", "items": [it]} if it else None
-    if kind == "collection":
+    if kind in ("collection", "selection"):  # v1.60 a selection: a one-off group of titles (no collection behind it)
         raw = body.get("items")
         if not isinstance(raw, list):
             return None
         items = [i for i in (share_item(x) for x in raw[:SHARE_MAX_ITEMS]) if i]
-        name = str(body.get("name") or "").strip()[:120]
+        name = str(body.get("name") or "").strip()[:120] or (f"{len(items)} title{'s' if len(items) != 1 else ''}" if kind == "selection" else "")
         if not items or not name:
             return None
-        return {"kind": "collection", "name": name, "shelf": "games" if body.get("shelf") == "games" else "vn", "items": items}
+        return {"kind": kind, "name": name, "shelf": "games" if body.get("shelf") == "games" else "vn", "items": items}
     return None
 
 
@@ -3536,6 +3537,9 @@ class Social:
                 self.db.execute("ALTER TABLE accounts ADD COLUMN tg_name TEXT")
             if "photo_url" not in cols:  # v1.60 the profile photo address Telegram gives the Mini App (a fallback when the bot can't read one)
                 self.db.execute("ALTER TABLE accounts ADD COLUMN photo_url TEXT")
+            scols = {r[1] for r in self.db.execute("PRAGMA table_info(shares)").fetchall()}
+            if "expires_utc" not in scols:  # v1.60 a link can expire on its own (Share selection: 1, 7 or 30 days, or never)
+                self.db.execute("ALTER TABLE shares ADD COLUMN expires_utc TEXT")
             if "handle" not in cols:  # v1.60 the in-app username people add you by (unset until you choose one: nobody can find you before)
                 self.db.execute("ALTER TABLE accounts ADD COLUMN handle TEXT")
             self.db.executescript("""
@@ -3705,23 +3709,26 @@ class Social:
 
     # -- shares
 
-    def create_share(self, account_id: int, payload: dict) -> dict:
+    def create_share(self, account_id: int, payload: dict, days: int | None = None) -> dict:
+        exp = datetime.fromtimestamp(time.time() + days * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if days else None
         with self._lock:
             n = self.db.execute("SELECT COUNT(*) FROM shares WHERE account_id=? AND revoked_utc IS NULL", (account_id,)).fetchone()[0]
             if n >= SHARE_MAX_ACTIVE:
                 raise ValueError(f"You have {n} active share links. Turn some off first.")
             code = secrets.token_urlsafe(15)
-            title = payload["name"] if payload["kind"] == "collection" else payload["items"][0]["title"]
-            cur = self.db.execute("INSERT INTO shares(code, account_id, kind, title, payload, created_utc) VALUES(?,?,?,?,?,?)",
-                                  (code, account_id, payload["kind"], title[:300], json.dumps(payload, ensure_ascii=False), now_utc()))
+            title = payload["name"] if payload["kind"] in ("collection", "selection") else payload["items"][0]["title"]
+            cur = self.db.execute("INSERT INTO shares(code, account_id, kind, title, payload, created_utc, expires_utc) VALUES(?,?,?,?,?,?,?)",
+                                  (code, account_id, payload["kind"], title[:300], json.dumps(payload, ensure_ascii=False), now_utc(), exp))
         log.info("Sharing: account %s shared a %s (%d title(s)) as link #%s", account_id, payload["kind"], len(payload["items"]), cur.lastrowid)
-        return {"id": cur.lastrowid, "code": code, "kind": payload["kind"], "title": title, "count": len(payload["items"])}
+        return {"id": cur.lastrowid, "code": code, "kind": payload["kind"], "title": title, "count": len(payload["items"]), "expiresUtc": exp}
 
     def shares_of(self, account_id: int, limit: int = 60) -> list[dict]:
         with self._lock:
-            rows = self.db.execute("SELECT id, code, kind, title, created_utc, revoked_utc, opens, (SELECT COUNT(*) FROM share_imports i WHERE i.share_id=s.id) "
+            rows = self.db.execute("SELECT id, code, kind, title, created_utc, revoked_utc, opens, (SELECT COUNT(*) FROM share_imports i WHERE i.share_id=s.id), expires_utc "
                                    "FROM shares s WHERE account_id=? ORDER BY id DESC LIMIT ?", (account_id, limit)).fetchall()
-        return [{"id": r[0], "code": r[1] if not r[5] else None, "kind": r[2], "title": r[3], "createdUtc": r[4], "revoked": bool(r[5]), "opens": r[6], "imports": r[7]} for r in rows]
+        now = now_utc()
+        return [{"id": r[0], "code": r[1] if not r[5] and not (r[8] and r[8] <= now) else None, "kind": r[2], "title": r[3], "createdUtc": r[4],
+                 "revoked": bool(r[5]) or bool(r[8] and r[8] <= now), "expired": bool(r[8] and r[8] <= now and not r[5]), "expiresUtc": r[8], "opens": r[6], "imports": r[7]} for r in rows]
 
     def revoke_share(self, account_id: int, share_id: int) -> bool:
         with self._lock:
@@ -3734,10 +3741,13 @@ class Social:
         if not _SHARE_CODE.fullmatch(code or ""):
             return None
         with self._lock:
-            r = self.db.execute("SELECT id, account_id, kind, title, payload, created_utc, revoked_utc FROM shares WHERE code=?", (code,)).fetchone()
-            if r and count_open and not r[6]:
+            r = self.db.execute("SELECT id, account_id, kind, title, payload, created_utc, revoked_utc, expires_utc FROM shares WHERE code=?", (code,)).fetchone()
+            expired = bool(r and r[7] and r[7] <= now_utc())
+            if r and count_open and not r[6] and not expired:
                 self.db.execute("UPDATE shares SET opens=opens+1 WHERE id=?", (r[0],))
-        return None if not r else {"id": r[0], "owner": r[1], "kind": r[2], "title": r[3], "payload": json.loads(r[4]), "createdUtc": r[5], "revoked": bool(r[6])}
+        # v1.60 an expired link reads like a turned-off one (what was saved or imported from it stays with the recipient)
+        return None if not r else {"id": r[0], "owner": r[1], "kind": r[2], "title": r[3], "payload": json.loads(r[4]), "createdUtc": r[5], "revoked": bool(r[6]) or expired,
+                                   "expired": expired, "expiresUtc": r[7]}
 
     def note_import(self, share_id: int, account_id: int) -> bool:
         """True the first time this account imports this collection (later imports change nothing)."""
@@ -3960,6 +3970,101 @@ def collection_import_ack(store: "Store", import_id: int, result: str) -> bool:
         collection_imports_table(store)
         return bool(store.db.execute("UPDATE collection_imports SET delivered_utc=?, result=? WHERE id=? AND delivered_utc IS NULL",
                                      (now_utc(), result[:200], import_id)).rowcount)
+
+
+# ---------------------------------------------------------------- v1.60 collections made and edited on the phone
+# The phone never edits the PC's file directly: each change is an op with the client's own id (a retry or a double tap stores it once)
+# that the paired launcher applies at its next sync and acknowledges. An edit carries the collection's revision as the phone last saw
+# it (baseRev); the PC applies it only when its collection is still at that revision, else it keeps its own and answers "conflict" (the
+# phone says so; nothing is silently overwritten). Edits of one collection still waiting are folded into one op (the newest list wins,
+# the first base revision is kept).
+
+COL_OP_KINDS = ("create", "update", "delete")
+_COL_ID = re.compile(r"[0-9a-f]{32}")
+_OP_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+
+
+def col_ref(x) -> dict | None:
+    """A title in a phone-edited collection: the PC's library id, else a catalog id (VNDB / game) with its public name and cover."""
+    if not isinstance(x, dict):
+        return None
+    lid = str(x.get("libId") or x.get("id") or "").lower()
+    if _COL_ID.fullmatch(lid):
+        return {"libId": lid}
+    it = share_item(x)
+    if it and (it["vnId"] or it["gameId"]):
+        return {k: it[k] for k in ("title", "shelf", "vnId", "gameId", "steamAppId", "year", "cover")}
+    return None
+
+
+def col_ops_table(store: "Store") -> None:
+    store.db.execute("CREATE TABLE IF NOT EXISTS collection_ops (id INTEGER PRIMARY KEY AUTOINCREMENT, op_id TEXT NOT NULL UNIQUE, col_id TEXT NOT NULL, "
+                     "kind TEXT NOT NULL, shelf TEXT NOT NULL, payload TEXT NOT NULL, base_rev TEXT, created_utc TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', "
+                     "result TEXT, done_utc TEXT)")
+
+
+def col_op_add(store: "Store", body: dict) -> tuple[int, dict]:
+    op_id, col_id, kind = str(body.get("opId") or ""), str(body.get("colId") or "").lower(), body.get("kind")
+    if not _OP_ID.fullmatch(op_id) or not _COL_ID.fullmatch(col_id) or kind not in COL_OP_KINDS:
+        return 400, {"error": "An edit needs opId, colId (32 hex) and kind create | update | delete."}
+    shelf = "games" if body.get("shelf") == "games" else "vn"
+    payload = {}
+    if kind != "delete":
+        name = str(body.get("name") or "").strip()[:60]
+        raw = body.get("items") or []
+        if not name or not isinstance(raw, list) or len(raw) > 2000:
+            return 400, {"error": "A collection needs a name (and at most 2000 titles)."}
+        items, seen = [], set()
+        for r in (col_ref(x) for x in raw):
+            k = r and (r.get("libId") or r.get("vnId") or r.get("gameId"))
+            if r and k not in seen:
+                seen.add(k); items.append(r)
+        payload = {"name": name, "items": items}
+    base = str(body.get("baseRev") or "") or None
+    with store._lock:
+        col_ops_table(store)
+        old = store.db.execute("SELECT id, state FROM collection_ops WHERE op_id=?", (op_id,)).fetchone()
+        if old:  # a retry: the same op, stored once
+            return 200, {"id": old[0], "state": old[1], "repeat": True}
+        wait = store.db.execute("SELECT id, kind FROM collection_ops WHERE col_id=? AND state='pending' ORDER BY id DESC", (col_id,)).fetchone()
+        if wait and kind == "update" and wait[1] in ("create", "update"):  # fold into the op still waiting
+            store.db.execute("UPDATE collection_ops SET payload=? WHERE id=?", (json.dumps(payload, ensure_ascii=False), wait[0]))
+            store.db.execute("INSERT INTO collection_ops(op_id, col_id, kind, shelf, payload, base_rev, created_utc, state, result, done_utc) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                             (op_id, col_id, kind, shelf, "{}", base, now_utc(), "folded", f"into #{wait[0]}", now_utc()))
+            return 200, {"id": wait[0], "state": "pending", "folded": True}
+        if wait and kind == "delete" and wait[1] == "create":  # made and deleted before the PC saw it: nothing to do there
+            store.db.execute("UPDATE collection_ops SET state='cancelled', done_utc=? WHERE id=?", (now_utc(), wait[0]))
+            store.db.execute("INSERT INTO collection_ops(op_id, col_id, kind, shelf, payload, base_rev, created_utc, state, result, done_utc) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                             (op_id, col_id, kind, shelf, "{}", base, now_utc(), "cancelled", "never reached the PC", now_utc()))
+            return 200, {"id": wait[0], "state": "cancelled"}
+        cur = store.db.execute("INSERT INTO collection_ops(op_id, col_id, kind, shelf, payload, base_rev, created_utc) VALUES(?,?,?,?,?,?,?)",
+                               (op_id, col_id, kind, shelf, json.dumps(payload, ensure_ascii=False), base, now_utc()))
+    log.info("Collections: phone %s of a collection queued (#%s, %d title(s))", kind, cur.lastrowid, len(payload.get("items") or []))
+    return 200, {"id": cur.lastrowid, "state": "pending"}
+
+
+def col_ops_list(store: "Store", pending_only: bool) -> list[dict]:
+    with store._lock:
+        col_ops_table(store)
+        q = "SELECT id, op_id, col_id, kind, shelf, payload, base_rev, created_utc, state, result, done_utc FROM collection_ops WHERE state NOT IN ('folded') "
+        rows = store.db.execute(q + ("AND state='pending' ORDER BY id" if pending_only else "ORDER BY id DESC LIMIT 60")).fetchall()
+    return [{"id": r[0], "opId": r[1], "colId": r[2], "kind": r[3], "shelf": r[4], **json.loads(r[5]), "baseRev": r[6], "createdUtc": r[7], "state": r[8],
+             "result": r[9], "doneUtc": r[10]} for r in rows]
+
+
+def col_ops_waiting(store: "Store") -> int:
+    with store._lock:
+        col_ops_table(store)
+        return store.db.execute("SELECT COUNT(*) FROM collection_ops WHERE state='pending'").fetchone()[0]
+
+
+def col_op_ack(store: "Store", op: int, result: str, note: str) -> bool:
+    state = result if result in ("applied", "conflict", "failed", "gone") else "failed"
+    with store._lock:
+        col_ops_table(store)
+        n = store.db.execute("UPDATE collection_ops SET state=?, result=?, done_utc=? WHERE id=? AND state='pending'", (state, note[:200], now_utc(), op)).rowcount
+    log.info("Collections: phone edit #%s on the PC: %s", op, state)
+    return bool(n)
 
 
 # ---------------------------------------------------------------- API
@@ -4239,6 +4344,8 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return self._send(*ap.pulse((query.get("ids") or [""])[0]))
             if path == "/app/api/me":  # v1.57 who is signed in, this account's PCs
                 return self._send(200, self._me(c))
+            if path == "/app/api/collections/ops":  # v1.60 my collection edits: waiting, applied, conflicts
+                return self._send(200, {"ops": col_ops_list(c.store, False)})
             if path == "/app/api/library":  # v1.57 this account's synced library and collections
                 return self._send(*self._library(c))
             if (m := re.fullmatch(r"/app/api/libitem/([A-Za-z0-9_:.-]{1,64})", path)):  # v1.58.1 more about one synced title
@@ -4303,7 +4410,8 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             if sh is None:
                 return self._send(404, {"error": "This shared link doesn't exist. Check that the whole link was copied.", "state": "missing"})
             if sh["revoked"]:
-                return self._send(410, {"error": "This shared item is no longer available: its owner turned the link off.", "state": "revoked"})
+                return self._send(410, {"error": "This link has expired." if sh.get("expired") else "This shared item is no longer available: its owner turned the link off.",
+                                        "state": "expired" if sh.get("expired") else "revoked"})
             a = accounts.by_tg(user["id"])
             c = hub.ctx(a) if a else None
             p = sh["payload"]
@@ -4421,8 +4529,8 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                     code, r = self._share_save_one(c, it)
                     log.info("Sharing: a title from link #%s saved (%s)", sh["id"], r.get("result") or code)
                     self._send(code, r | {"state": self._share_states(c, [it])[0]}); return True
-                if sh["payload"]["kind"] != "collection":
-                    self._send(400, {"error": "Only a collection can be imported."}); return True
+                if sh["payload"]["kind"] not in ("collection", "selection"):
+                    self._send(400, {"error": "Only a collection or a selection can be imported."}); return True
                 first = social.note_import(sh["id"], a["id"])
                 if not first:
                     self._send(200, {"result": "already", "message": "You imported this collection before; nothing was added twice."}); return True
@@ -4444,6 +4552,24 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 self._send(200, {"result": status, "name": (who or {}).get("name"), "id": inviter if status in ("accepted", "already") else None}); return True
             if path == "/app/api/shares":
                 lib = library_get(c.store) or {}
+                days = body.get("days")
+                days = int(days) if isinstance(days, int) and days in (1, 7, 30) else None
+                if body.get("kind") == "selection":  # v1.60 Share selection: titles picked on the phone, in that order (public fields only)
+                    by_id = {i["id"]: i for i in lib.get("items") or []}
+                    picked = []
+                    for x in (body.get("items") or [])[:SHARE_MAX_ITEMS]:
+                        if isinstance(x, dict) and x.get("libId") in by_id:
+                            it = by_id[x["libId"]]; picked.append(it | {"cover": it.get("coverUrl")})
+                        elif isinstance(x, dict):
+                            picked.append({k: x.get(k) for k in ("title", "shelf", "vnId", "gameId", "steamAppId", "year", "cover")})
+                    payload = share_payload({"kind": "selection", "name": body.get("name"), "shelf": body.get("shelf"), "items": picked})
+                    if payload is None:
+                        self._send(400, {"error": "Pick at least one title."}); return True
+                    try:
+                        sh = social.create_share(a["id"], payload, days)
+                    except ValueError as e:
+                        self._send(429, {"error": str(e)}); return True
+                    self._send(200, sh | self._links("sh", sh["code"]) | {"friends": social.friends_of(a["id"])}); return True
                 if body.get("kind") == "collection":
                     col = next((x for x in lib.get("collections") or [] if x.get("id") == str(body.get("collectionId") or "")), None)
                     if col is None:
@@ -4604,11 +4730,14 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             if path == "/v1/health":  # v1.42: "changes" = removals waiting (VN Library 1.42 checks this between syncs)
                 return self._send(200, {"ok": True, "version": VERSION, "open": len(store.open_items()), "changes": store.pending_counts()["removals"],
                                         "gameOps": gops.waiting(),  # v1.45: Game Shelf operations waiting (launchers before 1.45 ignore it)
+                                        "colOps": col_ops_waiting(store),  # v1.60 collection edits from the phone waiting (launchers before 1.60 ignore it)
                                         # v1.47: ok | not_configured | invalid_credentials | unavailable | no_match, and IGDB calls since start
                                         "catalog": {"igdb": games.igdb_state, "igdbRequests": games.igdb.client.requests if games.igdb else 0},
                                         "account": {"role": c.account["role"], "name": c.account["name"]}, "library": True})  # v1.57
             if path == "/v1/items":
                 return self._send(200, {"items": store.open_items()})
+            if path == "/v1/collections/ops":  # v1.60 collection edits from the phone, oldest first
+                return self._send(200, {"ops": col_ops_list(store, True)})
             if path == "/v1/games/ops":  # v1.45 Game Shelf: the phone's adds and removals for Want to play, oldest first
                 with store._lock:
                     store.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('games_client_utc',?)", (now_utc(),))
@@ -4771,6 +4900,16 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return
             if path in ("/app/api/invite/redeem", "/app/api/invites", "/app/api/pairing", "/app/api/queue/clear") or re.fullmatch(r"/app/api/(invites|members|devices)/\d+/(revoke|disable)", path):
                 return self._app_post(path)
+            if path == "/app/api/collections/ops":  # v1.60 make / edit / delete a collection on the phone (applied by the PC)
+                c = self._app_ctx()
+                if c is None:
+                    return
+                try:
+                    body = self._body(512 * 1024)
+                except (ValueError, json.JSONDecodeError):
+                    return self._send(400, {"error": "bad body"})
+                code, r = col_op_add(c.store, body)
+                return self._send(code, r | ({"waiting": col_ops_waiting(c.store)} if code == 200 else {}))
             if path in ("/app/api/games/add", "/app/api/games/remove"):  # v1.45
                 c = self._app_ctx()
                 if c is None:
@@ -4799,6 +4938,9 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 body = self._body()
             except (ValueError, json.JSONDecodeError):
                 return self._send(400, {"error": "bad body"})
+            if (co := re.fullmatch(r"/v1/collections/ops/(\d+)/ack", path)):  # v1.60
+                ok = col_op_ack(store, int(co.group(1)), str(body.get("result") or ""), str(body.get("note") or ""))
+                return self._send(200 if ok else 404, {"ok": ok})
             if (g := re.fullmatch(r"/v1/games/ops/(\d+)/ack", path)):  # v1.45
                 result = body.get("result")
                 if result not in ("applied", "present", "absent", "failed"):
