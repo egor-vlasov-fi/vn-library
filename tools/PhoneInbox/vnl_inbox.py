@@ -4490,6 +4490,43 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 self._send(200, {"ok": social.cancel_link(a["id"], int(mine.group(4)))}); return True
             return False
 
+        def _friends_launcher(self, method: str, path: str, a: dict) -> bool:
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if method == "GET" and path == "/v1/friends":
+                me = social.person(a["id"]) or {}
+                self._send(200, {"friends": [f | {"avatar": self._photo(social.person(f["id"]) or {})} for f in social.friends_of(a["id"])],
+                                 "requests": social.requests_of(a["id"]), "handle": me.get("handle"), "name": me.get("name"), "privacy": social.privacy(a["id"]),
+                                 "links": social.links_of(a["id"])}); return True
+            if method == "GET" and (m := re.fullmatch(r"/v1/friends/(\d+)/profile", path)):
+                fid = int(m.group(1))
+                if not social.are_friends(a["id"], fid) or social.person(fid) is None:
+                    self._send(404, {"error": "This person isn't on your friends list.", "state": "notFriends"}); return True
+                self._send(200, self._profile_view(fid)); return True
+            if method == "GET" and path == "/v1/users/lookup":
+                if not social.lookup_allowed(a["id"]):
+                    self._send(429, {"error": "Too many lookups. Wait a minute and try again."}); return True
+                p = social.by_handle((q.get("handle") or [""])[0])
+                self._send(200, {"found": False} if p is None else {"found": True, "person": social.card(p) | {"avatar": self._photo(p)}, "relation": social.relation(a["id"], p["id"])}); return True
+            if method != "POST":
+                self._send(405, {"error": "method not allowed"}); return True
+            try:
+                body = self._body(4096)
+            except (ValueError, json.JSONDecodeError):
+                self._send(400, {"error": "bad body"}); return True
+            if path == "/v1/friends/request":
+                self._send(*self._friend_request(a["id"], body)); return True
+            if path == "/v1/friends/link":
+                try:
+                    fl = social.create_friend_link(a["id"])
+                except ValueError as e:
+                    self._send(429, {"error": str(e)}); return True
+                self._send(200, fl | self._links("fr", fl["code"])); return True
+            m = re.fullmatch(r"/v1/friends/requests/(\d+)/(accept|decline|cancel)", path)
+            st, other = social.answer_request(a["id"], int(m.group(1)), m.group(2))
+            if st == "gone":
+                self._send(410, {"error": "This request was already answered or cancelled.", "state": "gone"}); return True
+            self._send(200, {"result": st, "id": other, "name": ((social.person(other) or {}) if other else {}).get("name")}); return True
+
         def _friend_request(self, me: int, body: dict) -> tuple[int, dict]:
             p = social.by_handle(body.get("handle")) if body.get("handle") else None
             if p is None:
@@ -4504,12 +4541,15 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
         def _social_launcher(self, method: str, path: str) -> bool:
             """The launcher's side: share a title or collection (a snapshot it builds from explicit fields), list / turn off its links,
             and the collections imported on the phone (each becomes a new collection on the PC once)."""
-            if not (path in ("/v1/shares", "/v1/collections/imports") or re.fullmatch(r"/v1/shares/\d+/revoke|/v1/collections/imports/\d+/ack", path)):
+            friends = path in ("/v1/friends", "/v1/friends/request", "/v1/friends/link", "/v1/users/lookup") or                 re.fullmatch(r"/v1/friends/\d+/profile|/v1/friends/requests/\d+/(accept|decline|cancel)", path)
+            if not (friends or path in ("/v1/shares", "/v1/collections/imports") or re.fullmatch(r"/v1/shares/\d+/revoke|/v1/collections/imports/\d+/ack", path)):
                 return False
             c = self._launcher()
             if c is None:
                 return True
             a = c.account
+            if friends:  # v1.60 the launcher's Friends panel: the same account, the same rules as the Mini App
+                return self._friends_launcher(method, path, a)
             if method == "GET" and path == "/v1/shares":
                 self._send(200, {"shares": [s | (self._links("sh", s["code"]) if s["code"] else {}) for s in social.shares_of(a["id"])]}); return True
             if method == "GET" and path == "/v1/collections/imports":

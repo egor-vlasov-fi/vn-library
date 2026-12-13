@@ -159,5 +159,28 @@ class FriendRequestTests(SocialBase):
         self.assertEqual((codes.count(200), codes[-1]), (30, 429))
 
 
+class LauncherFriendsTests(SocialBase):
+    """v1.60 the launcher's Friends panel uses the same account through its own token."""
+    def test_launcher_friends_flow(self):
+        self.s.call("POST", "/app/api/handle", {"handle": "kei"}, user=ME)
+        self.s.call("POST", "/app/api/handle", {"handle": "reader"}, user=FRIEND)
+        c, r = self.s.call("GET", "/v1/users/lookup?handle=kei", token=self.friend_token)
+        self.assertEqual((c, r["found"], r["relation"]), (200, True, "none"))
+        c, r = self.s.call("POST", "/v1/friends/request", {"handle": "kei"}, token=self.friend_token)
+        self.assertEqual(r["result"], "sent")
+        f = self.s.call("GET", "/v1/friends", token=API)[1]
+        rid = f["requests"]["incoming"][0]["id"]
+        self.assertEqual(self.s.call("POST", f"/v1/friends/requests/{rid}/accept", {}, token=API)[1]["result"], "accepted")
+        fid = self.s.call("GET", "/v1/friends", token=self.friend_token)[1]["friends"][0]["id"]
+        self.s.call("POST", "/app/api/privacy", {"shareStats": True, "shareStatus": True}, user=ME)
+        self.s.call("PUT", "/v1/activity", {"seq": 5, "playing": SH2}, token=API)
+        p = self.s.call("GET", f"/v1/friends/{fid}/profile", token=self.friend_token)[1]
+        self.assertEqual([x["title"] for x in p["live"]], ["Silent Hill 2"])
+        self.assertEqual(p, self.s.call("GET", f"/app/api/friends/{fid}/profile", user=FRIEND)[1])  # same as the Mini App
+        self.assertEqual(self.s.call("GET", "/v1/friends/99/profile", token=self.friend_token)[0], 404)
+        self.assertEqual(self.s.call("GET", "/v1/friends")[0], 401)
+        self.assertTrue(self.s.call("POST", "/v1/friends/link", {}, token=API)[1]["link"].startswith("https://t.me/"))
+
+
 if __name__ == "__main__":
     unittest.main()
