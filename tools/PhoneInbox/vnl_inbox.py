@@ -2695,7 +2695,7 @@ def clean_want_snapshot(body: dict) -> tuple[list[dict], str | None]:
 
 WEBAPP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp")
 WEBAPP_FILES = {"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8",
-                "account.js": "text/javascript; charset=utf-8"}  # v1.57 Library and Account
+                "account.js": "text/javascript; charset=utf-8", "social.js": "text/javascript; charset=utf-8"}  # v1.57 Library and Account; v1.59 sharing, friends  # v1.57 Library and Account
 WEBAPP_CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' https://t.vndb.org https://shared.akamai.steamstatic.com https://cdn.akamai.steamstatic.com https://*.gog-statics.com https://upload.wikimedia.org https://images.igdb.com data:; "
               "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
 
@@ -3056,7 +3056,14 @@ class Router:
             sender, chat, msg = self._sender(upd)
             a = self.hub.accounts.by_tg(sender) if sender else None
             ctx = self.hub.ctx(a) if a else None
-            if ctx and ctx.bot:
+            sm = re.fullmatch(r"/start(?:@\w+)?\s+(sh|fr)_([A-Za-z0-9_-]{16,40})", ((msg or {}).get("text") or "").strip())
+            if sm and chat and chat.get("type") == "private" and self.hub.tg is not None and self.hub.app_url:  # v1.59 a share or friend link
+                share = sm.group(1) == "sh"
+                self.hub.tg.send(chat["id"], "Someone shared something from VN Library with you." if share else "You got a friend request in VN Library.",
+                                 [[{"text": "Open it" if share else "Open friend request",
+                                    "web_app": {"url": self.hub.app_url + ("?share=" if share else "?friend=") + sm.group(2)}}]])
+                log.info("update %s: %s link (opens the Mini App)", uid, "share" if share else "friend")
+            elif ctx and ctx.bot:
                 ctx.bot.handle(upd)
             elif msg and chat and chat.get("type") == "private" and self.hub.tg is not None:
                 text = (msg.get("text") or "").strip()
@@ -3116,7 +3123,8 @@ def clean_library_snapshot(body: dict) -> tuple[list[dict], list[dict], str | No
                       "year": num("year", 3000) or None, "coverUrl": cover, "coverSexual": frac("coverSexual"), "coverViolence": frac("coverViolence"),
                       # v1.58.1 a title without VNDB data (an installed demo): its Steam app, demo flag and the full game Steam names for it
                       "steamAppId": num("steamAppId", 99_999_999) or None, "demo": bool(x.get("demo")),
-                      "baseSteamAppId": (num("baseSteamAppId", 99_999_999) or None) if x.get("demo") else None})
+                      "baseSteamAppId": (num("baseSteamAppId", 99_999_999) or None) if x.get("demo") else None,
+                      "notInstalled": bool(x.get("notInstalled"))})  # v1.59 in Library without a copy on the PC
     cols = []
     rawc = body.get("collections") or []
     if not isinstance(rawc, list) or len(rawc) > 500:
@@ -3422,6 +3430,318 @@ def library_get(store: "Store") -> dict | None:
     return None if not r else {"items": json.loads(r[0]), "collections": json.loads(r[1]), "generatedUtc": r[2], "receivedUtc": r[3]}
 
 
+# ---------------------------------------------------------------- v1.59 sharing and friends
+# A share link is a capability for a SNAPSHOT of public catalog data (a title, or a collection's titles in order) made from explicit
+# fields only: title, shelf, VNDB / game id, Steam app, year and a public cover address. It never carries notes, paths, launch
+# arguments, saves, device ids, play time, statuses or the PC's own artwork, and it never grants anything on the sender's account:
+# it is not an invitation or a pairing code (other tables, other prefixes). The sender can turn a link off; it then answers "no longer
+# available". Anyone signed in with Telegram may look at a link; saving or importing needs an account (an invitation, as before).
+# Friends are separate again: a friend link (single use, 14 days) or nothing; a friend sees a name and photo, and statistics only
+# when that person turned them on (off by default), current reading / playing only when that is on too.
+SHARE_MAX_ITEMS = 500
+SHARE_MAX_ACTIVE = 300
+FRIEND_LINK_DAYS = 14
+_SHARE_CODE = re.compile(r"[A-Za-z0-9_-]{16,40}")
+
+
+def share_item(x: dict) -> dict | None:
+    """One title as a share carries it (anything not listed here is dropped)."""
+    if not isinstance(x, dict):
+        return None
+    title = str(x.get("title") or "").strip()[:300]
+    if not title:
+        return None
+    vid = str(x.get("vnId") or "").lower()
+    gid = game_id(x.get("gameId")) if x.get("gameId") else None
+    cover = x.get("cover") or x.get("coverUrl")
+    cover = cover if isinstance(cover, str) and len(cover) < 500 and cover.startswith(LIBRARY_COVER_HOSTS) else None
+
+    def num(k, lo, hi):
+        try:
+            v = int(x.get(k) or 0)
+            return v if lo <= v <= hi else None
+        except (TypeError, ValueError):
+            return None
+    try:
+        sexual = max(0.0, min(2.0, float(x.get("coverSexual") or 0)))
+    except (TypeError, ValueError):
+        sexual = 0.0
+    return {"title": title, "shelf": "games" if x.get("shelf") == "games" else "vn", "vnId": vid if _VID.fullmatch(vid) else None, "gameId": gid,
+            "steamAppId": num("steamAppId", 1, 99_999_999), "year": num("year", 1970, 2100), "cover": cover, "coverSexual": sexual}
+
+
+def share_payload(body: dict) -> dict | None:
+    """A title or a collection from a client (the launcher or the Mini App), cleaned. None: nothing shareable."""
+    kind = body.get("kind")
+    if kind == "title":
+        it = share_item(body.get("title") or {})
+        return {"kind": "title", "items": [it]} if it else None
+    if kind == "collection":
+        raw = body.get("items")
+        if not isinstance(raw, list):
+            return None
+        items = [i for i in (share_item(x) for x in raw[:SHARE_MAX_ITEMS]) if i]
+        name = str(body.get("name") or "").strip()[:120]
+        if not items or not name:
+            return None
+        return {"kind": "collection", "name": name, "shelf": "games" if body.get("shelf") == "games" else "vn", "items": items}
+    return None
+
+
+def library_stats(lib: dict | None, with_status: bool) -> dict:
+    """VN Library and Game Shelf separately, from the synced library: titles, finished, total play time (and now playing, opt-in)."""
+    out = {}
+    for shelf in ("vn", "games"):
+        items = [i for i in (lib or {}).get("items") or [] if (i.get("shelf") or "vn") == shelf]
+        st = {"titles": len(items), "finished": sum(1 for i in items if (i.get("status") or "").lower() in ("finished", "completed")),
+              "playMinutes": sum(int(i.get("playMinutes") or 0) for i in items)}
+        if with_status:
+            now = [i for i in items if (i.get("status") or "").lower() in ("reading", "playing")]
+            now.sort(key=lambda i: i.get("lastPlayedUtc") or "", reverse=True)
+            st["now"] = [i.get("title") for i in now[:3]]
+        out[shelf] = st
+    return out
+
+
+class Social:
+    """Shares, friends and profile privacy, in the account registry (accounts.sqlite3), because they connect accounts."""
+
+    def __init__(self, accounts: "Accounts"):
+        self.acc = accounts
+        self.db = accounts.db
+        self._lock = accounts._lock
+        with self._lock:
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS shares (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, account_id INTEGER NOT NULL, kind TEXT NOT NULL,
+                    title TEXT NOT NULL, payload TEXT NOT NULL, created_utc TEXT NOT NULL, revoked_utc TEXT, opens INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS share_imports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, share_id INTEGER NOT NULL, account_id INTEGER NOT NULL, created_utc TEXT NOT NULL,
+                    delivered_utc TEXT, UNIQUE(share_id, account_id));
+                CREATE TABLE IF NOT EXISTS friend_links (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, account_id INTEGER NOT NULL, created_utc TEXT NOT NULL,
+                    expires_utc TEXT NOT NULL, used_by INTEGER, used_utc TEXT, declined_utc TEXT, revoked_utc TEXT);
+                CREATE TABLE IF NOT EXISTS friendships (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, a INTEGER NOT NULL, b INTEGER NOT NULL, created_utc TEXT NOT NULL, removed_utc TEXT,
+                    removed_by INTEGER, UNIQUE(a, b));
+                CREATE TABLE IF NOT EXISTS privacy (account_id INTEGER PRIMARY KEY, share_stats INTEGER NOT NULL DEFAULT 0,
+                    share_status INTEGER NOT NULL DEFAULT 0, updated_utc TEXT);
+            """)
+            cols = {r[1] for r in self.db.execute("PRAGMA table_info(accounts)").fetchall()}
+            if "username" not in cols:  # v1.59 for "Send to <friend>" (Telegram @username, when the person has one)
+                self.db.execute("ALTER TABLE accounts ADD COLUMN username TEXT")
+            if "tg_name" not in cols:  # v1.59 the Telegram name others see (the owner's registry name is the placeholder "Owner")
+                self.db.execute("ALTER TABLE accounts ADD COLUMN tg_name TEXT")
+
+    # -- who is who
+
+    def note_user(self, account_id: int, user: dict) -> None:
+        u = str(user.get("username") or "")[:40] or None
+        if u and not re.fullmatch(r"[A-Za-z0-9_]{4,40}", u):
+            u = None
+        n = " ".join(str(x) for x in [user.get("first_name"), user.get("last_name")] if x).strip()[:60] or None
+        with self._lock:
+            self.db.execute("UPDATE accounts SET username=?, tg_name=? WHERE id=? AND (COALESCE(username,'') <> COALESCE(?, '') OR COALESCE(tg_name,'') <> COALESCE(?, ''))",
+                            (u, n, account_id, u, n))
+
+    def person(self, account_id: int) -> dict | None:
+        with self._lock:
+            r = self.db.execute("SELECT id, name, username, tg_user_id, disabled_utc, tg_name FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return None if not r or r[4] else {"id": r[0], "name": r[5] or r[1] or "Friend", "username": r[2], "tg": r[3]}
+
+    # -- shares
+
+    def create_share(self, account_id: int, payload: dict) -> dict:
+        with self._lock:
+            n = self.db.execute("SELECT COUNT(*) FROM shares WHERE account_id=? AND revoked_utc IS NULL", (account_id,)).fetchone()[0]
+            if n >= SHARE_MAX_ACTIVE:
+                raise ValueError(f"You have {n} active share links. Turn some off first.")
+            code = secrets.token_urlsafe(15)
+            title = payload["name"] if payload["kind"] == "collection" else payload["items"][0]["title"]
+            cur = self.db.execute("INSERT INTO shares(code, account_id, kind, title, payload, created_utc) VALUES(?,?,?,?,?,?)",
+                                  (code, account_id, payload["kind"], title[:300], json.dumps(payload, ensure_ascii=False), now_utc()))
+        log.info("Sharing: account %s shared a %s (%d title(s)) as link #%s", account_id, payload["kind"], len(payload["items"]), cur.lastrowid)
+        return {"id": cur.lastrowid, "code": code, "kind": payload["kind"], "title": title, "count": len(payload["items"])}
+
+    def shares_of(self, account_id: int, limit: int = 60) -> list[dict]:
+        with self._lock:
+            rows = self.db.execute("SELECT id, code, kind, title, created_utc, revoked_utc, opens, (SELECT COUNT(*) FROM share_imports i WHERE i.share_id=s.id) "
+                                   "FROM shares s WHERE account_id=? ORDER BY id DESC LIMIT ?", (account_id, limit)).fetchall()
+        return [{"id": r[0], "code": r[1] if not r[5] else None, "kind": r[2], "title": r[3], "createdUtc": r[4], "revoked": bool(r[5]), "opens": r[6], "imports": r[7]} for r in rows]
+
+    def revoke_share(self, account_id: int, share_id: int) -> bool:
+        with self._lock:
+            n = self.db.execute("UPDATE shares SET revoked_utc=? WHERE id=? AND account_id=? AND revoked_utc IS NULL", (now_utc(), share_id, account_id)).rowcount
+        if n:
+            log.info("Sharing: link #%s turned off by its owner", share_id)
+        return bool(n)
+
+    def get_share(self, code: str, count_open: bool = False) -> dict | None:
+        if not _SHARE_CODE.fullmatch(code or ""):
+            return None
+        with self._lock:
+            r = self.db.execute("SELECT id, account_id, kind, title, payload, created_utc, revoked_utc FROM shares WHERE code=?", (code,)).fetchone()
+            if r and count_open and not r[6]:
+                self.db.execute("UPDATE shares SET opens=opens+1 WHERE id=?", (r[0],))
+        return None if not r else {"id": r[0], "owner": r[1], "kind": r[2], "title": r[3], "payload": json.loads(r[4]), "createdUtc": r[5], "revoked": bool(r[6])}
+
+    def note_import(self, share_id: int, account_id: int) -> bool:
+        """True the first time this account imports this collection (later imports change nothing)."""
+        with self._lock:
+            try:
+                self.db.execute("INSERT INTO share_imports(share_id, account_id, created_utc) VALUES(?,?,?)", (share_id, account_id, now_utc()))
+                return True
+            except sqlite3.IntegrityError:
+                return False
+
+    def imported(self, share_id: int, account_id: int) -> bool:
+        with self._lock:
+            return self.db.execute("SELECT 1 FROM share_imports WHERE share_id=? AND account_id=?", (share_id, account_id)).fetchone() is not None
+
+    # -- friends
+
+    def create_friend_link(self, account_id: int) -> dict:
+        code = secrets.token_urlsafe(15)
+        exp = datetime.fromtimestamp(time.time() + FRIEND_LINK_DAYS * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._lock:
+            open_n = self.db.execute("SELECT COUNT(*) FROM friend_links WHERE account_id=? AND used_utc IS NULL AND declined_utc IS NULL AND revoked_utc IS NULL AND expires_utc>?",
+                                     (account_id, now_utc())).fetchone()[0]
+            if open_n >= 20:
+                raise ValueError("You have 20 friend links waiting. Cancel some first.")
+            cur = self.db.execute("INSERT INTO friend_links(code, account_id, created_utc, expires_utc) VALUES(?,?,?,?)", (code, account_id, now_utc(), exp))
+        log.info("Friends: account %s made friend link #%s", account_id, cur.lastrowid)
+        return {"id": cur.lastrowid, "code": code, "expiresUtc": exp}
+
+    def friend_link(self, code: str) -> dict | None:
+        if not _SHARE_CODE.fullmatch(code or ""):
+            return None
+        with self._lock:
+            r = self.db.execute("SELECT id, account_id, expires_utc, used_by, used_utc, declined_utc, revoked_utc FROM friend_links WHERE code=?", (code,)).fetchone()
+        if not r:
+            return None
+        state = "accepted" if r[4] else "declined" if r[5] else "cancelled" if r[6] else "expired" if r[2] <= now_utc() else "open"
+        return {"id": r[0], "from": r[1], "state": state, "usedBy": r[3]}
+
+    def _pair(self, x: int, y: int) -> tuple[int, int]:
+        return (x, y) if x < y else (y, x)
+
+    def are_friends(self, x: int, y: int) -> bool:
+        a, b = self._pair(x, y)
+        with self._lock:
+            return self.db.execute("SELECT 1 FROM friendships WHERE a=? AND b=? AND removed_utc IS NULL", (a, b)).fetchone() is not None
+
+    def answer_link(self, code: str, account_id: int, accept: bool) -> tuple[str, int | None]:
+        """("accepted" | "declined" | "self" | "already" | "invalid" | "used" | "expired" | "cancelled", the inviter)."""
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                link = self.friend_link(code)
+                if not link:
+                    self.db.execute("ROLLBACK"); return "invalid", None
+                inviter = link["from"]
+                if inviter == account_id:
+                    self.db.execute("ROLLBACK"); return "self", inviter
+                if link["state"] != "open":
+                    self.db.execute("ROLLBACK")
+                    return ("already", inviter) if link["state"] == "accepted" and link["usedBy"] == account_id else ("used" if link["state"] in ("accepted", "declined") else link["state"], inviter)
+                if not accept:
+                    self.db.execute("UPDATE friend_links SET declined_utc=?, used_by=? WHERE id=?", (now_utc(), account_id, link["id"]))
+                    self.db.execute("COMMIT"); return "declined", inviter
+                a, b = self._pair(inviter, account_id)
+                self.db.execute("UPDATE friend_links SET used_utc=?, used_by=? WHERE id=?", (now_utc(), account_id, link["id"]))
+                if self.db.execute("SELECT 1 FROM friendships WHERE a=? AND b=?", (a, b)).fetchone():
+                    self.db.execute("UPDATE friendships SET removed_utc=NULL, removed_by=NULL, created_utc=? WHERE a=? AND b=?", (now_utc(), a, b))
+                else:
+                    self.db.execute("INSERT INTO friendships(a, b, created_utc) VALUES(?,?,?)", (a, b, now_utc()))
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+        log.info("Friends: link #%s %s", link["id"], "accepted" if accept else "declined")
+        return "accepted", inviter
+
+    def remove_friend(self, account_id: int, other: int) -> bool:
+        a, b = self._pair(account_id, other)
+        with self._lock:
+            n = self.db.execute("UPDATE friendships SET removed_utc=?, removed_by=? WHERE a=? AND b=? AND removed_utc IS NULL", (now_utc(), account_id, a, b)).rowcount
+        if n:
+            log.info("Friends: a friendship was removed")
+        return bool(n)
+
+    def friends_of(self, account_id: int) -> list[dict]:
+        with self._lock:
+            rows = self.db.execute("SELECT CASE WHEN a=? THEN b ELSE a END, created_utc FROM friendships WHERE (a=? OR b=?) AND removed_utc IS NULL ORDER BY created_utc",
+                                   (account_id, account_id, account_id)).fetchall()
+        out = []
+        for other, since in rows:
+            p = self.person(other)
+            if p:
+                out.append({"id": p["id"], "name": p["name"], "username": p["username"], "sinceUtc": since})
+        return out
+
+    def links_of(self, account_id: int) -> list[dict]:
+        with self._lock:
+            rows = self.db.execute("SELECT id, created_utc, expires_utc, used_utc, declined_utc, revoked_utc FROM friend_links WHERE account_id=? ORDER BY id DESC LIMIT 20",
+                                   (account_id,)).fetchall()
+        now = now_utc()
+        return [{"id": r[0], "createdUtc": r[1], "expiresUtc": r[2],
+                 "state": "accepted" if r[3] else "declined" if r[4] else "cancelled" if r[5] else "expired" if r[2] <= now else "pending"} for r in rows]
+
+    def cancel_link(self, account_id: int, link_id: int) -> bool:
+        with self._lock:
+            return bool(self.db.execute("UPDATE friend_links SET revoked_utc=? WHERE id=? AND account_id=? AND used_utc IS NULL AND declined_utc IS NULL AND revoked_utc IS NULL",
+                                        (now_utc(), link_id, account_id)).rowcount)
+
+    # -- privacy (both off until the person turns them on)
+
+    def privacy(self, account_id: int) -> dict:
+        with self._lock:
+            r = self.db.execute("SELECT share_stats, share_status FROM privacy WHERE account_id=?", (account_id,)).fetchone()
+        return {"shareStats": bool(r and r[0]), "shareStatus": bool(r and r[1])}
+
+    def set_privacy(self, account_id: int, stats: bool | None, status: bool | None) -> dict:
+        cur = self.privacy(account_id)
+        s = cur["shareStats"] if stats is None else bool(stats)
+        t = cur["shareStatus"] if status is None else bool(status)
+        with self._lock:
+            self.db.execute("INSERT INTO privacy(account_id, share_stats, share_status, updated_utc) VALUES(?,?,?,?) "
+                            "ON CONFLICT(account_id) DO UPDATE SET share_stats=excluded.share_stats, share_status=excluded.share_status, updated_utc=excluded.updated_utc",
+                            (account_id, int(s), int(t), now_utc()))
+        log.info("Friends: account %s profile privacy: statistics %s, current titles %s", account_id, "shared" if s else "private", "shared" if t else "private")
+        return {"shareStats": s, "shareStatus": t}
+
+
+# the launcher's imported collections: the recipient's own store (its PC turns each into a new collection once)
+def collection_imports_table(store: "Store") -> None:
+    store.db.execute("CREATE TABLE IF NOT EXISTS collection_imports (id INTEGER PRIMARY KEY AUTOINCREMENT, share_id INTEGER NOT NULL UNIQUE, name TEXT NOT NULL, "
+                     "shelf TEXT NOT NULL, items TEXT NOT NULL, from_name TEXT, created_utc TEXT NOT NULL, delivered_utc TEXT, result TEXT)")
+
+
+def collection_import_add(store: "Store", share_id: int, payload: dict, from_name: str | None) -> bool:
+    with store._lock:
+        collection_imports_table(store)
+        try:
+            store.db.execute("INSERT INTO collection_imports(share_id, name, shelf, items, from_name, created_utc) VALUES(?,?,?,?,?,?)",
+                             (share_id, payload["name"], payload["shelf"], json.dumps(payload["items"], ensure_ascii=False), from_name, now_utc()))
+            return True
+        except sqlite3.IntegrityError:
+            return False
+
+
+def collection_imports_pending(store: "Store") -> list[dict]:
+    with store._lock:
+        collection_imports_table(store)
+        rows = store.db.execute("SELECT id, name, shelf, items, from_name, created_utc FROM collection_imports WHERE delivered_utc IS NULL ORDER BY id").fetchall()
+    return [{"id": r[0], "name": r[1], "shelf": r[2], "items": json.loads(r[3]), "from": r[4], "createdUtc": r[5]} for r in rows]
+
+
+def collection_import_ack(store: "Store", import_id: int, result: str) -> bool:
+    with store._lock:
+        collection_imports_table(store)
+        return bool(store.db.execute("UPDATE collection_imports SET delivered_utc=?, result=? WHERE id=? AND delivered_utc IS NULL",
+                                     (now_utc(), result[:200], import_id)).rowcount)
+
+
 # ---------------------------------------------------------------- API
 
 
@@ -3448,6 +3768,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
         hub.igdb = hub.igdb or igdb
         hub.owner_app = hub.owner_app or app
     accounts = hub.accounts
+    social = Social(accounts)  # v1.59 sharing, friends, profile privacy
     # v1.58.1 Steam store details for synced titles without VNDB data, and profile photos through the bot (one of each per service)
     steam = SteamStore(cfg.get("steam_store_base") or "https://store.steampowered.com", cfg.get("steam_api_base") or "https://api.steampowered.com")
     avatars = Avatars(tg, cfg.get("telegram_api_base") or "https://api.telegram.org")
@@ -3562,6 +3883,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 log.info("Mini App call from an account without access refused")
                 self._send(403, {"error": "This VN Library is private. Ask its owner for an invitation link.", "needInvite": True})
                 return None
+            social.note_user(a["id"], user)  # v1.59 the Telegram @username, for "Send to <friend>"
             c = hub.ctx(a)
             if c.app is None:
                 self._send(503, {"error": "The Mini App isn't available on this service."})
@@ -3644,7 +3966,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 own = f"/app/cover/{c.account['id']}/{i['coverHash']}.jpg" if i.get("coverHash") in have else None
                 cover = (own or i.get("coverUrl")) if not (explicit and not show) else None
                 items.append({k: i.get(k) for k in ("id", "title", "shelf", "vnId", "gameId", "edition", "status", "favorite", "playMinutes", "lastPlayedUtc", "year",
-                                                    "steamAppId", "demo")}  # v1.58.1
+                                                    "steamAppId", "demo", "notInstalled")}  # v1.58.1, v1.59
                              | {"cover": cover, "coverHidden": bool(i.get("coverUrl")) and cover is None})
             return 200, {"synced": True, "receivedUtc": lib["receivedUtc"], "generatedUtc": lib["generatedUtc"], "items": items, "collections": lib["collections"]}
 
@@ -3683,6 +4005,236 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                     return self._send(*route())
             self._send(404, {"error": "not found"})
 
+        # ------------------------------------------------ v1.59 sharing and friends (see Social)
+
+        def _links(self, prefix: str, code: str) -> dict:
+            name = bot_username()
+            return {"link": f"https://t.me/{name}?start={prefix}_{code}" if name else None,
+                    "appLink": f"https://t.me/{name}?startapp={prefix}_{code}" if name else None,
+                    "webLink": (hub.app_url + f"?{'share' if prefix == 'sh' else 'friend'}={code}") if hub.app_url else None}
+
+        def _share_cover(self, it: dict) -> dict:
+            show = bool(cfg.get("show_explicit_covers", False))
+            hidden = bool(it.get("cover")) and is_explicit({"sexual": it.get("coverSexual")}) and not show
+            return {k: it.get(k) for k in ("title", "shelf", "vnId", "gameId", "steamAppId", "year")} | {"cover": None if hidden else it.get("cover"), "coverHidden": hidden}
+
+        def _share_states(self, c: "AccountCtx | None", items: list[dict]) -> list[str | None]:
+            """For the person looking: in their Library already, on their Want list, or neither (None)."""
+            if c is None:
+                return [None] * len(items)
+            lib = library_get(c.store) or {}
+            lib_vn = {i.get("vnId") for i in lib.get("items") or [] if i.get("vnId")}
+            lib_games = {i.get("gameId") for i in lib.get("items") or [] if i.get("gameId")}
+            vids = [i["vnId"] for i in items if i.get("vnId")]
+            vst = c.app._states(vids) if c.app is not None and vids else {}
+            gids = [i.get("gameId") or (f"steam:{i['steamAppId']}" if i.get("steamAppId") and not i.get("vnId") else None) for i in items]
+            gst = c.games.states([g for g in gids if g]) if c.games is not None and any(gids) else {}
+            out = []
+            for it, g in zip(items, gids):
+                if it.get("vnId") and it["vnId"] in lib_vn or g and g in lib_games:
+                    out.append("library")
+                elif it.get("vnId"):
+                    s = vst.get(it["vnId"]) or {}
+                    out.append("want" if s.get("saved") or s.get("status") in ("saved", "adding") else None)
+                elif g:
+                    s = gst.get(g) or {}
+                    out.append("library" if s.get("status") == "library" else "want" if s.get("saved") or s.get("status") in ("saved", "adding") else None)
+                else:
+                    out.append(None)
+            return out
+
+        def _share_view(self, code: str) -> None:
+            user = self._tg_user()
+            if user is None:
+                return
+            sh = social.get_share(code, count_open=True)
+            if sh is None:
+                return self._send(404, {"error": "This shared link doesn't exist. Check that the whole link was copied.", "state": "missing"})
+            if sh["revoked"]:
+                return self._send(410, {"error": "This shared item is no longer available: its owner turned the link off.", "state": "revoked"})
+            a = accounts.by_tg(user["id"])
+            c = hub.ctx(a) if a else None
+            p = sh["payload"]
+            owner = social.person(sh["owner"])
+            states = self._share_states(c, p["items"])
+            items = [self._share_cover(it) | {"state": st, "index": n} for n, (it, st) in enumerate(zip(p["items"], states))]
+            log.info("Sharing: link #%s opened (%s)", sh["id"], "an account" if a else "no account yet")
+            return self._send(200, {"kind": p["kind"], "name": p.get("name"), "shelf": p.get("shelf") or items[0]["shelf"], "from": (owner or {}).get("name") or "Someone",
+                                    "mine": bool(a and a["id"] == sh["owner"]), "joined": a is not None, "imported": bool(a) and social.imported(sh["id"], a["id"]),
+                                    "items": items, "createdUtc": sh["createdUtc"]})
+
+        def _share_save_one(self, c: "AccountCtx", it: dict) -> tuple[int, dict]:
+            if it.get("vnId") and c.app is not None:
+                return c.app.add({"vnId": it["vnId"], "title": it["title"]})
+            gid = it.get("gameId") or (f"steam:{it['steamAppId']}" if it.get("steamAppId") else None)
+            if gid and c.games is not None:
+                return c.games.op("add", {"gameId": gid, "title": it["title"], "year": it.get("year"), "cover": it.get("cover")})
+            return 400, {"error": "This title has no VNDB or store entry, so it can't be saved to a list."}
+
+        def _social_get(self, path: str, query: dict) -> bool:
+            if (m := re.fullmatch(r"/app/api/share/([A-Za-z0-9_-]{16,40})", path)):
+                self._share_view(m.group(1)); return True
+            if (m := re.fullmatch(r"/app/api/friend/([A-Za-z0-9_-]{16,40})", path)):  # a friend link, before accepting
+                user = self._tg_user()
+                if user is None:
+                    return True
+                fl = social.friend_link(m.group(1))
+                if fl is None:
+                    self._send(404, {"error": "This friend link doesn't exist.", "state": "missing"}); return True
+                a = accounts.by_tg(user["id"])
+                who = social.person(fl["from"])
+                state = "self" if a and a["id"] == fl["from"] else "friends" if a and social.are_friends(a["id"], fl["from"]) else fl["state"]
+                self._send(200, {"from": (who or {}).get("name") or "Someone", "state": state, "joined": a is not None}); return True
+            if path not in ("/app/api/shares", "/app/api/friends", "/app/api/privacy") and not re.fullmatch(r"/app/api/friends/\d+/profile", path):
+                return False
+            c = self._app_ctx()
+            if c is None:
+                return True
+            a = c.account
+            if path == "/app/api/shares":
+                self._send(200, {"shares": [s | (self._links("sh", s["code"]) if s["code"] else {}) for s in social.shares_of(a["id"])]}); return True
+            if path == "/app/api/friends":
+                self._send(200, {"friends": social.friends_of(a["id"]), "links": social.links_of(a["id"]), "privacy": social.privacy(a["id"])}); return True
+            if path == "/app/api/privacy":
+                self._send(200, social.privacy(a["id"])); return True
+            fid = int(re.fullmatch(r"/app/api/friends/(\d+)/profile", path).group(1))
+            if not social.are_friends(a["id"], fid) or (other := social.person(fid)) is None:
+                log.info("Friends: a profile request for someone who isn't a friend refused")
+                self._send(404, {"error": "This person isn't on your friends list.", "state": "notFriends"}); return True
+            pv = social.privacy(fid)
+            out = {"id": fid, "name": other["name"], "username": other["username"], "statsShared": pv["shareStats"], "statusShared": pv["shareStatus"] and pv["shareStats"]}
+            if other.get("tg"):
+                out["avatar"] = avatars.url_for(int(other["tg"]))[0]
+            if pv["shareStats"]:
+                fa = accounts.get(fid)
+                lib = library_get(hub.ctx(fa).store) if fa else None
+                out["synced"] = bool(lib)
+                out["stats"] = library_stats(lib, with_status=pv["shareStatus"])
+            self._send(200, out); return True
+
+        def _social_post(self, path: str) -> bool:
+            share = re.fullmatch(r"/app/api/share/([A-Za-z0-9_-]{16,40})/(save|import)", path)
+            friend = re.fullmatch(r"/app/api/friend/([A-Za-z0-9_-]{16,40})/(accept|decline)", path)
+            mine = re.fullmatch(r"/app/api/(shares/(\d+)/revoke|friends/(\d+)/remove|friends/links/(\d+)/cancel|shares|friends/link|privacy)", path)
+            if not (share or friend or mine):
+                return False
+            user = self._tg_user()
+            if user is None:
+                return True
+            if accounts.by_tg(user["id"]) is None:  # looking is open to everyone signed in; doing needs an account (an invitation)
+                self._send(409, {"error": "Saving and adding friends need your own VN Library. Ask the person who sent this for an invitation; after you join, open this link again.",
+                                 "needInvite": True}); return True
+            c = self._app_ctx()
+            if c is None:
+                return True
+            a = c.account
+            try:
+                body = self._body(4096)
+            except (ValueError, json.JSONDecodeError):
+                self._send(400, {"error": "bad body"}); return True
+            if share:
+                sh = social.get_share(share.group(1))
+                if sh is None or sh["revoked"]:
+                    self._send(410, {"error": "This shared item is no longer available: its owner turned the link off.", "state": "revoked" if sh else "missing"}); return True
+                items = sh["payload"]["items"]
+                if share.group(2) == "save":
+                    try:
+                        it = items[int(body.get("index") or 0)]
+                    except (ValueError, IndexError, TypeError):
+                        self._send(400, {"error": "No such title in this share."}); return True
+                    code, r = self._share_save_one(c, it)
+                    log.info("Sharing: a title from link #%s saved (%s)", sh["id"], r.get("result") or code)
+                    self._send(code, r | {"state": self._share_states(c, [it])[0]}); return True
+                if sh["payload"]["kind"] != "collection":
+                    self._send(400, {"error": "Only a collection can be imported."}); return True
+                first = social.note_import(sh["id"], a["id"])
+                if not first:
+                    self._send(200, {"result": "already", "message": "You imported this collection before; nothing was added twice."}); return True
+                saved = 0
+                for it in items:
+                    code, _ = self._share_save_one(c, it)
+                    saved += code == 200
+                owner = social.person(sh["owner"])
+                collection_import_add(c.store, sh["id"], sh["payload"], (owner or {}).get("name"))
+                log.info("Sharing: collection from link #%s imported (%d of %d titles saved; the PC makes the collection)", sh["id"], saved, len(items))
+                self._send(200, {"result": "imported", "saved": saved, "count": len(items)}); return True
+            if friend:
+                status, inviter = social.answer_link(friend.group(1), a["id"], friend.group(2) == "accept")
+                words = {"self": "That's your own friend link.", "invalid": "This friend link doesn't exist.", "used": "This friend link was already used.",
+                         "expired": "This friend link has expired. Ask for a new one.", "cancelled": "This friend link was cancelled."}
+                if status in words:
+                    self._send(400 if status in ("self", "invalid") else 410, {"error": words[status], "state": status}); return True
+                who = social.person(inviter) if inviter else None
+                self._send(200, {"result": status, "name": (who or {}).get("name"), "id": inviter if status in ("accepted", "already") else None}); return True
+            if path == "/app/api/shares":
+                lib = library_get(c.store) or {}
+                if body.get("kind") == "collection":
+                    col = next((x for x in lib.get("collections") or [] if x.get("id") == str(body.get("collectionId") or "")), None)
+                    if col is None:
+                        self._send(404, {"error": "That collection isn't in the library your PC shared."}); return True
+                    by_id = {i["id"]: i for i in lib.get("items") or []}
+                    payload = share_payload({"kind": "collection", "name": col.get("name"), "shelf": col.get("shelf"),
+                                             "items": [by_id[i] | {"cover": by_id[i].get("coverUrl")} for i in col.get("ids") or [] if i in by_id]})
+                else:
+                    it = next((i for i in lib.get("items") or [] if i.get("id") == str(body.get("itemId") or "")), None)
+                    payload = share_payload({"kind": "title", "title": (it | {"cover": it.get("coverUrl")}) if it else {}}) if it or not body.get("vnId") else \
+                        share_payload({"kind": "title", "title": {"title": body.get("title"), "vnId": body.get("vnId")}})
+                if payload is None:
+                    self._send(400, {"error": "Nothing to share there."}); return True
+                try:
+                    s = social.create_share(a["id"], payload)
+                except ValueError as e:
+                    self._send(429, {"error": str(e)}); return True
+                self._send(200, s | self._links("sh", s["code"]) | {"friends": social.friends_of(a["id"])}); return True
+            if path == "/app/api/friends/link":
+                try:
+                    fl = social.create_friend_link(a["id"])
+                except ValueError as e:
+                    self._send(429, {"error": str(e)}); return True
+                self._send(200, fl | self._links("fr", fl["code"])); return True
+            if path == "/app/api/privacy":
+                self._send(200, social.set_privacy(a["id"], body.get("shareStats"), body.get("shareStatus"))); return True
+            if mine.group(2):
+                self._send(200, {"ok": social.revoke_share(a["id"], int(mine.group(2)))}); return True
+            if mine.group(3):
+                self._send(200, {"ok": social.remove_friend(a["id"], int(mine.group(3)))}); return True
+            if mine.group(4):
+                self._send(200, {"ok": social.cancel_link(a["id"], int(mine.group(4)))}); return True
+            return False
+
+        def _social_launcher(self, method: str, path: str) -> bool:
+            """The launcher's side: share a title or collection (a snapshot it builds from explicit fields), list / turn off its links,
+            and the collections imported on the phone (each becomes a new collection on the PC once)."""
+            if not (path in ("/v1/shares", "/v1/collections/imports") or re.fullmatch(r"/v1/shares/\d+/revoke|/v1/collections/imports/\d+/ack", path)):
+                return False
+            c = self._launcher()
+            if c is None:
+                return True
+            a = c.account
+            if method == "GET" and path == "/v1/shares":
+                self._send(200, {"shares": [s | (self._links("sh", s["code"]) if s["code"] else {}) for s in social.shares_of(a["id"])]}); return True
+            if method == "GET" and path == "/v1/collections/imports":
+                self._send(200, {"imports": collection_imports_pending(c.store)}); return True
+            try:
+                body = self._body(2 * 1024 * 1024)
+            except (ValueError, json.JSONDecodeError):
+                self._send(400, {"error": "bad body"}); return True
+            if path == "/v1/shares":
+                payload = share_payload(body)
+                if payload is None:
+                    self._send(400, {"error": "Nothing to share (a title needs a name; a collection a name and titles)."}); return True
+                try:
+                    s = social.create_share(a["id"], payload)
+                except ValueError as e:
+                    self._send(429, {"error": str(e)}); return True
+                self._send(200, s | self._links("sh", s["code"])); return True
+            if (m := re.fullmatch(r"/v1/shares/(\d+)/revoke", path)):
+                self._send(200, {"ok": social.revoke_share(a["id"], int(m.group(1)))}); return True
+            m = re.fullmatch(r"/v1/collections/imports/(\d+)/ack", path)
+            ok = collection_import_ack(c.store, int(m.group(1)), str(body.get("result") or "created"))
+            log.info("Sharing: imported collection %s made on the PC (%s)", m.group(1), str(body.get("result") or "created")[:60])
+            self._send(200 if ok else 404, {"ok": ok}); return True
+
         def do_GET(self):
             u = urllib.parse.urlparse(self.path)
             path = u.path
@@ -3695,6 +4247,8 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 self.end_headers()
                 return
             if path.startswith("/app/api/"):
+                if self._social_get(path, urllib.parse.parse_qs(u.query)):  # v1.59
+                    return
                 return self._app_get(path, urllib.parse.parse_qs(u.query))
             if (m := re.fullmatch(r"/app/cover/(\d{1,9})/([0-9a-f]{32})\.jpg", path)):  # v1.58 a library cover thumbnail
                 return self._cover(int(m.group(1)), m.group(2))
@@ -3702,6 +4256,8 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return self._avatar_file(m.group(1))
             if path.startswith("/app/"):
                 return self._static(path[5:] or "index.html")
+            if self._social_launcher("GET", path):  # v1.59 shares and imported collections (launchers before 1.59 never ask)
+                return
             c = self._launcher()
             if c is None:
                 return
@@ -3850,6 +4406,10 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 words = {"invalid": "That pairing code isn't valid.", "expired": "That pairing code has expired. Make a new one in the app.",
                          "used": "That pairing code was already used. Make a new one in the app.", "throttled": "Too many attempts. Wait a few minutes."}
                 return self._send(429 if status == "throttled" else 400, {"error": words[status], "result": status})
+            if path.startswith("/app/api/") and self._social_post(path):  # v1.59 sharing and friends
+                return
+            if self._social_launcher("POST", path):  # v1.59
+                return
             if path in ("/app/api/invite/redeem", "/app/api/invites", "/app/api/pairing", "/app/api/queue/clear") or re.fullmatch(r"/app/api/(invites|members|devices)/\d+/(revoke|disable)", path):
                 return self._app_post(path)
             if path in ("/app/api/games/add", "/app/api/games/remove"):  # v1.45

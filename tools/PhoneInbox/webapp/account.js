@@ -55,7 +55,7 @@
       fill(grid, list.length ? list.map(card) : h('p', { class: 'foot', text: 'No titles match.' }));
     }
     function card(i) {
-      const meta = [i.status, fmtPlay(i.playMinutes)].filter(Boolean).join(' · ') || (i.year ? String(i.year) : '');
+      const meta = [i.notInstalled ? 'Not installed' : null, i.status, fmtPlay(i.playMinutes)].filter(Boolean).join(' · ') || (i.year ? String(i.year) : '');
       // v1.58 a cover that can't load (a guessed store address, an expired link) becomes the same clean title tile as a missing one
       const ph = () => h('div', { class: 'lib-ph' }, h('span', { text: i.title }), i.coverHidden ? h('small', { text: 'Cover hidden' }) : null);
       let img;
@@ -73,7 +73,9 @@
         h('div', { class: 'lib-cover' }, img, i.favorite ? h('span', { class: 'lib-fav', text: '★', 'aria-label': 'Favourite' }) : null),
         h('div', { class: 'lib-t', text: i.title }), meta ? h('div', { class: 'lib-m', text: meta }) : null);
     }
-    fill($('lib-body'), h('div', { class: 'lib-tools' }, search, chips), grid,
+    const colNow = L.col ? cols.find((c) => c.id === L.col) : null; // v1.59 share the shown collection (a snapshot)
+    const shareCol = colNow && window.VNLSocial ? h('button', { type: 'button', class: 'btn quiet small', text: `Share “${colNow.name}”`, onclick: () => window.VNLSocial.shareCollection(colNow) }) : null;
+    fill($('lib-body'), h('div', { class: 'lib-tools' }, search, chips, shareCol), grid,
       h('p', { class: 'foot', text: 'Titles, statuses and play time as VN Library on your PC shared them. Files, paths and saves stay on the PC.' }));
     drawGrid();
     void shown;
@@ -249,7 +251,10 @@
       kids.push(section('Connect a PC', pairBox));
     }
     if (me.owner) kids.push(ownerSection());
+    const social = h('div', { class: 'social-sec' }); // v1.59 Friends, privacy, shared links
+    kids.push(social);
     fill($('acct-body'), kids);
+    if (window.VNLSocial) window.VNLSocial.accountSections().then((n) => fill(social, n), () => { });
   }
 
   function confirmThen(text, run) {
@@ -302,6 +307,7 @@
   }
 
   window.VNLX = {
+    reloadAccount: () => loadAccount(), // v1.59
     show(tab, shelf) {
       if (tab === 'library') { if (L.lib) renderLibrary(shelf); loadLibrary(shelf); }
       if (tab === 'account') { L.shelf = shelf === 'games' ? 'games' : 'vn'; if (L.me) renderAccount(); loadAccount(); } // v1.58.1 the stats follow the shelf

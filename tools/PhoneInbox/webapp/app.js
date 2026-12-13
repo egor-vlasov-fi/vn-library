@@ -222,6 +222,7 @@
   }
 
   function back() {
+    if (window.VNLSocial && window.VNLSocial.isOpen()) return window.VNLSocial.close(); // v1.59 a share, friend or profile page
     if (S.viewer) return closeViewer();
     if (G.detailsId) return gCloseDetails(true); // v1.45
     if (S.detailsId) return closeDetails(true);
@@ -653,12 +654,13 @@
     const meta = [item.edition, item.year ? String(item.year) : null, item.demo ? 'Demo' : null].filter(Boolean);
     const card = h('div', { class: 'status lib-status' }, item.favorite ? h('span', { class: 'lib-star', text: '★', 'aria-label': 'Favourite' }) : IC.check(),
       h('div', { class: 'grow' },
-        h('div', { class: 's1', text: item.status || 'In your library' }),
+        h('div', { class: 's1', text: [item.status || 'In your library', item.notInstalled ? 'not installed on your PC' : null].filter(Boolean).join(' · ') }),
         h('div', { class: 's2', text: [libPlay(item.playMinutes) || 'Not played yet', item.lastPlayedUtc ? `last played ${ago(item.lastPlayedUtc)}` : null].filter(Boolean).join(' · ') })));
     fill(body,
       libHero(item),
       h('div', { class: 'dhead' }, h('h1', { text: item.title }), h('div', { class: 'meta' }, (meta.length ? meta : [item.shelf === 'games' ? 'Game Shelf' : 'VN Library']).map((m) => h('span', { text: m })))),
-      h('div', { class: 'actions lib-primary', id: 'lib-primary' }, card),
+      h('div', { class: 'actions lib-primary', id: 'lib-primary' }, card,
+        window.VNLSocial ? h('button', { type: 'button', class: 'btn quiet small lib-share', text: 'Share', 'aria-label': `Share ${item.title}`, onclick: () => window.VNLSocial.shareItem(item) }) : null),
       h('div', { id: 'lib-more' }));
     fillLibMore(item, d);
   }
@@ -1452,6 +1454,7 @@
     // v1.57 helpers for account.js (Library, Account: pairing a PC, invitations)
     window.VNL = { h, fill, api, toast, haptic, tap, openLink, ago, $, IC, tg, skeletonRows, errorBox, openDetails, gOpenDetails, go, openLibDetails };
     if (!(await acceptInvite())) return;
+    setTimeout(() => { try { if (window.VNLSocial) window.VNLSocial.boot(); } catch (_) { } }, 0); // v1.59 a share / friend link (social.js loads after this file)
     $('acct-open').addEventListener('click', () => { tap(); go('account'); });
     $('search-form').addEventListener('submit', (e) => { e.preventDefault(); runSearch($('q').value); $('q').blur(); });
     $('q').addEventListener('input', onQueryInput);
