@@ -18,7 +18,7 @@ foreach ($d in $dirs) {
     if ($LASTEXITCODE -ge 8) { throw "copy of $d failed ($LASTEXITCODE)" }
 }
 New-Item -ItemType Directory -Force (Join-Path $Out 'tools\release'), (Join-Path $Out 'docs') | Out-Null
-Copy-Item (Join-Path $root 'tools\release\Package-VNLibrary.ps1'), (Join-Path $root 'tools\release\Export-Source.ps1'), (Join-Path $root 'tools\release\scan_secrets.py') (Join-Path $Out 'tools\release')
+Copy-Item (Join-Path $root 'tools\release\Package-VNLibrary.ps1'), (Join-Path $root 'tools\release\Export-Source.ps1'), (Join-Path $root 'tools\release\scan_secrets.py'), (Join-Path $root 'tools\release\START-HERE.ru.txt') (Join-Path $Out 'tools\release')
 Copy-Item (Join-Path $root 'docs\FEATURES.md'), (Join-Path $root 'docs\RELEASING.md') (Join-Path $Out 'docs')
 Get-ChildItem (Join-Path $root 'docs') -Filter 'release-notes-*.md' | Copy-Item -Destination (Join-Path $Out 'docs')
 $n = (Get-ChildItem $Out -Recurse -File).Count

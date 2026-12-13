@@ -68,6 +68,9 @@
                              AutomationProperties.Name="Steam settings" />
                 <RadioButton x:Name="NavData" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE8B7;" Content="Data" Checked="Section_Checked" GotFocus="Section_Focused"
                              AutomationProperties.Name="Data settings" />
+                <!-- v1.59 About & updates (the same update flow as TV Settings) -->
+                <RadioButton x:Name="NavAbout" Style="{StaticResource NavItem}" GroupName="Section" Tag="&#xE946;" Content="About &amp; updates" Checked="Section_Checked" GotFocus="Section_Focused"
+                             AutomationProperties.Name="About and updates" />
             </StackPanel>
         </Border>
 
@@ -292,6 +295,30 @@
                     <TextBlock x:Name="BackupStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite" />
                     <StackPanel x:Name="BackupPicks" Margin="0,8,0,0" />
                     <TextBlock x:Name="AboutText" Style="{StaticResource Hint}" Margin="0,24,0,0" />
+                </StackPanel>
+
+                <!-- v1.59 About & updates -->
+                <StackPanel x:Name="SecAbout" Visibility="Collapsed">
+                    <TextBlock Text="About &amp; updates" Style="{StaticResource SectionTitle}" />
+                    <TextBlock x:Name="UpdInstalledText" FontSize="15" FontWeight="SemiBold" AutomationProperties.Name="Installed version" />
+                    <TextBlock x:Name="UpdSourceText" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    <TextBlock Text="Update channel" Style="{StaticResource SectionLabel}" Margin="0,18,0,6" />
+                    <WrapPanel>
+                        <RadioButton x:Name="UpdStable" GroupName="UpdChannel" Content="Stable (recommended)" Checked="UpdChannel_Changed" Margin="0,0,24,4" AutomationProperties.Name="Update channel: Stable" />
+                        <RadioButton x:Name="UpdPreview" GroupName="UpdChannel" Content="Preview (test builds)" Checked="UpdChannel_Changed" Margin="0,0,24,4" AutomationProperties.Name="Update channel: Preview" />
+                    </WrapPanel>
+                    <WrapPanel Margin="0,14,0,0">
+                        <Button x:Name="UpdCheckButton" Style="{StaticResource SecondaryButton}" Content="Check for updates" Click="UpdCheck_Click" Margin="0,0,8,8" AutomationProperties.Name="Check for updates" />
+                        <Button x:Name="UpdUpdateButton" Style="{StaticResource AccentButton}" Content="Update" Click="UpdUpdate_Click" Margin="0,0,8,8" Visibility="Collapsed" AutomationProperties.Name="Update" />
+                        <Button x:Name="UpdRestartButton" Style="{StaticResource AccentButton}" Content="Restart now" Click="UpdRestart_Click" Margin="0,0,8,8" Visibility="Collapsed" AutomationProperties.Name="Restart now to install" />
+                        <Button x:Name="UpdCancelButton" Style="{StaticResource GhostButton}" Content="Cancel download" Click="UpdCancel_Click" Margin="0,0,8,8" Visibility="Collapsed" AutomationProperties.Name="Cancel download" />
+                    </WrapPanel>
+                    <ProgressBar x:Name="UpdProgress" Height="6" Maximum="1" Margin="0,2,0,8" Visibility="Collapsed" AutomationProperties.Name="Download progress" />
+                    <TextBlock x:Name="UpdStatusText" TextWrapping="Wrap" FontSize="13" AutomationProperties.Name="Update status" AutomationProperties.LiveSetting="Polite" />
+                    <TextBlock x:Name="UpdNotesTitle" Style="{StaticResource SectionLabel}" Margin="0,18,0,6" Visibility="Collapsed" />
+                    <Border x:Name="UpdNotesBox" Visibility="Collapsed" Padding="12,10" CornerRadius="8" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1">
+                        <TextBlock x:Name="UpdNotesText" TextWrapping="Wrap" FontSize="13" AutomationProperties.Name="Release notes" />
+                    </Border>
                 </StackPanel>
             </Grid>
         </ScrollViewer>

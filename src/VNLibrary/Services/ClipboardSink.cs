@@ -42,6 +42,23 @@ public static class ClipboardSink
         }
     }
 
+    /// <summary>v1.59 text (a share link) on the clipboard; verification runs write link-NNN.txt in the test folder instead. Where it went.</summary>
+    public static string SetText(string dataRoot, string text)
+    {
+        if (TestFolder(dataRoot) is { } dir)
+        {
+            Directory.CreateDirectory(dir);
+            var f = Path.Combine(dir, $"link-{Directory.GetFiles(dir, "link-*.txt").Length + 1:000}.txt");
+            File.WriteAllText(f, text);
+            return f;
+        }
+        for (int attempt = 0; ; attempt++)
+        {
+            try { Clipboard.SetText(text); return "clipboard"; }
+            catch (System.Runtime.InteropServices.COMException) when (attempt < 4) { Thread.Sleep(40); }
+        }
+    }
+
     /// <summary>Puts the picture (and its file, for apps that paste files) on the clipboard. Returns where it went, for the log.</summary>
     public static async Task<string> SetImageAsync(BitmapSource bmp, string sourceFile, string dataRoot)
     {

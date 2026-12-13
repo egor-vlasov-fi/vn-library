@@ -1,0 +1,506 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using VNLibrary.Core;
+using VNLibrary.Core.Input;
+using VNLibrary.Core.Steam;
+using VNLibrary.Services;
+using VNLibrary.ViewModels;
+
+namespace VNLibrary;
+
+/// <summary>
+/// v1.59 Trailer &amp; news (Details › the Steam button): the trailer as a picture with its name (and "From the full game" for a demo),
+/// then the Steam news as a compact list of titles and dates, then Open in Steam. The trailer plays in the launcher: a small page in
+/// WebView2 plays Steam's own HLS stream (fMP4 segments) with Media Source Extensions, and the controls are the launcher's own buttons
+/// under the picture (Play / Pause, −10 s / +10 s, a timeline that seeks, Fullscreen, Watch on Steam, Close), reachable with the
+/// controller and the mouse. Nothing plays until Play is pressed; leaving stops it (the page is disposed). B / Esc closes the player
+/// or the news reader and brings back Trailer &amp; news with the same row focused. When the stream can't play here, the player says so and
+/// Watch on Steam opens the store page. News open in a reader (headings, text, pictures from Steam's image hosts, link lines), with Open
+/// in Steam for the full post.
+/// </summary>
+public partial class MainWindow
+{
+    private Grid? _media;
+    private Border? _mediaHost;
+    private FrameworkElement? _mHeader, _mControls;
+    private TextBlock? _mTitle, _mSub, _mTime, _mStatus;
+    private StackPanel? _mBar;
+    private Button? _mPlay, _mBack10, _mFwd10, _mFull, _mSteam, _mClose, _mTimeline;
+    private Border? _mTrack, _mFill;
+    private WebView2? _mView;
+    private ScrollViewer? _mNewsScroll;
+    private (EntryViewModel Vm, FrameworkElement Anchor, string Key)? _mediaFrom;
+    private string _mediaKind = "";
+    private SteamStoreTrailer? _mTrailer;
+    private SteamStoreNews? _mNews;
+    private int _mStorePage;
+    private double _mNow, _mDur;
+    private bool _mPaused = true, _mFullscreen, _mFailed, _mLoggedPlaying, _mLoggedReady;
+    private string? _mQuality;
+    private static string? _playerHtml;
+
+    private bool MediaOpen => _media is { Visibility: Visibility.Visible };
+
+    // ---------- Trailer & news (the sheet) ----------
+
+    private void OpenStoreSheet(EntryViewModel vm, FrameworkElement anchor, string? focusKey = null)
+    {
+        if (vm.Store is not { } s) return;
+        int page = s.BaseAppId ?? s.AppId;
+        bool fromFull = s.BaseAppId is int b && b != s.AppId;
+        var rows = new List<SheetRow>();
+        if (s.Trailer is { } t)
+        {
+            bool playable = SteamStoreTrailer.PlayableUrl(t.Hls);
+            rows.Add(new(null, false, Short(t.Name, 44), false, $"Play trailer: {t.Name}", () => OpenTrailer(vm, t, anchor, page))
+            {
+                Key = "trailer", Primary = true, ThumbShape = SheetThumb.Wide,
+                Thumb = t.Thumb is { } th && ImageHosts.Allowed(th) ? () => S.Screenshots.GetAsync(th) : null,
+                Glyph = t.Thumb is null ? "" : null,
+                Note = (t.FromFullGame ? "From the full game · " : "") + (playable ? "Trailer · plays here" : "Trailer · plays on Steam"),
+            });
+        }
+        if (s.News.Count > 0)
+        {
+            rows.Add(new(null, false, "News", false, "", () => { }) { Heading = true });
+            int i = 0;
+            foreach (var n in s.News.Take(6))
+            {
+                var item = n; int k = i++;
+                rows.Add(new(null, false, Short(item.Title, 58), false, $"News: {item.Title}", () => OpenNewsReader(vm, item, anchor, k, page))
+                {
+                    Glyph = "", Key = $"news{k}",
+                    Note = item.DateUtc.ToLocalTime().ToString("d MMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("en-GB")) + (item.Feed is { Length: > 0 } f ? $" · {Short(f, 26)}" : ""),
+                });
+            }
+        }
+        rows.Add(new(null, false, "Open in Steam", false, "Open in Steam", () => OpenSteamUrl(s.StoreUrl, "store page"))
+            { Glyph = "", Key = "store", Note = fromFull ? "The full game's store page" : "The store page" });
+        Log.Info($"Steam store: Trailer & news for '{vm.Title}' (trailer {(s.Trailer is null ? "none" : SteamStoreTrailer.PlayableUrl(s.Trailer.Hls) ? "playable" : "Steam only")}, {s.News.Count} news, page {page}){(focusKey is null ? "" : $", back on {focusKey}")}");
+        OpenTvSheet("Trailer & news", fromFull ? "From the full game" : "On Steam", rows, anchor, "steam store",
+            focusKey: focusKey ?? (s.Trailer is not null ? "trailer" : s.News.Count > 0 ? "news0" : "store"), width: 860,
+            onCancel: () => { if (anchor.IsVisible) PadNavigator.SetFocus(anchor); QueueTvHints(); });
+    }
+
+    private static string Short(string x, int n) => x.Length <= n ? x : x[..(n - 1)].TrimEnd() + "…";
+
+    // ---------- the overlay ----------
+
+    private Button MediaButton(string text, string tag, Action run, bool accent = false)
+    {
+        var b = new Button { Style = (Style)FindResource(accent ? "TvAccentButton" : "TvButton"), Tag = tag, Height = 56, FontSize = 21, Padding = new Thickness(22, 0, 22, 0), Margin = new Thickness(0, 0, 12, 0), Content = text };
+        AutomationProperties.SetName(b, text);
+        b.Click += (_, _) => run();
+        return b;
+    }
+
+    private void EnsureMedia()
+    {
+        if (_media is not null) return;
+        _media = new Grid { Visibility = Visibility.Collapsed, Background = new SolidColorBrush(Color.FromRgb(0x08, 0x07, 0x08)) };
+        AutomationProperties.SetName(_media, "Trailer and news");
+        _media.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _media.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _media.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _mTitle = new TextBlock { FontSize = 30, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis };
+        _mSub = new TextBlock { FontSize = 19, Margin = new Thickness(0, 6, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+        _mSub.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
+        var head = new StackPanel { Margin = new Thickness(48, 26, 48, 16), Children = { _mTitle, _mSub }, LayoutTransform = TvScale };
+        _mHeader = head;
+        _media.Children.Add(head);
+        _mediaHost = new Border { Margin = new Thickness(0), Background = Brushes.Black };
+        Grid.SetRow(_mediaHost, 1);
+        _media.Children.Add(_mediaHost);
+        // the timeline (a focusable button: Left / Right seek while it has focus; a click seeks to that point)
+        _mTrack = new Border { Height = 10, CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)), VerticalAlignment = VerticalAlignment.Center };
+        _mFill = new Border { Height = 10, CornerRadius = new CornerRadius(5), HorizontalAlignment = HorizontalAlignment.Left, Width = 0, VerticalAlignment = VerticalAlignment.Center };
+        _mFill.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+        var trackGrid = new Grid { Width = 1100, Height = 30, Children = { _mTrack, _mFill } };
+        _mTimeline = new Button { Style = (Style)FindResource("TvQuietButton"), Tag = "mtimeline", Content = trackGrid, Height = 48, Padding = new Thickness(18, 0, 18, 0), Margin = new Thickness(0, 0, 18, 0) };
+        AutomationProperties.SetName(_mTimeline, "Timeline");
+        AutomationProperties.SetHelpText(_mTimeline, "Left / Right: 5 seconds back / ahead");
+        _mTimeline.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (_mDur <= 0 || _mTrack.ActualWidth <= 0) return;
+            double frac = Math.Clamp(e.GetPosition(_mTrack).X / _mTrack.ActualWidth, 0, 1);
+            PlayerSeekTo(frac * _mDur, "timeline click");
+            PadNavigator.SetFocus(_mTimeline);
+            e.Handled = true;
+        };
+        _mTime = new TextBlock { FontSize = 21, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, MinWidth = 210 };
+        var timeRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 12), Children = { _mTimeline, _mTime } };
+        _mPlay = MediaButton("Pause", "mplay", () => PlayerToggle("button"), accent: true);
+        _mBack10 = MediaButton("−10 s", "mback", () => PlayerSeek(-10, "button"));
+        _mFwd10 = MediaButton("+10 s", "mfwd", () => PlayerSeek(10, "button"));
+        _mFull = MediaButton("Fullscreen", "mfull", () => SetMediaFullscreen(!_mFullscreen, "button"));
+        _mSteam = MediaButton("Watch on Steam", "msteam", MediaOpenOnSteam);
+        _mClose = MediaButton("Close", "mclose", () => CloseMedia("Close button"));
+        AutomationProperties.SetName(_mBack10, "Back 10 seconds"); AutomationProperties.SetName(_mFwd10, "Ahead 10 seconds");
+        _mBar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Children = { _mPlay, _mBack10, _mFwd10, _mFull, _mSteam, _mClose } };
+        _mStatus = new TextBlock { FontSize = 18, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 1300, TextAlignment = TextAlignment.Center };
+        _mStatus.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
+        var controls = new StackPanel { Margin = new Thickness(48, 16, 48, 26), Children = { timeRow, _mBar, _mStatus }, LayoutTransform = TvScale };
+        _mControls = controls;
+        Grid.SetRow(controls, 2);
+        _media.Children.Add(controls);
+        Panel.SetZIndex(_media, 886);
+        TvRoot.Children.Add(_media);
+    }
+
+    private void ShowMedia(string kind)
+    {
+        EnsureMedia();
+        _mediaKind = kind;
+        _mFailed = false; _mLoggedPlaying = false; _mLoggedReady = false; _mNow = 0; _mDur = 0; _mPaused = true; _mQuality = null;
+        bool trailer = kind == "trailer";
+        foreach (var b in new[] { _mPlay!, _mBack10!, _mFwd10!, _mFull! }) { b.Visibility = trailer ? Visibility.Visible : Visibility.Collapsed; b.IsEnabled = trailer; }
+        ((FrameworkElement)_mTimeline!.Parent).Visibility = trailer ? Visibility.Visible : Visibility.Collapsed;
+        _mSteam!.Content = trailer ? "Watch on Steam" : "Open in Steam";
+        AutomationProperties.SetName(_mSteam, (string)_mSteam.Content);
+        _mSteam.Style = (Style)FindResource(trailer ? "TvButton" : "TvAccentButton");
+        _mStatus!.Text = "";
+        _mTime!.Text = "";
+        _mFill!.Width = 0;
+        SetMediaFullscreen(false, null);
+        _media!.Visibility = Visibility.Visible;
+        QueueTvHints();
+    }
+
+    // ---------- the trailer ----------
+
+    private void OpenTrailer(EntryViewModel vm, SteamStoreTrailer t, FrameworkElement anchor, int page)
+    {
+        if (TvSheetOpen) CloseTvSheet("trailer", null);
+        _mediaFrom = (vm, anchor, "trailer"); _mTrailer = t; _mStorePage = page;
+        ShowMedia("trailer");
+        _mTitle!.Text = t.Name;
+        _mSub!.Text = $"{(t.FromFullGame ? "From the full game · " : "")}{vm.Title} · trailer from Steam";
+        _mPlay!.Content = "Pause";
+        Log.Info($"Trailer: '{t.Name}' for '{vm.Title}' opened ({(t.FromFullGame ? "from the full game, " : "")}stream {(SteamStoreTrailer.PlayableUrl(t.Hls) ? "playable" : "none")})");
+        if (!SteamStoreTrailer.PlayableUrl(t.Hls)) { MediaFailed("Steam offers this trailer only on its store page."); return; }
+        _mStatus!.Text = "Loading…";
+        PadNavigator.SetFocus(_mPlay);
+        _ = StartPlayerAsync(t);
+    }
+
+    private static string PlayerHtml()
+    {
+        if (_playerHtml is not null) return _playerHtml;
+        using var s = typeof(MainWindow).Assembly.GetManifestResourceStream("VNLibrary.trailer-player.html") ?? throw new InvalidOperationException("the player page is missing");
+        using var r = new StreamReader(s);
+        return _playerHtml = r.ReadToEnd();
+    }
+
+    private async Task StartPlayerAsync(SteamStoreTrailer t)
+    {
+        try
+        {
+            var opts = new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--autoplay-policy=no-user-gesture-required" };
+            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(S.Paths.Root, "cache", "webview2-player"), opts);
+            if (!MediaOpen || _mediaKind != "trailer" || !ReferenceEquals(_mTrailer, t)) return;
+            var view = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.Black, Tag = "mvideo", Focusable = false };
+            AutomationProperties.SetName(view, "Trailer video");
+            _mView = view;
+            _mediaHost!.Child = view;
+            await view.EnsureCoreWebView2Async(env);
+            if (!ReferenceEquals(_mView, view)) { view.Dispose(); return; }
+            var core = view.CoreWebView2;
+            var st = core.Settings;
+            st.AreDevToolsEnabled = false; st.AreDefaultContextMenusEnabled = false; st.AreBrowserAcceleratorKeysEnabled = false; st.IsStatusBarEnabled = false;
+            st.IsZoomControlEnabled = false; st.AreDefaultScriptDialogsEnabled = false; st.IsGeneralAutofillEnabled = false; st.IsPasswordAutosaveEnabled = false;
+            core.NewWindowRequested += (_, e) => e.Handled = true;
+            core.NavigationStarting += (_, e) => { if (!(e.Uri.StartsWith("data:", StringComparison.Ordinal) || e.Uri == "about:blank")) { e.Cancel = true; Log.Warn($"Trailer: navigation refused ({e.Uri[..Math.Min(80, e.Uri.Length)]})"); } };
+            core.WebMessageReceived += (_, e) => OnPlayerMessage(e.TryGetWebMessageAsString());
+            view.GotKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(() => { if (MediaOpen && _mPlay!.IsVisible) PadNavigator.SetFocus(_mPlay); }, DispatcherPriority.Background);
+            core.NavigateToString(PlayerHtml());
+            Log.Info($"Trailer: player ready (WebView2 {core.Environment.BrowserVersionString})");
+        }
+        catch (Exception ex) when (ex is WebView2RuntimeNotFoundException or InvalidOperationException or System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Log.Warn($"Trailer: the player is unavailable ({ex.GetType().Name}: {ex.Message})");
+            MediaFailed("The video player (Microsoft Edge WebView2) isn't available on this PC.");
+        }
+    }
+
+    private bool PlayerMuted => DebugHooks && Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_SOUND") != "1"; // test windows never make a sound
+
+    private void OnPlayerMessage(string json)
+    {
+        if (!MediaOpen || _mediaKind != "trailer") return;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var m = doc.RootElement;
+            switch (m.GetProperty("t").GetString())
+            {
+                case "page":
+                    if (_mTrailer is { } t)
+                    {
+                        int maxH = ActualHeight * VisualTreeHelper.GetDpi(this).DpiScaleY >= 1000 ? 1080 : 720;
+                        var poster = t.Thumb is { } th && ImageHosts.Allowed(th) ? JsonSerializer.Serialize(th) : "''";
+                        _ = _mView?.CoreWebView2?.ExecuteScriptAsync($"vnl.poster({poster}); vnl.load({JsonSerializer.Serialize(t.Hls)}, {{maxHeight: {maxH}, muted: {(PlayerMuted ? "true" : "false")}, autoplay: true}})");
+                    }
+                    break;
+                case "ready":
+                    _mDur = m.GetProperty("dur").GetDouble();
+                    _mQuality = m.GetProperty("quality").GetString();
+                    _mStatus!.Text = "";
+                    if (!_mLoggedReady) { _mLoggedReady = true; Log.Info($"Trailer: stream ready, {_mDur:0.0} s, {_mQuality}, audio {(m.GetProperty("audio").GetBoolean() ? "yes" : "no")}, {m.GetProperty("segs").GetInt32()} segments{(PlayerMuted ? " (muted: test window)" : "")}"); }
+                    break;
+                case "state":
+                    _mNow = m.GetProperty("time").GetDouble();
+                    if (m.GetProperty("dur").GetDouble() is var d && d > 0) _mDur = d;
+                    _mPaused = m.GetProperty("paused").GetBoolean();
+                    bool waiting = m.GetProperty("waiting").GetBoolean(), ended = m.GetProperty("ended").GetBoolean();
+                    _mPlay!.Content = ended ? "Play again" : _mPaused ? "Play" : "Pause";
+                    AutomationProperties.SetName(_mPlay, (string)_mPlay.Content);
+                    _mTime!.Text = $"{Clock(_mNow)} / {Clock(_mDur)}{(_mQuality is { } q ? $"  ·  {q}" : "")}";
+                    _mFill!.Width = _mDur > 0 && _mTrack!.ActualWidth > 0 ? Math.Clamp(_mNow / _mDur, 0, 1) * _mTrack.ActualWidth : 0;
+                    _mStatus!.Text = waiting ? "Loading…" : "";
+                    if (!_mLoggedPlaying && !_mPaused && _mNow > 2)
+                    {
+                        _mLoggedPlaying = true;
+                        Log.Info($"Trailer: playing ({Clock(_mNow)} of {Clock(_mDur)}, {m.GetProperty("w").GetInt32()}×{m.GetProperty("h").GetInt32()}, buffered to {m.GetProperty("buffered").GetDouble():0} s{(m.GetProperty("muted").GetBoolean() ? ", muted" : "")})");
+                    }
+                    break;
+                case "error":
+                    MediaFailed($"The trailer couldn't play here ({m.GetProperty("msg").GetString()}).");
+                    break;
+                case "note":
+                    Log.Info($"Trailer: {m.GetProperty("msg").GetString()}");
+                    break;
+                case "key": // the picture had keyboard focus (a click on it): Esc / Space / F as in the launcher
+                    var k = m.GetProperty("key").GetString();
+                    Dispatcher.BeginInvoke(() => { HandleMediaKey(k switch { "Escape" => Key.Escape, " " => Key.Space, "f" or "F" => Key.F, _ => Key.None }); if (MediaOpen && _mPlay!.IsVisible) PadNavigator.SetFocus(_mPlay); });
+                    break;
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { Log.Warn($"Trailer: unreadable message from the player ({ex.GetType().Name})"); }
+    }
+
+    private static string Clock(double s) => s <= 0 || double.IsNaN(s) ? "0:00" : $"{(int)(s / 60)}:{(int)(s % 60):00}";
+
+    private void PlayerScript(string js) { if (!_mFailed) _ = _mView?.CoreWebView2?.ExecuteScriptAsync(js); }
+
+    private void PlayerToggle(string how) { PlayerScript("vnl.toggle()"); Log.Info($"Trailer: {(_mPaused ? "play" : "pause")} ({how}) at {Clock(_mNow)}"); }
+    private void PlayerSeek(double delta, string how) { PlayerScript($"vnl.seek({delta.ToString(System.Globalization.CultureInfo.InvariantCulture)})"); Log.Info($"Trailer: seek {delta:+0;-0} s ({how}) from {Clock(_mNow)}"); }
+    private void PlayerSeekTo(double t, string how) { PlayerScript($"vnl.seekTo({t.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)})"); Log.Info($"Trailer: seek to {Clock(t)} ({how})"); }
+
+    private void MediaFailed(string why)
+    {
+        if (!MediaOpen) return;
+        _mFailed = true;
+        Log.Info($"Trailer: can't play here: {why}; Watch on Steam offered");
+        DisposePlayer();
+        _mediaHost!.Child = new TextBlock
+        {
+            Text = $"{why}\nWatch on Steam opens the trailer on the store page.", Foreground = Brushes.White, FontSize = 26, TextWrapping = TextWrapping.Wrap, MaxWidth = 1000,
+            TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, LayoutTransform = TvScale,
+        };
+        foreach (var b in new[] { _mPlay!, _mBack10!, _mFwd10!, _mFull! }) b.IsEnabled = false;
+        _mTimeline!.IsEnabled = false;
+        _mStatus!.Text = "";
+        _mSteam!.Style = (Style)FindResource("TvAccentButton");
+        SetMediaFullscreen(false, null);
+        PadNavigator.SetFocus(_mSteam);
+        QueueTvHints();
+    }
+
+    private void SetMediaFullscreen(bool on, string? how)
+    {
+        if (_media is null) return;
+        _mFullscreen = on && !_mFailed && _mediaKind == "trailer";
+        _mHeader!.Visibility = _mControls!.Visibility = _mFullscreen ? Visibility.Collapsed : Visibility.Visible;
+        _mFull!.Content = "Fullscreen";
+        if (how is not null) Log.Info($"Trailer: fullscreen {(_mFullscreen ? "on" : "off")} ({how})");
+        if (!_mFullscreen && how is not null && MediaOpen) PadNavigator.SetFocus(_mFull.IsEnabled ? _mFull : _mClose!);
+        QueueTvHints();
+    }
+
+    private void MediaOpenOnSteam()
+    {
+        if (_mediaKind == "news" && _mNews is { } n)
+        {
+            var url = SteamNewsUrl(n.Url, _mStorePage);
+            if (n.External && Uri.TryCreate(n.Url, UriKind.Absolute, out var ext) && ext.Scheme == "https" && !SteamPageHost(ext.Host)) { OpenExternal(ext.AbsoluteUri, "original news post"); return; }
+            OpenSteamUrl(url, "news post");
+            return;
+        }
+        if (_mTrailer is { } t)
+        {
+            if (!_mFailed) PlayerScript("vnl.pause()");
+            OpenSteamUrl(t.StoreUrl, "trailer on the store page");
+        }
+    }
+
+    private void DisposePlayer()
+    {
+        if (_mView is not { } v) return;
+        _mView = null;
+        try { _ = v.CoreWebView2?.ExecuteScriptAsync("vnl.stop()"); } catch (InvalidOperationException) { }
+        if (_mediaHost is not null && ReferenceEquals(_mediaHost.Child, v)) _mediaHost.Child = null;
+        v.Dispose();
+    }
+
+    private void CloseMedia(string how)
+    {
+        if (!MediaOpen) return;
+        string what = _mediaKind == "trailer" ? $"trailer closed at {Clock(_mNow)}; playback stopped" : "news reader closed";
+        DisposePlayer();
+        _mediaHost!.Child = null; _mNewsScroll = null;
+        _media!.Visibility = Visibility.Collapsed;
+        SetMediaFullscreen(false, null);
+        Log.Info($"Trailer & news: {what} ({how})");
+        if (_mediaFrom is { } from)
+        {
+            _mediaFrom = null;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (from.Anchor.IsVisible) OpenStoreSheet(from.Vm, from.Anchor, from.Key);
+                else EnsureTvFocus();
+            }, DispatcherPriority.Loaded);
+        }
+        QueueTvHints();
+    }
+
+    // ---------- the news reader ----------
+
+    private void OpenNewsReader(EntryViewModel vm, SteamStoreNews n, FrameworkElement anchor, int index, int page)
+    {
+        if (TvSheetOpen) CloseTvSheet("news", null);
+        _mediaFrom = (vm, anchor, $"news{index}"); _mNews = n; _mStorePage = page; _mTrailer = null;
+        ShowMedia("news");
+        _mTitle!.Text = n.Title;
+        _mSub!.Text = string.Join(" · ", new[] { n.DateUtc.ToLocalTime().ToString("d MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("en-GB")), n.Feed, n.Author }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        var col = new StackPanel { MaxWidth = 1180, Margin = new Thickness(48, 8, 48, 40), HorizontalAlignment = HorizontalAlignment.Center };
+        var blocks = SteamNewsText.Blocks(n.Contents);
+        TextBlock Text(string t, double size, FontWeight w, Thickness m) { var tb = new TextBlock { Text = t, FontSize = size, FontWeight = w, TextWrapping = TextWrapping.Wrap, Margin = m, Foreground = Brushes.White, LineHeight = size * 1.45 }; return tb; }
+        int images = 0;
+        foreach (var b in blocks)
+        {
+            switch (b.Kind)
+            {
+                case NewsBlockKind.Heading: col.Children.Add(Text(b.Text, b.Level <= 1 ? 34 : b.Level == 2 ? 29 : 25, FontWeights.SemiBold, new Thickness(0, 22, 0, 10))); break;
+                case NewsBlockKind.Paragraph: col.Children.Add(Text(b.Text, 23, FontWeights.Normal, new Thickness(0, 0, 0, 16))); break;
+                case NewsBlockKind.Bullet: col.Children.Add(Text("•  " + b.Text, 23, FontWeights.Normal, new Thickness(18, 0, 0, 8))); break;
+                case NewsBlockKind.Link:
+                    var link = Text(b.Text, 21, FontWeights.SemiBold, new Thickness(0, 0, 0, 8));
+                    link.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                    link.ToolTip = b.Url;
+                    col.Children.Add(link);
+                    break;
+                case NewsBlockKind.Video: col.Children.Add(Text($"▶  {b.Text} (watch it with Open in Steam)", 21, FontWeights.SemiBold, new Thickness(0, 8, 0, 16))); break;
+                case NewsBlockKind.Rule: col.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)), Margin = new Thickness(0, 14, 0, 18) }); break;
+                case NewsBlockKind.Image when b.Url is { } url && images < 12:
+                    images++;
+                    var img = new Image { Stretch = Stretch.Uniform, MaxHeight = 640, Margin = new Thickness(0, 6, 0, 18), HorizontalAlignment = HorizontalAlignment.Center };
+                    col.Children.Add(img);
+                    _ = LoadNewsImage(img, url);
+                    break;
+            }
+        }
+        if (blocks.Count == 0)
+            col.Children.Add(Text(n.External ? "This post is on another site. Open in Steam shows it in your browser." : "The text of this post isn't available here. Open in Steam shows it in your browser.", 23, FontWeights.Normal, new Thickness(0, 30, 0, 0)));
+        col.Children.Add(Text($"Source: Steam news{(n.Feed is { Length: > 0 } f ? $" · {f}" : "")}", 18, FontWeights.Normal, new Thickness(0, 24, 0, 0)));
+        _mNewsScroll = new ScrollViewer { Content = new Border { Child = col, LayoutTransform = TvScale }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, PanningMode = PanningMode.VerticalOnly };
+        _mediaHost!.Child = _mNewsScroll;
+        _mediaHost.Background = Brushes.Transparent;
+        PadNavigator.SetFocus(_mSteam!);
+        Log.Info($"News: '{n.Title}' opened for '{vm.Title}' ({blocks.Count} block(s), {images} picture(s){(n.Contents is null ? ", no text cached" : "")})");
+    }
+
+    private async Task LoadNewsImage(Image img, string url)
+    {
+        var path = await S.Screenshots.GetAsync(url);
+        if (path is null || !MediaOpen) return;
+        try
+        {
+            var bmp = await Task.Run(() =>
+            {
+                var b = new BitmapImage();
+                b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.UriSource = new Uri(path); b.DecodePixelWidth = 1400; b.EndInit(); b.Freeze();
+                return b;
+            });
+            img.Source = bmp;
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException) { Log.Warn($"News: picture not shown ({ex.GetType().Name})"); }
+    }
+
+    /// <summary>Verification: the video's current picture as a PNG (the app's own screenshot can't see into WebView2).</summary>
+    private async Task DebugMediaShotAsync(string path)
+    {
+        if (_mView?.CoreWebView2 is not { } core) { Log.Info("Debug mediashot: no video shown"); return; }
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await using (var fs = File.Create(path)) await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, fs);
+            Log.Info($"Debug mediashot: {path} ({new FileInfo(path).Length} bytes) at {Clock(_mNow)}");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Runtime.InteropServices.COMException) { Log.Warn($"Debug mediashot failed: {ex.Message}"); }
+    }
+
+    // ---------- controller and keyboard ----------
+
+    private bool HandleMediaPad(NavCommand cmd)
+    {
+        if (!MediaOpen) return false;
+        if (_mFullscreen)
+        {
+            switch (cmd)
+            {
+                case NavCommand.Back: SetMediaFullscreen(false, "B"); return true;
+                case NavCommand.Accept: PlayerToggle("A (fullscreen)"); return true;
+                case NavCommand.Left or NavCommand.PrevTab: PlayerSeek(-10, "pad (fullscreen)"); return true;
+                case NavCommand.Right or NavCommand.NextTab: PlayerSeek(10, "pad (fullscreen)"); return true;
+                default: SetMediaFullscreen(false, cmd.ToString()); return true;
+            }
+        }
+        var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        switch (cmd)
+        {
+            case NavCommand.Back: CloseMedia("B"); return true;
+            case NavCommand.Accept: if (f is Button b && _media!.IsAncestorOf(b)) b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, b)); else PadNavigator.SetFocus(_mSteam!); return true;
+            case NavCommand.PrevTab when _mediaKind == "trailer": PlayerSeek(-10, "LB"); return true;
+            case NavCommand.NextTab when _mediaKind == "trailer": PlayerSeek(10, "RB"); return true;
+            case NavCommand.Left or NavCommand.Right when ReferenceEquals(f, _mTimeline): PlayerSeek(cmd == NavCommand.Left ? -5 : 5, "timeline"); return true;
+            case NavCommand.Left or NavCommand.Right:
+                if (f is null || !_mBar!.IsAncestorOf(f)) PadNavigator.SetFocus(_mSteam!);
+                else
+                {
+                    var bs = _mBar.Children.OfType<Button>().Where(x => x.IsVisible && x.IsEnabled).ToList();
+                    int i = bs.IndexOf((Button)f);
+                    if (i >= 0) PadNavigator.SetFocus(bs[Math.Clamp(i + (cmd == NavCommand.Left ? -1 : 1), 0, bs.Count - 1)]);
+                }
+                return true;
+            case NavCommand.Up or NavCommand.Down when _mediaKind == "news":
+                _mNewsScroll?.ScrollToVerticalOffset(Math.Max(0, _mNewsScroll.VerticalOffset + (cmd == NavCommand.Down ? 1 : -1) * _mNewsScroll.ViewportHeight * 0.6));
+                return true;
+            case NavCommand.Up when _mediaKind == "trailer" && _mTimeline!.IsEnabled: PadNavigator.SetFocus(_mTimeline); return true;
+            case NavCommand.Down when _mediaKind == "trailer": if (ReferenceEquals(f, _mTimeline)) PadNavigator.SetFocus(_mPlay!.IsEnabled ? _mPlay : _mSteam!); return true;
+            default: return true; // nothing underneath reacts while the player or the reader is open
+        }
+    }
+
+    /// <summary>Keyboard in the player / reader: Esc closes, Space plays or pauses, arrows as the controller.</summary>
+    private bool HandleMediaKey(Key key)
+    {
+        if (!MediaOpen) return false;
+        switch (key)
+        {
+            case Key.Escape: return HandleMediaPad(NavCommand.Back);
+            case Key.Space when _mediaKind == "trailer" && !_mFailed: PlayerToggle("Space"); return true;
+            case Key.F when _mediaKind == "trailer" && !_mFailed: SetMediaFullscreen(!_mFullscreen, "F"); return true;
+            default: return false;
+        }
+    }
+}

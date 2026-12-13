@@ -314,6 +314,7 @@ public partial class MainWindow : IPadHost
         if (verb == "pointer" && DebugHooks && name.Split(',') is [var px, var py] && double.TryParse(px, out var ptx) && double.TryParse(py, out var pty)) { if (MinChrome && !TvSheetOpen) MinPointer(new Point(ptx, pty), "debug pointer"); Log.Info($"Debug pointer: {ptx},{pty} (TV layout units)"); return; } // v1.58 verification: the pointer path of Minimal
         if (verb == "chromewatch" && DebugHooks && int.TryParse(name, out var cwms)) { DebugChromeWatch(cwms); return; } // v1.58.1 verification: Library chrome per frame over Minimal
         if (verb is "status" or "statuserr" && DebugHooks) { _vm.SetStatus(name, verb == "statuserr"); Log.Info($"Debug status: {name}"); return; } // v1.58.1 verification
+        if (verb == "mediashot" && DebugHooks) { _ = DebugMediaShotAsync(name); return; } // v1.59 verification: the trailer's own picture (WebView2 preview capture)
         if (verb == "where") { Log.Info($"Debug where ({name}): focus {PadNavigator.DescribeFocus(this)}"); return; } // v1.45 verification: where focus is now
         if (verb == "demo" && DebugHooks) { _ = ClassifyDemosAsync("debug hook", force: true); return; } // v1.39 verification: check every edition again
 #if DEBUG
@@ -398,6 +399,7 @@ public partial class MainWindow : IPadHost
     {
         if (cmd is NavCommand.FramePrev or NavCommand.FrameNext) { HandleStickFrame(cmd); return true; } // v1.35 left stick: screenshots (see StickBrowsesFrames)
         if (OskOpen) { HandleOskPad(cmd); return true; } // v1.25 on-screen keyboard
+        if (!TvSheetOpen && HandleMediaPad(cmd)) return true; // v1.59 trailer player / news reader
         if (!TvSheetOpen && HandleWallpaperViewerPad(cmd)) return true; // v1.55 View current wallpaper
         if (!TvSheetOpen && HandlePosterEditPad(cmd)) return true; // v1.53 poster editor
         if (!TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search
@@ -406,6 +408,7 @@ public partial class MainWindow : IPadHost
         if (_tv && HandleWelcomePad(cmd)) return true;    // v1.26 welcome screen: Start (≡) starts, it doesn't open the Window menu
         if (cmd == NavCommand.Window && TvSheetOpen && SteamPickMenuImport("Menu button")) return true; // v1.53 ≡ = Import in the Steam picker
         if (cmd == NavCommand.Window && !TvSheetOpen && ViewerOverlay.Visibility == Visibility.Visible && _viewerArtActions is not null) { OpenViewerArtActions("≡"); return true; } // v1.56 My Artwork viewer: Picture actions
+        if (cmd == NavCommand.Window && !TvSheetOpen && ViewerOverlay.Visibility == Visibility.Visible && ViewerArtwork.Visibility == Visibility.Visible) { _ = OpenShotArtworkActions("≡"); return true; } // v1.59 screenshot viewer: Artwork actions
         if (cmd == NavCommand.Window)
         {
             // v1.20 Menu ≡: the Window menu (minimize / maximize / exit), from anywhere but the note editor (it is typing).

@@ -20,9 +20,9 @@ public class V157UpdaterTests : IDisposable
         ["published_at"] = "2026-12-13T00:00:00Z", ["html_url"] = $"https://github.com/o/r/releases/tag/{tag}",
         ["assets"] = new JsonArray(new JsonObject[]
         {
-            new() { ["name"] = $"VNLibrary-win-x64-{tag.TrimStart('v').Split('-')[0]}.zip", ["size"] = size, ["browser_download_url"] = $"https://dl.example/{tag}.zip", ["digest"] = digest },
+            new() { ["name"] = $"VNLibrary-win-x64-{tag.TrimStart('v').Split('-')[0]}.zip", ["size"] = size, ["browser_download_url"] = $"https://api.example/o/r/releases/download/{tag}/VNLibrary-win-x64-{tag.TrimStart('v').Split('-')[0]}.zip", ["digest"] = digest },
             new() { ["name"] = "notes.txt", ["browser_download_url"] = "https://dl.example/notes.txt" },
-        }.Concat(sums ? [new JsonObject { ["name"] = "SHA256SUMS.txt", ["browser_download_url"] = $"https://dl.example/{tag}.sums" }] : []).ToArray<JsonNode?>()),
+        }.Concat(sums ? [new JsonObject { ["name"] = "SHA256SUMS.txt", ["browser_download_url"] = $"https://api.example/o/r/releases/download/{tag}/SHA256SUMS.txt" }] : []).ToArray<JsonNode?>()),
     };
 
     [Fact]
@@ -89,9 +89,12 @@ public class V157UpdaterTests : IDisposable
     {
         var zip = Zip(new() { ["VNLibrary.exe"] = "fake exe", ["SDL3.dll"] = "dll" });
         var s = new Server();
-        var rel = Updater.Parse(new JsonArray(Rel("v1.58.0", sums: sums, digest: digest ? "sha256:" + Sha(zip) : null, size: size ?? zip.Length)).ToJsonString())[0];
+        var parsed = Updater.Parse(new JsonArray(Rel("v1.58.0", sums: sums, digest: digest ? "sha256:" + Sha(zip) : null, size: size ?? zip.Length)).ToJsonString());
+        if (!sums && !digest) Assert.Empty(parsed); // v1.59: a release without any SHA-256 isn't even offered
+        var rel = parsed.Count > 0 ? parsed[0]
+            : new Updater.Release(new Version(1, 58, 0), "v1.58.0", "x", false, "", null, "", "VNLibrary-win-x64-1.58.0.zip", "https://dl.example/v1.58.0.zip", zip.Length, null, null);
         s.Routes[rel.AssetUrl] = (HttpStatusCode.OK, zip);
-        s.Routes["https://dl.example/v1.58.0.sums"] = (HttpStatusCode.OK, Encoding.UTF8.GetBytes($"{badSum ?? Sha(zip)}  VNLibrary-win-x64-1.58.0.zip\n0000  other.zip\n"));
+        s.Routes["https://api.example/o/r/releases/download/v1.58.0/SHA256SUMS.txt"] = (HttpStatusCode.OK, Encoding.UTF8.GetBytes($"{badSum ?? Sha(zip)}  VNLibrary-win-x64-1.58.0.zip\n0000  other.zip\n"));
         return (s, rel, zip);
     }
 

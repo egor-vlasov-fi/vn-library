@@ -19,6 +19,7 @@ public partial class MainWindow
     private void InitPhoneInbox()
     {
         AfterUpdateStart(); // v1.57
+        InitSharing(); // v1.59 collections imported on the phone
         PhoneInbox.ExpireKept(); // v1.43 Recently removed keeps entries 30 days, connected or not
         UpdateProfileAvatar();   // v1.43 the header's My Profile avatar
         PhoneInbox.Changed += () => Dispatcher.BeginInvoke(UpdatePhoneButton);
@@ -327,6 +328,8 @@ public partial class MainWindow
                 // it is a demo, and the full game Steam names for it; the service reads the store pages itself. Sent for every title,
                 // so an existing entry picks it up on the next sync without being added again.
                 ["steamAppId"] = m.SteamAppId, ["demo"] = m.IsDemo ? true : null, ["baseSteamAppId"] = m.IsDemo ? m.Demo?.FullSteamAppId : null,
+                // v1.59 a card with no copy on this PC yet (added from Want to read): the Mini App says "Not installed"
+                ["notInstalled"] = HasNoLaunch(m) ? true : null,
             });
         }
         var vn = GamesActive ? _shelfVn : _vm.Entries.ToList();

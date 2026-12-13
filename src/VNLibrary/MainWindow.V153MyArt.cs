@@ -181,7 +181,7 @@ public partial class MainWindow
     private void KeepPreview(BgFind f)
     {
         if (f.PvState != "ready" || f.PreviewFile is not { } file || f.Previewing is not { } h) return;
-        var item = SaveToMyArtwork(f.Vm, file, f.PvSize?.W ?? 0, f.PvSize?.H ?? 0, h.Source == BgSource.File ? "local file" : h.SourceName, h.PageUrl, "background preview");
+        var item = SaveToMyArtwork(f.Vm, file, f.PvSize?.W ?? 0, f.PvSize?.H ?? 0, h.Source == BgSource.File ? f.ShotSource ?? "local file" : h.SourceName, h.PageUrl, "background preview");
         if (item is not null) f.FromMyArt = item;
         UpdateBgPreviewChrome(f);
     }

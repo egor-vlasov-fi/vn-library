@@ -108,7 +108,7 @@ public static class InstallCheck
     public static string Label(LibraryEntry e, InstallState s) => s switch
     {
         InstallState.Installed => "Installed",
-        InstallState.NotInstalled => e.Source == EntrySource.Steam ? "Not installed in Steam" : "Game file not found",
+        InstallState.NotInstalled => e.Source == EntrySource.Steam ? "Not installed in Steam" : string.IsNullOrWhiteSpace(e.ExePath) ? "Not installed · no copy linked" : "Game file not found", // v1.59 a card added without a copy
         _ => "Install state unknown",
     };
 }

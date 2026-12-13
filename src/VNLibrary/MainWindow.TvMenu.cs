@@ -50,7 +50,7 @@ public partial class MainWindow
         var rows = new List<SheetRow>();
         if (!asMore)
         {
-            rows.Add(new(null, false, "Play", false, "Play", () => Launch(vm, "TV game menu")) { Glyph = "", Primary = true, Key = "play" });
+            rows.Add(new(null, false, vm.PlayLabel, false, vm.PlayLabel, () => Launch(vm, "TV game menu")) { Glyph = "", Primary = true, Key = "play" });
             // v1.39 B in Details returns straight to the poster (the menu stays closed until it is opened again)
             rows.Add(new(null, false, "Details", false, "Details", () => OpenTvDetails(vm, detailsPart, "game menu")) { Glyph = "", Shortcut = ("Y", "I"), Key = "details" });
         }

@@ -242,6 +242,18 @@ public partial class MainWindow
             Add("A", "Enter", f is Button fb && _bgPvFrameButtons?.IsAncestorOf(fb) == true ? System.Windows.Automation.AutomationProperties.GetName(fb) : "Done", () => HandleBgPreviewPad(NavCommand.Accept));
             Add("B", "Esc", "Cancel", () => HandleBgPreviewPad(NavCommand.Back));
         }
+        else if (MediaOpen && !TvSheetOpen) // v1.59 trailer player / news reader
+        {
+            var mf = PadNavigator.FocusOf(this) as FrameworkElement;
+            if (_mFullscreen) { Add("A", "Space", _mPaused ? "Play" : "Pause", () => HandleMediaPad(NavCommand.Accept)); Add("◀ ▶", "", "10 s", () => { }); Add("B", "Esc", "Show controls", () => HandleMediaPad(NavCommand.Back)); }
+            else
+            {
+                Add("A", "Enter", mf is Button mb && _media!.IsAncestorOf(mb) ? System.Windows.Automation.AutomationProperties.GetName(mb) : "Select", () => HandleMediaPad(NavCommand.Accept));
+                if (_mediaKind == "trailer" && !_mFailed) Add("LB / RB", "", "−10 s / +10 s", () => { });
+                if (_mediaKind == "news") Add("▲ ▼", "", "Scroll", () => { });
+                Add("B", "Esc", "Close", () => HandleMediaPad(NavCommand.Back));
+            }
+        }
         else if (BgPreviewOpen && !TvSheetOpen) // v1.51 background preview
         {
             Add("A", "Enter", "Select", () => HandleBgPreviewPad(NavCommand.Accept));
@@ -391,6 +403,7 @@ public partial class MainWindow
                 if (!_viewerClean && ViewerToolbar.IsAncestorOf(f ?? this)) Add("A", "Enter", f is null ? "Choose" : System.Windows.Automation.AutomationProperties.GetName(f), Cmd(NavCommand.Accept));
                 else if (!_viewerClean) Add("", "↓", ViewerUseBg.IsVisible ? "Picture actions" : "Copy / save", () => HandleViewerPad(NavCommand.Down));
                 Add("Y", "H", _viewerClean ? "Show controls" : "Hide controls", () => HandleViewerPad(NavCommand.Details));
+                if (!_viewerClean && ViewerArtwork.Visibility == Visibility.Visible) Add("≡", "", "Artwork actions", () => _ = OpenShotArtworkActions("hint")); // v1.59
                 if (_viewerArtActions is not null && !_viewerClean) Add("≡", "", "Picture actions", () => OpenViewerArtActions("footer")); // v1.56 My Artwork
             }
             Add("B", "Esc", ViewerOverlay.Visibility == Visibility.Visible && _viewerClean ? "Show controls" : "Close", ViewerOverlay.Visibility == Visibility.Visible ? () => HandleViewerPad(NavCommand.Back) : CloseOverlays);

@@ -628,6 +628,8 @@ public partial class MainWindow
         var full = WantFull(matches);
         var actions = new List<(string Label, string Glyph, Action Run, bool Primary)>();
         foreach (var m in matches) { var id = m.EntryId; actions.Add(($"Open {(m.Demo ? "demo " : "")}{m.Title}{(m.Edition is { Length: > 0 } ed ? $" ({ed})" : "")} in Library", "", () => OpenLibraryEntry(id, "Want to read menu"), !m.Demo)); }
+        // v1.59 a library card now, without installing anything (a copy can be linked to it later)
+        if (matches.Count == 0) actions.Add(("Add to Library", "", () => WantAddToLibrary(c, how), importable.Count == 0));
         foreach (var app in importable) actions.Add(($"Import from Steam (AppID {app})…", "", () => WantImportSteam(app), full.Count == 0));
         if (i.FullSteamAppIds.Count > 0 || i.TrialSteamAppIds.Count > 0 || WantStoreApp(i, matches) is not null) actions.Add(("View on Steam", "", () => _ = WantViewOnSteam(c, "menu"), false));
         // v1.39 detach a linked library entry (both are kept), or link one again that was unlinked
@@ -741,6 +743,16 @@ public partial class MainWindow
         _wantInstalled = null;
         ReloadWant(vnId, keepScroll: true);
         _vm.SetStatus(ids.Count > 0 ? $"“{c.Title}” is in your library. Keep it in Want to read or remove it." : "Nothing was imported.");
+    }
+
+    /// <summary>v1.59 Add to Library from Want to read (menu, sheet, Details): the card, then the panel shows In Library · Open.</summary>
+    private void WantAddToLibrary(WantCard c, string how)
+    {
+        var vnId = c.VnId;
+        var vm = AddWantItemToLibrary(c.Item, $"Want to read ({how})");
+        if (vm is null) return;
+        _wantInstalled = null;
+        ReloadWant(vnId, keepScroll: true);
     }
 
     private void WantAddLocal()

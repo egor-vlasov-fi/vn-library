@@ -46,3 +46,16 @@ token. So:
 * Third-party: SDL3 (zlib; the licence text ships in the ZIP), Microsoft Edge WebView2 SDK (Microsoft's licence; redistributable),
   the app icon and tag illustrations are the project's own. VNDB / Steam / IGDB / SteamGridDB images are fetched at runtime and are
   not in the repository or the ZIP.
+
+## The update feed (1.59 and later)
+
+* The feed is built in: `VNLibraryUpdateRepo` in `Directory.Build.props` (default `propaganda-lubvi/vn-library`) becomes assembly
+  metadata. `VNLibrary.defaults.json` (`updateRepo`) or `settings.json` (`updateRepo`) override it; `"none"` turns updates off.
+* The updater takes only published releases whose tag is a version (`vX.Y.Z`, `vX.Y.Z-preview.N`) and that carry
+  `VNLibrary-win-x64-X.Y.Z.zip` from that same repository and tag, with a SHA-256 (GitHub's asset digest or `SHA256SUMS.txt`).
+  Drafts, the auto-generated source archives, malformed entries and older or equal versions are skipped. Stable installations
+  ignore pre-releases.
+* The ZIP must hold the program files at its root (Package-VNLibrary.ps1 does this and checks it).
+* Copies of 1.58.1 or older have no built-in feed: tell their users to extract the new ZIP over the old folder once, or to put
+  `VNLibrary.defaults.json` with `{"updateRepo": "propaganda-lubvi/vn-library"}` beside `VNLibrary.exe`. Their updater can then
+  install 1.59+ (the new version performs the swap).

@@ -79,7 +79,7 @@ public partial class MainWindow
         ["note"] = GmSec.Notes, ["bookmarks"] = GmSec.Notes, ["addmark"] = GmSec.Notes,
         ["play"] = GmSec.Settings, ["details"] = GmSec.Settings, ["edit"] = GmSec.Settings, ["save"] = GmSec.Settings, ["controller"] = GmSec.Settings,
         ["demo"] = GmSec.Settings, ["match"] = GmSec.Settings, ["gsremove"] = GmSec.Settings, ["morelike"] = GmSec.Settings, ["vndb"] = GmSec.Settings,
-        ["shots"] = GmSec.Settings, ["tech"] = GmSec.Settings, ["refresh"] = GmSec.Settings, ["want"] = GmSec.Settings, ["igdb"] = GmSec.Settings,
+        ["share"] = GmSec.Settings, ["shots"] = GmSec.Settings, ["tech"] = GmSec.Settings, ["refresh"] = GmSec.Settings, ["want"] = GmSec.Settings, ["igdb"] = GmSec.Settings,
     };
 
     /// <summary>The section an old menu key (or a control key of this menu) belongs to.</summary>
@@ -862,8 +862,9 @@ public partial class MainWindow
         var ctx = _gmCtx!;
         GmHeading("Game settings", "Launch, controller, saves and this title's own actions");
         string detailsPart = ctx.Part.StartsWith('d') ? "play" : ctx.Part;
-        GmAction("play", "Play", "", () => { HideGameMenu("play"); _gmCtx = null; Launch(vm, "TV game menu"); }, primary: true);
+        GmAction("play", vm.PlayLabel, "", () => { HideGameMenu("play"); _gmCtx = null; Launch(vm, "TV game menu"); }, primary: true); // v1.59 Link a copy… on a card without one
         if (!ctx.FromGsDetails) GmAction("details", "Details", "", () => { HideGameMenu("details"); _gmCtx = null; if (GamesActive) OpenGsDetailsForEntry(vm, null, "game menu"); else OpenTvDetails(vm, detailsPart, "game menu"); }, "Y / I on the poster");
+        GmAction("share", "Share…", "", () => { HideGameMenu("share"); _gmCtx = null; ShareTitle(vm, null, "TV game menu"); }, "A link for Telegram"); // v1.59
         if (SaveDetection.LocationFor(vm.Model, SteamInstallDirCached, DebugSaveDir) is not null && !GamesActive)
         {
             string note = _saves is { } known && known.Id == vm.Id && known.Summary.Newest is { } nw ? SaveDetection.WhenText(nw, DateTime.Now) : "Date, label, picture";

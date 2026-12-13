@@ -606,6 +606,7 @@ public partial class MainWindow
         }
         else if (_vm.Collections.Get(id) is not null)
         {
+            rows.Add(new SheetRow(null, false, "Share…", false, $"Share {t.Name}", () => ShareCollection(id, tile, "TV collection menu")) { Glyph = "", Key = "share", Note = "A link (a snapshot) for Telegram" }); // v1.59
             rows.Add(new SheetRow(null, false, "Rename…", false, $"Rename {t.Name}", () => { RenameCollection(id); Back(); }) { Glyph = "", Key = "rename" });
             rows.Add(new SheetRow(null, false, "Delete…", false, $"Delete {t.Name}", () => { DeleteCollection(id); Back(); }) { Glyph = "", Key = "delete" });
         }
@@ -625,6 +626,7 @@ public partial class MainWindow
         if (t.Id is not Guid id) return;
         var menu = new ContextMenu { Style = (Style)FindResource("VnContextMenu"), PlacementTarget = tile, Placement = PlacementMode.MousePoint };
         menu.Items.Add(Item("Open", "", () => EnterDeskCollection(id)));
+        menu.Items.Add(Item("Share…", "", () => ShareCollection(id, tile, "Desktop collection menu"))); // v1.59
         if (_vm.SmartRules.Get(id) is not null)
         {
             menu.Items.Add(Item("Edit rule…", "", () => OpenDeskRuleEditor(id, tile)));

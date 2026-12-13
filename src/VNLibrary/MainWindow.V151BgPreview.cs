@@ -406,6 +406,7 @@ public partial class MainWindow
         _heroKey = null;
         RestoreDetailsAfterBgPreview(f, refresh: true);
         UpdateTvArt();
+        if (f.BackAfterApply) { f.Back(); return; } // v1.59 from the screenshot viewer: back on the same screenshot
         if (f.Anchor.IsVisible) PadNavigator.SetFocus(f.Anchor); else EnsureTvFocus();
     }
 

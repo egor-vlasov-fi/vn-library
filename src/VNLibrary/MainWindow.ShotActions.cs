@@ -155,6 +155,7 @@ public partial class MainWindow
         {
             case NavCommand.Details: SetViewerClean(!_viewerClean); break;
             case NavCommand.Menu when _viewerArtActions is not null: OpenViewerArtActions("X"); break; // v1.56 My Artwork: picture actions
+            case NavCommand.Menu when ViewerArtwork.Visibility == Visibility.Visible && !_viewerClean: _ = OpenShotArtworkActions("X"); break; // v1.59 screenshot: artwork actions
             case NavCommand.Back or NavCommand.Menu:
                 if (_viewerClean) { SetViewerClean(false); break; } // B in clean view: controls first (exit stays one more B)
                 CloseOverlays(); break;
