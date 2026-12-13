@@ -802,14 +802,35 @@
     if (waiting.length) kids.push(h('div', { class: 'section-label', text: `Waiting for PC · ${waiting.length}` }),
       h('div', { class: 'list' }, waiting.map((i) => queueRow(i, i.kind === 'remove' && i.vnId ? actionBtn('Undo', 'add', i) : null))));
     if (waitingRemovals.length && !S.removalsSupported) kids.push(h('p', { class: 'foot', text: 'Removals apply when VN Library 1.42 or newer syncs on your PC.' }));
-    if (recently.length) kids.push(h('div', { class: 'section-label', text: 'Recently removed' }), h('div', { class: 'list' }, recently.map((c) => queueRow(c, actionBtn('Restore', 'add', c)))));
-    if (history.length) kids.push(h('div', { class: 'section-label', text: 'History' }), h('div', { class: 'list' }, history.map((i) => queueRow(i))));
+    if (recently.length) kids.push(clearHead('Recently removed', 'vn', 'removed', recently.length), h('div', { class: 'list' }, recently.map((c) => queueRow(c, actionBtn('Restore', 'add', c)))));
+    if (history.length) kids.push(clearHead('History', 'vn', 'history', history.length), h('div', { class: 'list' }, history.map((i) => queueRow(i))));
     if (items.length || removals.length) kids.push(h('p', { class: 'foot', text: 'Changes are accepted while your PC is off. VN Library applies them the next time it syncs.' }));
     $('queue-sub').textContent = waiting.length || attention.length
       ? [waiting.length ? `${waiting.length} waiting for VN Library` : null, attention.length ? `${attention.length} need${attention.length === 1 ? 's' : ''} attention` : null].filter(Boolean).join(' · ')
       : 'Nothing waiting for VN Library.';
     fill($('queue-body'), kids);
     if (S.shelf !== 'games') setBadge(waiting.length + attention.length);
+  }
+
+  // v1.58 Clear on Recently removed and History: hides the finished entries listed there (the service keeps them, and nothing on
+  // the PC, in Want to read or in the library changes). Waiting entries and entries finished later still show.
+  function confirmAsk(text, run) {
+    const go = () => { Promise.resolve(run()).catch((e) => toast(e.message)); };
+    try { if (tg && tg.showConfirm && tg.isVersionAtLeast && tg.isVersionAtLeast('6.2')) { tg.showConfirm(text, (ok) => { if (ok) go(); }); return; } } catch (_) { }
+    if (window.confirm(text)) go();
+  }
+
+  function clearHead(label, shelf, scope, n) {
+    const words = scope === 'removed'
+      ? `Clear Recently removed? ${n === 1 ? 'The title' : `The ${n} titles`} listed there ${n === 1 ? 'disappears' : 'disappear'} from this list. ${n === 1 ? 'It stays' : 'They stay'} removed from Want to read. Waiting changes, Want to read and your library are not changed.`
+      : `Clear History? ${n === 1 ? 'The finished entry' : `The ${n} finished entries`} listed there ${n === 1 ? 'disappears' : 'disappear'} from this list. Waiting changes, imported titles, Want to read and your library are not changed.`;
+    const b = h('button', { type: 'button', class: 'clear-btn', text: 'Clear', 'aria-label': `Clear ${label}`, onclick: () => confirmAsk(words, async () => {
+      tap();
+      await api('queue/clear', { method: 'POST', body: { shelf, scope } });
+      toast(scope === 'removed' ? 'Recently removed cleared' : 'History cleared');
+      if (shelf === 'games') { G.queue = null; gLoadQueue(); } else { S.queue = null; loadQueue(); }
+    }) });
+    return h('div', { class: 'section-label with-action' }, h('span', { text: label }), b);
   }
 
   function setBadge(n) { const b = $('queue-badge'); b.hidden = !n; b.textContent = n > 99 ? '99+' : String(n); }
@@ -1072,7 +1093,11 @@
           o.note ? h('div', { class: 'm', text: o.note }) : null, h('div', { class: 'pills' }, h('span', { class: 'pill ' + cls }, ic(), label))),
         IC.chev());
     };
-    fill($('g-queue-body'), h('div', { class: 'list' }, q.items.map(row)),
+    const waitingOps = q.items.filter((o) => !o.doneUtc), doneOps = q.items.filter((o) => o.doneUtc);
+    fill($('g-queue-body'), waitingOps.length ? h('div', { class: 'section-label', text: `Waiting for PC · ${waitingOps.length}` }) : null,
+      waitingOps.length ? h('div', { class: 'list' }, waitingOps.map(row)) : null,
+      doneOps.length ? clearHead('History', 'games', 'history', doneOps.length) : null,
+      doneOps.length ? h('div', { class: 'list' }, doneOps.map(row)) : null,
       h('p', { class: 'foot', text: 'Changes are accepted while your PC is off; “Synced” appears once VN Library has applied them.' }));
   }
 

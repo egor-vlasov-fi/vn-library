@@ -1,0 +1,238 @@
+--- a/src/VNLibrary.Core/Inbox/PhoneInbox.cs
++++ b/src/VNLibrary.Core/Inbox/PhoneInbox.cs
+@@ -207,6 +207,12 @@
+     /// <summary>v1.57: replaces the service's copy of the library and collections (titles, ids, status, play time, public cover
+     /// addresses: no paths or files). False when the service is older (nothing to do then).</summary>
+     Task<bool> PutLibraryAsync(JsonObject snapshot, CancellationToken ct) => Task.FromResult(false);
++
++    /// <summary>v1.58 the cover thumbnails the last <see cref="PutLibraryAsync"/> said the service doesn't have (by content hash).</summary>
++    IReadOnlyList<string> MissingCovers => [];
++
++    /// <summary>v1.58 uploads cover thumbnails (small JPEGs named by their hash); the count the service stored.</summary>
++    Task<int> PutCoversAsync(IReadOnlyList<(string Hash, byte[] Data)> covers, CancellationToken ct) => Task.FromResult(0);
+ }
+ 
+ /// <summary>
+@@ -284,9 +290,23 @@
+         using var r = await _http.PutAsync("v1/library", new StringContent(snapshot.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+         if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotImplemented) return false; // before 1.57
+         Ensure(r);
++        // v1.58 the thumbnails it still needs (a 1.57 service sends none)
++        try { MissingCovers = (JsonNode.Parse(await r.Content.ReadAsStringAsync(ct))?["missingCovers"] as JsonArray ?? []).Select(x => (string?)x).OfType<string>().ToList(); }
++        catch (System.Text.Json.JsonException) { MissingCovers = []; }
+         return true;
+     }
+ 
++    public IReadOnlyList<string> MissingCovers { get; private set; } = [];
++
++    public async Task<int> PutCoversAsync(IReadOnlyList<(string Hash, byte[] Data)> covers, CancellationToken ct)
++    {
++        var arr = new JsonArray(covers.Select(c => (JsonNode)new JsonObject { ["hash"] = c.Hash, ["data"] = Convert.ToBase64String(c.Data) }).ToArray());
++        using var r = await _http.PutAsync("v1/covers", new StringContent(new JsonObject { ["covers"] = arr }.ToJsonString(), Encoding.UTF8, "application/json"), ct);
++        if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotImplemented) return 0; // before 1.58
++        Ensure(r);
++        return (int?)JsonNode.Parse(await r.Content.ReadAsStringAsync(ct))?["stored"] ?? 0;
++    }
++
+     public async Task<List<InboxChange>?> PendingChangesAsync(CancellationToken ct)
+     {
+         using var r = await _http.GetAsync("v1/changes", ct);
+--- a/src/VNLibrary/Services/PhoneInboxService.cs
++++ b/src/VNLibrary/Services/PhoneInboxService.cs
+@@ -254,18 +254,45 @@
+     /// cover addresses only.</summary>
+     public static Func<System.Text.Json.Nodes.JsonObject?>? LibrarySnapshot { get; set; }
+ 
++    /// <summary>v1.58 the local cover file of each library title by its id (set by the window with <see cref="LibrarySnapshot"/>).</summary>
++    public static Func<IReadOnlyDictionary<string, string>>? LibraryCoverFiles { get; set; }
++
++    /// <summary>v1.58 the thumbnails the service asked for, in batches of about 1.5 MB; a failure leaves the rest for the next sync.</summary>
++    private static async Task UploadCoversAsync(IInboxApi api, IReadOnlyDictionary<string, (string Hash, byte[] Data)> thumbs)
++    {
++        var want = api.MissingCovers.ToHashSet(StringComparer.Ordinal);
++        if (want.Count == 0) return;
++        var todo = thumbs.Values.Where(t => want.Remove(t.Hash)).ToList();
++        int stored = 0;
++        for (int i = 0; i < todo.Count;)
++        {
++            var batch = new List<(string, byte[])>(); long size = 0;
++            while (i < todo.Count && (batch.Count == 0 || size + todo[i].Data.Length < 1_500_000)) { batch.Add(todo[i]); size += todo[i].Data.Length; i++; }
++            stored += await api.PutCoversAsync(batch, CancellationToken.None);
++        }
++        Log.Info($"Add from phone: {stored} of {todo.Count} cover thumbnail(s) uploaded");
++        if (stored < todo.Count) _librarySignature = null; // the next sync asks again
++    }
++
+     /// <summary>v1.57 shares the library when it changed since the last upload (or always when forced); quiet on failure.</summary>
+     private static async Task ShareLibraryAsync(IInboxApi api, bool force)
+     {
+         try
+         {
+             if (LibrarySnapshot?.Invoke() is not { } snap) return;
++            // v1.58 each title's own cover (the one this PC shows, custom ones included) as a small JPEG named by its hash; the file
++            // path never leaves the PC
++            var files = LibraryCoverFiles?.Invoke() ?? new Dictionary<string, string>();
++            var thumbs = await Task.Run(() => PhoneCoverThumbs.For(files));
++            foreach (var it in (snap["items"] as System.Text.Json.Nodes.JsonArray ?? []).OfType<System.Text.Json.Nodes.JsonObject>())
++                if ((string?)it["id"] is { } iid && thumbs.TryGetValue(iid, out var th)) it["coverHash"] = th.Hash;
+             var sig = snap["items"]!.ToJsonString() + snap["collections"]!.ToJsonString();
+             if (!force && sig == _librarySignature) return;
+             if (await api.PutLibraryAsync(snap, CancellationToken.None))
+             {
+                 _librarySignature = sig;
+-                Log.Info($"Add from phone: library shared with the phone ({(snap["items"] as System.Text.Json.Nodes.JsonArray)?.Count} title(s), {(snap["collections"] as System.Text.Json.Nodes.JsonArray)?.Count} collection(s))");
++                Log.Info($"Add from phone: library shared with the phone ({(snap["items"] as System.Text.Json.Nodes.JsonArray)?.Count} title(s), {(snap["collections"] as System.Text.Json.Nodes.JsonArray)?.Count} collection(s), {thumbs.Count} cover thumbnail(s); {api.MissingCovers.Count} to upload)");
++                await UploadCoversAsync(api, thumbs);
+             }
+             else if (_librarySignature != "-") { _librarySignature = "-"; Log.Info("Add from phone: this inbox doesn't keep a library (older service); skipped"); }
+         }
+--- a/src/VNLibrary/MainWindow.V140Phone.cs
++++ b/src/VNLibrary/MainWindow.V140Phone.cs
+@@ -23,6 +23,7 @@
+         UpdateProfileAvatar();   // v1.43 the header's My Profile avatar
+         PhoneInbox.Changed += () => Dispatcher.BeginInvoke(UpdatePhoneButton);
+         PhoneInbox.LibrarySnapshot = BuildPhoneLibrary; // v1.57 the Mini App's Library page
++        PhoneInbox.LibraryCoverFiles = () => _phoneCoverFiles; // v1.58 their covers as thumbnails (filled by BuildPhoneLibrary)
+         TvWantScroll.SizeChanged += (_, e) => { if (e.WidthChanged) FitWantToolbar(); };
+         UpdatePhoneButton();
+         // v1.42 while VN Library runs: a cheap check every 45 s (adds or removals waiting → sync; Want to read changed here → the
+@@ -215,6 +216,10 @@
+                 : (PhoneInbox.State.LastSyncUtc is { } t ? $"Last sync {Ago(t)}. " : "Not synced yet. ") + (PhoneInbox.LastResult?.Summary ?? "")
+                   // v1.41 the Mini App's read-only list: titles, years and VNDB covers only
+                   + (PhoneInbox.State.WantSharedUtc is { } w ? $" Want to read (titles, years and VNDB covers) shared with the phone app {Ago(w)}." : " After each sync the phone app gets a read-only copy of Want to read (titles, years and VNDB covers).") },
++        // v1.58 the pairing's result (apart from the sync status above)
++        new SetRow { Key = "phonepairresult", Label = "Pairing", Kind = SetKind.Note, Visible = () => _pairResult is not null,
++            Value = () => _pairResult is { } pv ? pv.State switch { "ok" => $"Connected at {pv.At:HH:mm}{(_pairAccount is { Length: > 0 } pa ? $" as {pa}" : "")}", "error" => $"Failed: {_pairWhy}", _ => "Pairing…" } : "",
++            Help = () => _pairResult is { } pr ? $"{pr.Text} ({pr.At:HH:mm})" : "" },
+         // v1.57 a friend's PC (or any PC of an account on a shared service): the one-time code from the Mini App's Account page
+         new SetRow { Key = "phonepair", Label = "Pair with code", Kind = SetKind.Action, Verb = "Type",
+             Run = () => AskName("Pairing code", "", "Pair", code => ConnectPhone(code, "typed pairing code"), maxLength: 400, freeText: true),
+@@ -257,19 +262,42 @@
+     /// <summary>v1.57 exchanges a pairing code from the Mini App for this PC's own token, then syncs.</summary>
+     private async Task PairPhoneAsync(string code, string how)
+     {
+-        _vm.SetStatus("Pairing with your phone app…");
+-        var (c, account, error) = await PhoneInbox.PairAsync(code);
++        // v1.58 the pairing's own result, shown after the request completes (a row in Settings › Add from phone and a toast), apart
++        // from the queue's sync messages ("nothing new"); the on-screen keyboard closing is no longer the only sign
++        _pairResult = ("busy", "Pairing with your phone app…", DateTime.Now);
++        if (TvSettingsOpen) RefreshSetRows();
++        (InboxConnection? c, string? account, string? error) r;
++        try { r = await PhoneInbox.PairAsync(code); }
++        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.IO.IOException)
++        {
++            r = (null, null, "The phone service couldn't be reached. Check this PC's internet connection, then Pair with code again.");
++            Log.Warn($"Add from phone: pairing request failed ({ex.GetType().Name})");
++        }
++        var (c, account, error) = r;
+         if (c is null)
+         {
+-            _vm.SetStatus(error ?? "That isn't a pairing code.", error: true);
++            string why = error ?? "That isn't a pairing code.";
++            _pairWhy = why;
++            _pairResult = ("error", $"{why} Make a new code in Telegram (VN Library › Account › Make a pairing code), then Pair with code again within 10 minutes.", DateTime.Now);
++            Log.Info($"Add from phone: pairing result shown: failed ({why})");
++            if (_tv) ShowTvToast("Pairing failed", ok: false, sub: why);
++            if (TvSettingsOpen) RefreshSetRows();
+             return;
+         }
+         Log.Info($"Add from phone: {how}");
+-        _vm.SetStatus($"Paired with {c.Display}{(account is { Length: > 0 } ? $" ({account})" : "")}. Syncing…");
++        _pairAccount = account;
++        _pairResult = ("ok", $"Paired with your phone app{(account is { Length: > 0 } ? $" as {account}" : "")} ({c.Display}). This PC now appears under Account › Your PCs.", DateTime.Now);
++        Log.Info($"Add from phone: pairing result shown: connected{(account is { Length: > 0 } ? $" as {account}" : "")}");
++        if (_tv) ShowTvToast("Connected to your phone app", ok: true, sub: account is { Length: > 0 } ? $"Account: {account}" : c.Display);
+         if (TvSettingsOpen) RefreshSetRows();
+         await SyncPhoneAsync("just paired");
++        if (TvSettingsOpen) RefreshSetRows();
+     }
+ 
++    /// <summary>v1.58 the last pairing attempt in this session: "busy", "ok" or "error", its message and time.</summary>
++    private (string State, string Text, DateTime At)? _pairResult;
++    private string? _pairWhy, _pairAccount;
++
+     /// <summary>
+     /// v1.57 what the Mini App's Library page shows: each title's name, shelf, VNDB / store id, edition, status, favourite, play time,
+     /// last played, year and a PUBLIC cover address (VNDB's, or Steam's library art), plus collection names and members. Executables,
+@@ -279,10 +307,12 @@
+     {
+         var items = new System.Text.Json.Nodes.JsonArray();
+         var seen = new HashSet<Guid>();
++        var coverFiles = new Dictionary<string, string>(StringComparer.Ordinal);
+         void Add(EntryViewModel e, string shelf)
+         {
+             if (!seen.Add(e.Id)) return;
+             var m = e.Model;
++            if (S.Paths.ResolveArt(m.EffectiveCoverFile) is { } cf && System.IO.File.Exists(cf)) coverFiles[e.Id.ToString("N")] = cf; // v1.58 the cover this PC shows (never sent as a path)
+             string? cover = m.Vndb?.CoverUrl is { } cu && cu.StartsWith("https://", StringComparison.Ordinal) ? cu
+                 : m.SteamAppId is int app ? $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app}/library_600x900_2x.jpg" : null;
+             int? year = m.Vndb?.Released is { Length: >= 4 } r && int.TryParse(r[..4], out var y) ? y : null;
+@@ -307,6 +337,7 @@
+                 ["id"] = t.Id!.Value.ToString("N"), ["name"] = t.Name, ["shelf"] = GamesActive ? "games" : "vn", ["smart"] = t.Rule is not null,
+                 ["ids"] = new System.Text.Json.Nodes.JsonArray(t.Games.Select(g => (System.Text.Json.Nodes.JsonNode?)g.Id.ToString("N")).ToArray()),
+             });
++        _phoneCoverFiles = coverFiles;
+         return new System.Text.Json.Nodes.JsonObject { ["generatedUtc"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"), ["items"] = items, ["collections"] = cols };
+     }
+ }
+--- /dev/null
++++ b/src/VNLibrary/Services/PhoneCoverThumbs.cs
+@@ -0,0 +1,58 @@
++using System.IO;
++using System.Security.Cryptography;
++using System.Windows.Media.Imaging;
++using VNLibrary.Core;
++
++namespace VNLibrary.Services;
++
++/// <summary>
++/// v1.58 the Mini App's library covers: a 300 px wide JPEG of the cover each title shows on this PC (its own, a custom one, a
++/// cached store or IGDB cover), named by the first 32 hex digits of its SHA-256. Made off the UI thread and kept per file (size and
++/// time), so a sync only encodes covers that changed. Only the image bytes are ever sent: never a path.
++/// </summary>
++public static class PhoneCoverThumbs
++{
++    public const int Width = 300;
++    private static readonly Dictionary<string, (long Len, DateTime Time, string Hash, byte[] Data)> Cache = new(StringComparer.OrdinalIgnoreCase);
++
++    /// <summary>id → (hash, bytes) for each id whose file could be read and encoded (the rest keep their public address, if any).</summary>
++    public static Dictionary<string, (string Hash, byte[] Data)> For(IReadOnlyDictionary<string, string> files)
++    {
++        var result = new Dictionary<string, (string, byte[])>(StringComparer.Ordinal);
++        foreach (var (id, path) in files)
++            if (Thumb(path) is { } t) result[id] = t;
++        return result;
++    }
++
++    public static (string Hash, byte[] Data)? Thumb(string path)
++    {
++        try
++        {
++            var fi = new FileInfo(path);
++            if (!fi.Exists || fi.Length == 0) return null;
++            lock (Cache)
++                if (Cache.TryGetValue(path, out var c) && c.Len == fi.Length && c.Time == fi.LastWriteTimeUtc) return (c.Hash, c.Data);
++            var bmp = new BitmapImage();
++            bmp.BeginInit();
++            bmp.CacheOption = BitmapCacheOption.OnLoad;
++            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
++            bmp.UriSource = new Uri(path);
++            bmp.DecodePixelWidth = Width;
++            bmp.EndInit();
++            bmp.Freeze();
++            var enc = new JpegBitmapEncoder { QualityLevel = 82 };
++            enc.Frames.Add(BitmapFrame.Create(bmp));
++            using var ms = new MemoryStream();
++            enc.Save(ms);
++            var data = ms.ToArray();
++            string hash = Convert.ToHexString(SHA256.HashData(data))[..32].ToLowerInvariant();
++            lock (Cache) Cache[path] = (fi.Length, fi.LastWriteTimeUtc, hash, data);
++            return (hash, data);
++        }
++        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or FileFormatException)
++        {
++            Log.Warn($"Add from phone: cover thumbnail not made for {Path.GetFileName(path)} ({ex.GetType().Name})");
++            return null;
++        }
++    }
++}

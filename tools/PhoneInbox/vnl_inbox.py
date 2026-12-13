@@ -102,6 +102,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import getpass
 import hashlib
 import hmac
@@ -219,6 +220,22 @@ class Store:
     def meta(self, k: str, default: str | None = None) -> str | None:
         r = self.db.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
         return r[0] if r else default
+
+    # v1.58 the phone's Queue: "Clear Recently removed" / "Clear History" hide finished entries up to now. Nothing is deleted:
+    # imports, removals and memberships stay exactly as they were (sync and Want to read depend on them); pending entries and
+    # entries finished later always show.
+    QUEUE_CLEAR_KEYS = {("vn", "removed"): "queue_cleared_removed_utc", ("vn", "history"): "queue_cleared_history_utc",
+                        ("games", "history"): "games_cleared_history_utc"}
+
+    def clear_queue_view(self, shelf: str, scope: str) -> str:
+        k = self.QUEUE_CLEAR_KEYS[(shelf, scope)]
+        t = now_utc()
+        with self._lock:
+            self.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)", (k, t))
+        return t
+
+    def cleared(self, shelf: str, scope: str) -> str:
+        return self.meta(self.QUEUE_CLEAR_KEYS[(shelf, scope)]) or ""
 
     def receive(self, update_id: int, chat_id: int, links: list[tuple[str, str, str]], labels: dict | None = None) -> list[dict]:
         """Store the links of one Telegram update and advance the update offset in the same transaction (exactly once)."""
@@ -1323,7 +1340,10 @@ class MiniApp:
         _, saved = self._want()
         mem = self.store.memberships()
         out = []
+        cleared_hist, cleared_rem = self.store.cleared("vn", "history"), self.store.cleared("vn", "removed")  # v1.58
         for i in self.store.all_items():
+            if i["state"] != "open" and cleared_hist and (i["doneUtc"] or "") and i["doneUtc"] <= cleared_hist:
+                continue  # v1.58 cleared from History (the item itself is kept)
             vid = i["key"][5:] if i["key"].startswith("vndb:") else None
             st = ("attention" if i["note"] else "open") if i["state"] == "open" else i["state"]
             cover, _ = self._cover_of(vid, i["info"], saved)
@@ -1336,11 +1356,17 @@ class MiniApp:
             row = {"id": c["id"], "kind": "remove", "state": c["state"], "vnId": c["vnId"], "title": c["title"] or c["vnId"], "note": c["note"],
                    "createdUtc": c["createdUtc"], "doneUtc": c["doneUtc"], "cover": cover,
                    "year": (c["info"].get("year") or (c["info"].get("released") or "")[:4] or None)}
-            removals.append(row)
             # Recently removed: the newest removal of each work that is gone now (not saved again, not queued again)
-            if c["state"] in ("applied", "absent") and c["vnId"] not in seen and (mem.get(c["vnId"]) or {}).get("status", "none") == "none":
-                recently.append(row)
+            is_recent = c["state"] in ("applied", "absent") and c["vnId"] not in seen and (mem.get(c["vnId"]) or {}).get("status", "none") == "none"
             seen.add(c["vnId"])
+            done = c["doneUtc"] or ""
+            if is_recent and cleared_rem and done and done <= cleared_rem:
+                continue  # v1.58 cleared from Recently removed (the work stays removed; it doesn't fall back into History either)
+            if c["state"] != "pending" and not is_recent and cleared_hist and done and done <= cleared_hist:
+                continue  # v1.58 cleared from History
+            removals.append(row)
+            if is_recent:
+                recently.append(row)
         return 200, {"items": out, "removals": removals, "recentlyRemoved": recently[:30], "seq": self.store.seq(),
                      "removalsSupported": bool(self.store.meta("changes_client_utc"))}
 
@@ -2612,9 +2638,10 @@ class GamesApp:
                      "items": items, "seq": self.ops.store.seq()}
 
     def queue(self) -> tuple[int, dict]:
+        cleared = self.ops.store.cleared("games", "history")  # v1.58 Clear History hides finished operations up to then
         rows = [{"id": o["id"], "action": o["action"], "gameId": o["gameId"], "title": o["title"] or o["gameId"], "state": o["state"], "note": o["note"],
                  "year": o["info"].get("year"), "cover": o["info"].get("cover"), "createdUtc": o["createdUtc"], "doneUtc": o["doneUtc"]}
-                for o in self.ops.history()]
+                for o in self.ops.history() if not (cleared and o["doneUtc"] and o["doneUtc"] <= cleared)]
         return 200, {"items": rows, "waiting": self.ops.waiting(), "seq": self.ops.store.seq(),
                      "pcSeen": self.ops.store.meta("games_client_utc")}
 
@@ -3068,7 +3095,9 @@ def clean_library_snapshot(body: dict) -> tuple[list[dict], list[dict], str | No
                 return max(0.0, min(2.0, float(x.get(k) or 0)))
             except (TypeError, ValueError):
                 return 0.0
+        ch = str(x.get("coverHash") or "").lower()  # v1.58 the cover the PC shows, uploaded as a small JPEG (PUT /v1/covers)
         items.append({"id": iid, "title": str(x.get("title") or iid)[:300], "shelf": "games" if x.get("shelf") == "games" else "vn",
+                      "coverHash": ch if _COVER_HASH.fullmatch(ch) else None,
                       "vnId": vid if _VID.fullmatch(vid) else None, "gameId": gid, "edition": str(x.get("edition") or "")[:60] or None,
                       "status": str(x.get("status") or "")[:30] or None, "favorite": bool(x.get("favorite")),
                       "playMinutes": num("playMinutes", 10_000_000), "lastPlayedUtc": str(x.get("lastPlayedUtc") or "")[:40] or None,
@@ -3085,6 +3114,81 @@ def clean_library_snapshot(body: dict) -> tuple[list[dict], list[dict], str | No
                      "ids": ids, "smart": bool(c.get("smart"))})
     gen = body.get("generatedUtc")
     return items, cols, (str(gen)[:40] if gen else None)
+
+
+# ---------------------------------------------------------------- v1.58 cover thumbnails
+# The PC uploads the cover it shows (its own or a custom one) as a small JPEG, keyed by the first 32 hex digits of its SHA-256. Only
+# pictures the current library snapshot refers to are kept (older ones are pruned with each snapshot); the Mini App loads them from
+# /app/cover/<account>/<hash>.jpg (an <img> can't send the Telegram signature; the 128-bit content hash is the capability). Paths
+# never reach the service: only the image bytes, after a type and size check.
+_COVER_HASH = re.compile(r"[0-9a-f]{32}")
+COVER_MAX_BYTES = 300 * 1024
+
+
+def _covers_table(store: "Store") -> None:
+    store.db.execute("CREATE TABLE IF NOT EXISTS covers (hash TEXT PRIMARY KEY, data BLOB NOT NULL, kind TEXT NOT NULL, received_utc TEXT NOT NULL)")
+
+
+def cover_kind(data: bytes) -> str | None:
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def covers_referenced(store: "Store") -> set[str]:
+    lib = library_get(store)
+    return {i["coverHash"] for i in (lib or {}).get("items", []) if i.get("coverHash")}
+
+
+def covers_have(store: "Store") -> set[str]:
+    with store._lock:
+        _covers_table(store)
+        return {r[0] for r in store.db.execute("SELECT hash FROM covers")}
+
+
+def covers_prune(store: "Store", keep: set[str]) -> int:
+    with store._lock:
+        _covers_table(store)
+        gone = [r[0] for r in store.db.execute("SELECT hash FROM covers") if r[0] not in keep]
+        for h in gone:
+            store.db.execute("DELETE FROM covers WHERE hash=?", (h,))
+        return len(gone)
+
+
+def covers_put(store: "Store", entries: list, referenced: set[str]) -> tuple[int, int]:
+    """(stored, refused): each {"hash", "data": base64}; the bytes must hash to the name, be an image and at most 300 KB, and be
+    referenced by the current snapshot (nothing else is kept)."""
+    stored = refused = 0
+    with store._lock:
+        _covers_table(store)
+        for e in entries[:2000]:
+            try:
+                h = str(e.get("hash") or "").lower()
+                data = base64.b64decode(str(e.get("data") or ""), validate=True)
+            except (ValueError, AttributeError, binascii.Error):
+                refused += 1
+                continue
+            kind = cover_kind(data)
+            if (not _COVER_HASH.fullmatch(h) or h not in referenced or kind is None or len(data) > COVER_MAX_BYTES
+                    or hashlib.sha256(data).hexdigest()[:32] != h):
+                refused += 1
+                continue
+            store.db.execute("INSERT OR REPLACE INTO covers(hash, data, kind, received_utc) VALUES(?,?,?,?)", (h, data, kind, now_utc()))
+            stored += 1
+    return stored, refused
+
+
+def covers_get(store: "Store", h: str) -> tuple[bytes, str] | None:
+    with store._lock:
+        try:
+            r = store.db.execute("SELECT data, kind FROM covers WHERE hash=?", (h,)).fetchone()
+        except sqlite3.OperationalError:
+            return None
+    return (bytes(r[0]), r[1]) if r else None
 
 
 def library_put(store: "Store", items: list[dict], cols: list[dict], generated: str | None) -> bool:
@@ -3257,6 +3361,21 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return False
             return True
 
+        def _cover(self, account_id: int, h: str) -> None:
+            """v1.58 a cover thumbnail of that account (unknown account or picture: 404; nothing else is revealed)."""
+            a = accounts.get(account_id)
+            got = covers_get(hub.ctx(a).store, h) if a and not a.get("disabled") else None
+            if got is None:
+                return self._send(404, {"error": "not found"})
+            data, kind = got
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+
         def _me(self, c: AccountCtx) -> dict:
             a = c.account
             lib = library_get(c.store)
@@ -3269,10 +3388,12 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             if not lib:
                 return 200, {"synced": False, "items": [], "collections": []}
             show = bool(cfg.get("show_explicit_covers", False))
+            have = covers_have(c.store)  # v1.58 the PC's own cover thumbnails come first (what the PC shows), then a public address
             items = []
             for i in lib["items"]:
                 explicit = is_explicit({"sexual": i.get("coverSexual"), "violence": i.get("coverViolence")})
-                cover = i.get("coverUrl") if not (explicit and not show) else None
+                own = f"/app/cover/{c.account['id']}/{i['coverHash']}.jpg" if i.get("coverHash") in have else None
+                cover = (own or i.get("coverUrl")) if not (explicit and not show) else None
                 items.append({k: i.get(k) for k in ("id", "title", "shelf", "vnId", "gameId", "edition", "status", "favorite", "playMinutes", "lastPlayedUtc", "year")}
                              | {"cover": cover, "coverHidden": bool(i.get("coverUrl")) and cover is None})
             return 200, {"synced": True, "receivedUtc": lib["receivedUtc"], "generatedUtc": lib["generatedUtc"], "items": items, "collections": lib["collections"]}
@@ -3321,6 +3442,8 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return
             if path.startswith("/app/api/"):
                 return self._app_get(path, urllib.parse.parse_qs(u.query))
+            if (m := re.fullmatch(r"/app/cover/(\d{1,9})/([0-9a-f]{32})\.jpg", path)):  # v1.58 a library cover thumbnail
+                return self._cover(int(m.group(1)), m.group(2))
             if path.startswith("/app/"):
                 return self._static(path[5:] or "index.html")
             c = self._launcher()
@@ -3354,7 +3477,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
 
         def do_PUT(self):
             path = urllib.parse.urlparse(self.path).path
-            if path not in ("/v1/games/want", "/v1/want", "/v1/library"):
+            if path not in ("/v1/games/want", "/v1/want", "/v1/library", "/v1/covers"):
                 return self._send(404, {"error": "not found"})
             c = self._launcher()
             if c is None:
@@ -3365,8 +3488,24 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 except (ValueError, json.JSONDecodeError) as e:
                     return self._send(400, {"error": f"bad body: {e}"})
                 stored = library_put(c.store, items, cols, gen)
-                log.info("Library snapshot: %d title(s), %d collection(s)%s", len(items), len(cols), "" if stored else " (older than the stored one: ignored)")
-                return self._send(200, {"ok": True, "count": len(items), "stale": not stored})
+                # v1.58 cover thumbnails: drop the ones no title uses any more, and ask for the ones the service doesn't have yet
+                refs = covers_referenced(c.store)
+                pruned = covers_prune(c.store, refs)
+                missing = sorted(refs - covers_have(c.store))[:2000]
+                log.info("Library snapshot: %d title(s), %d collection(s)%s; covers: %d to upload, %d pruned", len(items), len(cols),
+                         "" if stored else " (older than the stored one: ignored)", len(missing), pruned)
+                return self._send(200, {"ok": True, "count": len(items), "stale": not stored, "missingCovers": missing})
+            if path == "/v1/covers":  # v1.58 the cover thumbnails the last snapshot asked for (images only, hash-checked)
+                try:
+                    body = self._body(12 * 1024 * 1024)
+                    entries = body.get("covers") if isinstance(body, dict) else None
+                    if not isinstance(entries, list):
+                        raise ValueError("covers must be a list")
+                except (ValueError, json.JSONDecodeError) as e:
+                    return self._send(400, {"error": f"bad body: {e}"})
+                stored_n, refused = covers_put(c.store, entries, covers_referenced(c.store))
+                log.info("Cover thumbnails: %d stored, %d refused", stored_n, refused)
+                return self._send(200, {"ok": True, "stored": stored_n, "refused": refused})
             if path == "/v1/games/want":  # v1.45 Game Shelf's Want to play snapshot
                 try:
                     gbody = self._body(4 * 1024 * 1024)
@@ -3428,6 +3567,13 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 if not self._owner_only(c):
                     return
                 return self._send(200, {"ok": accounts.disable(int(m.group(1)))})
+            if path == "/app/api/queue/clear":  # v1.58 hide this account's finished queue entries (Recently removed or History)
+                shelf, scope = str(body.get("shelf") or "vn"), str(body.get("scope") or "")
+                if (shelf, scope) not in Store.QUEUE_CLEAR_KEYS:
+                    return self._send(400, {"error": "Choose Recently removed or History."})
+                t = c.store.clear_queue_view(shelf, scope)
+                log.info("Mini App: %s %s cleared up to %s (nothing deleted; pending entries kept)", shelf, scope, t)
+                return self._send(200, {"ok": True, "clearedUtc": t, "seq": c.store.seq()})
             if path == "/app/api/pairing":  # a one-time code for this account's PC
                 p = accounts.new_pairing(a["id"])
                 return self._send(200, {**p, "url": public_url or None, "bundle": pair_bundle(public_url, p["code"]) if public_url else None})
@@ -3448,7 +3594,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 words = {"invalid": "That pairing code isn't valid.", "expired": "That pairing code has expired. Make a new one in the app.",
                          "used": "That pairing code was already used. Make a new one in the app.", "throttled": "Too many attempts. Wait a few minutes."}
                 return self._send(429 if status == "throttled" else 400, {"error": words[status], "result": status})
-            if path in ("/app/api/invite/redeem", "/app/api/invites", "/app/api/pairing") or re.fullmatch(r"/app/api/(invites|members|devices)/\d+/(revoke|disable)", path):
+            if path in ("/app/api/invite/redeem", "/app/api/invites", "/app/api/pairing", "/app/api/queue/clear") or re.fullmatch(r"/app/api/(invites|members|devices)/\d+/(revoke|disable)", path):
                 return self._app_post(path)
             if path in ("/app/api/games/add", "/app/api/games/remove"):  # v1.45
                 c = self._app_ctx()
