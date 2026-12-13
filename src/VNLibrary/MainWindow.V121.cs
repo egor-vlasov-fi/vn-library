@@ -147,6 +147,7 @@ public partial class MainWindow
                 foreach (var entry in imports)
                 {
                     entry.ImportedTitle ??= entry.Title;
+                    if (CatalogCardFor(entry) is { } card) { AttachCopy(card, entry, "Steam import (Want to read)"); added.Add(card); continue; } // v1.59
                     var vm = new EntryViewModel(entry);
                     _vm.Entries.Add(vm);
                     added.Add(vm);
@@ -172,6 +173,12 @@ public partial class MainWindow
             Log.Info($"Want to read: '{exe}' is already the edition '{same}'; linked instead of adding a duplicate");
             _vm.SetStatus($"That executable is already in your library as \"{same.Title}\"; it was linked instead of added again.");
             return same.Id;
+        }
+        if (CatalogCardFor(dlg.Result) is { } card) // v1.59 the saved title is already a card without a copy: link it there
+        {
+            AttachCopy(card, dlg.Result, "Add local edition (Want to read)");
+            if (SaveLibrary()) _vm.SetStatus($"This copy is now linked to \"{card.Title}\" in your Library.");
+            return card.Id;
         }
         var vm = new EntryViewModel(dlg.Result);
         _vm.Entries.Add(vm);

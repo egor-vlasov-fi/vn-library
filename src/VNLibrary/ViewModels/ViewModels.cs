@@ -304,11 +304,16 @@ public sealed class EntryViewModel : ObservableObject
     /// v1.19 line under a cover: a real edition name ("Full Voice"), or, only when two copies share a title, the platform
     /// ("Steam" / "Standalone") so they can be told apart. Generic platform labels otherwise live in Details.
     /// </summary>
-    public string? EditionCue => EditionIsGeneric ? (TitleShared ? PlatformText : null) : Edition;
+    public string? EditionCue => NoCopy ? "Not installed" : EditionIsGeneric ? (TitleShared ? PlatformText : null) : Edition; // v1.59 a card without a copy says so under its poster
     public bool HasEditionCue => EditionCue is not null;
 
     /// <summary>v1.19: "Steam" or "Standalone". Shown in Details (and as a cue under a cover only when two copies share a title).</summary>
-    public string PlatformText => IsSteam ? "Steam" : "Standalone";
+    public string PlatformText => NoCopy ? "Not installed" : IsSteam ? "Steam" : "Standalone";
+    /// <summary>v1.59 a card with no copy on this PC (added from Want to read; Local with no executable): Play becomes Link a copy….</summary>
+    public bool NoCopy => Model.Source == EntrySource.Local && string.IsNullOrWhiteSpace(Model.ExePath);
+    public bool HasCopy => !NoCopy;
+    /// <summary>v1.59 the Play button's text: "Play", or "Link a copy…" for a card without a copy.</summary>
+    public string PlayLabel => NoCopy ? "Link a copy…" : "Play";
     /// <summary>The edition name says nothing beyond the platform ("Steam", "Standalone", "Local", empty).</summary>
     public bool EditionIsGeneric => EditionLabels.IsGeneric(Model.Edition);
     /// <summary>Details line: "Steam", "Standalone", or "Full Voice · Steam".</summary>
@@ -403,7 +408,7 @@ public sealed class EntryViewModel : ObservableObject
 
     public bool IsSteam => Model.Source == EntrySource.Steam;
     public bool IsLocal => Model.Source == EntrySource.Local;
-    public string SourceLabel => IsSteam ? "Steam" : "Local";
+    public string SourceLabel => NoCopy ? "Not installed" : IsSteam ? "Steam" : "Local";
     public string? AppIdLabel => IsSteam && Model.SteamAppId is int id ? $"AppID {id}" : null;
     /// <summary>Controller mode shown on the detail card.</summary>
     public string RemapperLabel => IsSteam
@@ -527,7 +532,7 @@ public sealed class EntryViewModel : ObservableObject
                                   nameof(StatusLabel), nameof(ReadingNote), nameof(HasNote), nameof(NoteActionText), nameof(RecentMeta),
                                   nameof(PlatformText), nameof(EditionIsGeneric), nameof(DetailsEditionText), nameof(PlayInfoText), nameof(HasPlayInfo),
                                   nameof(CoverPlayText), nameof(CoverPlayDisplayText), nameof(HasCoverPlayText), nameof(PlaySourceText), nameof(PlayInfoTooltip), nameof(PlayFromSteam),
-                                  nameof(EditionCue), nameof(HasEditionCue) })
+                                  nameof(EditionCue), nameof(HasEditionCue), nameof(NoCopy), nameof(HasCopy), nameof(PlayLabel), nameof(PlatformText) })
             Raise(n);
         if (!ReferenceEquals(_galleryFrom, Model.Vndb))
         {

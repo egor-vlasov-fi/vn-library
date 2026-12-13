@@ -111,6 +111,8 @@ public partial class MainWindow
             else Back();
         }
         var rows = new List<SheetRow> { new(null, false, "Open", false, $"Open {t.Name}", () => EnterTvCollection(id)) { Glyph = "", Primary = true, Key = "open" } };
+        if (id is Guid shareId && t.Games.Count > 0) // v1.59 a link (a snapshot of its titles, in order)
+            rows.Add(new SheetRow(null, false, "Share…", false, $"Share {t.Name}", () => ShareCollection(shareId, tile, "TV collection menu")) { Glyph = "", Key = "share", Note = "A link for Telegram" });
         bool smart = id is Guid sid && _vm.SmartRules.Get(sid) is not null;
         bool manual = id is Guid mid && _vm.Collections.Get(mid) is not null;
         if (id is Guid gid && (smart || manual))

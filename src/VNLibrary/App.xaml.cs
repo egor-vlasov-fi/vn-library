@@ -56,6 +56,10 @@ public partial class App : Application
     /// v1.57 the updater's second half, run by the NEW version from its staging folder: wait for the old instance to exit, swap the
     /// installation folder (the old one is kept as "&lt;folder&gt;.previous" and restored on any failure), then start the installed
     /// VN Library again with the arguments it had. Arguments: --apply-update &lt;staged app&gt; &lt;installation&gt; &lt;old pid&gt; [args…].
+    /// (Kept as is since v1.57: an older launcher, e.g. the 1.58.1 friend ZIP, hands over to this code the same way.)
+    /// v1.59: one swap per installation at a time (mutex); the folder is checked first (a folder of its own, writable); the new version
+    /// must open its window within a minute, else it is closed and the previous version is put back; the old version is started again
+    /// with --update-failed after any failure and logs\update.log says why ("REASON: …"). A dialog only when nothing runnable is left.
     /// </summary>
     private void ApplyUpdateMode(string[] a)
     {
@@ -66,32 +70,64 @@ public partial class App : Application
         if (di >= 4 && di + 1 < a.Length) root = a[di + 1];
         string log = System.IO.Path.Combine(root, "logs", "update.log");
         void Note(string m) { try { System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(log)!); System.IO.File.AppendAllText(log, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {m}{Environment.NewLine}"); } catch (System.IO.IOException) { } }
-        string staged = a.Length > 1 ? a[1] : "", install = a.Length > 2 ? a[2] : "";
+        string staged = a.Length > 1 ? a[1] : "", install = a.Length > 2 ? a[2].TrimEnd('\\', '/') : "";
         var rest = a.Skip(4).ToArray();
         string Quote(string x) => x.Contains(' ') || x.Length == 0 ? $"\"{x}\"" : x;
+        string fault = Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_UPDATE_FAULT") ?? ""; // tests: "launch" = the new version "doesn't open"
+        var newVersion = typeof(App).Assembly.GetName().Version?.ToString(3);
+        System.Diagnostics.Process? Launch(string flag) =>
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.IO.Path.Combine(install, "VNLibrary.exe"), string.Join(' ', rest.Select(Quote).Append(flag))) { UseShellExecute = false, WorkingDirectory = install });
+        using var gate = new System.Threading.Mutex(false, VNLibrary.Core.Updates.Updater.MutexName(install.Length > 0 ? install : "none"));
+        bool owned = false;
         try
         {
+            try { owned = gate.WaitOne(0); } catch (System.Threading.AbandonedMutexException) { owned = true; }
+            if (!owned) { Note($"Another update of {install} is already running; this one stops (REASON: an update was already being installed)"); Shutdown(0); return; }
+            Note($"Installing {newVersion} from {staged} into {install}");
             if (a.Length > 3 && int.TryParse(a[3], out var pid))
                 try { using var old = System.Diagnostics.Process.GetProcessById(pid); if (!old.WaitForExit(60000)) throw new TimeoutException("The running VN Library didn't close within a minute."); } catch (ArgumentException) { }
+            if (VNLibrary.Core.Updates.Updater.Preflight(install, staged) is { } problem) throw new InvalidOperationException(problem);
             Exception? last = null;
-            for (int i = 0; i < 6; i++) // a file can stay open for a moment after the old process ends (antivirus, Explorer)
+            for (int i = 0; i < 10; i++) // a file can stay open for a moment after the old process ends (antivirus, Explorer)
             {
                 try { VNLibrary.Core.Updates.Updater.Apply(staged, install); last = null; break; }
                 catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { last = ex; Thread.Sleep(1000); }
             }
-            if (last is not null) throw last;
-            Note($"Updated {install} from {staged}");
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.IO.Path.Combine(install, "VNLibrary.exe"), string.Join(' ', rest.Select(Quote).Append("--updated"))) { UseShellExecute = false, WorkingDirectory = install });
+            if (last is not null)
+                throw new System.IO.IOException($"A file in {install} is still in use (is VN Library or a window of it still open?). {last.Message}", last);
+            Note($"Updated {install} from {staged}; starting {newVersion}");
+            // the new version must open: its window within a minute (slower is accepted while it keeps running); an early exit rolls back
+            using var started = Launch("--updated");
+            if (fault == "launch") try { started?.Kill(); } catch (InvalidOperationException) { }
+            var t0 = DateTime.UtcNow;
+            bool exited = false, shown = false;
+            while (started is not null && DateTime.UtcNow - t0 < TimeSpan.FromSeconds(60))
+            {
+                started.Refresh();
+                if (started.HasExited) { exited = true; break; }
+                if (started.MainWindowHandle != IntPtr.Zero) { shown = true; break; }
+                Thread.Sleep(250);
+            }
+            if (started is null || exited)
+            {
+                Note($"The updated VN Library didn't open (exit code {(started is { HasExited: true } ? started.ExitCode : -1)}); restoring the previous version");
+                if (!VNLibrary.Core.Updates.Updater.RollBack(install)) throw new InvalidOperationException($"VN Library {newVersion} didn't open and there was no previous version to restore.");
+                Note($"Previous version restored in {install} (the failed one is in {System.IO.Path.GetFileName(install)}.failed) (REASON: version {newVersion} didn't open, so the previous version was put back)");
+                Launch("--update-failed")?.Dispose();
+            }
+            else Note(shown ? $"VN Library {newVersion} is open (window after {(DateTime.UtcNow - t0).TotalSeconds:0.0} s)" : $"VN Library {newVersion} is still starting after a minute; left running");
         }
         catch (Exception ex)
         {
             Note($"Update failed: {ex}");
+            Note($"Update not installed (REASON: {ex.Message.Split('\n')[0]})");
             var exe = System.IO.Path.Combine(install, "VNLibrary.exe");
             bool runnable = System.IO.File.Exists(exe);
-            if (Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_NO_DIALOGS") != "1")
-                MessageBox.Show($"The update couldn't be installed:\n{ex.Message}\n\n{(runnable ? "Your current version is unchanged and opens again now." : "")}", "VN Library update", MessageBoxButton.OK, MessageBoxImage.Warning);
-            if (runnable) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, string.Join(' ', rest.Select(Quote).Append("--update-failed"))) { UseShellExecute = false, WorkingDirectory = install });
+            if (!runnable && Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_NO_DIALOGS") != "1")
+                MessageBox.Show($"The update couldn't be installed:\n{ex.Message}\n\nThe previous version is in {install}.previous.", "VN Library update", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (runnable) try { Launch("--update-failed")?.Dispose(); } catch (Exception lex) when (lex is System.ComponentModel.Win32Exception or System.IO.IOException) { Note($"The previous version didn't start: {lex.Message}"); }
         }
+        finally { if (owned) gate.ReleaseMutex(); }
         Shutdown(0);
     }
 

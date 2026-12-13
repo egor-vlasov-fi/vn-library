@@ -59,6 +59,9 @@ public partial class MainWindow
         public WantToReadItem? Want;
         /// <summary>v1.54 the user chose "Use as single background" over the title's wallpaper set (the set stops for this title).</summary>
         public bool ApplyOverRotation;
+        /// <summary>v1.59 a screenshot from the viewer: where it came from ("VNDB screenshot"…), kept with My Artwork; Apply also returns (Back).</summary>
+        public string? ShotSource;
+        public bool BackAfterApply;
         /// <summary>v1.55 Broader search: weak matches (Wallpaper Abyss hits that don't name the title) are kept.</summary>
         public bool Broader;
         /// <summary>v1.55 More results: the first newly added card takes focus when it arrives.</summary>

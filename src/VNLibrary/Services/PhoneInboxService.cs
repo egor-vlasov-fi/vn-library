@@ -1,5 +1,6 @@
 ﻿using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
 using System.Text;
 using VNLibrary.Core;
 using VNLibrary.Core.Inbox;
@@ -134,6 +135,7 @@ public static class PhoneInbox
                 foreach (var gone in State.ExpireStashes(DateTime.UtcNow)) Wishlist.DeleteFiles(gone); // removed from the phone over 30 days ago
                 await ShareWantAsync(api, force: true);
                 await ShareLibraryAsync(api, force: false); // v1.57
+                await ImportCollectionsAsync(api); // v1.59 collections imported on the phone from someone's share
             }
             return r;
         }
@@ -272,6 +274,55 @@ public static class PhoneInbox
         }
         Log.Info($"Add from phone: {stored} of {todo.Count} cover thumbnail(s) uploaded");
         if (stored < todo.Count) _librarySignature = null; // the next sync asks again
+    }
+
+    /// <summary>v1.59 makes a collection on this PC for each one imported on the phone (once: the service is told when it's done).</summary>
+    public static Func<JsonObject, string?>? CollectionImporter { get; set; }
+
+    private static async Task ImportCollectionsAsync(IInboxApi api)
+    {
+        if (CollectionImporter is not { } make) return;
+        try
+        {
+            if (await api.CollectionImportsAsync(CancellationToken.None) is not { Count: > 0 } list) return;
+            foreach (var imp in list)
+            {
+                if (imp["id"]?.GetValue<long>() is not long id) continue;
+                string? result;
+                try { result = await System.Windows.Application.Current.Dispatcher.InvokeAsync(() => make(imp)); }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException) { result = $"failed: {ex.Message}"; }
+                if (result is null) continue; // the other shelf: made when that shelf is open
+                await api.AckCollectionImportAsync(id, result, CancellationToken.None);
+                Log.Info($"Add from phone: imported collection {id} → {result}");
+            }
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            Log.Warn($"Add from phone: imported collections not read ({ex.Message})");
+        }
+    }
+
+    /// <summary>v1.59 a share link for a title or collection on this PC's account; (answer, null) or (null, why).</summary>
+    public static async Task<(JsonObject? Share, string? Error)> CreateShareAsync(JsonObject body)
+    {
+        if (Connection is not { } c) return (null, "Connect Add from phone first (Settings › Add from phone): links are made by your VN Inbox.");
+        try
+        {
+            using var api = new InboxHttpApi(c);
+            var r = await api.CreateShareAsync(body, CancellationToken.None);
+            return r is null ? (null, "Your VN Inbox is older and can't make share links yet.") : (r, null);
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            return (null, $"The link couldn't be made: {ex.Message}");
+        }
+    }
+
+    public static async Task<bool> RevokeShareAsync(long id)
+    {
+        if (Connection is not { } c) return false;
+        try { using var api = new InboxHttpApi(c); return await api.RevokeShareAsync(id, CancellationToken.None); }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException) { Log.Warn($"Share: link {id} not turned off ({ex.Message})"); return false; }
     }
 
     /// <summary>v1.57 shares the library when it changed since the last upload (or always when forced); quiet on failure.</summary>

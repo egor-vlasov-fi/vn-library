@@ -213,6 +213,19 @@ public interface IInboxApi
 
     /// <summary>v1.58 uploads cover thumbnails (small JPEGs named by their hash); the count the service stored.</summary>
     Task<int> PutCoversAsync(IReadOnlyList<(string Hash, byte[] Data)> covers, CancellationToken ct) => Task.FromResult(0);
+
+    /// <summary>v1.59 a share link for a title or a collection (a snapshot of public catalog fields the caller built); null when the
+    /// service is older (no sharing). The answer has id, code, link (t.me), appLink, webLink.</summary>
+    Task<JsonObject?> CreateShareAsync(JsonObject body, CancellationToken ct) => Task.FromResult<JsonObject?>(null);
+
+    /// <summary>v1.59 turns a share link of this account off.</summary>
+    Task<bool> RevokeShareAsync(long id, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>v1.59 collections imported on the phone from someone's share, for this PC to make (null: older service).</summary>
+    Task<List<JsonObject>?> CollectionImportsAsync(CancellationToken ct) => Task.FromResult<List<JsonObject>?>(null);
+
+    /// <summary>v1.59 the collection was made (or skipped, with the reason) on this PC.</summary>
+    Task AckCollectionImportAsync(long id, string result, CancellationToken ct) => Task.CompletedTask;
 }
 
 /// <summary>
@@ -349,6 +362,37 @@ public sealed class InboxHttpApi : IInboxApi, IDisposable
         if (r.IsSuccessStatusCode) return;
         throw new HttpRequestException(r.StatusCode == System.Net.HttpStatusCode.Unauthorized
             ? "the inbox refused the connection code (unauthorized)" : $"the inbox answered {(int)r.StatusCode}", null, r.StatusCode);
+    }
+
+    public async Task<JsonObject?> CreateShareAsync(JsonObject body, CancellationToken ct)
+    {
+        using var r = await _http.PostAsync("v1/shares", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed) return null; // before 1.59
+        var text = await r.Content.ReadAsStringAsync(ct);
+        if (!r.IsSuccessStatusCode)
+            throw new HttpRequestException(JsonNode.Parse(text) is JsonObject e && (string?)e["error"] is { Length: > 0 } msg ? msg : $"the inbox answered {(int)r.StatusCode}", null, r.StatusCode);
+        return JsonNode.Parse(text) as JsonObject;
+    }
+
+    public async Task<bool> RevokeShareAsync(long id, CancellationToken ct)
+    {
+        using var r = await _http.PostAsync($"v1/shares/{id}/revoke", new StringContent("{}", Encoding.UTF8, "application/json"), ct);
+        Ensure(r);
+        return JsonNode.Parse(await r.Content.ReadAsStringAsync(ct))?["ok"]?.GetValue<bool>() == true;
+    }
+
+    public async Task<List<JsonObject>?> CollectionImportsAsync(CancellationToken ct)
+    {
+        using var r = await _http.GetAsync("v1/collections/imports", ct);
+        if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed) return null;
+        Ensure(r);
+        return (JsonNode.Parse(await r.Content.ReadAsStringAsync(ct))?["imports"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+    }
+
+    public async Task AckCollectionImportAsync(long id, string result, CancellationToken ct)
+    {
+        using var r = await _http.PostAsync($"v1/collections/imports/{id}/ack", new StringContent(new JsonObject { ["result"] = result }.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        Ensure(r);
     }
 
     public void Dispose() => _http.Dispose();

@@ -1984,6 +1984,7 @@ public partial class MainWindow : Window
         if (!OskOpen && TextFieldOwnsKey(e)) return; // v1.48 a focused text field gets its letters (I, Space, Backspace…) before any shortcut
         BeginCueKey(e); // v1.28 TV interface sounds: this key is one input
         if (OskKeyDown(e)) return; // v1.25
+        if (!TvSheetOpen && HandleMediaKey(e.Key)) { e.Handled = true; return; } // v1.59 trailer player / news reader: Esc, Space, F
         if (_tv && WelcomeKey(e)) return; // v1.26
         if (!_tv && DeskCollectionsKey(e)) return; // v1.25
         if (NoteOverlay.Visibility == Visibility.Visible)
@@ -2091,6 +2092,13 @@ public partial class MainWindow : Window
         var entry = new LibraryEntry { Source = EntrySource.Local, Edition = "Standalone" };
         var dlg = new EditEntryWindow(entry, isNew: true) { Owner = this };
         if (dlg.ShowDialog() != true || dlg.Result is null) return;
+        if (CatalogCardFor(dlg.Result) is { } card) // v1.59 the work is already a card without a copy: that card gets the executable
+        {
+            AttachCopy(card, dlg.Result, "Add local");
+            ShowInLibrary(card);
+            if (SaveLibrary()) _vm.SetStatus($"\"{card.Title}\" was already in your Library; this copy is now linked to it.");
+            return;
+        }
         var vm = new EntryViewModel(dlg.Result);
         _vm.Entries.Add(vm);
         ShowInLibrary(vm);
@@ -2115,9 +2123,17 @@ public partial class MainWindow : Window
         var added = new List<EntryViewModel>();
         if (imports.Count == 0) { _vm.SetStatus("Those Steam titles are already in your library."); return added; }
         EntryViewModel? first = null;
+        int linked = 0;
         foreach (var entry in imports)
         {
             entry.ImportedTitle ??= entry.Title; // the Steam name stays searchable after a rename
+            // v1.59 a card without a copy for the same work (Link a copy, or VNDB lists this AppID for it) gets the Steam launch
+            if ((_attachTarget is { } t && IsCatalogCard(t) ? t : CatalogCardFor(entry)) is { } card)
+            {
+                AttachCopy(card, entry, $"Steam import ({how})");
+                added.Add(card); first ??= card; linked++;
+                continue;
+            }
             var vm = new EntryViewModel(entry);
             _vm.Entries.Add(vm);
             added.Add(vm);
@@ -2125,7 +2141,7 @@ public partial class MainWindow : Window
         }
         _ = ClassifyDemosAsync("Steam import", added); // v1.39 a demo is marked at once (Steam's app type)
         if (first is not null) ShowInLibrary(first);
-        if (SaveLibrary()) _vm.SetStatus($"Imported {imports.Count} Steam {(imports.Count == 1 ? "title" : "titles")}.{(skipped.Count > 0 ? $" {skipped.Count} already in your library were skipped." : "")}");
+        if (SaveLibrary()) _vm.SetStatus($"Imported {imports.Count} Steam {(imports.Count == 1 ? "title" : "titles")}.{(linked > 0 ? $" {linked} linked to {(linked == 1 ? "a card" : "cards")} already in your Library." : "")}{(skipped.Count > 0 ? $" {skipped.Count} already in your library were skipped." : "")}");
         Log.Info($"Steam import ({how}): {added.Count} added [{string.Join(", ", added.Select(a => a.Model.SteamAppId))}], {skipped.Count} skipped, into {(GamesActive ? "Game Shelf" : "VN Library")}");
         return added;
     }
@@ -2431,6 +2447,7 @@ public partial class MainWindow : Window
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == target.Id);
         if (vm is null) return;
         if (GamesActive && HasNoLaunch(vm.Model)) { Log.Info($"Play {vm.Id} ('{vm}') from {origin}: no executable linked; offering Link a local copy"); OpenGsLinkCopy(vm, $"Play from {origin}"); return; } // v1.50
+        if (IsCatalogCard(vm)) { Log.Info($"Play {vm.Id} ('{vm}') from {origin}: not installed (no copy linked); offering Link a copy"); OpenVnLinkCopy(vm, $"Play from {origin}"); return; } // v1.59
         ClaimCue(); // v1.28: Play gives the launch cue (once the game is handed off) or nothing, never Confirm
         Log.Info($"Play {vm.Id} ('{vm}') from {origin}{(ReferenceEquals(vm, _vm.Selected) ? "" : " (not the selected edition)")}");
         var ctx = CaptureReturnContext(vm, origin);

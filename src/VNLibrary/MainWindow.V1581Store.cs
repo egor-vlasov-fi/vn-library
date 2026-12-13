@@ -75,32 +75,6 @@ public partial class MainWindow
         TvDetailsActions.Children.Add(b);
     }
 
-    private void OpenStoreSheet(EntryViewModel vm, FrameworkElement anchor)
-    {
-        if (vm.Store is not { } s) return;
-        int page = s.BaseAppId ?? s.AppId;
-        var rows = new List<SheetRow>();
-        if (s.Trailer is { } t)
-            rows.Add(new(null, false, "Watch the trailer", false, "Watch the trailer", () => OpenSteamUrl(t.StoreUrl, "trailer")) { Glyph = "", Note = $"{Short(t.Name, 34)} · Steam store page", Key = "trailer", Primary = true });
-        if (s.News.Count > 0)
-        {
-            rows.Add(new(null, false, "Steam news", false, "", () => { }) { Heading = true });
-            int i = 0;
-            foreach (var n in s.News.Take(4))
-            {
-                var item = n; int k = i++;
-                rows.Add(new(null, false, Short(item.Title, 52), false, $"News: {item.Title}", () => OpenSteamUrl(SteamNewsUrl(item.Url, page), "news")) { Glyph = "", Note = item.DateUtc.ToLocalTime().ToString("d MMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("en-GB")), Key = $"news{k}" });
-            }
-            rows.Add(new(null, false, "All news", false, "All Steam news", () => OpenSteamUrl($"https://store.steampowered.com/news/app/{page}", "news hub")) { Glyph = "", Key = "allnews" });
-        }
-        rows.Add(new(null, false, "Steam store page", false, "Steam store page", () => OpenSteamUrl(s.StoreUrl, "store page")) { Glyph = "", Note = s.BaseName is { Length: > 0 } bn && s.BaseAppId is not null ? Short(bn, 30) : $"AppID {page}", Key = "store" });
-        string sub = s.BaseAppId is int ba && ba != s.AppId ? $"From the full game's page (AppID {ba}) · {vm.Title} stays as it is" : $"Steam AppID {s.AppId}";
-        Log.Info($"Steam store: sheet for '{vm.Title}' ({rows.Count(r => !r.Heading)} rows, page {page})");
-        OpenTvSheet("Trailer & news", sub, rows, anchor, "steam store", focusKey: s.Trailer is not null ? "trailer" : "news0", width: 760,
-            onCancel: () => { if (anchor.IsVisible) PadNavigator.SetFocus(anchor); QueueTvHints(); });
-        static string Short(string x, int n) => x.Length <= n ? x : x[..(n - 1)].TrimEnd() + "…";
-    }
-
     private static string SteamNewsUrl(string url, int app) => SteamStoreInfo.NewsUrl(url, app);
     private static bool SteamPageHost(string host) => SteamStoreInfo.IsSteamPage(host);
 

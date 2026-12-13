@@ -255,7 +255,7 @@
                     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE74D;" Margin="0,0,8,0" /><TextBlock Text="Remove from library" /></StackPanel>
                 </Button>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Style="{StaticResource SecondaryButton}" Content="Cancel" IsCancel="True" Margin="0,0,8,0" MinWidth="90" />
+                    <Button Style="{StaticResource SecondaryButton}" Content="Cancel" IsCancel="True" Margin="0,0,8,0" MinWidth="90" AutomationProperties.Name="Cancel" />
                     <Button x:Name="SaveButton" Style="{StaticResource AccentButton}" Content="Save" IsDefault="True" Click="Save_Click" MinWidth="110" />
                 </StackPanel>
             </Grid>

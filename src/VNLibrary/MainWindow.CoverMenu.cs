@@ -46,7 +46,7 @@ public partial class MainWindow
         if (_tv || !item.IsVisible || OverlayOpen) return;
         _quickMenu?.SetCurrentValue(ContextMenu.IsOpenProperty, false);
         var install = InstallCheck.Of(vm.Model);
-        bool canPlay = InstallCheck.CanLaunch(install);
+        bool canPlay = InstallCheck.CanLaunch(install) || IsCatalogCard(vm); // v1.59 a card without a copy: Link a copy… (Launch offers it)
         var anchor = FindPoster(item) ?? (FrameworkElement)item;
         var menu = new ContextMenu
         {
@@ -67,7 +67,7 @@ public partial class MainWindow
             IsEnabled = canPlay,
             Icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = "", FontSize = 13, Foreground = canPlay ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("MutedBrush") },
         };
-        if (canPlay) play.Header = "Play";
+        if (canPlay) play.Header = vm.PlayLabel;
         else
         {
             var h = new StackPanel();
@@ -87,6 +87,10 @@ public partial class MainWindow
         settings.Click += (_, _) => EditEntry(vm, EditSection.Details);
         menu.Items.Add(play);
         menu.Items.Add(settings);
+        var share = new MenuItem { Tag = "qm-share", Header = "Share…", Icon = new TextBlock { Style = (Style)FindResource("Icon"), Text = "", FontSize = 14 } }; // v1.59
+        System.Windows.Automation.AutomationProperties.SetName(share, $"Share {vm.Title}");
+        share.Click += (_, _) => ShareTitle(vm, item, "cover menu");
+        menu.Items.Add(share);
 
         // A second click on the same cover right away is a double-click: play it, as before.
         menu.PreviewMouseDown += (_, me) =>

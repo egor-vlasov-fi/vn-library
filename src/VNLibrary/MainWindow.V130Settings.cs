@@ -511,6 +511,7 @@ public partial class MainWindow
         if (!shown.SequenceEqual(want))
         {
             var keep = SetRowOf(PadNavigator.FocusOf(this) as DependencyObject)?.Key;
+            if (keep is not null) keep = UpdateRowFocus(keep, want); // v1.59 Update → Cancel → Restart now keep the controller on the flow
             RebuildSetRows();
             if (keep is not null) Dispatcher.BeginInvoke(() => FocusSetRow(keep), DispatcherPriority.Loaded);
         }

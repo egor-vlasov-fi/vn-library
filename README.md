@@ -20,6 +20,27 @@ build isn't code-signed.
 * **Add games**: Desktop Mode › Add (an executable), or Import from Steam for installed Steam games.
 * **Your data**: `%LOCALAPPDATA%\VNLibrary` (Settings › Data › Open data folder). `--data-dir <folder>` uses another folder.
 
+### Update
+
+Settings › **About & updates** (TV Mode: Settings › About & updates) › **Check for updates** › **Update** › **Restart now**. VN Library
+downloads the Windows x64 ZIP from this repository's GitHub Releases, checks its SHA-256, says what will happen, closes, replaces its
+own program files and opens again. Your library, settings, artwork and phone pairing stay in `%LOCALAPPDATA%\VNLibrary` and are kept.
+The previous version stays beside the program folder (`<folder>.previous`); if the new one doesn't open, it is put back by itself.
+Stable is the default channel; Preview (test builds) is opt-in; an older build is never installed.
+
+* Keep VN Library in a folder of its own (e.g. `C:\Games\VN Library`), not directly on the Desktop or in Downloads, and not in
+  `Program Files` (updating never asks for administrator rights).
+* **Copies of 1.58.1 or older** have no built-in update source. Either extract the new ZIP over the old folder once, or put a file
+  `VNLibrary.defaults.json` containing `{"updateRepo": "propaganda-lubvi/vn-library"}` next to `VNLibrary.exe` and then use
+  TV Settings › About & updates › Check for updates › Download and install. From 1.59 on the source is built in.
+
+### Want to read › Add to Library
+
+A saved title can become a Library card without installing anything (Details or Manage saved title › **Add to Library**). It works
+like any card (status, collections, notes) and says **Not installed**; where Play would be it offers **Link a copy…** (a local
+executable or a Steam import), which fills that same card. A later normal import of the same work also fills it instead of adding
+a second card.
+
 ## Optional integrations
 
 All optional; the launcher works offline without any of them.
@@ -30,7 +51,7 @@ All optional; the launcher works offline without any of them.
 | Steam library and play time | TV Settings › Steam | reads the local Steam install; a Steam Web API key (optional) adds owned-but-uninstalled games |
 | SteamGridDB artwork search | TV Settings › Integrations | your own API key, stored encrypted for your Windows account |
 | Phone app (Telegram Mini App) | TV Settings › Add from phone | needs a running VN Inbox service, see below |
-| Updates | TV Settings › About & updates | GitHub Releases of the repository in `VNLibrary.defaults.json` |
+| Updates | Settings › About & updates | GitHub Releases of `propaganda-lubvi/vn-library` (built in; `VNLibrary.defaults.json` or settings can point elsewhere) |
 
 ### Pair the phone app
 
@@ -46,6 +67,19 @@ hold several people's libraries:
 
 Titles added on the phone wait on the service until that account's PC syncs; nothing is lost while the PC is off. Executables, saves,
 paths and your own artwork files never leave the PC.
+
+### Share a title or a collection, friends
+
+* **Share**: TV Game menu (X) › Game settings › **Share…**, a collection's menu › **Share…** (Desktop: the cover menu or a collection's
+  right click), or in the Mini App: a Library title's Details › Share, a collection chip › Share. You get a Telegram link; Copy link or
+  Send in Telegram… (you choose the chat). The link carries only the title, cover and catalog ids (a collection: its titles in order,
+  as a snapshot). Turn it off any time (Mini App › Account › Shared links); it then says it's no longer available.
+* **Opening a share**: anyone signed in to Telegram can look. Saving a title (Want to read / Want to play) or **Import as a new
+  collection** needs an account on that VN Inbox (an invitation); after joining, the same link opens again. An imported collection
+  becomes a new collection on that person's PC at the next sync (titles they don't have become cards without a copy).
+* **Friends** (Mini App › Account › Friends): **Add friend…** makes a single-use link the other person accepts or declines. Friends see
+  your name and photo; your statistics (VN Library and Game Shelf: titles, finished, play time) only if you turn them on, and what
+  you're reading or playing now only with a second switch. Sharing works without being friends.
 
 ## Build
 

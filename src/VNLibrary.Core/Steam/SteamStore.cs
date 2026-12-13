@@ -20,11 +20,20 @@ public static class ImageHosts
 /// <summary>v1.58.1 one store picture (Steam gives no size; the full picture's file name usually says it).</summary>
 public sealed record SteamStoreShot(string Url, string? Thumb, int Width, int Height);
 
-/// <summary>v1.58.1 the store trailer. Steam serves trailers as DASH / HLS streams only (no MP4 any more), so it is shown as a picture
-/// that opens the store page.</summary>
-public sealed record SteamStoreTrailer(string Name, string? Thumb, string? Hls, string StoreUrl);
+/// <summary>v1.58.1 the store trailer. Steam serves trailers as DASH / HLS streams only (no MP4 any more). v1.59: played in the launcher
+/// from its HLS stream (fMP4 segments, CORS open); <paramref name="FromFullGame"/> = taken from the full game's page (a demo's Details).</summary>
+public sealed record SteamStoreTrailer(string Name, string? Thumb, string? Hls, string StoreUrl, bool FromFullGame = false)
+{
+    /// <summary>v1.59 a stream address the in-app player may load: Steam's video CDN over https (tests: a loopback stand-in).</summary>
+    public static bool PlayableUrl(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u)
+        && ((u.Scheme == Uri.UriSchemeHttps && (u.Host.EndsWith(".steamstatic.com", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".akamaihd.net", StringComparison.OrdinalIgnoreCase)))
+            || (u.Scheme == Uri.UriSchemeHttp && u.IsLoopback));
+}
 
-public sealed record SteamStoreNews(string Title, string Url, DateTime DateUtc, string? Feed);
+/// <summary>v1.58.1 one Steam news item. v1.59: <paramref name="Contents"/> = the post itself (Steam BBCode or HTML, shortened), so it reads
+/// in the launcher; <paramref name="External"/> = a post from another site (Open in Steam / the original link then).</summary>
+public sealed record SteamStoreNews(string Title, string Url, DateTime DateUtc, string? Feed, string? Contents = null, bool External = false, string? Author = null);
 
 /// <summary>
 /// v1.58.1 what the Steam store says about one installed app, for an entry that has no VNDB data of its own (an installed demo,
@@ -56,6 +65,9 @@ public sealed class SteamStoreInfo
     public SteamStoreTrailer? Trailer { get; set; }
     public List<SteamStoreNews> News { get; set; } = new();
     public DateTime FetchedUtc { get; set; } = DateTime.UtcNow;
+    /// <summary>v1.59 the cache format: 2 = news with their contents (older caches are asked again once when online).</summary>
+    public int Version { get; set; }
+    public const int CurrentVersion = 2;
 
     public string StoreUrl => $"https://store.steampowered.com/app/{BaseAppId ?? AppId}/";
     public bool HasAnything => !string.IsNullOrWhiteSpace(Description) || Shots.Count > 0 || Trailer is not null || News.Count > 0 || Released is not null;
@@ -114,7 +126,7 @@ public sealed class SteamStoreInfo
             bool used = false;
             if (string.IsNullOrWhiteSpace(info.Description) && Text(baseData) is { Length: > 0 } d) { info.Description = d; info.DescriptionFromBase = used = true; }
             if (info.Shots.Count == 0 && ParseShots(baseData) is { Count: > 0 } s) { info.Shots = s; info.ShotsFromBase = used = true; }
-            if (info.Trailer is null && ParseTrailer(baseData, b) is { } t) { info.Trailer = t; used = true; }
+            if (info.Trailer is null && ParseTrailer(baseData, b) is { } t) { info.Trailer = t with { FromFullGame = true }; used = true; }
             info.Developer ??= baseData["developers"]?.AsArray().FirstOrDefault()?.ToString();
             var (br, bc) = Release(baseData);
             if (br is not null) { info.BaseReleased = br; info.BaseComingSoon = bc; used = true; }
@@ -122,6 +134,7 @@ public sealed class SteamStoreInfo
             if (used) { info.BaseAppId = b; info.BaseName = baseData["name"]?.ToString(); }
         }
         info.News = ParseNews(news);
+        info.Version = SteamStoreInfo.CurrentVersion;
         if (info.News.Count > 0 && baseId is int nb && info.BaseAppId is null) { info.BaseAppId = nb; info.BaseName = baseData?["name"]?.ToString(); }
         return info;
     }
@@ -174,7 +187,7 @@ public sealed class SteamStoreInfo
         string? thumb = m["thumbnail"]?.ToString();
         string? hls = m["hls_h264"]?.ToString();
         return new SteamStoreTrailer(m["name"]?.ToString() is { Length: > 0 } n ? n : "Trailer", thumb?.StartsWith("https://", StringComparison.Ordinal) == true ? thumb : null,
-            hls?.StartsWith("https://", StringComparison.Ordinal) == true ? hls : null, $"https://store.steampowered.com/app/{appId}/");
+            SteamStoreTrailer.PlayableUrl(hls) ? hls : null, $"https://store.steampowered.com/app/{appId}/");
     }
 
     private static List<SteamStoreNews> ParseNews(JsonNode? n)
@@ -186,8 +199,12 @@ public sealed class SteamStoreInfo
             var url = it?["url"]?.ToString();
             if (string.IsNullOrWhiteSpace(title) || url?.StartsWith("https://", StringComparison.Ordinal) != true) continue;
             long ts = it?["date"]?.GetValue<long>() ?? 0;
-            list.Add(new SteamStoreNews(title.Trim(), url, DateTimeOffset.FromUnixTimeSeconds(ts).UtcDateTime, it?["feedlabel"]?.ToString()));
-            if (list.Count >= 5) break;
+            var body = it?["contents"]?.ToString();
+            if (body is { Length: > 60000 }) body = body[..60000];
+            list.Add(new SteamStoreNews(title.Trim(), url, DateTimeOffset.FromUnixTimeSeconds(ts).UtcDateTime, it?["feedlabel"]?.ToString(),
+                string.IsNullOrWhiteSpace(body) ? null : body, it?["is_external_url"] is JsonValue ev && ev.TryGetValue<bool>(out var ext) && ext && it?["feedname"]?.ToString() != "steam_community_announcements",
+                it?["author"]?.ToString() is { Length: > 0 } au ? au : null));
+            if (list.Count >= 8) break;
         }
         return list;
     }
@@ -231,7 +248,7 @@ public sealed class SteamStoreReader : IDisposable
     public async Task<SteamStoreInfo?> GetAsync(int appId, int? baseAppId, bool force = false, CancellationToken ct = default)
     {
         var have = Cached(appId);
-        if (!force && have is not null && Fresh(have, DateTime.UtcNow) && (baseAppId is null || have.BaseAppId is not null || have.HasAnything)) return have;
+        if (!force && have is not null && have.Version >= SteamStoreInfo.CurrentVersion && Fresh(have, DateTime.UtcNow) && (baseAppId is null || have.BaseAppId is not null || have.HasAnything)) return have;
         try
         {
             var own = StoreData(await GetJson($"{StoreApi}/api/appdetails?appids={appId}&l=english", ct).ConfigureAwait(false), appId);
@@ -239,7 +256,7 @@ public sealed class SteamStoreReader : IDisposable
             int? parent = SteamStoreInfo.FullGameOf(own.Data) ?? (baseAppId is int b && b != appId ? b : null);
             JsonObject? baseData = null;
             if (parent is int p) baseData = StoreData(await GetJson($"{StoreApi}/api/appdetails?appids={p}&l=english", ct).ConfigureAwait(false), p).Data;
-            var news = await GetJson($"{WebApi}/ISteamNews/GetNewsForApp/v2/?appid={parent ?? appId}&count=5&maxlength=1&format=json", ct).ConfigureAwait(false);
+            var news = await GetJson($"{WebApi}/ISteamNews/GetNewsForApp/v2/?appid={parent ?? appId}&count=8&maxlength=0&format=json", ct).ConfigureAwait(false);
             var info = SteamStoreInfo.Merge(appId, own.Data, parent, baseData, news);
             try
             {

@@ -739,6 +739,7 @@ public partial class MainWindow
     private bool HandleTvPad(NavCommand cmd)
     {
         if (MinRepeatGuard(cmd)) return true; // v1.58 repeated A / Enter from a Minimal poster never reaches Play
+        if (!OskOpen && !TvSheetOpen && HandleMediaPad(cmd)) return true; // v1.59 trailer player / news reader
         if (!OskOpen && !TvSheetOpen && HandleWallpaperViewerPad(cmd)) return true; // v1.55 View current wallpaper
         if (!OskOpen && !TvSheetOpen && HandlePosterEditPad(cmd)) return true; // v1.53 poster editor
         if (!OskOpen && !TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search

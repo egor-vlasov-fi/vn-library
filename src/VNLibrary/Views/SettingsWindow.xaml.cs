@@ -88,7 +88,8 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         InitTvLook(); // v1.26
         _ready = true;
         if (Tv && !_tvSectionShown) { _lastSection = "TV"; _tvSectionShown = true; } // v1.29: from TV Mode, the TV Mode section first (once per run)
-        (_lastSection switch { "Screenshots" => NavScreenshots, "Controller" => NavController, "TV" => NavTv, "Steam" => NavSteam, "Data" => NavData, _ => NavAppearance }).IsChecked = true;
+        InitUpdates(); // v1.59
+        (_lastSection switch { "Screenshots" => NavScreenshots, "Controller" => NavController, "TV" => NavTv, "Steam" => NavSteam, "Data" => NavData, "About" => NavAbout, _ => NavAppearance }).IsChecked = true;
         Loaded += (_, _) => Services.PadNavigator.SetFocus(SelectedNav());
         AddHandler(GotFocusEvent, new RoutedEventHandler((_, _) => Dispatcher.BeginInvoke(UpdatePadHint, System.Windows.Threading.DispatcherPriority.Loaded)), true);
     }
@@ -98,14 +99,14 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
     private static bool _tvSectionShown;
 
     private System.Windows.Controls.RadioButton SelectedNav() =>
-        new[] { NavAppearance, NavScreenshots, NavController, NavTv, NavSteam, NavData }.FirstOrDefault(r => r.IsChecked == true) ?? NavAppearance;
+        new[] { NavAppearance, NavScreenshots, NavController, NavTv, NavSteam, NavData, NavAbout }.FirstOrDefault(r => r.IsChecked == true) ?? NavAppearance;
 
     private void Section_Checked(object sender, RoutedEventArgs e)
     {
         var map = new (System.Windows.Controls.RadioButton Nav, FrameworkElement Sec, string Name)[]
         {
             (NavAppearance, SecAppearance, "Appearance"), (NavScreenshots, SecScreenshots, "Screenshots"), (NavController, SecController, "Controller"),
-            (NavTv, SecTv, "TV"), (NavSteam, SecSteam, "Steam"), (NavData, SecData, "Data"),
+            (NavTv, SecTv, "TV"), (NavSteam, SecSteam, "Steam"), (NavData, SecData, "Data"), (NavAbout, SecAbout, "About"),
         };
         foreach (var (nav, sec, name) in map)
         {

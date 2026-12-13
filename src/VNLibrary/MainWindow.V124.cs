@@ -172,7 +172,7 @@ public partial class MainWindow
         Guid? originRow = (cover.DataContext as PlayNextRowViewModel)?.Id;
         var rows = new List<SheetRow>
         {
-            new(null, false, "Play", false, "Play", () => Launch(vm, "TV launch menu")) { Glyph = "", Primary = true, Key = "play" },
+            new(null, false, vm.PlayLabel, false, vm.PlayLabel, () => Launch(vm, "TV launch menu")) { Glyph = "", Primary = true, Key = "play" },
             new(null, false, "Details", false, "Details", () => OpenTvDetails(vm, originPart, "launch menu")) { Glyph = "", Shortcut = ("Y", "I"), Key = "details" },
             new(null, false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites",
                 () => { ToggleFavorite(vm); Back("fav"); }) { Glyph = vm.IsFavorite ? "" : "", Key = "fav", Stay = true },

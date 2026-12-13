@@ -1,0 +1,120 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; connect-src https://*.steamstatic.com https://*.akamaihd.net http://127.0.0.1:*; img-src https://*.steamstatic.com data:">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:default;user-select:none}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#poster{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:.55}
+</style></head>
+<body><img id="poster" alt=""><video id="v" playsinline></video>
+<script>
+// VN Library trailer player (v1.59): Steam's HLS trailers are fMP4 (EXT-X-MAP init + .m4s segments, CORS open), so Media Source
+// Extensions play them directly: one SourceBuffer for video, one for the separate audio rendition. Segments are fetched ahead of the
+// playhead (about 30 s) and from the right place after a seek. The launcher drives it (vnl.*) and hears its state (postMessage).
+'use strict';
+const v = document.getElementById('v');
+const post = m => { try { window.chrome.webview.postMessage(JSON.stringify(m)); } catch (e) { } };
+const S = { tracks: [], ms: null, gen: 0, failed: false, started: false, quality: '' };
+function abs(u, base) { return new URL(u, base).toString(); }
+async function text(u) { const r = await fetch(u, { credentials: 'omit' }); if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + new URL(u).pathname.split('/').pop()); return r.text(); }
+async function bytes(u, sig) { const r = await fetch(u, { credentials: 'omit', signal: sig }); if (!r.ok) throw new Error('HTTP ' + r.status); return new Uint8Array(await r.arrayBuffer()); }
+function attrs(line) { const a = {}; line.replace(/([A-Z0-9-]+)=("[^"]*"|[^,]*)/g, (_, k, val) => { a[k] = val.replace(/^"|"$/g, ''); }); return a; }
+function media(txt, base) {
+  const segs = []; let init = null, dur = 0, t = 0;
+  for (const raw of txt.split('\n')) {
+    const l = raw.trim(); if (!l) continue;
+    if (l.startsWith('#EXT-X-MAP:')) init = abs(attrs(l.slice(11)).URI, base);
+    else if (l.startsWith('#EXTINF:')) dur = parseFloat(l.slice(8));
+    else if (!l.startsWith('#')) { segs.push({ url: abs(l, base), start: t, dur }); t += dur; }
+  }
+  if (!init) throw new Error('not an fMP4 stream');
+  return { init, segs, total: t };
+}
+function fail(msg) { if (S.failed) return; S.failed = true; post({ t: 'error', msg: String(msg) }); }
+async function load(master, opts) {
+  try {
+    if (!window.MediaSource) throw new Error('Media Source Extensions are not available');
+    const mt = await text(master);
+    const lines = mt.split('\n').map(x => x.trim());
+    let audio = null; const vars = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].startsWith('#EXT-X-MEDIA:')) { const a = attrs(lines[i].slice(13)); if (a.TYPE === 'AUDIO' && a.URI && (!audio || a.DEFAULT === 'YES')) audio = abs(a.URI, master); }
+      if (lines[i].startsWith('#EXT-X-STREAM-INF:')) { const a = attrs(lines[i].slice(18)); const h = parseInt((a.RESOLUTION || 'x0').split('x')[1]) || 0; vars.push({ h, bw: parseInt(a.BANDWIDTH) || 0, codecs: a.CODECS || 'avc1.640029,mp4a.40.2', url: abs(lines[i + 1], master) }); }
+    }
+    if (!vars.length) throw new Error('no video in the stream');
+    const want = opts.maxHeight || 1080;
+    vars.sort((a, b) => b.h - a.h);
+    const pick = vars.find(x => x.h <= want) || vars[vars.length - 1];
+    const vc = pick.codecs.split(',').find(c => c.startsWith('avc') || c.startsWith('hvc') || c.startsWith('av01')) || 'avc1.640029';
+    const ac = pick.codecs.split(',').find(c => c.startsWith('mp4a')) || 'mp4a.40.2';
+    const vt = 'video/mp4; codecs="' + vc + '"', at = 'audio/mp4; codecs="' + ac + '"';
+    if (!MediaSource.isTypeSupported(vt)) throw new Error('this video format (' + vc + ') can\'t be played here');
+    S.quality = pick.h + 'p';
+    const [vm, am] = await Promise.all([text(pick.url).then(t => media(t, pick.url)), audio ? text(audio).then(t => media(t, audio)) : null]);
+    const ms = new MediaSource(); S.ms = ms;
+    v.src = URL.createObjectURL(ms);
+    await new Promise(r => ms.addEventListener('sourceopen', r, { once: true }));
+    ms.duration = vm.total;
+    S.tracks = [{ m: vm, type: vt }].concat(am && MediaSource.isTypeSupported(at) ? [{ m: am, type: at }] : []);
+    for (const tr of S.tracks) { tr.sb = ms.addSourceBuffer(tr.type); tr.sb.mode = 'segments'; tr.next = 0; tr.busy = false; tr.inited = false; }
+    post({ t: 'ready', dur: vm.total, quality: S.quality, audio: S.tracks.length > 1, segs: vm.segs.length });
+    if (opts.muted) v.muted = true;
+    pump();
+    if (opts.autoplay) v.play().catch(e => post({ t: 'note', msg: 'play() ' + e.name }));
+  } catch (e) { fail(e.message || e); }
+}
+function appendAsync(sb, data) { return new Promise((ok, no) => { const done = () => { sb.removeEventListener('updateend', done); sb.removeEventListener('error', bad); ok(); }; const bad = () => { sb.removeEventListener('updateend', done); sb.removeEventListener('error', bad); no(new Error('the video data was refused')); }; sb.addEventListener('updateend', done); sb.addEventListener('error', bad); sb.appendBuffer(data); }); }
+async function feed(tr, gen) {
+  if (tr.busy || S.failed) return; tr.busy = true;
+  try {
+    if (!tr.inited) { await appendAsync(tr.sb, await bytes(tr.m.init)); tr.inited = true; }
+    while (gen === S.gen && tr.next < tr.m.segs.length && tr.m.segs[tr.next].start < v.currentTime + 30) {
+      const s = tr.m.segs[tr.next];
+      let data = null;
+      for (let attempt = 0; attempt < 3 && !data; attempt++) { try { data = await bytes(s.url); } catch (e) { if (attempt === 2) throw e; await new Promise(r => setTimeout(r, 800)); } }
+      if (gen !== S.gen) break;
+      await appendAsync(tr.sb, data);
+      tr.next++;
+    }
+    if (S.tracks.every(t => t.next >= t.m.segs.length) && S.ms.readyState === 'open' && S.tracks.every(t => !t.sb.updating)) { try { S.ms.endOfStream(); } catch (e) { } }
+  } catch (e) { fail(e.message || e); }
+  finally { tr.busy = false; }
+}
+function pump() { const g = S.gen; for (const tr of S.tracks) feed(tr, g); }
+function seekTo(t) {
+  if (!S.tracks.length) return;
+  t = Math.max(0, Math.min(t, (v.duration || 0) - 0.25));
+  const inside = [...Array(v.buffered.length).keys()].some(i => v.buffered.start(i) <= t && t < v.buffered.end(i) - 0.5);
+  if (!inside) {
+    S.gen++;
+    for (const tr of S.tracks) { let i = tr.m.segs.findIndex(s => s.start + s.dur > t); tr.next = i < 0 ? tr.m.segs.length : i; }
+  }
+  v.currentTime = t;
+  pump();
+}
+setInterval(() => { if (S.tracks.length && !S.failed) pump(); }, 1000);
+let lastState = '';
+function state() {
+  const b = v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0;
+  const m = { t: 'state', time: +v.currentTime.toFixed(2), dur: +(v.duration || 0).toFixed(2), paused: v.paused, ended: v.ended, buffered: +b.toFixed(1), w: v.videoWidth, h: v.videoHeight, waiting: v.readyState < 3 && !v.paused, muted: v.muted };
+  const k = JSON.stringify(m); if (k !== lastState) { lastState = k; post(m); }
+}
+['timeupdate', 'play', 'pause', 'ended', 'waiting', 'playing', 'loadedmetadata', 'seeked'].forEach(e => v.addEventListener(e, state));
+setInterval(state, 500);
+v.addEventListener('error', () => fail(v.error ? 'the video couldn\'t be decoded (' + v.error.code + ')' : 'the video failed'));
+window.vnl = {
+  load: (url, opts) => { S.started = true; load(url, opts || {}); },
+  poster: u => { const p = document.getElementById('poster'); p.src = u; },
+  toggle: () => { if (v.paused || v.ended) { if (v.ended) seekTo(0); v.play().catch(e => post({ t: 'note', msg: 'play() ' + e.name })); } else v.pause(); },
+  play: () => v.play().catch(() => { }),
+  pause: () => v.pause(),
+  seek: d => seekTo(v.currentTime + d),
+  seekTo: t => seekTo(t),
+  stop: () => { S.gen++; S.failed = true; try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { } },
+  frame: () => ({ w: v.videoWidth, h: v.videoHeight, t: v.currentTime }),
+};
+// the launcher's controls are outside this page; a click on the picture plays / pauses, and keys go back to the launcher
+v.addEventListener('click', () => window.vnl.toggle());
+document.addEventListener('keydown', e => { post({ t: 'key', key: e.key }); e.preventDefault(); });
+post({ t: 'page' });
+</script></body></html>

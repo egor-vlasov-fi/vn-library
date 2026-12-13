@@ -793,11 +793,15 @@ public partial class MainWindow
                     Add("wprimary", ptext, ptext, true, () => { if (!ReferenceEquals(_want, card)) ShowWant(card, keepScroll: true); if (primary == WantPrimary.OpenInLibrary) CloseTvDiscoverDetails("Open in Library"); WantPrimary_Click(this, new RoutedEventArgs()); });
                 }
                 Log.Info($"TV Want to read Details: {id} primary {(wplay is not null ? (wplay.Model.IsDemo ? "Play demo" : "Play") + $" ({wplay.Title}, {InstallCheck.Of(wplay.Model)})" : primary.ToString())}; {matches.Count} linked edition(s) [{string.Join(", ", linked.Select(x => $"{x.Title}{(x.Model.IsDemo ? " demo" : "")}: {InstallCheck.Of(x.Model)}"))}]");
+                // v1.59 not in Library yet: Add to Library (a card without installing); in Library: the primary opens it
+                if (matches.Count == 0 && wplay is null)
+                    Add("addlib", "Add to Library", $"Add {card.Title} to Library", false, () => { Log.Info($"TV Want to read Details: Add to Library {id}"); WantAddToLibrary(card, "Details"); BuildDdActions(r, synopsis); });
                 if (synopsis is { Length: > 0 } && _ddSynCut)
                     Add("more", "Read more", "Read more of the synopsis", false, () => SetDdSynopsis(true, "Read more"));
                 Add("manage", "Manage saved title", "Manage saved title", false, () => { if (TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "ddmanage") is { } mb) OpenDdWantMenu(mb); });
                 // Open on VNDB / View on Steam stay one press away in Manage saved title (four buttons would wrap at Large UI)
             }
+            if (keep == "ddaddlib") keep = "ddwprimary"; // v1.59 added: focus the main action, now Open in Library
             if (keep is not null && TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == keep) is { } wagain)
                 Dispatcher.BeginInvoke(() => PadNavigator.SetFocus(wagain), DispatcherPriority.Loaded);
             return;
