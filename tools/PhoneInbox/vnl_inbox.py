@@ -3534,6 +3534,18 @@ class Social:
                 self.db.execute("ALTER TABLE accounts ADD COLUMN username TEXT")
             if "tg_name" not in cols:  # v1.59 the Telegram name others see (the owner's registry name is the placeholder "Owner")
                 self.db.execute("ALTER TABLE accounts ADD COLUMN tg_name TEXT")
+            if "photo_url" not in cols:  # v1.60 the profile photo address Telegram gives the Mini App (a fallback when the bot can't read one)
+                self.db.execute("ALTER TABLE accounts ADD COLUMN photo_url TEXT")
+            if "handle" not in cols:  # v1.60 the in-app username people add you by (unset until you choose one: nobody can find you before)
+                self.db.execute("ALTER TABLE accounts ADD COLUMN handle TEXT")
+            self.db.executescript("""
+                CREATE UNIQUE INDEX IF NOT EXISTS accounts_handle ON accounts(handle) WHERE handle IS NOT NULL;
+                CREATE TABLE IF NOT EXISTS friend_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, created_utc TEXT NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'pending', answered_utc TEXT);
+                CREATE INDEX IF NOT EXISTS friend_requests_to ON friend_requests(to_id, state);
+            """)
+        self._lookups: dict[int, list[float]] = {}
 
     # -- who is who
 
@@ -3542,14 +3554,154 @@ class Social:
         if u and not re.fullmatch(r"[A-Za-z0-9_]{4,40}", u):
             u = None
         n = " ".join(str(x) for x in [user.get("first_name"), user.get("last_name")] if x).strip()[:60] or None
+        ph = str(user.get("photo_url") or "")
+        if ph.startswith("https://t.me/i/userpic/") and len(ph) < 300 and not re.search(r"[\s\"'<>]", ph):
+            with self._lock:
+                self.db.execute("UPDATE accounts SET photo_url=? WHERE id=? AND COALESCE(photo_url,'') <> ?", (ph, account_id, ph))
         with self._lock:
             self.db.execute("UPDATE accounts SET username=?, tg_name=? WHERE id=? AND (COALESCE(username,'') <> COALESCE(?, '') OR COALESCE(tg_name,'') <> COALESCE(?, ''))",
                             (u, n, account_id, u, n))
 
     def person(self, account_id: int) -> dict | None:
         with self._lock:
-            r = self.db.execute("SELECT id, name, username, tg_user_id, disabled_utc, tg_name FROM accounts WHERE id=?", (account_id,)).fetchone()
-        return None if not r or r[4] else {"id": r[0], "name": r[5] or r[1] or "Friend", "username": r[2], "tg": r[3]}
+            r = self.db.execute("SELECT id, name, username, tg_user_id, disabled_utc, tg_name, handle, photo_url FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return None if not r or r[4] else {"id": r[0], "name": r[5] or r[1] or "Friend", "username": r[2], "tg": r[3], "handle": r[6], "photoUrl": r[7]}
+
+    # -- v1.60 usernames and friend requests inside the app
+
+    HANDLE = re.compile(r"[a-z][a-z0-9_]{2,19}")
+    RESERVED = {"admin", "owner", "support", "vnlibrary", "vn_library", "friend", "friends", "settings", "telegram"}
+
+    @classmethod
+    def norm_handle(cls, raw) -> str | None:
+        h = str(raw or "").strip().lstrip("@").lower()
+        return h if cls.HANDLE.fullmatch(h) else None
+
+    def set_handle(self, account_id: int, raw) -> tuple[str, str | None]:
+        """("ok" | "invalid" | "taken" | "reserved", the handle). An empty value removes it (nobody can find you by name then)."""
+        if raw is None or str(raw).strip() == "":
+            with self._lock:
+                self.db.execute("UPDATE accounts SET handle=NULL WHERE id=?", (account_id,))
+            return "ok", None
+        h = self.norm_handle(raw)
+        if h is None:
+            return "invalid", None
+        if h in self.RESERVED:
+            return "reserved", None
+        with self._lock:
+            other = self.db.execute("SELECT id FROM accounts WHERE handle=?", (h,)).fetchone()
+            if other and other[0] != account_id:
+                return "taken", None
+            self.db.execute("UPDATE accounts SET handle=? WHERE id=?", (h, account_id))
+        log.info("Friends: account %s set a username", account_id)
+        return "ok", h
+
+    def lookup_allowed(self, account_id: int) -> bool:
+        """At most 30 username lookups a minute per account (exact names only, but no guessing in bulk)."""
+        now = time.time()
+        with self._lock:
+            t = [x for x in self._lookups.get(account_id, []) if now - x < 60]
+            if len(t) >= 30:
+                self._lookups[account_id] = t
+                return False
+            t.append(now)
+            self._lookups[account_id] = t
+            return True
+
+    def by_handle(self, raw) -> dict | None:
+        h = self.norm_handle(raw)
+        if h is None:
+            return None
+        with self._lock:
+            r = self.db.execute("SELECT id FROM accounts WHERE handle=? AND disabled_utc IS NULL", (h,)).fetchone()
+        return self.person(r[0]) if r else None
+
+    def relation(self, me: int, other: int) -> str:
+        """"self" | "friends" | "outgoing" (my request waits) | "incoming" (theirs waits) | "none"."""
+        if me == other:
+            return "self"
+        if self.are_friends(me, other):
+            return "friends"
+        with self._lock:
+            r = self.db.execute("SELECT from_id FROM friend_requests WHERE state='pending' AND ((from_id=? AND to_id=?) OR (from_id=? AND to_id=?)) ORDER BY id DESC",
+                                (me, other, other, me)).fetchone()
+        return "none" if not r else "outgoing" if r[0] == me else "incoming"
+
+    def _befriend(self, x: int, y: int) -> None:
+        """Inside a transaction: x and y are friends (an earlier removed friendship comes back)."""
+        a, b = self._pair(x, y)
+        if self.db.execute("SELECT 1 FROM friendships WHERE a=? AND b=?", (a, b)).fetchone():
+            self.db.execute("UPDATE friendships SET removed_utc=NULL, removed_by=NULL, created_utc=? WHERE a=? AND b=?", (now_utc(), a, b))
+        else:
+            self.db.execute("INSERT INTO friendships(a, b, created_utc) VALUES(?,?,?)", (a, b, now_utc()))
+
+    def request(self, me: int, other: int) -> tuple[str, int | None]:
+        """Send a friend request. ("sent" | "already_sent" | "accepted" (they had asked you: now friends) | "friends" | "self" |
+        "limit" | "missing", request id)."""
+        if me == other:
+            return "self", None
+        if self.person(other) is None:
+            return "missing", None
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                a, b = self._pair(me, other)
+                if self.db.execute("SELECT 1 FROM friendships WHERE a=? AND b=? AND removed_utc IS NULL", (a, b)).fetchone():
+                    self.db.execute("ROLLBACK"); return "friends", None
+                mine = self.db.execute("SELECT id FROM friend_requests WHERE from_id=? AND to_id=? AND state='pending'", (me, other)).fetchone()
+                if mine:
+                    self.db.execute("ROLLBACK"); return "already_sent", mine[0]
+                theirs = self.db.execute("SELECT id FROM friend_requests WHERE from_id=? AND to_id=? AND state='pending'", (other, me)).fetchone()
+                if theirs:  # both asked: that's a yes
+                    self.db.execute("UPDATE friend_requests SET state='accepted', answered_utc=? WHERE id=?", (now_utc(), theirs[0]))
+                    self._befriend(me, other)
+                    self.db.execute("COMMIT"); log.info("Friends: request #%s accepted by a request back", theirs[0]); return "accepted", theirs[0]
+                n = self.db.execute("SELECT COUNT(*) FROM friend_requests WHERE from_id=? AND state='pending'", (me,)).fetchone()[0]
+                if n >= 30:
+                    self.db.execute("ROLLBACK"); return "limit", None
+                rid = self.db.execute("INSERT INTO friend_requests(from_id, to_id, created_utc) VALUES(?,?,?)", (me, other, now_utc())).lastrowid
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+        log.info("Friends: account %s sent request #%s", me, rid)
+        return "sent", rid
+
+    def answer_request(self, me: int, rid: int, action: str) -> tuple[str, int | None]:
+        """action accept | decline (the recipient) or cancel (the sender). ("accepted" | "declined" | "cancelled" | "gone", other id)."""
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                r = self.db.execute("SELECT from_id, to_id FROM friend_requests WHERE id=? AND state='pending'", (rid,)).fetchone()
+                ok = r and ((action == "cancel" and r[0] == me) or (action in ("accept", "decline") and r[1] == me))
+                if not ok:
+                    self.db.execute("ROLLBACK"); return "gone", None
+                state = {"accept": "accepted", "decline": "declined", "cancel": "cancelled"}[action]
+                self.db.execute("UPDATE friend_requests SET state=?, answered_utc=? WHERE id=?", (state, now_utc(), rid))
+                if action == "accept":
+                    self._befriend(r[0], r[1])
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+        log.info("Friends: request #%s %s", rid, state)
+        return state, r[0] if r[0] != me else r[1]
+
+    def requests_of(self, me: int) -> dict:
+        with self._lock:
+            rows = self.db.execute("SELECT id, from_id, to_id, created_utc FROM friend_requests WHERE state='pending' AND (from_id=? OR to_id=?) ORDER BY id DESC LIMIT 60",
+                                   (me, me)).fetchall()
+        inc, out = [], []
+        for rid, f, t, at in rows:
+            p = self.person(t if f == me else f)
+            if p:
+                (out if f == me else inc).append({"id": rid, "createdUtc": at, "person": self.card(p)})
+        return {"incoming": inc, "outgoing": out}
+
+    @staticmethod
+    def card(p: dict) -> dict:
+        """What anyone may see of a person: name, username and whether they have a photo (the photo itself: /app/api/people/<id>/photo)."""
+        return {"id": p["id"], "name": p["name"], "handle": p.get("handle"), "username": p.get("username")}
 
     # -- shares
 
@@ -3649,12 +3801,11 @@ class Social:
                 if not accept:
                     self.db.execute("UPDATE friend_links SET declined_utc=?, used_by=? WHERE id=?", (now_utc(), account_id, link["id"]))
                     self.db.execute("COMMIT"); return "declined", inviter
-                a, b = self._pair(inviter, account_id)
                 self.db.execute("UPDATE friend_links SET used_utc=?, used_by=? WHERE id=?", (now_utc(), account_id, link["id"]))
-                if self.db.execute("SELECT 1 FROM friendships WHERE a=? AND b=?", (a, b)).fetchone():
-                    self.db.execute("UPDATE friendships SET removed_utc=NULL, removed_by=NULL, created_utc=? WHERE a=? AND b=?", (now_utc(), a, b))
-                else:
-                    self.db.execute("INSERT INTO friendships(a, b, created_utc) VALUES(?,?,?)", (a, b, now_utc()))
+                self._befriend(inviter, account_id)
+                # v1.60 a request between the two that still waits is answered by this
+                self.db.execute("UPDATE friend_requests SET state='accepted', answered_utc=? WHERE state='pending' AND ((from_id=? AND to_id=?) OR (from_id=? AND to_id=?))",
+                                (now_utc(), inviter, account_id, account_id, inviter))
                 self.db.execute("COMMIT")
             except Exception:
                 self.db.execute("ROLLBACK")
@@ -3678,7 +3829,7 @@ class Social:
         for other, since in rows:
             p = self.person(other)
             if p:
-                out.append({"id": p["id"], "name": p["name"], "username": p["username"], "sinceUtc": since})
+                out.append(self.card(p) | {"sinceUtc": since})
         return out
 
     def links_of(self, account_id: int) -> list[dict]:
@@ -3999,7 +4150,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             if cover is None and p.get("gameId") and c.games is not None:
                 try:
                     code, d = c.games.details(p["gameId"])
-                    cover = d.get("cover") if code == 200 else None
+                    cover = ((d.get("game") or d).get("cover") if code == 200 else None) or None
                 except Exception as e:  # a catalog hiccup leaves the card without a poster
                     log.info("Activity: no catalog cover for %s (%s)", p["gameId"], e)
             return {"title": p["title"], "shelf": p["shelf"], "vnId": p.get("vnId"), "gameId": p.get("gameId"), "steamAppId": p.get("steamAppId"),
@@ -4186,7 +4337,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 who = social.person(fl["from"])
                 state = "self" if a and a["id"] == fl["from"] else "friends" if a and social.are_friends(a["id"], fl["from"]) else fl["state"]
                 self._send(200, {"from": (who or {}).get("name") or "Someone", "state": state, "joined": a is not None}); return True
-            if path not in ("/app/api/shares", "/app/api/friends", "/app/api/privacy") and not re.fullmatch(r"/app/api/friends/\d+/profile", path):
+            if path not in ("/app/api/shares", "/app/api/friends", "/app/api/privacy", "/app/api/friends/preview", "/app/api/users/lookup") and not re.fullmatch(r"/app/api/friends/\d+/profile", path):
                 return False
             c = self._app_ctx()
             if c is None:
@@ -4195,31 +4346,52 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             if path == "/app/api/shares":
                 self._send(200, {"shares": [s | (self._links("sh", s["code"]) if s["code"] else {}) for s in social.shares_of(a["id"])]}); return True
             if path == "/app/api/friends":
-                self._send(200, {"friends": social.friends_of(a["id"]), "links": social.links_of(a["id"]), "privacy": social.privacy(a["id"])}); return True
+                me = social.person(a["id"]) or {}
+                self._send(200, {"friends": [f | {"avatar": self._photo(social.person(f["id"]) or {})} for f in social.friends_of(a["id"])],
+                                 "links": social.links_of(a["id"]), "privacy": social.privacy(a["id"]),
+                                 "requests": social.requests_of(a["id"]), "handle": me.get("handle"), "name": me.get("name")}); return True
             if path == "/app/api/privacy":
                 self._send(200, social.privacy(a["id"])); return True
+            if path == "/app/api/friends/preview":  # v1.60 my own profile exactly as a friend sees it (the same builder)
+                self._send(200, self._profile_view(a["id"]) | {"preview": True}); return True
+            if path == "/app/api/users/lookup":  # v1.60 an exact username, before sending a request
+                if not social.lookup_allowed(a["id"]):
+                    self._send(429, {"error": "Too many lookups. Wait a minute and try again."}); return True
+                p = social.by_handle((query.get("handle") or [""])[0])
+                if p is None:
+                    self._send(200, {"found": False}); return True
+                self._send(200, {"found": True, "person": social.card(p) | {"avatar": self._photo(p)}, "relation": social.relation(a["id"], p["id"])}); return True
             fid = int(re.fullmatch(r"/app/api/friends/(\d+)/profile", path).group(1))
-            if not social.are_friends(a["id"], fid) or (other := social.person(fid)) is None:
+            if not social.are_friends(a["id"], fid) or social.person(fid) is None:
                 log.info("Friends: a profile request for someone who isn't a friend refused")
                 self._send(404, {"error": "This person isn't on your friends list.", "state": "notFriends"}); return True
+            self._send(200, self._profile_view(fid)); return True
+
+        def _photo(self, p: dict) -> str | None:
+            """v1.60 a person's photo: the one the bot reads (served here), else the address Telegram gave their Mini App."""
+            url = avatars.url_for(int(p["tg"]))[0] if p.get("tg") else None
+            return url or p.get("photoUrl")
+
+        def _profile_view(self, fid: int) -> dict:
+            """v1.60 what friends see of account fid: name, username, photo; with statistics on: titles, finished and play time per
+            shelf; with "what I'm playing now" on too: the titles running on their PCs now. The friend's real view and the owner's
+            "Preview what friends see" both come from here, so they can't disagree."""
+            other = social.person(fid) or {"id": fid, "name": "Friend"}
             pv = social.privacy(fid)
-            out = {"id": fid, "name": other["name"], "username": other["username"], "statsShared": pv["shareStats"], "statusShared": pv["shareStatus"] and pv["shareStats"]}
-            if other.get("tg"):
-                out["avatar"] = avatars.url_for(int(other["tg"]))[0]
+            out = social.card(other) | {"statsShared": pv["shareStats"], "statusShared": pv["shareStatus"] and pv["shareStats"], "avatar": self._photo(other)}
+            fa = accounts.get(fid)
             if pv["shareStats"]:
-                fa = accounts.get(fid)
                 lib = library_get(hub.ctx(fa).store) if fa else None
                 out["synced"] = bool(lib)
                 out["stats"] = library_stats(lib)
-            if pv["shareStatus"] and pv["shareStats"]:  # v1.60 live activity only (as before: needs statistics on too) (the launcher's running session), never a saved status; no device details
-                fa = accounts.get(fid)
+            if pv["shareStatus"] and pv["shareStats"]:  # live activity only (the launcher's running session), never a saved status; no device details
                 out["live"] = [self._activity_card(hub.ctx(fa), p, False) for p in activity.live(fid)] if fa else []
-            self._send(200, out); return True
+            return out
 
         def _social_post(self, path: str) -> bool:
             share = re.fullmatch(r"/app/api/share/([A-Za-z0-9_-]{16,40})/(save|import)", path)
             friend = re.fullmatch(r"/app/api/friend/([A-Za-z0-9_-]{16,40})/(accept|decline)", path)
-            mine = re.fullmatch(r"/app/api/(shares/(\d+)/revoke|friends/(\d+)/remove|friends/links/(\d+)/cancel|shares|friends/link|privacy)", path)
+            mine = re.fullmatch(r"/app/api/(shares/(\d+)/revoke|friends/(\d+)/remove|friends/links/(\d+)/cancel|shares|friends/link|privacy|handle|friends/request|friends/requests/(\d+)/(accept|decline|cancel))", path)
             if not (share or friend or mine):
                 return False
             user = self._tg_user()
@@ -4298,6 +4470,18 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 self._send(200, fl | self._links("fr", fl["code"])); return True
             if path == "/app/api/privacy":
                 self._send(200, social.set_privacy(a["id"], body.get("shareStats"), body.get("shareStatus"))); return True
+            if path == "/app/api/handle":  # v1.60 choose (or clear) the username people add you by
+                st, h = social.set_handle(a["id"], body.get("handle"))
+                words = {"invalid": "Use 3–20 letters, digits or _ , starting with a letter.", "taken": "That username is taken.", "reserved": "That username is reserved."}
+                self._send(200 if st == "ok" else 409 if st == "taken" else 400, {"handle": h} if st == "ok" else {"error": words[st], "state": st}); return True
+            if path == "/app/api/friends/request":  # v1.60 a request to someone found by their exact username
+                self._send(*self._friend_request(a["id"], body)); return True
+            if mine.group(5):
+                st, other = social.answer_request(a["id"], int(mine.group(5)), mine.group(6))
+                if st == "gone":
+                    self._send(410, {"error": "This request was already answered or cancelled.", "state": "gone"}); return True
+                who = social.person(other) if other else None
+                self._send(200, {"result": st, "id": other, "name": (who or {}).get("name")}); return True
             if mine.group(2):
                 self._send(200, {"ok": social.revoke_share(a["id"], int(mine.group(2)))}); return True
             if mine.group(3):
@@ -4305,6 +4489,17 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             if mine.group(4):
                 self._send(200, {"ok": social.cancel_link(a["id"], int(mine.group(4)))}); return True
             return False
+
+        def _friend_request(self, me: int, body: dict) -> tuple[int, dict]:
+            p = social.by_handle(body.get("handle")) if body.get("handle") else None
+            if p is None:
+                return 404, {"error": "No one has that username.", "state": "missing"}
+            st, rid = social.request(me, p["id"])
+            words = {"self": "That's your own username.", "friends": f"You and {p['name']} are already friends.", "limit": "You have 30 requests waiting. Cancel some first.",
+                     "missing": "No one has that username."}
+            if st in words:
+                return (400 if st in ("self", "missing") else 409 if st == "friends" else 429), {"error": words[st], "state": st}
+            return 200, {"result": st, "requestId": rid, "person": social.card(p)}
 
         def _social_launcher(self, method: str, path: str) -> bool:
             """The launcher's side: share a title or collection (a snapshot it builds from explicit fields), list / turn off its links,

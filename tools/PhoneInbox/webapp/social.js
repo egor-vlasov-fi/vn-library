@@ -159,63 +159,191 @@
         h('button', { type: 'button', class: 'btn quiet', text: 'Decline', onclick: () => answer(false) }))]);
   }
 
-  function fmtPlay(min) { if (!min) return '0 h'; const hrs = Math.floor(min / 60); return hrs ? `${hrs} h` : `${min} min`; }
+  function fmtPlay(min) { if (!min) return '0 h'; const hrs = Math.floor(min / 60); return hrs ? `${hrs.toLocaleString()} h` : `${min} min`; }
+
+  // ---------------------------------------------------------------- v1.60 people: photo or initials
+
+  function initials(name) { return String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?'; }
+  function hue(name) { let x = 0; for (const ch of String(name || '')) x = (x * 31 + ch.codePointAt(0)) % 360; return x; }
+  /** A round photo, or the person's initials on a colour of their own when there is none (or it doesn't load). */
+  function face(p, size) {
+    const { h } = V();
+    const box = h('div', { class: 'face', 'aria-hidden': 'true', style: `--sz:${size || 44}px;--hue:${hue(p.name)}` }, h('span', { text: initials(p.name) }));
+    if (p.avatar && /^(\/app\/avatar\/[0-9a-f]{32}\.jpg|https:\/\/t\.me\/i\/userpic\/)/.test(p.avatar)) {
+      const im = h('img', { src: p.avatar, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+      im.addEventListener('load', () => box.classList.add('has-photo'));
+      im.addEventListener('error', () => { im.remove(); box.classList.remove('has-photo'); });
+      box.append(im);
+    }
+    return box;
+  }
+  function who(p) {
+    const { h } = V();
+    return h('div', { class: 'who' }, h('div', { class: 'who-n', text: p.name }), p.handle ? h('div', { class: 'who-h', text: '@' + p.handle }) : null);
+  }
+
+  // ---------------------------------------------------------------- v1.60 a title card opens the app's own Details
+
+  let returnTo = null; // the social page to show again when Details closes
+  /** Opens VN / game Details for a card (a friend's activity, a PC's running game); Back comes back to the same page. */
+  function openTitle(card, back) {
+    const { openDetails, gOpenDetails, toast } = V();
+    const seed = { title: card.title, cover: card.cover, year: card.year };
+    if (!card.vnId && !card.gameId) { toast('No catalog page for this title.'); return; }
+    const wasOpen = !!root && !root.hidden;
+    returnTo = wasOpen ? (back || (() => { })) : null; // from a social page: that page comes back; from Account itself: nothing to restore
+    if (root) root.hidden = true;
+    if (card.vnId) openDetails(card.vnId, 'account', { id: card.vnId, ...seed });
+    else gOpenDetails(card.gameId, 'account', { id: card.gameId, ...seed });
+  }
+  /** Called by app.js when a Details page closes. */
+  function detailsClosed() {
+    if (!returnTo) return false;
+    const r = returnTo; returnTo = null;
+    if (root) { root.hidden = false; try { const tg = V().tg; if (tg && tg.BackButton) tg.BackButton.show(); } catch (_) { } }
+    if (typeof r === 'function') r();
+    return true;
+  }
+
+  // ---------------------------------------------------------------- v1.60 a friend's profile (and the preview of my own)
+
+  function statCard(label, st) {
+    const { h } = V();
+    if (!st || !st.titles) return h('div', { class: 'stat-card empty' }, h('div', { class: 'stat-l', text: label }), h('div', { class: 'stat-none', text: 'Nothing here yet' }));
+    const cell = (n, k) => h('div', { class: 'stat' }, h('div', { class: 'stat-n', text: n }), h('div', { class: 'stat-k', text: k }));
+    return h('div', { class: 'stat-card' }, h('div', { class: 'stat-l', text: label }),
+      h('div', { class: 'stat-row' }, cell(String(st.titles), 'titles'), cell(String(st.finished), 'finished'), cell(fmtPlay(st.playMinutes), 'played')));
+  }
+
+  function profileNodes(p, opts) {
+    const { h } = V();
+    const kids = [h('div', { class: 'pf-head' }, face(p, 72), who(p))];
+    if (opts.preview) kids.unshift(h('p', { class: 'pf-preview', text: 'This is what your friends see, with your current privacy settings.' }));
+    if (p.statusShared) {
+      const live = p.live || [];
+      kids.push(h('h3', { class: 'pf-sec', text: 'Now playing' }));
+      if (!live.length) kids.push(h('p', { class: 'muted-line', text: opts.preview ? 'Nothing running on your PCs right now.' : 'Not playing anything right now.' }));
+      else kids.push(h('div', { class: 'pf-live' }, live.map((t) => h('button', { type: 'button', class: 'pf-poster', 'aria-label': `${t.title}: details`,
+        onclick: () => openTitle(t, () => { }) },
+        t.cover ? h('img', { src: t.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: 'pf-poster-ph', text: t.title }),
+        h('span', { class: 'pf-badge', text: t.shelf === 'games' ? 'Playing' : 'Reading' }),
+        h('div', { class: 'pf-poster-t', text: t.title })))));
+    }
+    if (!p.statsShared) kids.push(h('p', { class: 'muted-line', text: opts.preview ? 'Your statistics are private: friends see only your name and photo.' : `${p.name} keeps their statistics private.` }));
+    else if (!p.synced) kids.push(h('p', { class: 'muted-line', text: opts.preview ? 'No statistics yet: your PC hasn’t shared a library.' : 'No statistics yet: their PC hasn’t shared a library.' }));
+    else kids.push(h('h3', { class: 'pf-sec', text: 'Statistics' }), h('div', { class: 'stat-cards' }, statCard('VN Library', p.stats.vn), statCard('Game Shelf', p.stats.games)));
+    return kids;
+  }
 
   async function openProfile(id, onBack) {
-    const { api, h } = V();
+    const { api, h, toast } = V();
     show('Friend', [busy()], onBack);
     let p;
     try { p = await api(`friends/${id}/profile`); } catch (e) { show('Friend', [h('div', { class: 'hint' }, h('p', { text: e.message }))], onBack); return; }
-    const kids = [h('div', { class: 'profile-head' },
-      p.avatar ? h('img', { class: 'avatar', src: p.avatar, alt: '' }) : h('div', { class: 'avatar ph', text: (p.name || '?').slice(0, 1) }),
-      h('div', {}, h('h1', { text: p.name }), p.username ? h('div', { class: 'meta', text: '@' + p.username }) : null))];
-    if (!p.statsShared) kids.push(h('p', { class: 'muted-line', text: `${p.name} keeps their statistics private.` }));
-    else if (!p.synced) kids.push(h('p', { class: 'muted-line', text: 'No statistics yet: their PC hasn’t shared a library.' }));
-    else {
-      for (const [k, label] of [['vn', 'VN Library'], ['games', 'Game Shelf']]) {
-        const s = p.stats[k];
-        kids.push(h('section', { class: 'block' }, h('h2', { text: label }),
-          s.titles ? h('div', { class: 'facts' },
-            h('div', { class: 'fact' }, h('div', { class: 'k', text: 'Titles' }), h('div', { class: 'v', text: String(s.titles) })),
-            h('div', { class: 'fact' }, h('div', { class: 'k', text: 'Finished' }), h('div', { class: 'v', text: String(s.finished) })),
-            h('div', { class: 'fact' }, h('div', { class: 'k', text: 'Play time' }), h('div', { class: 'v', text: fmtPlay(s.playMinutes) })),
-            s.now && s.now.length ? h('div', { class: 'fact' }, h('div', { class: 'k', text: k === 'vn' ? 'Reading now' : 'Playing now' }), h('div', { class: 'v', text: s.now.join(', ') })) : null)
-            : h('p', { class: 'muted-line', text: 'Nothing here yet.' })));
-      }
-    }
-    show(p.name, kids, onBack);
+    const kids = profileNodes(p, {});
+    kids.push(h('div', { class: 'pf-foot' }, h('button', { type: 'button', class: 'btn quiet small danger', text: 'Remove friend', onclick: () => confirmThen(`Remove ${p.name} from your friends?`, async () => {
+      await api(`friends/${id}/remove`, { method: 'POST', body: {} }); toast(`${p.name} removed.`); if (onBack) onBack(); else close();
+    }) })));
+    show('Friend', kids, onBack);
   }
 
-  /** Account page: Friends (add, accept via links, remove), privacy, and my share links. Returns nodes to append. */
-  async function accountSections() {
-    const { api, h, toast } = V();
-    let f, s;
-    try { [f, s] = await Promise.all([api('friends'), api('shares')]); } catch (e) { return [h('p', { class: 'muted-line', text: `Friends couldn’t be loaded. ${e.message}` })]; }
-    const out = [h('h3', { text: 'Friends' })];
-    const reload = () => { if (window.VNLX && window.VNLX.reloadAccount) window.VNLX.reloadAccount(); };
-    out.push(h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn small', text: 'Add friend…', onclick: async () => {
-      try {
-        const r = await api('friends/link', { method: 'POST', body: {} });
-        const link = r.link || r.appLink || r.webLink;
-        show('Add friend', [h('p', { text: 'Send this link to the person you want to add. It works once and expires in 14 days; they accept or decline it. Friends never get your library, queue or PCs.' }),
-          h('div', { class: 'invite' }, h('div', { class: 'invite-link', text: link })),
-          h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', text: 'Send in Telegram…', onclick: () => telegramShare(link, 'Be my friend in VN Library') }),
-            h('button', { type: 'button', class: 'btn quiet', text: 'Copy link', onclick: () => copy(link) }))], () => { root.hidden = true; reload(); });
-      } catch (e) { toast(e.message); }
-    } })));
-    if (f.friends.length) out.push(h('div', { class: 'list' }, f.friends.map((x) => h('div', { class: 'row' },
-      h('button', { type: 'button', class: 'linkrow grow', text: x.name, onclick: () => openProfile(x.id, () => { root.hidden = true; }) }),
-      h('button', { type: 'button', class: 'btn quiet small', text: 'Remove', onclick: async () => {
-        const go = async () => { await api(`friends/${x.id}/remove`, { method: 'POST', body: {} }); toast(`${x.name} removed.`); reload(); };
-        const tg = V().tg;
-        if (tg && tg.showConfirm && tg.isVersionAtLeast && tg.isVersionAtLeast('6.2')) tg.showConfirm(`Remove ${x.name} from your friends?`, (ok) => { if (ok) go(); });
-        else if (window.confirm(`Remove ${x.name} from your friends?`)) go();
-      } })))));
-    else out.push(h('p', { class: 'muted-line', text: 'No friends yet. Sharing a title works without being friends.' }));
-    const pending = f.links.filter((l) => l.state === 'pending');
-    if (pending.length) out.push(h('div', { class: 'list' }, pending.map((l) => h('div', { class: 'row' },
-      h('div', { class: 'grow', text: `Friend link · waiting · expires ${new Date(l.expiresUtc).toLocaleDateString()}` }),
-      h('button', { type: 'button', class: 'btn quiet small', text: 'Cancel', onclick: async () => { await api(`friends/links/${l.id}/cancel`, { method: 'POST', body: {} }); reload(); } })))));
+  async function openPreview(onBack) {
+    const { api, h } = V();
+    show('Preview', [busy()], onBack);
+    try { const p = await api('friends/preview'); show('What friends see', profileNodes(p, { preview: true }), onBack); }
+    catch (e) { show('Preview', [h('div', { class: 'hint' }, h('p', { text: e.message }))], onBack); }
+  }
+
+  function confirmThen(text, run) {
+    const tg = V().tg;
+    const go = async () => { try { await run(); } catch (e) { V().toast(e.message); } };
+    try { if (tg && tg.showConfirm && tg.isVersionAtLeast && tg.isVersionAtLeast('6.2')) { tg.showConfirm(text, (ok) => { if (ok) go(); }); return; } } catch (_) { }
+    if (window.confirm(text)) go();
+  }
+
+  // ---------------------------------------------------------------- v1.60 the Friends screen
+
+  async function openFriends() {
+    const { api, h, toast, haptic } = V();
+    const back = () => { root.hidden = true; returnTo = null; reloadAccount(); };
+    const again = () => openFriends();
+    show('Friends', [busy()], back);
+    let f;
+    try { f = await api('friends'); } catch (e) { show('Friends', [h('div', { class: 'hint' }, h('p', { text: e.message }))], back); return; }
+    const kids = [];
+    // me: my username (how people find me) and the preview
+    const meCard = h('div', { class: 'fr-me' });
+    const drawMe = () => V().fill(meCard,
+      h('div', { class: 'fr-me-row' }, h('div', { class: 'fr-me-txt' }, h('div', { class: 'fr-k', text: 'Your username' }),
+        h('div', { class: 'fr-v', text: f.handle ? '@' + f.handle : 'Not set: people can add you with a link only' })),
+        h('button', { type: 'button', class: 'btn quiet small', text: f.handle ? 'Change' : 'Choose', onclick: () => editHandle() })),
+      h('button', { type: 'button', class: 'linkrow', text: 'Preview what friends see ›', onclick: () => openPreview(again) }));
+    const editHandle = () => {
+      const inp = h('input', { type: 'text', class: 'fr-input', value: f.handle || '', maxlength: '21', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', placeholder: 'username', 'aria-label': 'Username' });
+      const err = h('p', { class: 'fr-err', hidden: true });
+      const save = async () => {
+        try { const r = await api('handle', { method: 'POST', body: { handle: inp.value } }); f.handle = r.handle; haptic('success'); drawMe(); }
+        catch (e) { err.textContent = e.message; err.hidden = false; }
+      };
+      V().fill(meCard, h('div', { class: 'fr-k', text: 'Your username' }),
+        h('form', { class: 'fr-form', onsubmit: (e) => { e.preventDefault(); save(); } }, h('span', { class: 'fr-at', text: '@' }), inp,
+          h('button', { type: 'submit', class: 'btn small', text: 'Save' })),
+        err, h('p', { class: 'foot', text: '3–20 letters, digits or _. Anyone who types it exactly can send you a request; leave it empty to be found by link only.' }));
+      inp.focus();
+    };
+    drawMe();
+    kids.push(meCard);
+    // add a friend: by exact username (shown before sending), or a link
+    const found = h('div', { class: 'fr-found' });
+    const q = h('input', { type: 'search', class: 'fr-input', placeholder: 'username', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Friend’s username' });
+    const find = async () => {
+      const handle = q.value.trim().replace(/^@/, '');
+      if (!handle) return;
+      V().fill(found, busy('Looking…'));
+      let r;
+      try { r = await api('users/lookup?handle=' + encodeURIComponent(handle)); } catch (e) { V().fill(found, h('p', { class: 'fr-err', text: e.message })); return; }
+      if (!r.found) { V().fill(found, h('p', { class: 'muted-line', text: `No one has the username @${handle.toLowerCase()}. Check the spelling, or send a link instead.` })); return; }
+      const p = r.person;
+      const words = { self: 'That’s you.', friends: 'Already friends.', outgoing: 'Request sent · waiting', incoming: 'They asked you: accept it below.' };
+      const act = r.relation === 'none' ? h('button', { type: 'button', class: 'btn small', text: 'Send request', onclick: async () => {
+        try { const x = await api('friends/request', { method: 'POST', body: { handle: p.handle } }); haptic('success'); toast(x.result === 'accepted' ? `You and ${p.name} are friends.` : `Request sent to ${p.name}.`); again(); }
+        catch (e) { toast(e.message); }
+      } }) : h('span', { class: 'fr-state', text: words[r.relation] || '' });
+      V().fill(found, h('div', { class: 'fr-row' }, face(p, 44), who(p), act));
+    };
+    kids.push(h('h3', { class: 'fr-sec', text: 'Add a friend' }),
+      h('form', { class: 'fr-form', onsubmit: (e) => { e.preventDefault(); q.blur(); find(); } }, h('span', { class: 'fr-at', text: '@' }), q, h('button', { type: 'submit', class: 'btn small', text: 'Find' })),
+      found,
+      h('button', { type: 'button', class: 'linkrow', text: 'Or send a friend link…', onclick: () => friendLink(again) }));
+    // requests (to me, from me, my links)
+    const inc = f.requests ? f.requests.incoming : [], out = f.requests ? f.requests.outgoing : [];
+    const links = f.links.filter((l) => l.state === 'pending');
+    const answer = async (id, action, name) => {
+      try { const r = await api(`friends/requests/${id}/${action}`, { method: 'POST', body: {} }); haptic('success');
+        toast(r.result === 'accepted' ? `You and ${name} are friends.` : r.result === 'declined' ? 'Declined.' : 'Request cancelled.'); }
+      catch (e) { toast(e.message); }
+      again();
+    };
+    if (inc.length || out.length || links.length) {
+      kids.push(h('h3', { class: 'fr-sec', text: 'Requests' }));
+      const list = h('div', { class: 'fr-list' });
+      for (const r of inc) list.append(h('div', { class: 'fr-row' }, face(r.person, 40), who(r.person),
+        h('div', { class: 'fr-acts' }, h('button', { type: 'button', class: 'btn small', text: 'Accept', onclick: () => answer(r.id, 'accept', r.person.name) }),
+          h('button', { type: 'button', class: 'btn quiet small', text: 'Decline', onclick: () => answer(r.id, 'decline', r.person.name) }))));
+      for (const r of out) list.append(h('div', { class: 'fr-row' }, face(r.person, 40),
+        h('div', { class: 'who' }, h('div', { class: 'who-n', text: r.person.name }), h('div', { class: 'who-h', text: 'Request sent · waiting' })),
+        h('div', { class: 'fr-acts' }, h('button', { type: 'button', class: 'btn quiet small', text: 'Cancel', onclick: () => answer(r.id, 'cancel', r.person.name) }))));
+      for (const l of links) list.append(h('div', { class: 'fr-row' }, h('div', { class: 'face link', 'aria-hidden': 'true', style: '--sz:40px' }, h('span', { text: '🔗' })),
+        h('div', { class: 'who' }, h('div', { class: 'who-n', text: 'Friend link' }), h('div', { class: 'who-h', text: `Waiting · expires ${new Date(l.expiresUtc).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` })),
+        h('div', { class: 'fr-acts' }, h('button', { type: 'button', class: 'btn quiet small', text: 'Cancel', onclick: async () => { await api(`friends/links/${l.id}/cancel`, { method: 'POST', body: {} }); again(); } }))));
+      kids.push(list);
+    }
+    // friends
+    kids.push(h('h3', { class: 'fr-sec', text: f.friends.length ? `Friends · ${f.friends.length}` : 'Friends' }));
+    if (!f.friends.length) kids.push(h('p', { class: 'muted-line', text: 'No friends yet. Sharing a title works without being friends.' }));
+    else kids.push(h('div', { class: 'fr-list' }, f.friends.map((x) => h('button', { type: 'button', class: 'fr-row fr-link', onclick: () => openProfile(x.id, again) },
+      face(x, 44), who(x), h('span', { class: 'fr-chev', 'aria-hidden': 'true', text: '›' })))));
+    // privacy
     const toggle = (label, key, help) => {
       const cb = h('input', { type: 'checkbox', checked: !!f.privacy[key] || null });
       cb.addEventListener('change', async () => {
@@ -224,15 +352,57 @@
       });
       return h('label', { class: 'toggle-row' }, cb, h('span', {}, label, h('small', { text: help })));
     };
-    out.push(toggle('Friends can see my statistics', 'shareStats', 'Titles, finished and play time for VN Library and Game Shelf. Off: private.'),
-      toggle('…and what I’m reading or playing now', 'shareStatus', 'Only with statistics on.'));
+    kids.push(h('h3', { class: 'fr-sec', text: 'Privacy' }), h('div', { class: 'fr-privacy' },
+      toggle('Friends can see my statistics', 'shareStats', 'Titles, finished and play time for VN Library and Game Shelf. Off: private.'),
+      toggle('…and what I’m playing right now', 'shareStatus', 'The game running on your PC now (title and cover only, never the PC). Only with statistics on.')),
+      h('button', { type: 'button', class: 'linkrow', text: 'Preview what friends see ›', onclick: () => openPreview(again) }));
+    show('Friends', kids, back);
+  }
+
+  async function friendLink(onBack) {
+    const { api, h, toast } = V();
+    try {
+      const r = await api('friends/link', { method: 'POST', body: {} });
+      const link = r.link || r.appLink || r.webLink;
+      show('Friend link', [h('p', { text: 'Send this link to the person you want to add. It works once and expires in 14 days; they accept or decline it. Friends never get your library, queue or PCs.' }),
+        h('div', { class: 'invite' }, h('div', { class: 'invite-link', text: link })),
+        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', text: 'Send in Telegram…', onclick: () => telegramShare(link, 'Be my friend in VN Library') }),
+          h('button', { type: 'button', class: 'btn quiet', text: 'Copy link', onclick: () => copy(link) }))], onBack);
+    } catch (e) { toast(e.message); }
+  }
+
+  async function openShares() {
+    const { api, h, toast } = V();
+    const back = () => { root.hidden = true; reloadAccount(); };
+    show('Shared links', [busy()], back);
+    let s;
+    try { s = await api('shares'); } catch (e) { show('Shared links', [h('div', { class: 'hint' }, h('p', { text: e.message }))], back); return; }
     const active = s.shares.filter((x) => !x.revoked);
-    out.push(h('h3', { text: 'Shared links' }));
-    if (!active.length) out.push(h('p', { class: 'muted-line', text: 'Nothing shared. Share a title or a collection from Library.' }));
-    else out.push(h('div', { class: 'list' }, active.slice(0, 20).map((x) => h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('div', { class: 's1', text: x.title }), h('div', { class: 's2', text: `${x.kind === 'collection' ? 'Collection' : 'Title'} · opened ${x.opens}×${x.imports ? ` · imported ${x.imports}×` : ''}` })),
-      h('button', { type: 'button', class: 'btn quiet small', text: 'Turn off', onclick: async () => { await api(`shares/${x.id}/revoke`, { method: 'POST', body: {} }); toast('Link turned off.'); reload(); } })))));
-    return out;
+    show('Shared links', [active.length ? h('div', { class: 'fr-list' }, active.slice(0, 50).map((x) => h('div', { class: 'fr-row' },
+      h('div', { class: 'who' }, h('div', { class: 'who-n', text: x.title }), h('div', { class: 'who-h', text: `${x.kind === 'collection' ? 'Collection' : x.kind === 'selection' ? 'Selection' : 'Title'} · opened ${x.opens}×${x.imports ? ` · imported ${x.imports}×` : ''}` })),
+      h('div', { class: 'fr-acts' }, h('button', { type: 'button', class: 'btn quiet small', text: 'Turn off', onclick: async () => { await api(`shares/${x.id}/revoke`, { method: 'POST', body: {} }); toast('Link turned off.'); openShares(); } })))))
+      : h('p', { class: 'muted-line', text: 'Nothing shared. Share a title or a collection from Library.' })], back);
+  }
+
+  function reloadAccount() { if (window.VNLX && window.VNLX.reloadAccount) window.VNLX.reloadAccount(); }
+
+  /** Account page: entry rows for Friends (with waiting requests) and Shared links. Returns nodes to append. */
+  async function accountSections() {
+    const { api, h } = V();
+    let f = null;
+    try { f = await api('friends'); } catch (e) { return [h('p', { class: 'muted-line', text: `Friends couldn’t be loaded. ${e.message}` })]; }
+    const waiting = f.requests ? f.requests.incoming.length : 0;
+    const faces = h('div', { class: 'acct-faces', 'aria-hidden': 'true' }, f.friends.slice(0, 3).map((x) => face(x, 28)));
+    return [h('section', { class: 'acct-sec acct-links' },
+      h('button', { type: 'button', class: 'acct-link', onclick: () => openFriends() },
+        h('div', { class: 'acct-link-txt' }, h('div', { class: 't', text: 'Friends' }),
+          h('div', { class: 'm', text: [f.friends.length ? `${f.friends.length} friend${f.friends.length === 1 ? '' : 's'}` : 'Add friends by username or link', f.handle ? '@' + f.handle : null].filter(Boolean).join(' · ') })),
+        f.friends.length ? faces : null,
+        waiting ? h('span', { class: 'acct-badge', text: String(waiting), 'aria-label': `${waiting} request${waiting === 1 ? '' : 's'} waiting` }) : null,
+        h('span', { class: 'fr-chev', 'aria-hidden': 'true', text: '›' })),
+      h('button', { type: 'button', class: 'acct-link', onclick: () => openShares() },
+        h('div', { class: 'acct-link-txt' }, h('div', { class: 't', text: 'Shared links' }), h('div', { class: 'm', text: 'Links you sent: turn them off any time' })),
+        h('span', { class: 'fr-chev', 'aria-hidden': 'true', text: '›' })))];
   }
 
   /** A share or friend link the app was opened with (?share= / ?friend=, the bot's start parameter), or one remembered from before joining. */
@@ -248,5 +418,5 @@
     return true;
   }
 
-  window.VNLSocial = { boot, shareItem, shareCollection, openShare, openFriendLink, openProfile, accountSections, close, isOpen: () => !!root && !root.hidden };
+  window.VNLSocial = { boot, shareItem, shareCollection, openShare, openFriendLink, openProfile, openFriends, openPreview, openTitle, detailsClosed, face, accountSections, close, isOpen: () => !!root && !root.hidden };
 })();
