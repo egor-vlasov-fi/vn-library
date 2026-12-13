@@ -156,10 +156,20 @@ public partial class SteamImportWindow : Window
 
     private void Import_Click(object sender, RoutedEventArgs e)
     {
+        Imported.AddRange(BuildEntries(_items.Where(i => i.IsChecked && i.CanImport).Select(i => i.App), _steamRoot, _existing));
+        DialogResult = true;
+    }
+
+    /// <summary>
+    /// v1.50 (shared with TV Mode's in-app picker) one Steam edition per chosen app not already in the library: Steam's cached cover
+    /// and banner copied into the profile (Steam's files aren't modified).
+    /// </summary>
+    public static List<LibraryEntry> BuildEntries(IEnumerable<SteamApp> apps, string? steamRoot, HashSet<int> existing)
+    {
         var store = App.Services.Store;
-        foreach (var item in _items.Where(i => i.IsChecked && i.CanImport && !_existing.Contains(i.App.AppId)).DistinctBy(i => i.App.AppId))
+        var list = new List<LibraryEntry>();
+        foreach (var app in apps.Where(a => !existing.Contains(a.AppId)).DistinctBy(a => a.AppId))
         {
-            var app = item.App;
             var entry = new LibraryEntry
             {
                 Title = app.Name,
@@ -171,9 +181,9 @@ public partial class SteamImportWindow : Window
                 RemapperEnabled = false,
             };
             // Use the artwork Steam already cached locally, if any (copied; Steam's files aren't modified).
-            if (_steamRoot is not null)
+            if (steamRoot is not null)
             {
-                var (cover, banner) = SteamArtwork.FindCached(_steamRoot, app.AppId);
+                var (cover, banner) = SteamArtwork.FindCached(steamRoot, app.AppId);
                 try
                 {
                     if (cover is not null) entry.CoverFile = store.ImportArt(entry.Id, cover, ArtKind.Cover);
@@ -181,8 +191,8 @@ public partial class SteamImportWindow : Window
                 }
                 catch (Exception ex) { Log.Warn($"Copying Steam art for {app.AppId} failed: {ex.Message}"); }
             }
-            Imported.Add(entry);
+            list.Add(entry);
         }
-        DialogResult = true;
+        return list;
     }
 }

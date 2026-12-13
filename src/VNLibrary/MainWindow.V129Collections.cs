@@ -32,6 +32,7 @@ public partial class MainWindow
         var b = new Button
         {
             Style = (Style)FindResource("TvQuietButton"), Tag = "colsmart", Height = 60, Padding = new Thickness(22, 0, 22, 0), Margin = new Thickness(-4, 6, 0, 30),
+            Background = (Brush)FindResource("T_B3150F11"), // v1.51 its own backing: the page has none over the wallpaper
             HorizontalAlignment = HorizontalAlignment.Left,
             Content = new StackPanel
             {
@@ -59,7 +60,14 @@ public partial class MainWindow
     }
 
     /// <summary>A line break in the tile grid (a WrapPanel): the next element starts a new row.</summary>
-    private FrameworkElement GridBreak() => new Border { Height = 0, Width = Math.Max(400, TvCollectionsScroll.ActualWidth - 60), Focusable = false, IsHitTestVisible = false };
+    /// <summary>A zero-height row break. v1.51: bound to the scroll viewer's width (it is 0 while the page is still collapsed on the first
+    /// open, which left the Smart collections header beside the tiles instead of under them).</summary>
+    private FrameworkElement GridBreak()
+    {
+        var b = new Border { Height = 0, Focusable = false, IsHitTestVisible = false };
+        b.SetBinding(WidthProperty, new System.Windows.Data.Binding(nameof(ActualWidth)) { Source = TvCollectionsScroll });
+        return b;
+    }
 
     // ---------- Toolbar ----------
 

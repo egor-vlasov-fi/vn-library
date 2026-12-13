@@ -62,7 +62,7 @@ public partial class MainWindow
     /// <summary>Each source's last picture while this title's Details is open (cleared when another title opens).</summary>
     private readonly Dictionary<ShotSource, int> _galPos = new();
 
-    private bool TvBothShotSources => TvDetails.DataContext is EntryViewModel vm && vm.Gallery.Count > 0 && vm.Personal.Count > 0;
+    private bool TvBothShotSources => TvDetails.DataContext is EntryViewModel vm && new[] { vm.Gallery.Count, vm.Personal.Count, MyArtCount(vm) }.Count(n => n > 0) > 1; // v1.54 two or more of the three
 
     /// <summary>LB / RB glyphs beside My screenshots / VNDB: Gallery View, controller prompts, and only when both have pictures.</summary>
     private void UpdateTvShotTabGlyphs()
@@ -72,36 +72,6 @@ public partial class MainWindow
         TvShotTabVndbRb.Content = on ? PadGlyph("RB", 0.8) : null;
         TvShotTabMineLb.Visibility = TvShotTabMineLb.Content is null ? Visibility.Collapsed : Visibility.Visible;
         TvShotTabVndbRb.Visibility = TvShotTabVndbRb.Content is null ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    /// <summary>
-    /// Gallery View Details: LB selects My screenshots and RB selects VNDB (each returns to its own last picture); focus stays in
-    /// Details (on the same kind of control: a thumbnail → the source's current thumbnail, a source tab → the selected tab).
-    /// With one source, it stays selected and the bumpers do nothing here. Legacy View keeps LB / RB as tab switches (false).
-    /// </summary>
-    private bool TvGallerySourceKey(NavCommand cmd)
-    {
-        if (!_tvGallery) return false;
-        string key = cmd == NavCommand.PrevTab ? "LB" : "RB";
-        if (_tvReadMore) { Log.Info($"TV Gallery: {key} ignored (full synopsis open)"); return true; }
-        if (!TvBothShotSources) { Log.Info($"TV Gallery: {key} ignored (one screenshot source: {(_tvShotSource == ShotSource.Mine ? "My screenshots" : "VNDB")} stays)"); return true; }
-        var src = cmd == NavCommand.PrevTab ? ShotSource.Mine : ShotSource.Vndb;
-        if (src == _tvShotSource) { Log.Info($"TV Gallery: {key} → source already {(src == ShotSource.Mine ? "My screenshots" : "VNDB")}"); return true; }
-        var f = PadNavigator.FocusOf(this) as FrameworkElement;
-        bool inStrip = f is { DataContext: TvShot } && TvDetailsShots.IsAncestorOf(f);
-        bool onTab = ReferenceEquals(f, TvShotTabMine) || ReferenceEquals(f, TvShotTabVndb);
-        var tab = src == ShotSource.Mine ? TvShotTabMine : TvShotTabVndb;
-        tab.IsChecked = true; // TvShotTab_Checked loads the source at its remembered picture
-        Cue(UiCue.Navigate, "screenshot source");
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (!TvDetailsOpen) return;
-            if (inStrip && !FocusTvFrame(_galIndex < 0 ? 0 : _galIndex)) PadNavigator.SetFocus(tab);
-            else if (onTab) PadNavigator.SetFocus(tab);
-            Log.Info($"TV Gallery: {key} → {(src == ShotSource.Mine ? "My screenshots" : "VNDB")} at {(_galIndex < 0 ? "none" : $"{_galIndex + 1} / {_tvFrames.Count}")}; focus {PadNavigator.DescribeFocus(this)}");
-            QueueTvHints();
-        }, DispatcherPriority.Loaded);
-        return true;
     }
 
     // ---------- v1.33 Discover: opaque posters and the focused suggestion's own backdrop ----------
@@ -153,12 +123,13 @@ public partial class MainWindow
         if (!TvDiscoverPage.IsVisible) return false;
         var r = DiscoverArtRow;
         _dArtId = r?.Result.Vn.Id;
+        ApplyTvDim(); // v1.53 (Discover's blurred cover below keeps its own stronger dim: it is a colour field, not a wallpaper)
+        // v1.56 no suggestion of its own (nothing found yet, or back from My Profile): the last title's wallpaper stays, with its
+        // framing. Before, this dropped to a flat neutral field that also stayed after the profile round trip.
+        if (r is null) { if (!RestoreLastTitleArt("Discover, no suggestion selected")) ShowShelfFallbackArt(v, "Discover, no suggestion selected"); return true; } // v1.58 never a blank field
         // Drop the previous picture now (a short fade), so nothing from another title lingers.
         foreach (var layer in new[] { TvArtA, TvArtB }) FadeArt(layer, 0, 160);
-        TvArtFootScrim.Opacity = 0.75;
-        TvArtDim.SetResourceReference(Border.BackgroundProperty, "T_8C150F11");
         SetDiscoverGradient(null);
-        if (r is null) { Log.Info("TV Discover backdrop: no suggestion selected → neutral dark"); return true; }
         string id = r.Result.Vn.Id, title = r.Title;
         var shots = S.Screenshots;
         string? coverUrl = r.CoverUrl;
@@ -171,7 +142,7 @@ public partial class MainWindow
         }).ContinueWith(t =>
         {
             if (v != _tvArtVersion || !_tv || !TvDiscoverPage.IsVisible) return; // another title by now: dropped
-            if (!t.IsCompletedSuccessfully || t.Result.Soft is not { } soft) { Log.Info($"TV Discover backdrop: '{title}' ({id}) → neutral dark (no cover)"); return; }
+            if (!t.IsCompletedSuccessfully || t.Result.Soft is not { } soft) { RestoreLastTitleArt($"Discover, '{title}' ({id}) has no cover"); return; } // v1.56
             var brush = new ImageBrush(soft) { Stretch = Stretch.UniformToFill }; brush.Freeze();
             TvArtGradient.Background = brush;
             // A strong dim (stronger again for a light cover) keeps posters, titles and reasons readable.
@@ -180,6 +151,20 @@ public partial class MainWindow
             Log.Info($"TV Discover backdrop: '{title}' ({id}) → its own cover, blurred (brightness {t.Result.Lum:0.00}, dim {a * 100 / 255}%)");
         }, TaskScheduler.FromCurrentSynchronizationContext());
         return true;
+    }
+
+    /// <summary>v1.56 the fallback for a page without a title of its own: the wallpaper shown last (its layer, framing, palette and
+    /// the normal dimming) comes back; any title selected later replaces it through <see cref="UpdateTvArt"/>.</summary>
+    private bool RestoreLastTitleArt(string why)
+    {
+        var shown = _tvArtFrontA ? TvArtA : TvArtB; // after UpdateTvArt's flip, the "front" layer is the one showing
+        var other = _tvArtFrontA ? TvArtB : TvArtA;
+        if (_tvArtLastGradient is { } g) TvArtGradient.Background = g;
+        ApplyTvDim();
+        if (shown.Source is null && other.Source is not null) (shown, other) = (other, shown);
+        if (shown.Source is not null) { FadeArt(shown, 1, 160); FadeArt(other, 0, 160); }
+        Log.Info($"TV backdrop: {why} → keeps the last title wallpaper{(shown.Source is null ? " (none shown yet: its colours)" : "")}");
+        return shown.Source is not null;
     }
 
     private static double Luminance(BitmapSource b)

@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using VNLibrary.Core.Models;
@@ -30,7 +30,7 @@ public sealed class CarouselCaption : Border
         VerticalAlignment = VerticalAlignment.Top;
         CornerRadius = new CornerRadius(20);
         Padding = new Thickness(34, 12, 34, 14);
-        Background = new SolidColorBrush(Color.FromArgb(0x9E, 0x0B, 0x08, 0x09));
+        SetResourceReference(BackgroundProperty, "TvCaptionBrush"); // v1.53 tinted from the title, stronger with Dim wallpapers off
         MaxWidth = 1240;
         IsHitTestVisible = false;
         _title = new TextBlock

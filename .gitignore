@@ -1,16 +1,33 @@
-# Build output and caches
+# build output
 bin/
 obj/
-.vs/
-TestResults/
 publish/
+TestResults/
 *.user
-# Local-only material (never back up)
-_work/*/p-*/
-_work/*/prof-*/
-_work/*/shots/
+.vs/
+*.binlog
+
+# Python
+__pycache__/
+*.pyc
+
+# local work, backups and test runs (never published)
+_work/
 _src-backups/
 _v1-data-backup/
-docs/screenshots/
+_release/
+
+# personal data and secrets: VN Library keeps these in %LOCALAPPDATA%\VNLibrary, never in the source tree
+*.key
+.env
+.env.*
+phone-inbox.json
+config.json
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 *.lnk
-*.log
+VNLibrary.defaults.json
+
+# agent notes with machine-specific paths
+CLAUDE.md

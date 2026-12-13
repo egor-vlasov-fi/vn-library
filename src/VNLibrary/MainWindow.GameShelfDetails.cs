@@ -34,13 +34,16 @@ public partial class MainWindow
         public GameHit? Hit;
         public Guid? EntryId;
         public GsCard? Card;
+        /// <summary>v1.49 opened from Series: what it is ("Remake of Silent Hill 2 (2001)").</summary>
+        public string? Relation;
     }
 
     private Grid? _gdRoot, _gdBigHost, _gdPage, _gdCols, _gdBackHost, _gdReadHost;
     private Border? _gdPosterFrame, _gdBackFill, _gdBoxFill, _gdBigFill, _gdBox;
+    private Controls.FramedImage? _gdWallpaper;
     private Image? _gdCover, _gdGlow, _gdBig, _gdBackImg, _gdBoxImg;
     private TextBlock? _gdTitle, _gdSub, _gdSource, _gdText, _gdLaunch, _gdShotsHead, _gdShotCount, _gdShotsNote, _gdBigCount, _gdReadText;
-    private StackPanel? _gdActions, _gdShots;
+    private Panel? _gdActions; private StackPanel? _gdShots; // v1.50 the actions wrap in one row
     private ScrollViewer? _gdShotScroll, _gdReadScroll;
     private Button? _gdIgdb, _gdBoxButton, _gdBigPrev, _gdBigNext;
     private ScrollViewer? _gdTextScroll;
@@ -51,6 +54,11 @@ public partial class MainWindow
     private int _gdVer, _gdShotIdx = -1, _gdBackVer;
     private string? _gdFocusKey;
     private List<string> _gdShotFiles = new();
+    /// <summary>v1.54 the gallery tab shown (Vndb = the official screenshots) and its tab row; My Artwork items when that tab is shown.</summary>
+    private ShotSource? _gdSrc;
+    private bool _gdSrcChosen;
+    private StackPanel? _gdTabs;
+    private List<MyArtworkItem> _gdArtItems = new();
     private string? _gdBackFor;
 
     private bool GsDetailsOpen => _gdRoot is { Visibility: Visibility.Visible };
@@ -63,7 +71,7 @@ public partial class MainWindow
         if (_gdRoot is not null) return;
         var host = (Grid)TvDdPage.Parent;
         _gdRoot = new Grid { Visibility = Visibility.Collapsed };
-        Grid.SetRowSpan(_gdRoot, 2);
+        Grid.SetRowSpan(_gdRoot, 3);
         AutomationProperties.SetName(_gdRoot, "Game Details");
         _gdRoot.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x08, 0x09)) });
         // the backdrop: neutral glow (no art), or wide art / a screenshot with its edge colours around it
@@ -75,6 +83,8 @@ public partial class MainWindow
         _gdBackImg = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(_gdBackImg, BitmapScalingMode.HighQuality);
         _gdBackHost.Children.Add(_gdBackFill); _gdBackHost.Children.Add(_gdBackImg);
+        _gdWallpaper = new Controls.FramedImage { ForceFit = ArtFit.Fill, MaxUpscale = 0, Visibility = Visibility.Collapsed }; // v1.51 fills, as the scene and the preview
+        _gdBackHost.Children.Add(_gdWallpaper);
         _gdRoot.Children.Add(_gdBackHost);
         // shades: the left (text) side darkest, a lighter veil on the right, the top and the footer darkened
         _gdRoot.Children.Add(new Border { IsHitTestVisible = false, Background = new LinearGradientBrush(new GradientStopCollection
@@ -86,7 +96,7 @@ public partial class MainWindow
             new(Color.FromArgb(0x99, 0x0B, 0x08, 0x09), 0), new(Color.FromArgb(0x00, 0x0B, 0x08, 0x09), 0.18), new(Color.FromArgb(0x00, 0x0B, 0x08, 0x09), 0.72), new(Color.FromArgb(0xE6, 0x0B, 0x08, 0x09), 1),
         }, new Point(0, 0), new Point(0, 1)) });
 
-        _gdPage = new Grid { Margin = new Thickness(64, 34, 64, 104) };
+        _gdPage = new Grid { Margin = new Thickness(64, 34, 64, 198) };
         _gdPage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _gdPage.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var crumbRow = new Grid { Margin = new Thickness(0, 0, 0, 22) };
@@ -111,9 +121,12 @@ public partial class MainWindow
 
         // ---- left: poster + facts, then the actions ----
         var left = new Grid();
+        // v1.50 header (a larger poster beside the title and facts), the actions in one row under it, then the description across the
+        // whole left column down to the source line: as many whole lines as fit, Read more only when that isn't all of it
         left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _gdCols.Children.Add(left);
         var top = new Grid();
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -133,16 +146,20 @@ public partial class MainWindow
         _gdSub.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
         _gdLaunch = new TextBlock { FontSize = 21, Margin = new Thickness(2, 6, 0, 0), TextWrapping = TextWrapping.Wrap, MaxHeight = 56, TextTrimming = TextTrimming.CharacterEllipsis };
         _gdLaunch.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
-        _gdTextScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false, Margin = new Thickness(2, 18, 0, 0), MaxHeight = 160 };
+        _gdTextScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(2, 6, 0, 0), VerticalAlignment = VerticalAlignment.Top };
         _gdText = new TextBlock { FontSize = 23, TextWrapping = TextWrapping.Wrap, LineHeight = 33, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, TextTrimming = TextTrimming.WordEllipsis };
         _gdText.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
         _gdTextScroll.Content = _gdText;
-        head.Children.Add(_gdTitle); head.Children.Add(_gdSub); head.Children.Add(_gdLaunch); head.Children.Add(_gdTextScroll);
-        _gdSource = new TextBlock { FontSize = 17, Margin = new Thickness(2, 18, 0, 0), TextWrapping = TextWrapping.Wrap, MaxHeight = 48, TextTrimming = TextTrimming.WordEllipsis };
+        head.Children.Add(_gdTitle); head.Children.Add(_gdSub); head.Children.Add(_gdLaunch);
+        _gdDescHost = new Border { Margin = new Thickness(0, 4, 0, 0) };
+        _gdDescHost.Child = _gdTextScroll;
+        _gdDescHost.SizeChanged += (_, _) => FitGdDescription();
+        Grid.SetRow(_gdDescHost, 2); left.Children.Add(_gdDescHost);
+        _gdSource = new TextBlock { FontSize = 17, Margin = new Thickness(2, 12, 0, 0), TextWrapping = TextWrapping.Wrap, MaxHeight = 48, TextTrimming = TextTrimming.WordEllipsis };
         _gdSource.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-        Grid.SetRow(_gdSource, 1); left.Children.Add(_gdSource);
-        _gdActions = new StackPanel { Margin = new Thickness(0, 26, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
-        Grid.SetRow(_gdActions, 2); left.Children.Add(_gdActions);
+        Grid.SetRow(_gdSource, 3); left.Children.Add(_gdSource);
+        _gdActions = new WrapPanel { Margin = new Thickness(0, 22, 0, 4), HorizontalAlignment = HorizontalAlignment.Left, Orientation = Orientation.Horizontal };
+        Grid.SetRow(_gdActions, 1); left.Children.Add(_gdActions);
 
         // ---- right: the screenshots ----
         var right = new Grid();
@@ -156,7 +173,11 @@ public partial class MainWindow
         _gdShotsHead.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
         _gdShotCount = new TextBlock { FontSize = 23, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         _gdShotCount.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
-        shotsHead.Children.Add(_gdShotsHead); shotsHead.Children.Add(_gdShotCount);
+        // v1.54 three tabs (Official screenshots, My screenshots, My Artwork) instead of a heading and a separate My Artwork button
+        _gdShotsHead.Visibility = Visibility.Collapsed;
+        _gdTabs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(-14, 0, 0, 0) };
+        AutomationProperties.SetName(_gdTabs, "Game details gallery tabs");
+        shotsHead.Children.Add(_gdShotsHead); shotsHead.Children.Add(_gdTabs); shotsHead.Children.Add(_gdShotCount);
         right.Children.Add(shotsHead);
         // the large screenshot: the whole frame (its own aspect ratio), the box around it filled with the frame's edge colours
         _gdBox = new Border { CornerRadius = new CornerRadius(14), ClipToBounds = true, BorderThickness = new Thickness(1.5), Background = new SolidColorBrush(Color.FromArgb(0x66, 0x0B, 0x08, 0x09)) };
@@ -236,10 +257,10 @@ public partial class MainWindow
         if (_gdCols is null || _gdBox is null || _gdShots is null) return;
         double layoutH = _gdRoot!.ActualHeight > 0 ? _gdRoot.ActualHeight : 1080;
         bool compact = layoutH < 1000;
-        _gdPosterFrame!.Width = compact ? 176 : 226; _gdPosterFrame.Height = compact ? 260 : 334;
+        _gdPosterFrame!.Width = compact ? 236 : 300; _gdPosterFrame.Height = compact ? 354 : 450; // v1.50 (was 176×260 / 226×334)
         _gdTitle!.FontSize = compact ? 44 : 54; _gdTitle.LineHeight = compact ? 50 : 60;
         _gdTextScroll!.MaxHeight = double.PositiveInfinity;
-        _gdText!.MaxHeight = compact ? 132 : 165; // whole lines, ending in … (Read more has the rest)
+        FitGdDescription(); // v1.50 whole lines in the room below the header
         double colW = _gdCols.ColumnDefinitions[2].ActualWidth;
         if (colW <= 0) return;
         double thumbW = Math.Floor((colW - 4 * GdThumbGap) / 5), thumbH = Math.Round(thumbW * 9 / 16);
@@ -248,8 +269,7 @@ public partial class MainWindow
         if (boxH > room && room > 160) { boxH = room; boxW = Math.Round(boxH * 16 / 9); }
         _gdBoxButton!.Width = boxW; _gdBoxButton.Height = boxH;
         foreach (var b in _gdShots.Children.OfType<Button>()) { b.Width = thumbW; b.Height = thumbH; b.Margin = new Thickness(0, 0, GdThumbGap, 0); }
-        double actionW = Math.Min(480, _gdCols.ColumnDefinitions[0].ActualWidth);
-        foreach (var b in _gdActions!.Children.OfType<Button>()) { b.Width = actionW; if (b.Content is FrameworkElement fe) fe.Width = Math.Max(100, actionW - 60); }
+        foreach (var b in _gdActions!.Children.OfType<Button>()) { b.Width = double.NaN; b.MinWidth = b.Tag is "gda-play" or "gda-link" or "gda-install" or "gda-save" ? 250 : 0; if (b.Content is FrameworkElement fe) fe.Width = double.NaN; }
     }
 
     // ---------- open / close ----------
@@ -268,6 +288,7 @@ public partial class MainWindow
         if (!wasOpen) _gdAnchor = from;
         _gdFocusKey = null;
         _gdShotIdx = -1;
+        _gdSrc = null; _gdSrcChosen = false; // v1.54 a new title picks its first tab with pictures
         _gdRoot!.Visibility = Visibility.Visible;
         CloseGdBig(null); CloseGdRead(null);
         RenderGsDetails();
@@ -275,13 +296,18 @@ public partial class MainWindow
         CueAction(UiCue.Confirm, "Game Details opened", () => { });
         Log.Info($"Game Details: {s.Id ?? "(no catalog id)"} {(s.EntryId is Guid g ? $"entry {g} " : "")}'{GdTitle()}' ({how})");
         _ = FillGsDetailsAsync(++_gdVer);
+        if (GdEntry() is { } entry && entry.Model.SteamOwnershipLinked) _ = UpdateLinkedSteamInstallAsync(entry, s);
+        _ = ResolveGdIgdbAsync(_gdVer); // v1.49 Series (v1.50 also for Steam cards: their IGDB game first)
     }
 
     private void CloseGsDetails(string how, bool refocus = true)
     {
         if (!GsDetailsOpen) return;
+        EndGdSeries(); // v1.49 Series and the member opened from it close with the page
+        MinCoverLeaving("Game Details"); // v1.58.1
         _gdRoot!.Visibility = Visibility.Collapsed;
-        _gdGlow!.Source = null; _gdCover!.Source = null; _gdShots!.Children.Clear(); _gdBackImg!.Source = null; _gdBoxImg!.Source = null; _gdBackFor = null;
+        MinCoverClosed("Game Details"); // v1.58.1 Minimal is whole before the next frame
+        _gdGlow!.Source = null; _gdCover!.Source = null; _gdShots!.Children.Clear(); _gdBackImg!.Source = null; _gdWallpaper!.Source = null; _gdBoxImg!.Source = null; _gdBackFor = null;
         _gdBackHost!.Opacity = 0;
         ++_gdVer; ++_gdBackVer;
         Log.Info($"Game Details closed ({how})");
@@ -292,6 +318,7 @@ public partial class MainWindow
         if (back is not null) { back(); QueueTvHints(); return; }
         Dispatcher.BeginInvoke(() =>
         {
+            if (MinRestoreDetailsFocus($"Game Details closed ({how})")) return; // v1.58.1
             if (GsPageShown) { RebuildGsKeepFocus(); return; }
             if (anchor is { IsVisible: true }) { PadNavigator.SetFocus(anchor); QueueTvHints(); return; }
             EnsureTvFocus();
@@ -321,11 +348,11 @@ public partial class MainWindow
         var parts = new List<string>();
         if (entry is not null)
         {
-            var view = SteamViewGame(entry.Id);
             if (entry.Model.Source == EntrySource.Steam)
-                parts.Add(view is { Installed: false } ? "In your Steam library · not installed" : "Steam · installed");
+                parts.Add(SteamNeedsInstall(entry) ? "Owned on Steam · not installed" : "Steam · installed");
+            else if (HasNoLaunch(entry.Model)) parts.Add("In Library · no executable linked"); // v1.50
             else parts.Add("In Game Shelf · local copy");
-            if (view is not null) parts.Add($"shown by Steam games: {SteamShelfModeName}");
+            if (SteamViewGame(entry.Id) is not null) parts.Add($"shown by Steam games: {SteamShelfModeName}");
             if (entry.Model.PlayTimeSeconds is long sec and > 59) parts.Add(sec >= 3600 ? $"played {sec / 3600.0:0.#} h" : $"played {sec / 60} min");
         }
         if (want is not null) parts.Insert(0, entry is null ? "On Want to play" : "On Want to play");
@@ -350,20 +377,27 @@ public partial class MainWindow
         if (info?.Platforms is { Count: > 0 } plats) sub.Add(plats.Contains("PC") ? "PC" + (plats.Count > 1 ? $" + {plats.Count - 1} more" : "") : string.Join(", ", plats.Take(3)));
         if (sub.Count < 2 && (info?.Kind ?? want?.Note ?? _gd.Hit?.Note) is { Length: > 0 } kind && !(year is int yy && kind.StartsWith(yy.ToString()))) sub.Add(kind);
         if (entry is not null && !EditionLabels.IsGeneric(entry.Edition) && !(year is int ye && entry.Edition == ye.ToString())) sub.Insert(0, entry.Edition);
+        if (_gd.Relation is { Length: > 0 } rel) sub.Insert(year is null ? 0 : 1, rel); // v1.49 from Series: "Remake of Silent Hill 2 (2001)"
         _gdSub!.Text = string.Join("  ·  ", sub);
         _gdLaunch!.Text = GdStatusLine(entry, want);
         _gdSource!.Text = id is null ? "Not matched to the catalog yet: More actions › Match to catalog finds its details."
             : GameIds.IsManual(id) ? "Details entered by you."
             : $"Details from {GameIds.SourceName(id)}{(info is not null ? $", saved on this PC {info.FetchedUtc.ToLocalTime():d MMM yyyy}" : "")}."
               + (meta is not null && (meta.CoverManual || meta.DescriptionManual || meta.TitleManual) ? " Your own " + string.Join(", ", new[] { meta.TitleManual ? "title" : null, meta.DescriptionManual ? "description" : null, meta.CoverManual ? "cover" : null }.OfType<string>()) + " stays." : "")
-              + (entry is not null && entry.Model.Source == EntrySource.Local ? $" Launch: {entry.Model.ExePath}" : "");
+              + (entry is not null && entry.Model.Source == EntrySource.Local ? (HasNoLaunch(entry.Model) ? " Launch: no executable linked yet." : $" Launch: {entry.Model.ExePath}") : "");
         var desc = GdDescription(entry, info, id);
         _gdText!.Text = desc;
         _gdReadText!.Text = desc;
         _gdTextScroll!.ScrollToVerticalOffset(0);
         _gdIgdb!.Visibility = info?.SourceUrl is not null ? Visibility.Visible : Visibility.Collapsed;
         // cover: the library game's own, else the cached catalog cover, else the poster's
-        if (entry?.Model.EffectiveCoverFile is { } ecf) { if (entry.Cover is { } ec) SetGdCover(ec); LoadGdPicture(ecf, 700, bmp => { if (bmp is not null) SetGdCover(bmp); }); } // the file itself: a new cover may still be decoding in the view model
+        if (entry?.Model.CoverFraming is { } gcf && entry.Model.CoverFile is { } gcfile) // v1.53 the framed poster, as on the card
+        {
+            if (entry.Cover is { } ec0) SetGdCover(ec0);
+            var gp = S.Paths.ResolveArt(gcfile);
+            _ = Task.Run(() => Art.LoadPosterCrop(gp, gcf, 700)).ContinueWith(t => { if (t.Result is { } b && GdEntry() == entry) SetGdCover(b); }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+        else if (entry?.Model.EffectiveCoverFile is { } ecf) { if (entry.Cover is { } ec) SetGdCover(ec); LoadGdPicture(ecf, 700, bmp => { if (bmp is not null) SetGdCover(bmp); }); } // the file itself: a new cover may still be decoding in the view model
         else if (_gd.Card?.Cover is { } cc && info?.CoverFile is null) SetGdCover(cc);
         else LoadGdPicture(info?.CoverFile ?? want?.CoverFile ?? (id is not null ? CachedCoverFile(id) : null), 700, bmp => SetGdCover(bmp));
         BuildGdActions(entry, id, want);
@@ -386,6 +420,32 @@ public partial class MainWindow
         var probe = new TextBlock { Text = _gdText.Text, FontSize = _gdText.FontSize, LineHeight = _gdText.LineHeight, LineStackingStrategy = _gdText.LineStackingStrategy, TextWrapping = TextWrapping.Wrap, FontFamily = _gdText.FontFamily };
         probe.Measure(new Size(_gdText.ActualWidth, double.PositiveInfinity));
         return probe.DesiredSize.Height > _gdText.MaxHeight + 1;
+    }
+
+    private Border? _gdDescHost;
+
+    /// <summary>v1.50 the nearest action on the wrapped line above (-1) or below (+1), if the row wraps.</summary>
+    private Button? GdActionLine(List<Button> actions, Button from, int dir)
+    {
+        if (_gdActions is null) return null;
+        Point P(Button b) => b.TranslatePoint(new Point(b.ActualWidth / 2, b.ActualHeight / 2), _gdActions);
+        var p = P(from);
+        return actions.Where(b => !ReferenceEquals(b, from) && Math.Sign(P(b).Y - p.Y) == dir && Math.Abs(P(b).Y - p.Y) > 10)
+            .OrderBy(b => Math.Abs(P(b).Y - p.Y)).ThenBy(b => Math.Abs(P(b).X - p.X)).FirstOrDefault();
+    }
+
+    /// <summary>v1.50 the description gets every whole line that fits under the header and actions (at least two); Read more follows.</summary>
+    private void FitGdDescription()
+    {
+        if (_gdDescHost is null || _gdText is null || _gdDescHost.ActualHeight <= 0) return;
+        double lh = _gdText.LineHeight > 0 ? _gdText.LineHeight : 33;
+        double room = _gdDescHost.ActualHeight - 6;
+        _gdText.MaxHeight = Math.Max(2, Math.Floor(room / lh)) * lh;
+        if (_gdActions?.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "gda-read") is { } rb)
+        {
+            var want = GdDescriptionCut() ? Visibility.Visible : Visibility.Collapsed;
+            if (rb.Visibility != want) { if (want == Visibility.Collapsed && rb.IsKeyboardFocusWithin) FocusGdAction("gda-more"); rb.Visibility = want; }
+        }
     }
 
     private void SetGdCover(ImageSource? bmp)
@@ -415,14 +475,24 @@ public partial class MainWindow
         if (entry is not null)
         {
             if (entry.Model.Source == EntrySource.Steam && entry.Model.SteamAppId is int app)
-                return SteamViewGame(entry.Id) is { Installed: false }
+                return SteamNeedsInstall(entry)
                     ? ("Install in Steam", MenuGlyphs.Open, "install", () => InstallInSteam(app, entry.Title, "Game Details"))
                     : ("Play through Steam", MenuGlyphs.Play, "play", () => Launch(entry, "Game Details"));
+            if (HasNoLaunch(entry.Model)) return ("Link a copy…", MenuGlyphs.LinkLocal, "link", () => OpenGsLinkCopy(entry, "Game Details"));
             return ("Play", MenuGlyphs.Play, "play", () => Launch(entry, "Game Details"));
         }
         if (id is null) return null;
         if (want is null) return ("Save to Want to play", MenuGlyphs.Save, "save", () => { SaveWantGame(_gd?.Hit, _gdInfo, "Game Details"); RenderGsDetails(); });
-        return ("Link a local copy…", MenuGlyphs.LinkLocal, "link", () => _ = GsLinkExecutable(id, _gd?.Hit, "Game Details"));
+        return ("Add to Library", MenuGlyphs.Save, "addlib", () => _ = AddGdToLibrary(id));
+    }
+
+    private async Task AddGdToLibrary(string id)
+    {
+        var subject = _gd;
+        if (await AddWantToLibrary(id, "Game Details") is not { } entry || !GsDetailsOpen || _gd != subject) return;
+        _gd!.EntryId = entry.Id;
+        RenderGsDetails();
+        FocusGdAction(HasNoLaunch(entry.Model) ? "gda-link" : "gda-play");
     }
 
     private void BuildGdActions(EntryViewModel? entry, string? id, GameWantItem? want)
@@ -431,13 +501,14 @@ public partial class MainWindow
         Button Add(string text, string glyph, string key, Action run, bool primary = false)
         {
             var b = GsBarButton(text, glyph, "gda-" + key, run, primary);
-            b.Margin = new Thickness(0, 0, 0, 18);
+            b.Margin = new Thickness(0, 0, 16, 14);
             b.Height = 66; b.FontSize = 23;
             b.HorizontalAlignment = HorizontalAlignment.Left;
             _gdActions.Children.Add(b);
             return b;
         }
         if (GdPrimary(entry, id, want) is { } p) Add(p.Text, p.Glyph, p.Key, p.Run, primary: true);
+        if (GdSeriesOffered(GdSeriesId()) is { } series) Add($"Series  ·  {series.Games.Count} titles", MenuGlyphs.Series, "series", () => OpenGdSeries("Series button")); // v1.49
         Add("Read more", "", "read", () => OpenGdRead("Read more"));
         if (entry is not null || id is not null) Add("More actions", "", "more", () => OpenGdMoreSheet("More actions"));
         Dispatcher.BeginInvoke(() =>
@@ -453,10 +524,13 @@ public partial class MainWindow
     private void OpenGdMoreSheet(string how, string? focusKey = null)
     {
         var entry = GdEntry();
+        if (entry is not null) RequestSteamCover(entry);
         var id = GdId();
         var want = GameWant(id);
         var anchor = _gdActions!.Children.OfType<FrameworkElement>().FirstOrDefault(x => x.Tag is "gda-more") ?? (FrameworkElement)_gdActions;
         var primary = GdPrimary(entry, id, want)?.Key;
+        // v1.54 a saved card: the same Game menu as X on its poster (plus this page's catalog actions)
+        if (entry is not null && SteamViewGame(entry.Id) is null && _tv) { OpenGameMenu(entry, anchor, "gda-more", null, focusKey, fromGsDetails: true); return; }
         var rows = new List<SheetRow>();
         void Row(string label, string glyph, string key, Action run, string? note = null, bool opens = false) =>
             rows.Add(new SheetRow(null, false, label, false, label, run) { Glyph = glyph, Key = key, Note = note, Opens = opens });
@@ -473,10 +547,18 @@ public partial class MainWindow
             }
             Row(id is null ? "Match to catalog…" : "Change catalog match…", MenuGlyphs.Search, "match", () => StartGsMatch(entry, "Game Details"), "Details, cover, screenshots");
             if (id is not null && !GameIds.IsManual(id)) Row("Refresh details", "", "refresh", () => _ = RefreshGd(id));
+            if (view is null && entry.Model.SteamAppId is int) Row("Refresh artwork", "", "refreshart", () => { _ = RefreshGameArtwork(entry, "More actions"); Back(); }, "Steam cover, hero and screenshots again; your choices stay"); // v1.53
             if (view is null)
             {
                 Row("Game settings…", "", "settings", () => EditGame(entry, EditSection.Details, () => { if (GsDetailsOpen) RenderGsDetails(); }), "Launch, title, description");
                 Row("Artwork…", MenuGlyphs.Picture, "art", () => EditGame(entry, EditSection.Artwork, () => { if (GsDetailsOpen) RenderGsDetails(); }), "Cover, background, framing");
+                Row("Find a background…", MenuGlyphs.Search, "findbg", () => OpenBgFind(entry, anchor, Back), "Wallhaven, SteamGridDB, Wallpaper Abyss", opens: true); // v1.50
+                if (!string.IsNullOrEmpty(entry.Model.BackgroundFile))
+                    Row("Use automatic background", "", "autobg", () => { ResetBgToAutomatic(entry); Back(); }, "Removes the custom background"); // v1.52
+                Row("Wallpaper rotation…", "", "rotation", () => OpenRotationSheet(entry, anchor, () => OpenGdMoreSheet("back from Wallpaper rotation", "rotation")), S.Rotations.SetOf(entry.Id) is { } rs ? $"Plays “{rs.Name}”" : "Named sets of wallpapers", opens: true); // v1.52
+                Row("Find a poster…", "", "findposter", () => OpenPosterFind(entry, anchor, Back), "Steam, IGDB, SteamGridDB, fan art, a file", opens: true); // v1.53
+                Row("My Artwork…", "\uE8B9", "myart", () => OpenMyArtwork(entry, anchor, () => OpenGdMoreSheet("back from My Artwork", "myart")), MyArtCount(entry) is var mc && mc > 0 ? $"{mc} kept" : "Pictures you keep for this game", opens: true); // v1.53
+                if (CurrentBackgroundOf(entry) is { } cbg) Row("Save current background to My Artwork", MenuGlyphs.Save, "savecur", () => SaveCurrentBackgroundToMyArtwork(entry, () => OpenGdMoreSheet("back from Save current background", "savecur")), $"Keeps {cbg.What}"); // v1.53
             }
             else
             {
@@ -492,6 +574,7 @@ public partial class MainWindow
         else if (id is not null)
         {
             if (primary != "link") Row("Link a local copy…", MenuGlyphs.LinkLocal, "link", () => _ = GsLinkExecutable(id, _gd?.Hit, "Game Details"), "Choose its executable");
+            if (primary != "addlib") Row("Add to Library", MenuGlyphs.Save, "addlib", () => _ = AddGdToLibrary(id), "No executable needed");
             if (GameVms.Count > 0) Row("Link a game in your library…", "", "linkentry", () => OpenGdLinkEntrySheet(id), "No new card");
             if (SteamAppFor(id) is int app && primary != "install") Row("Install in Steam", MenuGlyphs.Open, "install", () => InstallInSteam(app, GdTitle(), "More actions"), $"Steam app {app}");
             if (want is not null) Row("Remove from Want to play", MenuGlyphs.Remove, "want", Then(() => RemoveWantGame(want.Id, "Game Details")));
@@ -574,9 +657,18 @@ public partial class MainWindow
     private void BuildGdShots(GameInfo? info)
     {
         _gdShots!.Children.Clear();
-        _gdShotFiles = info?.Shots.Select(s => s.File).OfType<string>().Where(f => S.Paths.ResolveArt(f) is { } p && File.Exists(p)).ToList() ?? new();
+        var official = info?.Shots.Select(s => s.File).OfType<string>().Where(f => S.Paths.ResolveArt(f) is { } p && File.Exists(p)).ToList() ?? new();
+        var ge = GdEntry();
+        bool saved = ge is not null && SteamViewGame(ge.Id) is null;
+        var mine = ge?.Personal.Select(p => p.Path).Where(File.Exists).ToList() ?? new();
+        var artItems = saved ? MyArt.For(ArtOwner(ge!)).Where(a => S.Paths.ResolveArt(a.File) is { } ap && File.Exists(ap)).ToList() : new();
+        // the first tab with pictures until the user picks one (the catalog's screenshots may still be loading on the first render)
+        if (!_gdSrcChosen || _gdSrc is null) _gdSrc = official.Count > 0 || _gdInfo is null && GdId() is not null ? ShotSource.Vndb : mine.Count > 0 ? ShotSource.Mine : artItems.Count > 0 ? ShotSource.Art : ShotSource.Vndb;
+        if (_gdSrc == ShotSource.Art && !saved) _gdSrc = ShotSource.Vndb;
+        _gdArtItems = _gdSrc == ShotSource.Art ? artItems : new();
+        _gdShotFiles = _gdSrc switch { ShotSource.Mine => mine, ShotSource.Art => artItems.Select(a => S.Paths.ResolveArt(a.File)!).ToList(), _ => official };
+        BuildGdTabs(official.Count, ge is null ? -1 : mine.Count, saved ? artItems.Count : -1, info is null ? "Official" : GameIds.SourceName(info.Id));
         int n = _gdShotFiles.Count;
-        _gdShotsHead!.Text = info is null ? "Screenshots" : $"{GameIds.SourceName(info.Id)} screenshots";
         for (int i = 0; i < n; i++)
         {
             int idx = i;
@@ -585,14 +677,14 @@ public partial class MainWindow
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
             var face = new Border { CornerRadius = new CornerRadius(8), ClipToBounds = true, Background = DiscoverFaceBrush, Child = new Grid { Children = { fill, img } } };
             var b = new Button { Style = (Style)FindResource("TvRailCard"), Tag = "gdshot", Width = 200, Height = 112, Margin = new Thickness(0, 0, GdThumbGap, 0), Content = face, DataContext = idx };
-            AutomationProperties.SetName(b, $"Screenshot {i + 1} of {n}");
-            // the mouse: a click picks it, a second click opens it; the controller: focus picks it, A opens it
-            b.Click += (_, _) => { SelectGdShot(idx, focus: true); OpenGdBig(idx, "thumbnail"); };
+            AutomationProperties.SetName(b, _gdSrc == ShotSource.Art ? $"My Artwork {i + 1} of {n}" : _gdSrc == ShotSource.Mine ? $"My screenshot {i + 1} of {n}" : $"Screenshot {i + 1} of {n}");
+            // the mouse: a click picks it, a second click opens it; the controller: focus picks it, A opens it (My Artwork: its actions)
+            b.Click += (_, _) => { SelectGdShot(idx, focus: true); if (_gdSrc == ShotSource.Art) OpenGdArtViewer(idx); else OpenGdBig(idx, "thumbnail"); }; // v1.56 My Artwork: the full-screen viewer
             b.GotFocus += (_, _) => { if (_gdShotIdx != idx) SelectGdShot(idx, focus: false); RevealGdThumb(b); QueueTvHints(); };
             _gdShots.Children.Add(b);
             LoadGdShot(_gdShotFiles[i], 480, (bmp, edges) => { img.Source = bmp; fill.Background = EdgeFill(edges); });
         }
-        if (n > 0) Log.Info($"Game Details: {n} screenshot(s) for {info!.Id} ({info.Shots.Count} listed)");
+        if (n > 0) Log.Info($"Game Details: {ShotSourceName(_gdSrc.Value)}: {n} picture(s){(info is null ? "" : $" for {info.Id} ({info.Shots.Count} listed)")}");
         SelectGdShot(n == 0 ? -1 : Math.Clamp(_gdShotIdx, 0, n - 1), focus: false);
     }
 
@@ -625,7 +717,12 @@ public partial class MainWindow
             _gdShotIdx = -1;
             _gdBoxImg!.Source = null; _gdBoxFill!.Background = null;
             _gdShotCount!.Text = "";
-            _gdShotsNote!.Text = _gdInfo is null ? (GdId() is null ? "No screenshots yet: match the game to the catalog." : "Getting the details…") : "No screenshots saved for this game.";
+            _gdShotsNote!.Text = _gdSrc switch
+            {
+                ShotSource.Mine => "No screenshots of your own yet. Screenshots you take in the game (Steam's F12 or VN Library's capture key) appear here.",
+                ShotSource.Art => "No artwork kept for this game yet. Save a background or a picture you found to My Artwork (Game menu › Artwork) and it appears here.",
+                _ => _gdInfo is null ? (GdId() is null ? "No screenshots yet: match the game to the catalog." : "Getting the details…") : "No screenshots saved for this game.",
+            };
             _gdShotsNote.Visibility = Visibility.Visible;
             return;
         }
@@ -634,12 +731,9 @@ public partial class MainWindow
         AutomationProperties.SetName(_gdShotCount, $"Screenshot {_gdShotIdx + 1} of {n}");
         _gdShotsNote!.Visibility = Visibility.Collapsed;
         var buttons = _gdShots!.Children.OfType<Button>().ToList();
-        for (int i = 0; i < buttons.Count; i++) // the selected thumbnail is outlined in the accent colour (the focus ring is white)
-            if (buttons[i].Content is Border fb)
-            {
-                fb.BorderThickness = new Thickness(i == _gdShotIdx ? 3 : 0);
-                if (i == _gdShotIdx) fb.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
-            }
+        // v1.50 the selected thumbnail is marked by the card's own "selected" outline, which the white focus ring replaces while that
+        // thumbnail has focus: one outline at a time (before, an accent border inside the content stacked with the ring)
+        for (int i = 0; i < buttons.Count; i++) AutomationProperties.SetItemStatus(buttons[i], i == _gdShotIdx ? "selected" : "");
         if (focus && _gdShotIdx < buttons.Count) { PadNavigator.SetFocus(buttons[_gdShotIdx]); RevealGdThumb(buttons[_gdShotIdx]); }
         double scale = VisualTreeHelperDpi() * (_tv ? TvScale.ScaleX : 1);
         int decode = (int)Math.Clamp((_gdBoxButton!.ActualWidth > 0 ? _gdBoxButton.ActualWidth : 1000) * scale, 960, 2560);
@@ -717,7 +811,8 @@ public partial class MainWindow
     {
         if (_gdBackHost is null || _gd is null) return;
         var entry = GdEntry();
-        string? file = entry?.Model.BackgroundFile ?? entry?.Model.BannerFile;
+        bool rotation = entry is not null && !BgPreview.ContainsKey(entry.Id) && RotationShown.TryGetValue(entry.Id, out var rotPick) && File.Exists(rotPick.Path); // v1.52 a set picture
+        string? file = (entry is not null && BgPreview.TryGetValue(entry.Id, out var pv) ? pv : null) ?? (rotation ? RotationShown[entry!.Id].Path : null) ?? entry?.Model.BackgroundFile ?? entry?.Model.BannerFile; // v1.50 a background being previewed first
         string what = file is not null ? "the game's own background" : "a screenshot";
         file ??= _gdShotFiles.FirstOrDefault();
         var path = S.Paths.ResolveArt(file);
@@ -729,20 +824,34 @@ public partial class MainWindow
         }
         if (_gdBackFor == path) return;
         _gdBackFor = path;
+        bool wholeWallpaper = entry is not null && (BgPreview.ContainsKey(entry.Id) || rotation || entry.Model.BackgroundFile is not null); // v1.52 framed ones and set pictures too
+        var framing = entry is null ? null : BgPreview.ContainsKey(entry.Id) ? BgPreviewFraming.GetValueOrDefault(entry.Id) : rotation ? RotationShown[entry.Id].Framing : entry.Model.BackgroundFraming;
         int v = ++_gdBackVer;
         double dpi = VisualTreeHelperDpi();
         double pageW = Math.Max(1280, _gdRoot!.ActualWidth * dpi * (_tv ? TvScale.ScaleX : 1)), pageH = Math.Max(720, _gdRoot.ActualHeight * dpi * (_tv ? TvScale.ScaleY : 1));
         _ = Task.Run(() =>
         {
-            var bmp = Art.LoadUpTo(path, (int)Math.Min(2560, pageW));
+            // v1.50 a screenshot (game UI, text) is a background here: decoded smaller and mildly blurred; the gallery stays sharp
+            var bmp = what == "a screenshot" ? Art.LoadSoft(path, (int)Math.Min(1280, Art.PixelSize(path)?.Width ?? 1280), 2) : Art.LoadUpTo(path, (int)Math.Min(2560, pageW));
             return (bmp, bmp is null ? ((Color, Color, Color, Color)?)null : ArtEdges.All(bmp), native: Art.PixelSize(path));
         }).ContinueWith(t =>
         {
-            if (v != _gdBackVer || !GsDetailsOpen || !t.IsCompletedSuccessfully || t.Result.bmp is not { } bmp) return;
+            if (v != _gdBackVer || _gdBackFor != path || !GsDetailsOpen || !t.IsCompletedSuccessfully || t.Result.bmp is not { } bmp) return;
             var (nw, nh) = t.Result.native is { } px ? (px.Width, px.Height) : (bmp.PixelWidth, bmp.PixelHeight);
             bool covers = GameArtRules.BackdropCovers(nw, nh, pageW, pageH, maxEnlarge: 2.2);
-            _gdBackImg!.Source = bmp;
-            if (covers)
+            _gdWallpaper!.Visibility = wholeWallpaper ? Visibility.Visible : Visibility.Collapsed;
+            _gdWallpaper.ForceFit = framing?.Fit is ArtFit.Fit or ArtFit.Extend ? null : ArtFit.Fill; // v1.52 the saved framing, as in the scene
+            _gdWallpaper.SoftEdges = true;
+            _gdWallpaper.Framing = framing;
+            _gdWallpaper.Source = wholeWallpaper ? bmp : null;
+            _gdBackImg!.Visibility = wholeWallpaper ? Visibility.Collapsed : Visibility.Visible;
+            _gdBackImg.Source = wholeWallpaper ? null : bmp;
+            if (wholeWallpaper)
+            {
+                _gdBackFill!.Background = t.Result.Item2 is { } e ? new LinearGradientBrush(new GradientStopCollection
+                    { new(e.Item3, 0), new(Mid(e.Item1, e.Item2), 0.5), new(e.Item4, 1) }, new Point(0, 0.5), new Point(1, 0.5)) : null;
+            }
+            else if (covers)
             {
                 _gdBackImg.Stretch = Stretch.UniformToFill; _gdBackImg.Width = _gdBackImg.Height = double.NaN; _gdBackImg.OpacityMask = null; _gdBackFill!.Background = null;
             }
@@ -774,7 +883,7 @@ public partial class MainWindow
             catch (InvalidOperationException ex) { Log.Error("Game Shelf: refresh refused", ex); }
         }
         else _vm.SetStatus(info is null ? "The catalog couldn't be reached. The saved details stay." : $"Updated \"{info.Title}\".");
-        if (GsDetailsOpen) RenderGsDetails();
+        if (GsDetailsOpen) { RenderGsDetails(); _ = ResolveGdIgdbAsync(_gdVer, force: true); } // v1.50 the IGDB association is checked again too
     }
 
     private void ChooseWantCover(string id)
@@ -791,6 +900,9 @@ public partial class MainWindow
             foreach (var old in Directory.EnumerateFiles(dir, "cover.*")) File.Delete(old);
             var dest = Path.Combine(dir, "cover" + Path.GetExtension(picked).ToLowerInvariant());
             File.Copy(picked, dest, true);
+            // v1.52 the user's own cover: marked, so a poster tile keeps it (never swapped for a portrait variant)
+            File.WriteAllText(Path.Combine(dir, GsCustomCoverMarker), "chosen by hand");
+            foreach (var pv in Directory.EnumerateFiles(dir, "cover-portrait.*")) File.Delete(pv);
             var rel = Path.GetRelativePath(S.Paths.Root, dest);
             if (GameWant(id) is { } w) w.CoverFile = rel;
             if (S.Games.ReadInfo(id) is { } info) { info.CoverFile = rel; S.Games.WriteInfo(info); _gdInfo = info; }
@@ -874,7 +986,7 @@ public partial class MainWindow
 
     private void FocusGdAction(string? tag)
     {
-        if (!GsDetailsOpen || TvSheetOpen || OskOpen || OwnedWindows.OfType<Window>().Any(w => w.IsVisible)) return;
+        if (!GsDetailsOpen || GdSeriesOpen || TvSheetOpen || OskOpen || OwnedWindows.OfType<Window>().Any(w => w.IsVisible)) return;
         var all = PadNavigator.Collect(_gdRoot!, null).Where(x => x.IsVisible).ToList();
         var target = all.FirstOrDefault(x => x.Tag as string == tag) ?? _gdActions!.Children.OfType<Button>().FirstOrDefault(b => b.IsVisible);
         if (target is null) return;
@@ -884,6 +996,7 @@ public partial class MainWindow
 
     private void HandleGsDetailsPad(NavCommand cmd)
     {
+        if (GdSeriesOpen) { HandleGdSeriesPad(cmd); return; } // v1.49
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inside = f is not null && _gdRoot!.IsAncestorOf(f) && f.IsVisible;
         if (GdBigOpen)
@@ -891,6 +1004,7 @@ public partial class MainWindow
             switch (cmd)
             {
                 case NavCommand.Back or NavCommand.Accept: CloseGdBig(cmd.ToString()); break;
+                case NavCommand.Menu: OpenGdShotActions("X"); break; // v1.53 Set as background / Add to rotation
                 case NavCommand.Left: StepGdBig(-1, "Left"); break;
                 case NavCommand.Right: StepGdBig(1, "Right"); break;
             }
@@ -909,6 +1023,7 @@ public partial class MainWindow
         }
         switch (cmd)
         {
+            case NavCommand.Back when GdInSeriesMember: ReturnToGdSeries("B"); return; // v1.49 a series title → Series, same card
             case NavCommand.Back: CloseGsDetails("B"); return;
             case NavCommand.PrevTab or NavCommand.NextTab:
                 CloseGsDetails("page changed", refocus: false);
@@ -936,8 +1051,21 @@ public partial class MainWindow
             switch (cmd)
             {
                 case NavCommand.Left when i > 0: PadNavigator.SetFocus(thumbs[i - 1]); break;
-                case NavCommand.Left: if (actions.FirstOrDefault() is { } a0) PadNavigator.SetFocus(a0); break;
+                case NavCommand.Left: if (actions.LastOrDefault() is { } a0) PadNavigator.SetFocus(a0); break; // v1.50 the actions are one row: its right end
                 case NavCommand.Right when i < thumbs.Count - 1: PadNavigator.SetFocus(thumbs[i + 1]); break;
+                case NavCommand.Up: FocusGdTab(); break; // v1.54 the gallery tabs
+            }
+        }
+        else if (tag.StartsWith("gdtab-", StringComparison.Ordinal))
+        {
+            var tabs = GdTabButtons();
+            int i = tabs.IndexOf((FrameworkElement)f);
+            switch (cmd)
+            {
+                case NavCommand.Left when i > 0: PadNavigator.SetFocus(tabs[i - 1]); break;
+                case NavCommand.Left: if (actions.LastOrDefault() is { } a1) PadNavigator.SetFocus(a1); break;
+                case NavCommand.Right when i < tabs.Count - 1: PadNavigator.SetFocus(tabs[i + 1]); break;
+                case NavCommand.Down: if (thumbs.ElementAtOrDefault(Math.Max(0, _gdShotIdx)) is { } t0) PadNavigator.SetFocus(t0); else FocusGdAction(null); break;
                 case NavCommand.Up: if (_gdIgdb!.IsVisible) PadNavigator.SetFocus(_gdIgdb); break;
             }
         }
@@ -946,17 +1074,19 @@ public partial class MainWindow
             int i = actions.IndexOf((Button)f);
             switch (cmd)
             {
-                case NavCommand.Up when i > 0: PadNavigator.SetFocus(actions[i - 1]); break;
+                // v1.50 the actions are a row (wrapping onto a second line when long): Left / Right along it, Up / Down between its lines
+                case NavCommand.Left when i > 0: PadNavigator.SetFocus(actions[i - 1]); break;
+                case NavCommand.Right when i >= 0 && i < actions.Count - 1: PadNavigator.SetFocus(actions[i + 1]); break;
+                case NavCommand.Up or NavCommand.Down when GdActionLine(actions, (Button)f, cmd == NavCommand.Up ? -1 : 1) is { } other: PadNavigator.SetFocus(other); break;
                 case NavCommand.Up: if (_gdIgdb!.IsVisible) PadNavigator.SetFocus(_gdIgdb); break;
-                case NavCommand.Down when i >= 0 && i < actions.Count - 1: PadNavigator.SetFocus(actions[i + 1]); break;
-                case NavCommand.Right: if (thumbs.ElementAtOrDefault(Math.Max(0, _gdShotIdx)) is { } t) PadNavigator.SetFocus(t); else if (_gdIgdb!.IsVisible) PadNavigator.SetFocus(_gdIgdb); break;
+                case NavCommand.Right: if (thumbs.ElementAtOrDefault(Math.Max(0, _gdShotIdx)) is { } t) PadNavigator.SetFocus(t); else if (!FocusGdTab() && _gdIgdb!.IsVisible) PadNavigator.SetFocus(_gdIgdb); break;
             }
         }
         else if (tag == "gda-igdb")
         {
             switch (cmd)
             {
-                case NavCommand.Down: if (thumbs.ElementAtOrDefault(Math.Max(0, _gdShotIdx)) is { } t) PadNavigator.SetFocus(t); else FocusGdAction(null); break;
+                case NavCommand.Down: if (!FocusGdTab()) { if (thumbs.ElementAtOrDefault(Math.Max(0, _gdShotIdx)) is { } t) PadNavigator.SetFocus(t); else FocusGdAction(null); } break;
                 case NavCommand.Left: FocusGdAction(null); break;
             }
         }
@@ -974,6 +1104,7 @@ public partial class MainWindow
             case Key.PageDown when GdReadOpen: _gdReadScroll!.ScrollToVerticalOffset(_gdReadScroll.VerticalOffset + 300); return true;
             case Key.PageUp when GdReadOpen: _gdReadScroll!.ScrollToVerticalOffset(Math.Max(0, _gdReadScroll.VerticalOffset - 300)); return true;
             case Key.Left when GdBigOpen: StepGdBig(-1, "Left key"); return true;
+            case Key.B when GdBigOpen: OpenGdShotActions("B key"); return true; // v1.53
             case Key.Right when GdBigOpen: StepGdBig(1, "Right key"); return true;
             case Key.Home when GdBigOpen: StepGdBig(-_gdShotIdx, "Home"); return true;
             case Key.End when GdBigOpen: StepGdBig(_gdShotFiles.Count - 1 - _gdShotIdx, "End"); return true;
@@ -988,14 +1119,21 @@ public partial class MainWindow
         {
             yield return ("", "←", "Previous", () => StepGdBig(-1, "hint"));
             yield return ("", "→", "Next", () => StepGdBig(1, "hint"));
+            if (GdEntry() is not null && SteamViewGame(GdEntry()!.Id) is null) yield return ("X", "B", "Use as background…", () => OpenGdShotActions("hint")); // v1.53
             yield return ("B", "Esc", "Close picture", Cmd(NavCommand.Back));
             yield break;
         }
         if (GdReadOpen) { yield return ("B", "Esc", "Close", Cmd(NavCommand.Back)); yield break; }
+        if (GdSeriesOpen)
+        {
+            yield return ("A", "Enter", "Details", Cmd(NavCommand.Accept));
+            yield return ("B", "Esc", "Back", Cmd(NavCommand.Back));
+            yield break;
+        }
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         yield return ("A", "Enter", f?.Tag is "gdshot" ? "View" : "Choose", Cmd(NavCommand.Accept));
         yield return ("X", "Menu", "More actions", Cmd(NavCommand.Menu));
         yield return ("Y", "I", "Read more", Cmd(NavCommand.Details));
-        yield return ("B", "Esc", _gdBack is not null ? "My Profile" : "Back", Cmd(NavCommand.Back));
+        yield return ("B", "Esc", GdInSeriesMember ? "Series" : _gdBack is not null ? "My Profile" : "Back", Cmd(NavCommand.Back));
     }
 }

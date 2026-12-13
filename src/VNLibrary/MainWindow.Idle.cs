@@ -37,7 +37,7 @@ public partial class MainWindow
     private bool IdleShowing => _idle is { Showing: true };
 
     /// <summary>Verification only (debug-window launches): VNLIBRARY_DEBUG_IDLE_SECONDS stands in for the delay.</summary>
-    private double IdleDelayMinutes => double.TryParse(DebugEnv("VNLIBRARY_DEBUG_IDLE_SECONDS"), out var s) && s > 0 ? s / 60 : S.Settings.TvIdleMinutes;
+    private double IdleDelayMinutes => double.TryParse(DebugEnv("VNLIBRARY_DEBUG_IDLE_SECONDS"), out var s) && s > 0 ? s / 60 : WallpaperViewerOpen ? 1 : S.Settings.TvIdleMinutes; // v1.55 the wallpaper viewer: 60 s
 
     private void InitIdle()
     {
@@ -74,7 +74,9 @@ public partial class MainWindow
     /// <summary>A controller command is about to be handled: wakes the idle screen instead when it is up.</summary>
     private bool IdleSwallowsPad() => IdleActivity("the controller");
 
-    private IdleContext IdleNow() => new(S.Settings.TvIdleScreen, _tv && !_tvTransition && WindowState != WindowState.Minimized, WindowActivation.OwnsForeground(), _arbiter is not null || _awaiting is not null);
+    /// <summary>v1.55 the idle screen came from the wallpaper viewer: it stays (whatever the idle setting) until woken.</summary>
+    private bool _idleFromViewer;
+    private IdleContext IdleNow() => new(S.Settings.TvIdleScreen || WallpaperViewerOpen || _idleFromViewer, _tv && !_tvTransition && WindowState != WindowState.Minimized, WindowActivation.OwnsForeground(), _arbiter is not null || _awaiting is not null);
 
     private void IdleTick()
     {
@@ -84,7 +86,7 @@ public partial class MainWindow
         HoldDisplay(_idle.KeepDisplayAwake, !ctx.Enabled ? "idle screen off" : !ctx.Fullscreen ? "not in TV Mode" : ctx.GameRunning ? "a game is running" : !ctx.Foreground ? "VN Library is not in front" : "fullscreen launcher in front");
         switch (change)
         {
-            case IdleChange.Show: ShowIdle(); break;
+            case IdleChange.Show: if (WallpaperViewerOpen) { _idleFromViewer = true; CloseWallpaperViewer("idle", toIdle: true); } ShowIdle(); break; // v1.55 waking lands on the same card
             case IdleChange.Move: MoveIdle(animate: true); break;
             case IdleChange.Hide: HideIdle("the launcher is no longer the fullscreen app in front"); break;
         }
@@ -172,6 +174,7 @@ public partial class MainWindow
 
     private void HideIdle(string why)
     {
+        _idleFromViewer = false;
         if (_idleRoot is null || _idleRoot.Visibility != Visibility.Visible) return;
         void Done() { _idleRoot.BeginAnimation(OpacityProperty, null); _idleRoot.Opacity = 0; _idleRoot.Visibility = Visibility.Collapsed; }
         if (!Animate) Done();

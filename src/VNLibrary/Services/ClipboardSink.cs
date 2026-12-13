@@ -23,6 +23,25 @@ public static class ClipboardSink
         return Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_CLIPBOARD") is { Length: > 0 } d ? d : Path.Combine(dataRoot, "debug-clipboard");
     }
 
+    /// <summary>
+    /// v1.50 text for an explicit Paste (Ctrl+V or the on-screen keyboard's Paste key); called only when the user asks to paste.
+    /// Verification runs read <c>paste.txt</c> in the test folder instead of the owner's clipboard. Null when there is no text.
+    /// </summary>
+    public static string? GetText(string dataRoot)
+    {
+        if (TestFolder(dataRoot) is { } dir)
+        {
+            var f = Path.Combine(dir, "paste.txt");
+            return File.Exists(f) ? File.ReadAllText(f) : null;
+        }
+        for (int attempt = 0; ; attempt++)
+        {
+            try { return Clipboard.ContainsText() ? Clipboard.GetText() : null; }
+            catch (System.Runtime.InteropServices.COMException) when (attempt < 4) { Thread.Sleep(40); } // the clipboard is briefly busy
+            catch (System.Runtime.InteropServices.COMException) { return null; }
+        }
+    }
+
     /// <summary>Puts the picture (and its file, for apps that paste files) on the clipboard. Returns where it went, for the log.</summary>
     public static async Task<string> SetImageAsync(BitmapSource bmp, string sourceFile, string dataRoot)
     {

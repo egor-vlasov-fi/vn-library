@@ -76,12 +76,12 @@ public partial class MainWindow
             TvArtGradient.Background = Brushes.Black;
             TvArtA.Source = TvArtB.Source = null;
             TvArtA.Opacity = TvArtB.Opacity = 0;
-            TvArtDim.Background = Brushes.Transparent;
-            TvArtFootScrim.Opacity = 0;
+            ApplyTvDim(); // v1.53 OLED Black: never dimmed (nothing to dim)
+            SetTvContrastTint(null);
             return true;
         }
         string mode = TvBackgroundMode;
-        if (mode != TvAppearance.BackgroundImage) TvArtDim.SetResourceReference(Border.BackgroundProperty, "T_8C150F11");
+        ApplyTvDim(); // v1.53 the same single layer for every background mode
         if (mode == TvAppearance.BackgroundArtwork) return false;
         if (S.Settings.TvBackground == TvAppearance.BackgroundImage && mode == TvAppearance.BackgroundTheme && _tvMissingLogged != S.Settings.TvBackgroundImage)
         {
@@ -97,7 +97,7 @@ public partial class MainWindow
             }, 20);
             TvArtA.Source = TvArtB.Source = null;
             TvArtA.Opacity = TvArtB.Opacity = 0;
-            TvArtFootScrim.Opacity = 0.75;
+            SetTvContrastTint(null);
             return true;
         }
         var path = S.Settings.TvBackgroundImage!;
@@ -117,14 +117,13 @@ public partial class MainWindow
         {
             var (l, m, r) = _tvFixedColors;
             // A bright picture gets a stronger dim, so muted text and focus rings keep their contrast (game artwork is unchanged).
-            if (_tvFixedLum > 0.35) TvArtDim.Background = new SolidColorBrush(Color.FromArgb(0xC4, 0x15, 0x0F, 0x11));
-            else TvArtDim.SetResourceReference(Border.BackgroundProperty, "T_8C150F11");
+            ApplyTvDim(); // v1.53 a bright fixed image no longer gets its own stronger dim (Dim wallpapers decides)
+            SetTvContrastTint(m);
             static Color D(Color c) => Color.FromRgb((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55));
             TvArtGradient.Background = new LinearGradientBrush(new GradientStopCollection { new(D(l), 0), new(D(m), 0.55), new(D(r), 1) }, 0);
             TvArtA.Source = _tvFixedBmp; TvArtA.Framing = null; TvArtA.Opacity = 1;
             TvArtB.Source = null; TvArtB.Opacity = 0;
             _tvArtFrontA = true;
-            TvArtFootScrim.Opacity = 0.75;
         }
     }
     private string? _tvMissingLogged;

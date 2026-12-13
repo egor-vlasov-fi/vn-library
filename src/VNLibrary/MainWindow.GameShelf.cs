@@ -41,6 +41,9 @@ public partial class MainWindow
         public LibraryFilter Filter = LibraryFilter.None;
         public string Search = "";
         public bool Known;
+        /// <summary>v1.54 Continue's Play Next opened on this shelf. One shared flag let Game Shelf's open queue (it opens itself when
+        /// nothing was played) hide VN Library's rail: focus then went to the hidden rail covers and Down never left the header.</summary>
+        public bool QueueOpen;
     }
     private readonly Dictionary<Shelf, ShelfMemory> _shelfMem = new() { [Shelf.Vn] = new(), [Shelf.Games] = new() };
 
@@ -64,6 +67,7 @@ public partial class MainWindow
         _gsAddButton.Height = 58; _gsAddButton.Margin = new Thickness(16, 0, 0, 0);
         TvFilterBar.Children.Add(_gsAddButton);
         _gameShelfLoaded = true;
+        Dispatcher.BeginInvoke(QueueGameAutoArt, DispatcherPriority.ApplicationIdle); // v1.53 automatic backgrounds
         InitSteamView(); // v1.48 Steam games: Off / Installed / All owned
         InitGamePhone(); // v1.45 Want to play from the phone
         UpdateShelfChrome();
@@ -123,6 +127,7 @@ public partial class MainWindow
         if (to == _shelf) { if (restoreUi && _tv) Log.Info($"Shelf: {ShelfNames.Name(to)} already shown ({how})"); return; }
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var from = _shelf;
+        if (_tv) _vm.SetStatus(""); // v1.55 the other shelf's last status doesn't follow
         // 1. remember where this shelf was
         var mem = _shelfMem[from];
         var focusNow = PadNavigator.FocusOf(this) as FrameworkElement;
@@ -139,6 +144,7 @@ public partial class MainWindow
         _shelfSwitching = true;
         mem.Selected = _vm.Selected?.Id;
         mem.Filter = _vm.Filter; mem.Search = _vm.SearchText;
+        mem.QueueOpen = _tvQueueOpen;
         // 2. close what belongs to this shelf's pages
         if (_tv) CloseShelfLayers();
         // 3. swap the data (one Reset each)
@@ -157,6 +163,7 @@ public partial class MainWindow
         else _vm.LoadCollections(_colGames ?? new CollectionSet(Array.Empty<LibraryCollection>()), _colGamesActive);
         _vm.Selected = (next.Selected is Guid sid ? _vm.Entries.FirstOrDefault(x => x.Id == sid) : null) ?? _vm.View.Cast<EntryViewModel>().FirstOrDefault();
         SyncPlayNext();
+        SetTvQueueOpenQuiet(next.QueueOpen && _vm.PlayNext.Count > 0); // v1.54 each shelf's own Play Next state
         // 4. remember the choice
         S.Settings.ActiveShelf = ShelfNames.ToSetting(to);
         _settingsSave?.Stop(); _settingsSave?.Start();
@@ -495,9 +502,10 @@ public partial class MainWindow
                 RefreshTvLists("game added");
                 Dispatcher.BeginInvoke(() => OpenGsDetailsForEntry(vm, anchor, "just added"), DispatcherPriority.Loaded);
             }) { Glyph = MenuGlyphs.LinkLocal, Primary = true, Note = "Choose its executable; match it afterwards", Key = "local" },
+            new(null, false, "Add from Want to play…", false, "Add from Want to play", () => OpenGsAddFromWant(anchor)) { Glyph = "", Note = "A Library card now, the executable later", Key = "fromwant", Opens = true }, // v1.50
             new(null, false, "Search the game catalog", false, "Search the game catalog", () => { GoTvTab(TvTab.Discover, "Add › Search"); FocusGsSearch(); })
                 { Glyph = MenuGlyphs.Search, Note = "Save to Want to play, link later", Key = "search" },
-            new(null, false, "Import from Steam…", false, "Import installed Steam games", () => ImportSteamGames()) { Glyph = "", Note = "Save installed Steam games as cards", Key = "steam" },
+            new(null, false, "Import from Steam…", false, "Import Steam games", () => ImportSteamGames(anchor)) { Glyph = "", Note = "Installed or owned games as saved cards", Key = "steam" },
             new(null, false, "Show Steam games…", false, "Show Steam games", () => OpenSteamViewSheet(_gsSteamButton ?? anchor, null)) { Glyph = "", Note = $"Installed or all owned · now {SteamShelfModeName}", Key = "steamview", Opens = true }, // v1.48
         };
         // v1.48 wide enough for each title on one line beside its hint where the screen allows (the hints wrap under the titles when not)
@@ -506,11 +514,18 @@ public partial class MainWindow
     }
 
     /// <summary>The usual Steam import, into Game Shelf; each imported game is matched to its Steam store page at once.</summary>
-    private void ImportSteamGames()
+    private void ImportSteamGames(FrameworkElement? anchor = null)
     {
+        if (_tv) { OpenTvSteamImport(anchor ?? TvRoot, null, "Game Shelf Add", GsSteamImported); return; } // v1.50 the in-app picker
         var before = _vm.Entries.Select(e => e.Id).ToHashSet();
         ImportSteam_Click(this, new RoutedEventArgs());
-        var added = _vm.Entries.Where(e => !before.Contains(e.Id) && e.Model.SteamAppId is int).ToList();
+        GsSteamImported(_vm.Entries.Where(e => !before.Contains(e.Id) && e.Model.SteamAppId is int).ToList());
+    }
+
+    /// <summary>Imported (or kept) Steam games on Game Shelf: each matched to its Steam store page, details cached for offline Details.</summary>
+    private void GsSteamImported(List<EntryViewModel> imported)
+    {
+        var added = imported.Where(e => e.Model.SteamAppId is int && string.IsNullOrEmpty(MetaOf(e.Id).CatalogId)).ToList();
         foreach (var vm in added) MetaOf(vm.Id).CatalogId = GameIds.Of(GameIds.Steam, vm.Model.SteamAppId!.Value.ToString());
         if (added.Count > 0) { SaveGameShelf("Steam import"); Log.Info($"Game Shelf: {added.Count} Steam game(s) imported and matched to their store pages"); }
         foreach (var vm in added) _ = GameInfoAsync(GameIds.Of(GameIds.Steam, vm.Model.SteamAppId!.Value.ToString())); // details cached for offline Details

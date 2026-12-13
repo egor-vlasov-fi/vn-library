@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -75,13 +75,16 @@ public partial class MainWindow
         double title = real.Count == 0 ? 0 : real.Max(r => Measure(r.Label, 28, r.Primary || r.Saved));
         double hint = real.Where(r => r.Note is { Length: > 0 }).Select(r => Measure(r.Note!, 22, false)).DefaultIfEmpty(0).Max();
         // card padding 36+36, the row's border padding 26+20 and border 3, the icon 40; the title cell carries its margins 22 + 12
-        double content = cardW - 72 - 49 - 40;
+        double content = cardW - 72 - 49 - 40 - (real.Any(r => r.Saved) ? SheetMarkW : 0); // v1.50 the reserved Selected column
         double titleCell = title + 22 + 12;
         double hintRoom = content - titleCell - 18;
         bool stacked = hint > 0 && hintRoom < Math.Min(hint, 260);
         Log.Info($"TV sheet columns: card {cardW:0}, titles {title:0}, hints {hint:0} → {(stacked ? "hints under the titles (narrow)" : $"three columns (hint room {hintRoom:0})")}");
         return (stacked, titleCell);
     }
+
+    /// <summary>v1.50 width of the hint-column sheet's reserved Selected column (a check mark, never over a hint).</summary>
+    private const double SheetMarkW = 56;
 
     /// <summary>The TV layout's own width (logical units), for sheets that size to the screen.</summary>
     private double TvLayoutWidth() => TvSheet.Parent is Grid host && host.ActualWidth > 0 ? host.ActualWidth : 1920;

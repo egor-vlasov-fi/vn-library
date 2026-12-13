@@ -7,6 +7,11 @@ public enum ArtFit
     Fill = 0,
     /// <summary>Show the entire image inside the frame (aspect ratio kept); the rest is letterboxed.</summary>
     Fit = 1,
+    /// <summary>
+    /// v1.53 Soft extension: drawn like Fill, but it may be moved past its own edges (up to <see cref="ArtFramingMath.MaxExposed"/> of
+    /// the frame left open); the open side is a soft, blurred continuation of the same picture with a short blend at the seam.
+    /// </summary>
+    Extend = 2,
 }
 
 /// <summary>
@@ -22,16 +27,43 @@ public sealed record ArtFraming(double FocusX = 0.5, double FocusY = 0.5, ArtFit
     public const double MaxZoom = 3;
 
     [System.Text.Json.Serialization.JsonIgnore] public bool IsCentered => Math.Abs(FocusX - 0.5) < 1e-4 && Math.Abs(FocusY - 0.5) < 1e-4;
-    [System.Text.Json.Serialization.JsonIgnore] public bool IsDefault => IsCentered && Fit == ArtFit.Fill && Math.Abs(Zoom - 1) < 1e-4;
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsDefault => IsCentered && Fit == ArtFit.Fill && Math.Abs(Zoom - 1) < 1e-4 && !HasCrop;
+
+    /// <summary>v1.58 Crop: shares of the original image trimmed from each edge (0 = none). The stored file is never changed: the
+    /// picture is cropped when it is drawn, and Fill / Fit / Soft extend then apply to the cropped picture.</summary>
+    public double CropLeft { get; init; }
+    public double CropTop { get; init; }
+    public double CropRight { get; init; }
+    public double CropBottom { get; init; }
+    /// <summary>The most that may be trimmed in total across one axis (at least 20 % of the picture stays).</summary>
+    public const double MaxCropAxis = 0.8;
+    [System.Text.Json.Serialization.JsonIgnore] public bool HasCrop => CropLeft > 1e-4 || CropTop > 1e-4 || CropRight > 1e-4 || CropBottom > 1e-4;
+    /// <summary>The same framing with these crop insets, made valid (each 0..0.8, each axis keeps at least 20 %).</summary>
+    public ArtFraming WithCrop(double l, double t, double r, double b)
+    {
+        static double C(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, MaxCropAxis) : 0;
+        l = C(l); t = C(t); r = C(r); b = C(b);
+        if (l + r > MaxCropAxis) { double k = MaxCropAxis / (l + r); l *= k; r *= k; }
+        if (t + b > MaxCropAxis) { double k = MaxCropAxis / (t + b); t *= k; b *= k; }
+        return this with { CropLeft = Math.Round(l, 4), CropTop = Math.Round(t, 4), CropRight = Math.Round(r, 4), CropBottom = Math.Round(b, 4) };
+    }
+    /// <summary>The kept part in pixels of a w×h image (whole pixels, never empty).</summary>
+    public (int X, int Y, int W, int H) CropPixels(int w, int h)
+    {
+        int x = (int)Math.Round(CropLeft * w), y = (int)Math.Round(CropTop * h);
+        int cw = Math.Max(1, (int)Math.Round(w * (1 - CropLeft - CropRight))), ch = Math.Max(1, (int)Math.Round(h * (1 - CropTop - CropBottom)));
+        return (Math.Clamp(x, 0, w - 1), Math.Clamp(y, 0, h - 1), Math.Min(cw, w - Math.Clamp(x, 0, w - 1)), Math.Min(ch, h - Math.Clamp(y, 0, h - 1)));
+    }
 
     /// <summary>Same fit, focus back at the centre.</summary>
     public ArtFraming Centered() => this with { FocusX = 0.5, FocusY = 0.5 };
 
     /// <summary>Finite values in range (hand-edited or corrupt JSON can't break rendering).</summary>
-    public ArtFraming Normalize() => new(Clean(FocusX), Clean(FocusY), Enum.IsDefined(Fit) ? Fit : ArtFit.Fill,
-        double.IsFinite(Zoom) && Zoom > 0 ? Math.Clamp(Zoom, 1, MaxZoom) : 1); // files saved before v1.31 have no zoom (0 → 1)
+    public ArtFraming Normalize() => new ArtFraming(Clean(FocusX, Fit), Clean(FocusY, Fit), Enum.IsDefined(Fit) ? Fit : ArtFit.Fill,
+        double.IsFinite(Zoom) && Zoom > 0 ? Math.Clamp(Zoom, 1, MaxZoom) : 1).WithCrop(CropLeft, CropTop, CropRight, CropBottom); // files saved before v1.31 have no zoom (0 → 1); v1.58 crop kept
 
-    private static double Clean(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, 1) : 0.5;
+    // v1.53 Extend may put a point of the picture outside [0, 1] at the frame's centre (the picture moved past its edge)
+    private static double Clean(double v, ArtFit fit) => double.IsFinite(v) ? Math.Clamp(v, fit == ArtFit.Extend ? -1.0 : 0, fit == ArtFit.Extend ? 2.0 : 1) : 0.5;
 }
 
 public readonly record struct FrameRect(double X, double Y, double Width, double Height);
@@ -50,7 +82,19 @@ public static class ArtFramingMath
         double s = f.Fit == ArtFit.Fit ? Math.Min(frameW / imageW, frameH / imageH) : Math.Max(frameW / imageW, frameH / imageH) * f.Zoom;
         double w = imageW * s, h = imageH * s;
         if (f.Fit == ArtFit.Fit) return new FrameRect((frameW - w) / 2, (frameH - h) / 2, w, h);
+        if (f.Fit == ArtFit.Extend) return new FrameRect(ExtendOffset(frameW, w, f.FocusX), ExtendOffset(frameH, h, f.FocusY), w, h);
         return new FrameRect(Offset(frameW, w, f.FocusX), Offset(frameH, h, f.FocusY), w, h);
+    }
+
+    /// <summary>v1.53 Soft extension: at most this share of the frame may be left open on one side.</summary>
+    public const double MaxExposed = 0.6;
+
+    /// <summary>v1.53 the Fill offset without its cover clamp, limited so the picture still covers at least 40 % of the frame.</summary>
+    public static double ExtendOffset(double frame, double drawn, double focus)
+    {
+        double desired = frame / 2 - focus * drawn;
+        double min = frame - drawn - MaxExposed * frame, max = MaxExposed * frame;
+        return double.IsFinite(desired) ? Math.Clamp(desired, Math.Min(min, max), max) : (frame - drawn) / 2;
     }
 
     /// <summary>
@@ -234,6 +278,7 @@ public static class ArtFramingMath
     public static bool CanPan(double imageW, double imageH, double frameW, double frameH, ArtFraming? framing)
     {
         if ((framing?.Fit ?? ArtFit.Fill) == ArtFit.Fit) return false;
+        if (framing?.Fit == ArtFit.Extend) return imageW > 0 && imageH > 0 && frameW > 0 && frameH > 0; // v1.53 always movable
         var r = Layout(imageW, imageH, frameW, frameH, framing);
         return r.Width > frameW + 0.5 || r.Height > frameH + 0.5;
     }

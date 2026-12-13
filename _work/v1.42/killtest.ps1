@@ -1,1 +1,0 @@
-Get-CimInstance Win32_Process -Filter "Name='VNLibrary.exe'" | Where-Object { $_.CommandLine -like '*_work\v1.42\p-142*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

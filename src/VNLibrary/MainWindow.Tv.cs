@@ -48,7 +48,9 @@ public partial class MainWindow
     /// <summary>Centre of the display TV Mode fills (physical pixels), so a display change re-fits the same display.</summary>
     private POINT _tvMonitorPoint;
     private string _tvMonitorName = "";
-    private readonly ObservableCollection<EntryViewModel> _tvRecent = new(), _tvLibrary = new();
+    private ItemsPanelTemplate? _normalTvLibraryPanel;
+    private System.Windows.Data.BindingBase? _desktopSelectionBinding;
+    private readonly EntryCollection _tvRecent = new(), _tvLibrary = new();
     /// <summary>The TV control that last had focus (game id + Tag), kept across list rebuilds and game launches.</summary>
     private (Guid? Id, string Part)? _tvFocus;
     private DispatcherTimer? _tvClockTimer;
@@ -130,6 +132,10 @@ public partial class MainWindow
         RootGrid.Margin = new Thickness(0);
         TopBar.Visibility = Visibility.Collapsed;
         ContentGrid.Visibility = Visibility.Collapsed;
+        // The desktop WrapPanel otherwise recreates its entire hidden visual tree on a shelf reset.
+        _desktopSelectionBinding = System.Windows.Data.BindingOperations.GetBindingBase(Library, ListBox.SelectedItemProperty);
+        System.Windows.Data.BindingOperations.ClearBinding(Library, ListBox.SelectedItemProperty);
+        Library.ItemsSource = null;
         TvRoot.Visibility = Visibility.Visible;
         ApplyTvOverlayScale();
         InitTvPrompts();
@@ -141,6 +147,7 @@ public partial class MainWindow
         _tvClockTimer.Start();
         ApplyTvAccent(); // v1.26
         ApplyTvOled();   // v1.38
+        EnableDragScrollEverywhere(); // v1.53
         UpdateTvArt();
         UpdateTvScale();
         Log.Info($"TV Mode on ({origin}) on {info.szDevice} {info.rcMonitor.Right - info.rcMonitor.Left}x{info.rcMonitor.Bottom - info.rcMonitor.Top} at {info.rcMonitor.Left},{info.rcMonitor.Top}, scale {VisualTreeHelperDpi():0.##}; desktop window {_tvDesktop.Value.Bounds} {_tvDesktop.Value.State}; motion {TvMotion} (setting {S.Settings.TvMotion}, Windows animations {(SystemParameters.ClientAreaAnimation ? "on" : "off")})");
@@ -195,6 +202,9 @@ public partial class MainWindow
             _tvClockTimer?.Stop();
             TvRoot.Visibility = Visibility.Collapsed;
             TopBar.Visibility = Visibility.Visible;
+            Library.ItemsSource = _vm.View;
+            if (_desktopSelectionBinding is { } binding) Library.SetBinding(ListBox.SelectedItemProperty, binding);
+            _desktopSelectionBinding = null;
             ContentGrid.Visibility = Visibility.Visible;
             ApplyTvOverlayScale();
             var hwnd = new WindowInteropHelper(this).Handle;
@@ -339,7 +349,10 @@ public partial class MainWindow
     private void RefreshTvLists(string? why)
     {
         var recent = RecentPlays.Pick(_vm.Entries.Select(e => e.Model), TvRecentMax).Select(m => _vm.Entries.First(e => e.Id == m.Id)).ToList(); // v1.29 the rail
+        long sortStart = System.Diagnostics.Stopwatch.GetTimestamp();
         var all = TvLibraryOrder(_vm.View.Cast<EntryViewModel>()); // v1.17: the shelf's search, status filter; v1.36 the TV Library's own sort
+        if (_steamViewBusy && DebugEnv("VNLIBRARY_DEBUG_STEAM_TIMING") == "1")
+            Log.Info($"Steam timing detail: sorted {all.Count} TV Library cards in {System.Diagnostics.Stopwatch.GetElapsedTime(sortStart).TotalMilliseconds:0.0} ms");
         if (TvDetails.DataContext is EntryViewModel shown && !all.Contains(shown) && _tvPage == LibraryPage.Library)
             CloseTvDetails("game filtered out", refocus: false, animate: false);
         bool changed = !recent.SequenceEqual(_tvRecent) || !all.SequenceEqual(_tvLibrary);
@@ -350,8 +363,15 @@ public partial class MainWindow
         bool hadFocus = (now is not null && (TvRecentList.IsAncestorOf(now) || TvLibraryList.IsAncestorOf(now)))
             || (keep is { Id: not null } && now is null or Window);
         bool recentChanged = !recent.SequenceEqual(_tvRecent);
-        Replace(_tvRecent, recent);
-        Replace(_tvLibrary, all);
+        if (recentChanged) _tvRecent.ReplaceAll(recent);
+        if (!all.SequenceEqual(_tvLibrary))
+        {
+            _normalTvLibraryPanel ??= TvLibraryList.ItemsPanel;
+            TvLibraryList.ItemsPanel = all.Count > 60
+                ? (ItemsPanelTemplate)TvLibraryList.FindResource("LargeLibraryPanel")
+                : _normalTvLibraryPanel;
+            _tvLibrary.ReplaceAll(all);
+        }
         if (recentChanged) RebuildTvRail(); // v1.29
         else RefreshTvRecentInfo();
         UpdateTvEmptyStates();
@@ -359,11 +379,6 @@ public partial class MainWindow
         if (hadFocus && keep is { } k)
             Dispatcher.BeginInvoke(() => { if (_tv && !OverlayOpen && !TvDetailsOpen) FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == k.Id), k.Part); }, DispatcherPriority.Loaded);
 
-        static void Replace(ObservableCollection<EntryViewModel> target, List<EntryViewModel> items)
-        {
-            target.Clear();
-            foreach (var i in items) target.Add(i);
-        }
     }
 
     private void UpdateTvEmptyStates()
@@ -382,10 +397,10 @@ public partial class MainWindow
         TvLibCarousel.Visibility = lib && _tvLibrary.Count > 0 && LibCarousel ? Visibility.Visible : Visibility.Collapsed; // v1.31
         UpdateLibViewButton();
         UpdateTvSortLabels(); // v1.36
-        if (lib && LibCarousel && _tvLibrary.Count > 0 && (_libCarDirty || LibCar.Items.Count != _tvLibrary.Count)) RebuildLibCarousel();
+        if (lib && LibCarousel && _tvLibrary.Count > 0 && LibCarouselNeedsRebuild) RebuildLibCarousel();
         TvLibraryEmpty.Visibility = lib && !any ? Visibility.Visible : Visibility.Collapsed;
         TvNoResults.Visibility = lib && any && _tvLibrary.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvFilterBar.Visibility = lib && any ? Visibility.Visible : Visibility.Collapsed;
+        TvFilterBar.Visibility = lib && (any || GamesActive) ? Visibility.Visible : Visibility.Collapsed;
         if (TvCollectionsOpen) TvLibraryScroll.Visibility = TvLibCarousel.Visibility = TvLibraryEmpty.Visibility = TvNoResults.Visibility = TvFilterBar.Visibility = Visibility.Collapsed; // v1.24 My Collections covers them
         UpdateTvCollectionHead(); // v1.25
         // v1.23: Want to read is a page here too (posters + the focused work's panel).
@@ -412,6 +427,7 @@ public partial class MainWindow
             foreach (var el in new UIElement[] { TvLibraryEmpty, TvNoResults, TvFilterBar, TvCollectionHead, TvWantPage, TvWantEmpty, TvContinueScroll, TvContinueEmpty, TvLibraryScroll, TvLibCarousel })
                 el.Visibility = Visibility.Collapsed;
         }
+        RefreshWall(); // v1.56 the Wallpaper view (it hides the page's own grid while it shows)
         LayoutTvQueue(); // v1.27 Play Next poster row
         UpdateTvTabs();  // v1.27 five tabs
         // v1.29: while Details rests on top, the page under it stays hidden from focus (it rises again when Details closes).
@@ -484,7 +500,7 @@ public partial class MainWindow
 
     private bool OverlayOpen => NoteOverlay.Visibility == Visibility.Visible || DetailsOverlay.Visibility == Visibility.Visible
         || DescriptionOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible
-        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || SeriesOpen || GsDetailsOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
+        || PickerOverlay.Visibility == Visibility.Visible || TvSheetOpen || GameMenuOpen || SeriesOpen || GsDetailsOpen || ProfileOpen || TvControllerOpen || TvSettingsOpen || TvCollectionsOpen || DiscoverOpen || ShuffleOpen
         || OwnedWindows.OfType<Window>().Any(w => w.IsVisible);
 
     private (Guid? Id, string Part)? TvFocusKey()
@@ -497,9 +513,11 @@ public partial class MainWindow
     private void OnTvFocus(FrameworkElement? f)
     {
         if (f is null || !_tv) return;
+        if (InWall(f)) { WallFocused(f, "focus"); QueueTvHints(); return; } // v1.56 the Wallpaper view's strip
         if (f.DataContext is EntryViewModel vm && f.Tag is string part && (TvRecentList.IsAncestorOf(f) || TvLibraryList.IsAncestorOf(f)))
         {
             _tvFocus = (vm.Id, part);
+            RequestSteamCover(vm);
             if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm; // the background and the game menu follow the focus
             QueueDetailsPrefetch(vm); // v1.38.1 its Details pictures decoded ahead (after a pause on it)
             if (part == "rcover" && _railPosters.IndexOf(f as Button ?? new Button()) is var ri and >= 0 && ri != _railIndex) SelectTvRail(ri, "focus"); // v1.29 (a click or a restore)
@@ -529,6 +547,7 @@ public partial class MainWindow
         // v1.35 a focus request queued for a page that Discover has since replaced (welcome → Library, then the Discover tab at once)
         // would put focus on a hidden cover under Discover: dropped.
         if (_tv && DiscoverOpen) { Log.Info($"TV Mode: focus on {_tvPage} ({part}) dropped: Discover is open"); return false; }
+        if (_tv && WallOn && WallFocusFor(vm, part)) return true; // v1.56 the Wallpaper view: the strip's poster
         if (_tvPage == LibraryPage.WantToRead) return FocusWantCard(null); // v1.23: the selected saved work (or Discover when empty)
         if (_tvPage == LibraryPage.Continue && part.StartsWith('q') && _vm.PlayNext.Count > 0)
             return FocusQueue(vm?.Id, part); // v1.18 a Play Next row
@@ -537,6 +556,8 @@ public partial class MainWindow
         {
             if (_tvRecent.Count == 0 && _vm.PlayNext.Count > 0) return FocusQueue(null, "qposter"); // v1.27 the first poster
             if (part == "qentry" && TvQueueEntry.IsVisible) { FocusTvQueueEntry(); return true; }
+            if (_tvQueueOpen && _vm.PlayNext.Count > 0) return FocusQueue(vm?.Id, "qposter"); // v1.54 the open queue hides the rail: never focus its hidden covers
+            if (_tvQueueOpen && _tvRecent.Count > 0) SetTvQueueOpenQuiet(false); // an empty open queue: the rail comes back
             if (_tvRecent.Count == 0) target = TvBrowseButton;
             else
             {
@@ -547,14 +568,16 @@ public partial class MainWindow
         }
         else
         {
-            if (_tvLibrary.Count == 0) target = _vm.Entries.Count == 0 ? TvAddButton : TvNoResultsClear.Visibility == Visibility.Visible ? TvNoResultsClear : TvNoResultsAll; // v1.22: empty collection
+            if (_tvLibrary.Count == 0) target = _vm.Entries.Count == 0 ? (GamesActive && _gsAddButton is { IsVisible: true } ? _gsAddButton : TvAddButton) : TvNoResultsClear.Visibility == Visibility.Visible ? TvNoResultsClear : TvNoResultsAll; // v1.22: empty collection
             else
             {
                 vm = vm is not null && _tvLibrary.Contains(vm) ? vm : _vm.Selected is { } s && _tvLibrary.Contains(s) ? s : _tvLibrary[0];
+                RequestSteamCover(vm);
                 target = LibCarousel ? LibCarouselFocusTarget(vm) : TvPart(TvLibraryList, vm, "cover"); // v1.31 Carousel view
             }
         }
         if (target is null) { Log.Warn($"TV Mode: no control to focus on {_tvPage}"); return false; }
+        if (!target.IsVisible) { TvRoot.UpdateLayout(); if (!target.IsVisible) { Log.Warn($"TV Mode: focus target on {_tvPage} ({part}) is hidden"); return false; } } // v1.54
         PadNavigator.SetFocus(target);
         OnTvFocus(target); // also when the window isn't active (logical focus raises no event)
         TvReveal(target);
@@ -564,6 +587,7 @@ public partial class MainWindow
     /// <summary>Scroll just enough to show the whole Continue row (or the cover with its caption) plus room for the outline.</summary>
     private void TvReveal(FrameworkElement el)
     {
+        if (InWall(el) || InWallActions(el)) return; // v1.56 the strip keeps its own poster in view
         if (TvWantPanelScroll.IsAncestorOf(el)) { TvPanelReveal(TvWantPanelScroll, TvWantPanelContent, el, ReferenceEquals(el, TvWantPrimary)); return; }
         Dispatcher.BeginInvoke(() =>
         {
@@ -642,11 +666,22 @@ public partial class MainWindow
     /// <summary>Nothing further up or down: scroll the page a little (long lists), never past its ends.</summary>
     private static void TvEdgeScroll(ScrollViewer sv, NavCommand dir) => sv.ScrollToVerticalOffset(sv.VerticalOffset + (dir == NavCommand.Up ? -160 : 160));
 
-    private static FrameworkElement? TvPart(ItemsControl list, EntryViewModel vm, string part)
+    private FrameworkElement? TvPart(ItemsControl list, EntryViewModel vm, string part)
     {
         if (list.ItemContainerGenerator.ContainerFromItem(vm) is not DependencyObject c)
         {
             list.UpdateLayout();
+            if (list == TvLibraryList && list.ItemContainerGenerator.ContainerFromItem(vm) is null && _tvLibrary.Count > 60)
+            {
+                double width = TvLibraryScroll.ViewportWidth - list.Margin.Left;
+                int columns = Math.Max(1, (int)(width / Controls.LibraryGridPanel.ColumnWidth));
+                int index = _tvLibrary.IndexOf(vm);
+                if (index >= 0)
+                {
+                    TvLibraryScroll.ScrollToVerticalOffset(index / columns * Controls.LibraryGridPanel.RowHeight + list.Margin.Top);
+                    list.UpdateLayout();
+                }
+            }
             if (list.ItemContainerGenerator.ContainerFromItem(vm) is not DependencyObject again) return null;
             c = again;
         }
@@ -703,6 +738,12 @@ public partial class MainWindow
     /// <summary>Controller commands in TV Mode (menus, message boxes, dialogs and the note editor are handled before this).</summary>
     private bool HandleTvPad(NavCommand cmd)
     {
+        if (MinRepeatGuard(cmd)) return true; // v1.58 repeated A / Enter from a Minimal poster never reaches Play
+        if (!OskOpen && !TvSheetOpen && HandleWallpaperViewerPad(cmd)) return true; // v1.55 View current wallpaper
+        if (!OskOpen && !TvSheetOpen && HandlePosterEditPad(cmd)) return true; // v1.53 poster editor
+        if (!OskOpen && !TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search
+        if (!OskOpen && !TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results (keyboard too)
+        if (!OskOpen && !TvSheetOpen && HandleGameMenuPad(cmd)) return true; // v1.54 the Game menu
         if (_tvTransition) return true;
         if (HandleWelcomePad(cmd)) return true; // v1.26 welcome screen
         _tvDetailsFinishClose?.Invoke(); // v1.25: transitions never swallow a press
@@ -719,6 +760,7 @@ public partial class MainWindow
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inHeader = f is not null && TvHeader.IsAncestorOf(f) && f.IsVisible; // v1.27: the header is the same on every tab
         // v1.44.1 Details over these tabs (opened from My Profile) gets the input, not the tab page under it
+        if (!inHeader && !TvDetailsOpen && WallPad(f, cmd)) { QueueTvHints(); return true; } // v1.56 the Wallpaper view (strip, Continue actions, Down from the toolbar)
         if (TvCollectionsOpen && !inHeader && !TvDetailsOpen) { HandleTvCollectionsPad(cmd); return true; } // v1.24 My Collections
         if (DiscoverOpen && !inHeader && !TvDetailsOpen) { HandleTvDiscoverPad(cmd); return true; }       // v1.27 Discover tab
         if (GsPageShown && !inHeader && !TvDetailsOpen) { HandleGsPagePad(cmd); return true; }           // v1.45 Want to play / Discover games
@@ -734,6 +776,7 @@ public partial class MainWindow
                 case NavCommand.Details when _tvReadMore: SetTvReadMore(false, "Y"); break;
                 case NavCommand.Details when TvSynopsisAvailable: _tvReadOpener = inPanel ? f : null; SetTvReadMore(true, "Y"); break;
                 case NavCommand.Details: break;
+                case NavCommand.Menu when inPanel && f!.Tag is "dshot" && f.DataContext is TvShot { ArtPath: not null } artShot && TvDetails.DataContext is EntryViewModel artVm: OpenTvArtFrame(artVm, artShot); break; // v1.56 My Artwork: its picture actions
                 case NavCommand.Menu when inPanel && f!.Tag is "dshot": OpenTvShotSheet(f); break; // v1.25 picture actions on its thumbnail
                 case NavCommand.Menu when _tvReadMore: break;
                 case NavCommand.Menu: OpenTvGameMenu(inPanel && f!.Tag is "dplay" or "dmore" or "dnote" or "dstatus" or "dclose" ? f : TvDetailsPlay); break;
@@ -796,6 +839,26 @@ public partial class MainWindow
                     var row = PadNavigator.Move(TvLibraryList, cmd, null, (_, _) => { });
                     if (row is not null) { OnTvFocus(row); TvReveal(row); return true; }
                 }
+                if (cmd is NavCommand.Left or NavCommand.Right && TvFilterBar.IsAncestorOf(f))
+                {
+                    // v1.52 Left / Right along the filter bar follow its reading order (a wrapped second line too) and stop at its
+                    // ends: a header button slightly above (Sync from phone) used to win over Add a game beside Sort.
+                    var bar = PadNavigator.Collect(TvFilterBar, null);
+                    int at = bar.IndexOf(f), to = at + (cmd == NavCommand.Right ? 1 : -1);
+                    if (at >= 0)
+                    {
+                        if (to >= 0 && to < bar.Count) { PadNavigator.SetFocus(bar[to]); OnTvFocus(bar[to]); TvReveal(bar[to]); }
+                        return true;
+                    }
+                }
+                if (cmd == NavCommand.Down && TvFilterBar.IsAncestorOf(f) && _tvPage == LibraryPage.Library)
+                {
+                    // v1.54 Down from the toolbar: its wrapped second line, else the selected cover (Grid and Carousel alike; a
+                    // spatial search could pick a side cover in the carousel, so the ring and the scene disagreed)
+                    var line = PadNavigator.Move(TvFilterBar, cmd, null, (_, _) => { });
+                    if (line is not null) { OnTvFocus(line); return true; }
+                    if (FocusTvGame(_vm.Selected, "cover")) { Log.Info($"TV toolbar: Down → {PadNavigator.DescribeFocus(this)}"); return true; }
+                }
                 var moved = PadNavigator.Move(TvRoot, cmd, null, TvEdgeScroll);
                 if (moved is not null) { OnTvFocus(moved); TvReveal(moved); }
                 return true;
@@ -821,9 +884,10 @@ public partial class MainWindow
         if (f.Tag is "cover" or "allgames" or "noresultsclear" && _tvPage == LibraryPage.Library && (_vm.ActiveCollectionId is not null || _tvColSub)) { OpenTvCollectionsPage(_vm.ActiveCollectionId, "B in a collection"); return; }
         // v1.29: B in opened Play Next closes it (focus on its entry); with nothing played yet the entry is all there is
         if (TvQueueSection.IsAncestorOf(f) && _tvPage == LibraryPage.Continue) { SetTvQueueOpen(false, "B", focus: true); return; }
-        if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle") { FocusTvGame(null, _tvRecent.Count > 0 ? "rcover" : "qposter"); return; }
-        if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort" or "gsadd") { FocusTvGame(null, "cover"); return; }
-        if (f.Tag is "wsort") { FocusWantCard(null); return; } // v1.36
+        if (ReferenceEquals(f, TvQueueViewButton)) { FocusTvQueueEntry(); return; } // v1.57 the View button beside the entry
+        if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle" or "qview") { FocusTvGame(null, _tvRecent.Count > 0 ? "rcover" : "qposter"); return; }
+        if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort" or "libview" or "gsadd" or "gssteam") { FocusTvGame(null, "cover"); return; }
+        if (f.Tag is "wsort" or "wview") { FocusWantCard(null); return; } // v1.36 (v1.56 View)
         if (ReferenceEquals(f, TvShelfSwitch) || ReferenceEquals(f, TvDesktopButton) || ReferenceEquals(f, TvWindowButton) || ReferenceEquals(f, TvSettingsButton) || ReferenceEquals(f, TvProfileButton) || IsTvTabButton(f))
         {
             LeaveTvHeader("B"); // v1.30: never back onto a header button
@@ -857,6 +921,12 @@ public partial class MainWindow
         if (Keyboard.FocusedElement is TextBox gtb && GsSearchKey(gtb, key)) return true; // v1.45 game catalog search
         if (key == Key.F5 && GamesActive && !OskOpen) { _ = GameShelfSyncNowAsync("F5"); return true; } // v1.46 Sync from phone
         if (key == Key.F2 && !OskOpen && !TvSheetOpen) { SwitchShelf(GamesActive ? Core.Games.Shelf.Vn : Core.Games.Shelf.Games, "F2"); return true; } // v1.45
+        if (!OskOpen && !TvSheetOpen && WallpaperViewerKey(key)) return true; // v1.55 View current wallpaper
+        if (!OskOpen && !TvSheetOpen && PosterEditKey(key)) return true; // v1.53 poster editor
+        if (!OskOpen && !TvSheetOpen && !PosterEditOpen && !BgPreviewOpen && GameMenuKey(e)) return true; // v1.54 the Game menu
+        if (BgResultsKey(key)) return true; // v1.55 Tab: results toolbar ⇄ grid
+        if (!OskOpen && !TvSheetOpen && HandleBgCropKey(key)) return true; // v1.58 Crop
+        if (!OskOpen && !TvSheetOpen && HandleBgFramingKey(key)) return true; // v1.52 + / − / F / R while framing a background
         if (GsDetailsOpen && !TvSheetOpen && GsDetailsKey(e)) return true; // v1.45
         if (Keyboard.FocusedElement is TextBox tb && ReferenceEquals(tb, TvSearchBox))
         {
@@ -869,7 +939,7 @@ public partial class MainWindow
                 default: return false;
             }
         }
-        if (TvCollectionsOpen && key is Key.Escape or Key.Back) { HandleTvPad(NavCommand.Back); return true; } // v1.24: Esc goes back, never leaves TV Mode here
+        if (TvCollectionsOpen && key is Key.Escape or Key.Back) { TvEscBack(); return true; } // v1.24: Esc goes back, never leaves TV Mode here
         if (TvSettingsOpen && TvSettingsKey(e)) return true; // v1.29
         if (TvRefineOpen && TvRefineKey(e)) return true;     // v1.30
         if (SeriesOpen && !TvSheetOpen && SeriesKey(e)) return true; // v1.38
@@ -886,7 +956,7 @@ public partial class MainWindow
             case Key.F11: ExitTvMode("F11"); return true;
             // v1.43 Esc = B everywhere in TV Mode: back one level, and at the top level it stays in TV Mode (B there only moves
             // focus to Desktop Mode). Desktop Mode stays an explicit choice: its header button, the Window menu, or F11.
-            case Key.Escape: HandleTvPad(NavCommand.Back); return true;
+            case Key.Escape: TvEscBack(); return true;
             case Key.Up: HandleTvPad(NavCommand.Up); return true;
             case Key.Down: HandleTvPad(NavCommand.Down); return true;
             case Key.Left: HandleTvPad(NavCommand.Left); return true;
@@ -914,20 +984,29 @@ public partial class MainWindow
     // ---------- Artwork ----------
 
     /// <summary>The focused game's artwork behind TV Mode: wide art fills the screen; a cover or no art gives its colours as a gradient.</summary>
+    private Brush? _tvArtLastGradient;
+
     private void UpdateTvArt()
     {
         if (!_tv) return;
         int v = ++_tvArtVersion;
         if (ApplyTvBackgroundOverride(v)) return; // v1.26 fixed image or theme background
         if (ShowTvDiscoverArt(v)) return; // v1.33 Discover: the focused suggestion's own backdrop
+        if (ShowTvFocusArt(v)) return; // v1.50 Game Shelf Want to play / Discover: the focused poster's art
         var wantArt = WantArtSubject(); // v1.23: on Want to read, the focused saved work's cached wide art (or the theme)
-        var entry = _tvPage == LibraryPage.WantToRead ? null : _vm.Selected?.Model;
+        var entry = WallPage == "Collections" ? _wallArtEntry?.Model : _tvPage == LibraryPage.WantToRead ? null : _vm.Selected?.Model; // v1.56 a collection tile: its member's wallpaper
+        if (entry is null && wantArt is null) { RestoreLastTitleArt($"{CurrentTvTab} has no title selected"); return; } // v1.56 keep the last title's wallpaper
+        NoteRotationSubject(entry?.Id); // v1.52 wallpaper rotation: a new title may change picture on open, and gets its own timer
+        var effect = _tvArtEffect is { } te && te.Id == entry?.Id ? te.Effect : (RotationEffect?)null; _tvArtEffect = null;
         var paths = S.Paths; var shots = S.Screenshots;
         double w = Math.Max(1920, TvRoot.ActualWidth * VisualTreeHelperDpi());
         Task.Run(() =>
         {
             if (entry is null && wantArt is null) return (Choice: (HeroArtChoice?)null, Bmp: (BitmapSource?)null, Colors: Palette(null), Ui: false);
-            var choice = wantArt is { } wa ? ResolveWantArt(wa.Item, wa.Linked, paths, shots) : ResolveHeroArt(entry!, paths, shots, allowDownload: false);
+            var choice = wantArt is { } wa ? ResolveWantArt(wa.Item, wa.Linked, paths, shots) : ResolveHeroArt(entry!, paths, shots, allowDownload: false, screenshotFallback: true);
+            if (wantArt is { } wf && choice.Path is null) choice = ResolveWantFallbackShot(wf.Item, shots); // v1.58 a smaller screenshot before the theme
+            // v1.58 no picture at all: the poster's colours as a soft gradient (never the cover itself across the screen)
+            string? paletteFrom = choice.Path ?? (wantArt is { } wc && wc.Item.CoverFile is { Length: > 0 } cf ? System.IO.Path.Combine(paths.Root, cf) : entry is not null ? paths.ResolveArt(entry.EffectiveCoverFile) : null);
             // v1.19: never decode above the file's own width (DecodePixelWidth would upscale it, hiding how small it is).
             int native = choice.Path is not null && Art.PixelSize(choice.Path) is { } px ? px.Width : 0;
             int decode = (int)Math.Min(3840, w);
@@ -936,33 +1015,52 @@ public partial class MainWindow
             // v1.21: game UI in the backdrop (a screenshot, or a background the user chose): the artwork is kept as it is, and the
             // backing under the footer gets stronger so the game's own buttons don't read as launcher controls.
             bool ui = bmp is not null && choice.Kind is HeroArtKind.Screenshot or HeroArtKind.Background && Art.GameUi(choice.Path)?.HasUi == true;
-            return (Choice: (HeroArtChoice?)choice, Bmp: bmp, Colors: Palette(choice.Path), Ui: ui);
+            return (Choice: (HeroArtChoice?)choice, Bmp: bmp, Colors: Palette(paletteFrom), Ui: ui);
         }).ContinueWith(t =>
         {
             if (t.IsFaulted || v != _tvArtVersion || !_tv) return;
             var (choice, bmp, (l, m, r), ui) = t.Result;
-            TvArtFootScrim.Opacity = ui ? 1 : 0.75;
-            if (ui) Log.Info($"TV Mode: backdrop for '{entry?.Title}' shows game UI at the bottom; stronger backing under the footer (artwork unchanged)");
-            TvArtGradient.Background = new LinearGradientBrush(new GradientStopCollection
+            // v1.53 Want to read: a saved work with no cached picture yet gets its first suitable VNDB screenshot now (it used to wait
+            // for Update from VNDB or Details, so the page stayed blank behind the cards); the answer applies only if it is still focused
+            if (wantArt is { } wa2 && bmp is null && wa2.Item.BackgroundArt is null && _wantArtAsked.Add(wa2.Item.VnId)) _ = CacheWantArtAsync(wa2.Item);
+            if (entry is not null && bmp is null) _ = CacheTvFallbackShotAsync(entry); // v1.58 the library title's smaller screenshot, once
+            if (bmp is null) Log.Info($"TV scene: '{entry?.Title ?? wantArt?.Item.Title}' has no wallpaper or usable screenshot on this PC: {(entry is not null || wantArt?.Item.CoverFile is not null ? "soft gradient from its poster's colours" : "theme background")}");
+            else if (choice is { Kind: HeroArtKind.Screenshot } sc && !HeroArt.IsWide(sc.Size)) Log.Info($"TV scene: '{entry?.Title ?? wantArt?.Item.Title}' shows a smaller screenshot ({sc.Size.Width}x{sc.Size.Height}) as its backdrop (no wallpaper or wide screenshot)");
+            SetTvArtSoft(null); // v1.50 the blurred-cover layer is only for Game Shelf posters
+            ApplyTvDim(); // v1.53 one dimming layer (the v1.21 footer backing is gone; the footer has its own)
+            SetTvContrastTint(bmp is null && choice is null ? null : m);
+            if (ui) Log.Info($"TV Mode: backdrop for '{entry?.Title}' shows game UI at the bottom (artwork unchanged; dimming {(WallpaperDimOn ? "on" : "off")})");
+            // v1.58 no picture: the poster's own colours, kept light enough to read as a soft colour field (×0.55 was near-black)
+            double tone = bmp is null ? 0.85 : 0.55;
+            TvArtGradient.Background = _tvArtLastGradient = new LinearGradientBrush(new GradientStopCollection
             {
-                new(ThemeService.Map(Darken(l)), 0), new(ThemeService.Map(Darken(m)), 0.55), new(ThemeService.Map(Darken(r)), 1),
+                new(ThemeService.Map(Tone(l, tone)), 0), new(ThemeService.Map(Tone(m, tone)), 0.55), new(ThemeService.Map(Tone(r, tone)), 1),
             }, 0);
+            FinishTvArtTransition(); // v1.54 a running change completes first (the layer under it is about to get the new picture)
             var front = _tvArtFrontA ? TvArtA : TvArtB;
             var back = _tvArtFrontA ? TvArtB : TvArtA;
+            // v1.51 the scene wallpaper always covers the whole window (proportions kept, cropped around its framing / focus point):
+            // no centred band over a colour gradient, no feathered image edges (the user's preference over "fit the whole image").
+            back.BlendExposedEdges = false;
+            // v1.52 a background the user framed keeps its own Fill/Fit, zoom and position; uncovered edges get the soft edge fill
+            bool custom = choice?.Kind == HeroArtKind.Background;
+            back.ForceFit = custom && choice!.Framing?.Fit is ArtFit.Fit or ArtFit.Extend ? null : ArtFit.Fill;
+            back.SoftEdges = custom;
             back.Source = bmp;
             back.Framing = choice?.Framing;
-            CrossFade(back, bmp is null ? 0 : 1);
-            CrossFade(front, 0);
+            // v1.54 the set's effect only when the same title's set advanced (timer); a title change is the shared Crossfade
+            bool sameTitle = entry is not null && _tvArtShownFor == entry.Id;
+            var setEffect = effect is RotationEffect eff && sameTitle && bmp is not null && front.Source is not null && front.Opacity > 0.5 ? eff : (RotationEffect?)null;
+            RunTvArtTransition(back, front, bmp is not null, setEffect, entry?.Title ?? wantArt?.Item.Title ?? "(none)");
+            if (setEffect is { } ran) Log.Info($"Wallpaper rotation: scene for '{entry?.Title}' changed with {Core.Models.WallpaperSetStore.EffectName(ran)}"); // v1.53 the effect that actually ran
+            else if (effect is not null && entry is not null) Log.Info($"Wallpaper rotation: scene for '{entry.Title}' changed with the title Crossfade (a return to the title)");
+            _tvArtShownFor = entry?.Id;
+            if (bmp is not null && entry is not null) _lastUsableArt[WallShelfKey] = entry.Id; // v1.58 the empty Discover page prefers it
             _tvArtFrontA = !_tvArtFrontA;
             if (bmp is not null)
                 Dispatcher.BeginInvoke(() => Log.Info($"TV Mode: backdrop {bmp.PixelWidth}x{bmp.PixelHeight} on {TvArtHost.ActualWidth * VisualTreeHelperDpi():0}px: {(back.LastLimited ? "kept sharp (limited enlargement, colour gradient around it)" : "fills the screen")}"), DispatcherPriority.Background);
         }, TaskScheduler.FromCurrentSynchronizationContext());
 
-        static Color Darken(Color c) => Color.FromRgb((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55));
-        void CrossFade(UIElement e, double to)
-        {
-            if (!Animate || DebugNoFx("art")) { e.BeginAnimation(OpacityProperty, null); e.Opacity = to; return; }
-            e.BeginAnimation(OpacityProperty, new DoubleAnimation(to, Ms(300)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut } });
-        }
+        static Color Tone(Color c, double k) => Color.FromRgb((byte)(c.R * k), (byte)(c.G * k), (byte)(c.B * k));
     }
 }

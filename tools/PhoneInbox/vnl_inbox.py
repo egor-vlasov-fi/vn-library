@@ -80,14 +80,31 @@ Game Shelf (v1.45; kept apart from the VN queue so launchers before 1.45 never s
   PUT  /v1/games/want         {"generatedUtc", "items": [{gameId, title, year, coverUrl, note, installed, addedUtc}]}
   GET  /app/api/games/search?q=   game catalog search (v1.47: IGDB, else Steam, GOG, Wikidata / Wikipedia) with each game's state
   GET  /v1/games/catalog/search?q= | /v1/games/catalog/game?id=   v1.47 the same catalog for the launcher (bearer token)
+  GET  /v1/games/catalog/series?id=igdb:<n>   v1.49 the game's series from IGDB's collections and its explicit remake / remaster /
+                                  port / expanded-edition links (never guessed from titles); 404 on services before 1.49
+  GET  /v1/games/catalog/resolve?id=steam:<appid>|gog:<id>   v1.50 the IGDB game a store id is, from IGDB's own external-game
+                                  mapping only: {"status": "ok"|"none"|"ambiguous", "igdb": "igdb:<n>"|null, "candidates"}; 404 before 1.50
   GET  /app/api/games/game?id=    one game: cover, year, description, screenshots
   POST /app/api/games/add | /app/api/games/remove   {"gameId", "title"?, "opId"?}   (the opposite action undoes a waiting one)
   GET  /app/api/games/want | queue | pulse?ids=
+
+Accounts (v1.57; one service, several people, each with their own SQLite file; see README "Friends")
+  POST /v1/pair              {"code", "device"} (no other credential) -> {"token", "account"}: a one-time code from the Mini App
+  PUT  /v1/library           {"generatedUtc", "items": [...], "collections": [...]}: titles, ids, status, play time, public cover URLs
+  GET  /app/api/me | library                       the signed-in account, its PCs; its synced library and collections
+  GET  /app/api/libitem/<id>                        v1.58.1 more about one synced title: VNDB's page, else the Steam store's (a demo: its full game's)
+  GET  /app/api/avatar                             v1.58.1 the signed-in user's profile photo, read by the bot -> /app/avatar/<hash>.jpg
+  POST /app/api/pairing                            a pairing code for this account (10 minutes, single use)
+  POST /app/api/devices/<id>/revoke                remove a paired PC
+  POST /app/api/invites  |  GET /app/api/invites   owner: create an invitation (72 h, single use) | list invitations and people
+  POST /app/api/invites/<id>/revoke | /app/api/members/<id>/disable   owner
+  POST /app/api/invite/redeem {"code"}             a Telegram user (initData) accepts an invitation
 """
 from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import getpass
 import hashlib
 import hmac
@@ -205,6 +222,22 @@ class Store:
     def meta(self, k: str, default: str | None = None) -> str | None:
         r = self.db.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
         return r[0] if r else default
+
+    # v1.58 the phone's Queue: "Clear Recently removed" / "Clear History" hide finished entries up to now. Nothing is deleted:
+    # imports, removals and memberships stay exactly as they were (sync and Want to read depend on them); pending entries and
+    # entries finished later always show.
+    QUEUE_CLEAR_KEYS = {("vn", "removed"): "queue_cleared_removed_utc", ("vn", "history"): "queue_cleared_history_utc",
+                        ("games", "history"): "games_cleared_history_utc"}
+
+    def clear_queue_view(self, shelf: str, scope: str) -> str:
+        k = self.QUEUE_CLEAR_KEYS[(shelf, scope)]
+        t = now_utc()
+        with self._lock:
+            self.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)", (k, t))
+        return t
+
+    def cleared(self, shelf: str, scope: str) -> str:
+        return self.meta(self.QUEUE_CLEAR_KEYS[(shelf, scope)]) or ""
 
     def receive(self, update_id: int, chat_id: int, links: list[tuple[str, str, str]], labels: dict | None = None) -> list[dict]:
         """Store the links of one Telegram update and advance the update offset in the same transaction (exactly once)."""
@@ -674,6 +707,16 @@ class TelegramError(Exception):
 class Telegram:
     def __init__(self, token: str, base: str = "https://api.telegram.org"):
         self._base = f"{base.rstrip('/')}/bot{token}/"
+        self._files = f"{base.rstrip('/')}/file/bot{token}/"  # v1.58.1 profile photos (getFile paths)
+
+    def download(self, file_path: str, limit: int) -> bytes:
+        """v1.58.1 a file the bot may read (getFile's file_path), at most limit bytes; the token never leaves this process."""
+        req = urllib.request.Request(self._files + urllib.parse.quote(file_path), headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = r.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("file too large")
+        return data
 
     def call(self, method: str, payload: dict, timeout: float = 70) -> dict:
         data = json.dumps(payload).encode()
@@ -1309,7 +1352,10 @@ class MiniApp:
         _, saved = self._want()
         mem = self.store.memberships()
         out = []
+        cleared_hist, cleared_rem = self.store.cleared("vn", "history"), self.store.cleared("vn", "removed")  # v1.58
         for i in self.store.all_items():
+            if i["state"] != "open" and cleared_hist and (i["doneUtc"] or "") and i["doneUtc"] <= cleared_hist:
+                continue  # v1.58 cleared from History (the item itself is kept)
             vid = i["key"][5:] if i["key"].startswith("vndb:") else None
             st = ("attention" if i["note"] else "open") if i["state"] == "open" else i["state"]
             cover, _ = self._cover_of(vid, i["info"], saved)
@@ -1322,11 +1368,17 @@ class MiniApp:
             row = {"id": c["id"], "kind": "remove", "state": c["state"], "vnId": c["vnId"], "title": c["title"] or c["vnId"], "note": c["note"],
                    "createdUtc": c["createdUtc"], "doneUtc": c["doneUtc"], "cover": cover,
                    "year": (c["info"].get("year") or (c["info"].get("released") or "")[:4] or None)}
-            removals.append(row)
             # Recently removed: the newest removal of each work that is gone now (not saved again, not queued again)
-            if c["state"] in ("applied", "absent") and c["vnId"] not in seen and (mem.get(c["vnId"]) or {}).get("status", "none") == "none":
-                recently.append(row)
+            is_recent = c["state"] in ("applied", "absent") and c["vnId"] not in seen and (mem.get(c["vnId"]) or {}).get("status", "none") == "none"
             seen.add(c["vnId"])
+            done = c["doneUtc"] or ""
+            if is_recent and cleared_rem and done and done <= cleared_rem:
+                continue  # v1.58 cleared from Recently removed (the work stays removed; it doesn't fall back into History either)
+            if c["state"] != "pending" and not is_recent and cleared_hist and done and done <= cleared_hist:
+                continue  # v1.58 cleared from History
+            removals.append(row)
+            if is_recent:
+                recently.append(row)
         return 200, {"items": out, "removals": removals, "recentlyRemoved": recently[:30], "seq": self.store.seq(),
                      "removalsSupported": bool(self.store.meta("changes_client_utc"))}
 
@@ -1926,6 +1978,127 @@ class IgdbCatalog:
                 "thumbs": [u for u in (igdb_img(s, "screenshot_big") for s in shot_ids) if u],
                 "also": self._also(g), "url": self._url(g), "source": "IGDB"}
 
+    EXTERNAL_SOURCES = {"steam": 1, "gog": 5}
+
+    def resolve_external(self, kind: str, uid: str) -> dict:
+        """v1.50 the IGDB game a Steam app (or GOG product) is, from IGDB's explicit external_games mapping only (never by title).
+        One game = "ok". Several: editions whose version_parent is another candidate are the same release, so they fold into it;
+        anything still left over is "ambiguous" (the candidates are listed, none is chosen). No mapping = "none"."""
+        src = self.EXTERNAL_SOURCES[kind]
+        if not uid.isdigit():
+            return {"status": "none", "igdb": None, "candidates": []}
+        rows = self.client.post("external_games", f'fields game,uid,external_game_source; where external_game_source = {src} & uid = "{int(uid)}"; limit 20;')
+        ids = sorted({r["game"] for r in rows if isinstance(r, dict) and isinstance(r.get("game"), int) and str(r.get("uid")) == str(int(uid))})
+        if not ids:
+            return {"status": "none", "igdb": None, "candidates": []}
+        games = self.client.post("games", f"fields id,name,first_release_date,game_type,version_parent; where id = ({','.join(map(str, ids))}); limit 20;")
+        games = [g for g in games if isinstance(g, dict) and g.get("id") in ids]
+        known = {g["id"] for g in games}
+        left = [g for g in games if (self._ids(g.get("version_parent")) or [None])[0] not in known]
+        cands = [{"id": f"igdb:{g['id']}", "title": str(g.get("name") or "")[:200], "year": self._year(g)} for g in (left or games)]
+        if len(left) == 1:
+            return {"status": "ok", "igdb": f"igdb:{left[0]['id']}", "title": cands[0]["title"], "year": cands[0]["year"], "candidates": cands}
+        if not games:
+            return {"status": "none", "igdb": None, "candidates": []}
+        return {"status": "ambiguous", "igdb": None, "candidates": cands}
+
+    SERIES_FIELDS = ("id,name,slug,url,first_release_date,game_type,game_status.status,version_parent,parent_game,remakes,remasters,"
+                     "expanded_games,ports,standalone_expansions,cover.image_id,platforms.abbreviation,platforms.name,"
+                     "external_games.external_game_source,external_games.uid")
+    SERIES_MAX = 200
+
+    @staticmethod
+    def _ids(v) -> list[int]:
+        v = v if isinstance(v, list) else [v] if v is not None else []
+        return [x if isinstance(x, int) else x.get("id") for x in v if isinstance(x, int) or (isinstance(x, dict) and isinstance(x.get("id"), int))]
+
+    def series(self, igdb_id: int) -> dict | None:
+        """v1.49 the game's series: the members of its IGDB collections (Silent Hill: collection 63) plus the games IGDB links to it
+        explicitly (parent_game, remakes, remasters, expanded_games, ports, standalone_expansions, and the same links of its parent).
+        Every card says what it is: "Remake" of which game and year, "Original" when a listed remake / remaster / port points at it.
+        Nothing is matched by title. None = IGDB doesn't know the id; "games": [] = no other titles (a standalone game)."""
+        gid = int(igdb_id)
+        rows = self.client.post("games", f"fields {self.SERIES_FIELDS},collections.name; where id = {gid}; limit 1;")
+        g = next((r for r in rows if isinstance(r, dict) and r.get("id") == gid), None)
+        if not g:
+            return None
+        cols = [c for c in g.get("collections") or [] if isinstance(c, dict) and isinstance(c.get("id"), int)][:3]
+        found: dict[int, dict] = {gid: g}
+        if cols:
+            ids = ",".join(str(c["id"]) for c in cols)
+            for r in self.client.post("games", f"fields {self.SERIES_FIELDS}; where collections = ({ids}) & version_parent = null; "
+                                               f"sort first_release_date asc; limit {self.SERIES_MAX};"):
+                if isinstance(r, dict) and isinstance(r.get("id"), int):
+                    found.setdefault(r["id"], r)
+        # explicit links of the game (and of its parent: a remake's siblings), fetched when the collection didn't list them
+        linked = {i for f in IGDB_RELATION_FIELDS for i in self._ids(g.get(f))}
+        parent = self._ids(g.get("parent_game"))
+        missing = [i for i in linked if i not in found]
+        if missing:
+            for r in self.client.post("games", f"fields {self.SERIES_FIELDS}; where id = ({','.join(map(str, sorted(missing)[:50]))}); limit 50;"):
+                if isinstance(r, dict) and isinstance(r.get("id"), int):
+                    found.setdefault(r["id"], r)
+        if parent and parent[0] in found:
+            sib = [i for f in IGDB_RELATION_FIELDS[1:] for i in self._ids(found[parent[0]].get(f)) if i not in found]
+            if sib:
+                for r in self.client.post("games", f"fields {self.SERIES_FIELDS}; where id = ({','.join(map(str, sorted(sib)[:50]))}); limit 50;"):
+                    if isinstance(r, dict) and isinstance(r.get("id"), int):
+                        found.setdefault(r["id"], r)
+
+        def status(r) -> str | None:
+            st = (r.get("game_status") or {}).get("status") if isinstance(r.get("game_status"), dict) else None
+            return st.strip().lower() if isinstance(st, str) else None
+
+        def kept(r) -> bool:
+            if r["id"] == gid:
+                return True
+            return (r.get("game_type", 0) in IGDB_SERIES_TYPES and r.get("version_parent") is None
+                    and status(r) not in IGDB_SERIES_DROP_STATUS and isinstance(r.get("name"), str))
+
+        keep = {i: r for i, r in found.items() if kept(r)}
+        # parents named on remake / remaster / port cards, when the parent itself isn't listed
+        pids = {self._ids(r.get("parent_game"))[0] for r in keep.values() if self._ids(r.get("parent_game"))}
+        names = {i: (r.get("name"), self._year(r)) for i, r in found.items() if isinstance(r.get("name"), str)}
+        need = sorted(p for p in pids if p not in names)
+        if need:
+            for r in self.client.post("games", f"fields id,name,first_release_date; where id = ({','.join(map(str, need[:50]))}); limit 50;"):
+                if isinstance(r, dict) and isinstance(r.get("id"), int) and isinstance(r.get("name"), str):
+                    names[r["id"]] = (r["name"], self._year(r))
+        now = time.time()
+        out = []
+        for i, r in keep.items():
+            t = r.get("game_type", 0)
+            of = None
+            if t != 0 and (p := self._ids(r.get("parent_game"))) and p[0] in names:
+                of = {"id": f"igdb:{p[0]}", "title": str(names[p[0]][0])[:200], "year": names[p[0]][1]}
+            derived = [x for f in ("remakes", "remasters", "expanded_games", "ports") for x in self._ids(r.get(f)) if x in keep]
+            label = IGDB_SERIES_LABEL.get(t) or ("Original" if derived else None)
+            st = status(r)
+            rel = r.get("first_release_date")
+            upcoming = not isinstance(rel, (int, float)) or rel > now
+            out.append({"id": f"igdb:{i}", "title": str(r.get("name") or f"IGDB game {i}")[:200], "year": self._year(r), "label": label, "of": of,
+                        "status": "upcoming" if upcoming and st in (None, "alpha", "beta") else st or "released",
+                        "cover": igdb_img((r.get("cover") or {}).get("image_id"), "cover_big"), "pc": self._pc(r),
+                        "platforms": self._platforms(r)[:6], "also": self._also(r), "url": self._url(r), "current": i == gid,
+                        "_t": t, "_d": rel if isinstance(rel, (int, float)) else float("inf")})
+        out.sort(key=lambda x: (x["_d"], IGDB_TYPE_RANK.get(x["_t"], 3), x["title"].lower(), x["id"]))
+        for x in out:
+            x.pop("_t"); x.pop("_d")
+        if len(out) < 2:
+            out = []
+        name = " / ".join(str(c.get("name")) for c in cols if isinstance(c.get("name"), str))[:120] or None
+        return {"id": f"igdb:{gid}", "series": {"name": name or (out[0]["title"] if out else None), "collections": [c["id"] for c in cols]} if out else None,
+                "games": out, "source": "IGDB"}
+
+
+# v1.49 Series: which IGDB game types are separate titles of a series (main games, standalone expansions, remakes, remasters,
+# expanded editions, ports, forks). DLC, expansions that need the base game, bundles (their games are listed on their own), mods,
+# episodes, seasons, packs and updates are left out; so are retail editions (version_parent) and cancelled / rumored entries.
+IGDB_SERIES_TYPES = {0, 4, 8, 9, 10, 11, 12}
+IGDB_SERIES_LABEL = {4: "Standalone expansion", 8: "Remake", 9: "Remaster", 10: "Expanded edition", 11: "Port", 12: "Fork"}
+IGDB_SERIES_DROP_STATUS = {"cancelled", "rumored"}
+IGDB_RELATION_FIELDS = ("parent_game", "remakes", "remasters", "expanded_games", "ports", "standalone_expansions")
+
 
 def wiki_free(u: str | None) -> str | None:
     """v1.47 English Wikipedia's own uploads (/wikipedia/en/) are non-free (fair use for the article only): never imported.
@@ -2367,6 +2540,71 @@ class GamesApp:
                 "year": (s or {}).get("year") or (lib or {}).get("year") or info.get("year"), "kind": (s or {}).get("note") or info.get("note"),
                 "description": None, "cover": (s or {}).get("coverUrl") or info.get("cover"), "shots": [], "source": "saved", "offline": True}
 
+    def catalog_series(self, gid: str) -> dict | None:
+        """v1.49 cached like Details (memory, then SQLite, 7 days)."""
+        d = self._stored("igdb:series:" + gid, self.DETAILS_TTL)
+        if d is not None:
+            return d
+        if not (self.igdb and self.igdb.client.configured):
+            raise IgdbError("not_configured", "IGDB is not set up on this service")
+        try:
+            d = self.igdb.series(int(gid[5:]))
+            self.igdb_state = "ok"
+        except IgdbError as e:
+            self._igdb_failed(e, "series")
+            raise
+        if d is not None:
+            self._store("igdb:series:" + gid, d)
+        return d
+
+    def resolve_route(self, raw: str) -> tuple[int, dict]:
+        """v1.50 GET /v1/games/catalog/resolve?id=steam:<appid> (or gog:<id>): the IGDB game it is, by IGDB's external-game mapping.
+        Cached like Details (memory, then SQLite, 7 days); errors are never cached."""
+        gid = game_id(raw)
+        if not gid:
+            return 400, {"error": "Not a game id."}
+        kind, uid = gid.split(":", 1)
+        if kind == "igdb":
+            return 200, {"id": gid, "status": "ok", "igdb": gid, "candidates": [], "source": "IGDB"}
+        if kind not in IgdbCatalog.EXTERNAL_SOURCES:
+            return 200, {"id": gid, "status": "none", "igdb": None, "candidates": [], "source": None}
+        key = "igdb:ext:" + gid
+        d = self._stored(key, self.DETAILS_TTL)
+        if d is None:
+            if not (self.igdb and self.igdb.client.configured):
+                return 503, {"error": "IGDB isn't set up on this service yet, so this game can't be looked up."}
+            try:
+                d = self.igdb.resolve_external(kind, uid)
+                self.igdb_state = "ok"
+            except IgdbError as e:
+                self._igdb_failed(e, "resolve")
+                return (503 if e.kind == "not_configured" else 502), {"error": "The game catalog couldn't be reached. Try again in a moment."}
+            except Exception as e:
+                log.warning("Game catalog resolve failed: %s", type(e).__name__)
+                return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
+            self._store(key, d)
+        return 200, {"id": gid, **d, "source": "IGDB"}
+
+    def series(self, raw: str) -> tuple[int, dict]:
+        """v1.49 GET /v1/games/catalog/series?id=igdb:<n>. Other ids have no IGDB series: an empty answer, not an error."""
+        gid = game_id(raw)
+        if not gid:
+            return 400, {"error": "Not a game id."}
+        if not gid.startswith("igdb:"):
+            return 200, {"id": gid, "series": None, "games": [], "source": None}
+        try:
+            d = self.catalog_series(gid)
+        except IgdbError as e:
+            if e.kind == "not_configured":
+                return 503, {"error": "IGDB isn't set up on this service yet, so series can't be fetched."}
+            return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
+        except Exception as e:
+            log.warning("Game catalog series failed: %s", type(e).__name__)
+            return 502, {"error": "The game catalog couldn't be reached. Try again in a moment."}
+        if d is None:
+            return 404, {"error": "The catalog doesn't know this game any more."}
+        return 200, d
+
     def op(self, action: str, body: dict) -> tuple[int, dict]:
         gid = game_id(body.get("gameId"))
         if not gid:
@@ -2412,9 +2650,10 @@ class GamesApp:
                      "items": items, "seq": self.ops.store.seq()}
 
     def queue(self) -> tuple[int, dict]:
+        cleared = self.ops.store.cleared("games", "history")  # v1.58 Clear History hides finished operations up to then
         rows = [{"id": o["id"], "action": o["action"], "gameId": o["gameId"], "title": o["title"] or o["gameId"], "state": o["state"], "note": o["note"],
                  "year": o["info"].get("year"), "cover": o["info"].get("cover"), "createdUtc": o["createdUtc"], "doneUtc": o["doneUtc"]}
-                for o in self.ops.history()]
+                for o in self.ops.history() if not (cleared and o["doneUtc"] and o["doneUtc"] <= cleared)]
         return 200, {"items": rows, "waiting": self.ops.waiting(), "seq": self.ops.store.seq(),
                      "pcSeen": self.ops.store.meta("games_client_utc")}
 
@@ -2455,28 +2694,772 @@ def clean_want_snapshot(body: dict) -> tuple[list[dict], str | None]:
 
 
 WEBAPP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp")
-WEBAPP_FILES = {"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8"}
+WEBAPP_FILES = {"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8",
+                "account.js": "text/javascript; charset=utf-8"}  # v1.57 Library and Account
 WEBAPP_CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' https://t.vndb.org https://shared.akamai.steamstatic.com https://cdn.akamai.steamstatic.com https://*.gog-statics.com https://upload.wikimedia.org https://images.igdb.com data:; "
               "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
+
+# ---------------------------------------------------------------- v1.57 accounts (friends with libraries of their own)
+#
+# One deployed service, several people. Each account has its own SQLite file (queue, removals, Want to read / Want to play
+# snapshots, game operations, library snapshot), so one account's requests can only ever open that account's file: the account
+# comes from a verified credential (a launcher token, or Telegram's signed Mini App initData), never from an id in a request.
+#
+# The owner is the Telegram account in TELEGRAM_ALLOWED_USER_ID (unchanged). On the first start of this version the registry
+# (accounts.sqlite3, next to the queue) is created and the EXISTING queue file is registered as the owner's, in place: nothing is
+# copied, renamed or rewritten, and VNL_API_TOKEN keeps working as the owner's launcher token. Friends join only through an
+# invitation the owner creates in the Mini App (single use, expiring, revocable); there is no open "first user becomes owner".
+# A friend's launcher pairs with a short one-time code shown in their Mini App, which gives that PC a token of its own (stored
+# here only as a SHA-256 hash). Rolling back to an older version ignores the registry and the friends' files: the owner's queue
+# works as before, and the friends' data waits on the volume.
+
+INVITE_HOURS = 72
+PAIR_MINUTES = 10
+PAIR_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"  # no 0/O, 1/I/L, U
+PAIR_FAIL_LIMIT = 12  # failed pairing attempts per client address per 10 minutes
+_INVITE_RE = re.compile(r"[A-Za-z0-9_-]{16,64}")
+
+
+def _sha(s: str) -> str:
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def norm_pair_code(s: str | None) -> str:
+    return re.sub(r"[\s-]", "", str(s or "")).upper()[:16]
+
+
+def pair_code_display(code: str) -> str:
+    return code[:4] + "-" + code[4:]
+
+
+def pair_bundle(url: str, code: str) -> str:
+    """The pairing code with the service address, for a launcher that doesn't know the address yet: "vnlpair1:" + base64url."""
+    raw = json.dumps({"url": url.rstrip("/"), "code": code}, separators=(",", ":")).encode()
+    return "vnlpair1:" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+class Accounts:
+    """The account registry (accounts.sqlite3). Thread-safe; every change is one transaction."""
+
+    def __init__(self, data_dir: str, owner_db: str, owner_tg: int | None):
+        self.dir = data_dir
+        os.makedirs(os.path.join(data_dir, "accounts"), exist_ok=True)
+        self.path = os.path.join(data_dir, "accounts.sqlite3")
+        self._lock = threading.RLock()
+        self.db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=FULL")
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, tg_user_id INTEGER UNIQUE, role TEXT NOT NULL, name TEXT,
+                db_file TEXT NOT NULL, created_utc TEXT NOT NULL, disabled_utc TEXT);
+            CREATE TABLE IF NOT EXISTS tokens (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL UNIQUE, account_id INTEGER NOT NULL, device TEXT,
+                created_utc TEXT NOT NULL, last_used_utc TEXT, revoked_utc TEXT);
+            CREATE TABLE IF NOT EXISTS invites (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL UNIQUE, created_by INTEGER NOT NULL, created_utc TEXT NOT NULL,
+                expires_utc TEXT NOT NULL, used_by INTEGER, used_utc TEXT, revoked_utc TEXT, note TEXT);
+            CREATE TABLE IF NOT EXISTS pairings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL UNIQUE, account_id INTEGER NOT NULL, created_utc TEXT NOT NULL,
+                expires_utc TEXT NOT NULL, used_utc TEXT, device TEXT);
+        """)
+        self._fails: dict[str, list[float]] = {}
+        self._ensure_owner(owner_db, owner_tg)
+
+    # -- the owner (migration from the single-account service)
+
+    def _rel(self, path: str) -> str:
+        a, d = os.path.abspath(path), os.path.abspath(self.dir)
+        return os.path.relpath(a, d) if os.path.dirname(a) == d or a.startswith(d + os.sep) else a
+
+    def _ensure_owner(self, owner_db: str, owner_tg: int | None) -> None:
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self.db.execute("SELECT id, tg_user_id, db_file FROM accounts WHERE role='owner'").fetchone()
+                if not row:
+                    self.db.execute("INSERT INTO accounts(id, tg_user_id, role, name, db_file, created_utc) VALUES(1, ?, 'owner', 'Owner', ?, ?)",
+                                    (owner_tg or None, self._rel(owner_db), now_utc()))
+                    self.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('migrated_utc', ?)", (now_utc(),))
+                    log.info("Accounts: registry created; the existing queue is the owner's account (kept in place, nothing copied)")
+                else:
+                    if owner_tg and row[1] != owner_tg:
+                        clash = self.db.execute("SELECT id FROM accounts WHERE tg_user_id=? AND id<>?", (owner_tg, row[0])).fetchone()
+                        if clash:
+                            log.error("Accounts: TELEGRAM_ALLOWED_USER_ID belongs to a friend's account; the owner's Telegram id was left as it was")
+                        else:
+                            self.db.execute("UPDATE accounts SET tg_user_id=? WHERE id=?", (owner_tg, row[0]))
+                            log.warning("Accounts: the owner's Telegram id changed with TELEGRAM_ALLOWED_USER_ID")
+                    if self._rel(owner_db) != row[2]:
+                        self.db.execute("UPDATE accounts SET db_file=? WHERE id=?", (self._rel(owner_db), row[0]))
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+
+    # -- lookups
+
+    @staticmethod
+    def _acct(r) -> dict | None:
+        return None if not r else {"id": r[0], "tg": r[1], "role": r[2], "name": r[3], "dbFile": r[4], "createdUtc": r[5], "disabled": bool(r[6])}
+
+    _COLS = "id, tg_user_id, role, name, db_file, created_utc, disabled_utc"
+
+    def owner(self) -> dict:
+        with self._lock:
+            return self._acct(self.db.execute(f"SELECT {self._COLS} FROM accounts WHERE role='owner'").fetchone())
+
+    def get(self, account_id: int) -> dict | None:
+        with self._lock:
+            return self._acct(self.db.execute(f"SELECT {self._COLS} FROM accounts WHERE id=?", (account_id,)).fetchone())
+
+    def by_tg(self, uid: int | None) -> dict | None:
+        """The active account of a Telegram user (a disabled one counts as none)."""
+        if not uid:
+            return None
+        with self._lock:
+            a = self._acct(self.db.execute(f"SELECT {self._COLS} FROM accounts WHERE tg_user_id=?", (int(uid),)).fetchone())
+        return a if a and not a["disabled"] else None
+
+    def by_token(self, token: str) -> dict | None:
+        if not token or len(token) < 24:
+            return None
+        with self._lock:
+            r = self.db.execute("SELECT id, account_id, last_used_utc FROM tokens WHERE hash=? AND revoked_utc IS NULL", (_sha(token),)).fetchone()
+            if not r:
+                return None
+            a = self.get(r[1])
+            if not a or a["disabled"]:
+                return None
+            if not r[2] or r[2][:15] != now_utc()[:15]:  # last use, at most every ~10 minutes
+                self.db.execute("UPDATE tokens SET last_used_utc=? WHERE id=?", (now_utc(), r[0]))
+            return a
+
+    def db_path(self, a: dict) -> str:
+        f = a["dbFile"]
+        return f if os.path.isabs(f) else os.path.join(self.dir, f)
+
+    # -- invitations (owner only; the caller checks the role)
+
+    def create_invite(self, by: int, hours: float = INVITE_HOURS, note: str | None = None) -> dict:
+        code = secrets.token_urlsafe(18)
+        exp = datetime.fromtimestamp(time.time() + max(0.1, min(hours, 24 * 14)) * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._lock:
+            cur = self.db.execute("INSERT INTO invites(hash, created_by, created_utc, expires_utc, note) VALUES(?,?,?,?,?)",
+                                  (_sha(code), by, now_utc(), exp, (note or "")[:80] or None))
+        log.info("Accounts: invitation #%s created (expires %s)", cur.lastrowid, exp)
+        return {"id": cur.lastrowid, "code": code, "expiresUtc": exp}
+
+    def invites(self, limit: int = 30) -> list[dict]:
+        with self._lock:
+            rows = self.db.execute("SELECT i.id, i.created_utc, i.expires_utc, i.used_utc, i.revoked_utc, i.note, a.name FROM invites i "
+                                   "LEFT JOIN accounts a ON a.id=i.used_by ORDER BY i.id DESC LIMIT ?", (limit,)).fetchall()
+        now = now_utc()
+        out = []
+        for r in rows:
+            state = "used" if r[3] else "revoked" if r[4] else "expired" if r[2] <= now else "open"
+            out.append({"id": r[0], "createdUtc": r[1], "expiresUtc": r[2], "state": state, "usedUtc": r[3], "usedBy": r[6] if r[3] else None, "note": r[5]})
+        return out
+
+    def revoke_invite(self, invite_id: int) -> bool:
+        with self._lock:
+            n = self.db.execute("UPDATE invites SET revoked_utc=? WHERE id=? AND used_utc IS NULL AND revoked_utc IS NULL", (now_utc(), invite_id)).rowcount
+        if n:
+            log.info("Accounts: invitation #%s revoked", invite_id)
+        return bool(n)
+
+    def redeem(self, code: str, user: dict) -> tuple[str, dict | None]:
+        """("created" | "member" | "invalid" | "expired" | "used" | "revoked" | "disabled", account). Single use: one transaction marks
+        the invitation used and creates the account. A user who already has an account keeps it and the invitation stays unused."""
+        uid = int(user["id"])
+        if not _INVITE_RE.fullmatch(code or ""):
+            return "invalid", None
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                have = self._acct(self.db.execute(f"SELECT {self._COLS} FROM accounts WHERE tg_user_id=?", (uid,)).fetchone())
+                if have:
+                    self.db.execute("ROLLBACK")
+                    return ("disabled", None) if have["disabled"] else ("member", have)
+                inv = self.db.execute("SELECT id, expires_utc, used_utc, revoked_utc FROM invites WHERE hash=?", (_sha(code),)).fetchone()
+                why = "invalid" if not inv else "used" if inv[2] else "revoked" if inv[3] else "expired" if inv[1] <= now_utc() else None
+                if why:
+                    self.db.execute("ROLLBACK")
+                    return why, None
+                name = " ".join(x for x in [user.get("first_name"), user.get("last_name")] if x)[:60] or (user.get("username") or "Friend")[:60]
+                cur = self.db.execute("INSERT INTO accounts(tg_user_id, role, name, db_file, created_utc) VALUES(?, 'member', ?, '', ?)", (uid, name, now_utc()))
+                aid = cur.lastrowid
+                self.db.execute("UPDATE accounts SET db_file=? WHERE id=?", (os.path.join("accounts", f"{aid}.sqlite3"), aid))
+                self.db.execute("UPDATE invites SET used_by=?, used_utc=? WHERE id=?", (aid, now_utc(), inv[0]))
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+        log.info("Accounts: invitation #%s accepted; account %s created", inv[0], aid)
+        return "created", self.get(aid)
+
+    def members(self) -> list[dict]:
+        with self._lock:
+            rows = self.db.execute("SELECT a.id, a.role, a.name, a.created_utc, a.disabled_utc, (SELECT COUNT(*) FROM tokens t WHERE t.account_id=a.id AND t.revoked_utc IS NULL) "
+                                   "FROM accounts a ORDER BY a.id").fetchall()
+        return [{"id": r[0], "role": r[1], "name": r[2], "createdUtc": r[3], "disabled": bool(r[4]), "devices": r[5]} for r in rows]
+
+    def disable(self, account_id: int) -> bool:
+        """Removes a friend's access (their data stays in their file); their launcher tokens stop working."""
+        with self._lock:
+            n = self.db.execute("UPDATE accounts SET disabled_utc=? WHERE id=? AND role<>'owner' AND disabled_utc IS NULL", (now_utc(), account_id)).rowcount
+            if n:
+                self.db.execute("UPDATE tokens SET revoked_utc=? WHERE account_id=? AND revoked_utc IS NULL", (now_utc(), account_id))
+        if n:
+            log.info("Accounts: account %s disabled", account_id)
+        return bool(n)
+
+    # -- pairing a launcher
+
+    def new_pairing(self, account_id: int, minutes: float = PAIR_MINUTES) -> dict:
+        code = "".join(secrets.choice(PAIR_ALPHABET) for _ in range(8))
+        exp = datetime.fromtimestamp(time.time() + minutes * 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:  # a new code replaces the account's unused ones
+                self.db.execute("UPDATE pairings SET expires_utc=? WHERE account_id=? AND used_utc IS NULL AND expires_utc>?", (now_utc(), account_id, now_utc()))
+                self.db.execute("INSERT INTO pairings(hash, account_id, created_utc, expires_utc) VALUES(?,?,?,?)", (_sha(code), account_id, now_utc(), exp))
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+        log.info("Accounts: pairing code made for account %s (expires %s)", account_id, exp)
+        return {"code": code, "display": pair_code_display(code), "expiresUtc": exp}
+
+    def throttled(self, client: str) -> bool:
+        now = time.time()
+        with self._lock:
+            f = [t for t in self._fails.get(client, []) if now - t < 600]
+            self._fails[client] = f
+            return len(f) >= PAIR_FAIL_LIMIT
+
+    def _failed(self, client: str) -> None:
+        with self._lock:
+            self._fails.setdefault(client, []).append(time.time())
+            if len(self._fails) > 2000:
+                self._fails = dict(list(self._fails.items())[-1000:])
+
+    def pair(self, code: str, device: str | None, client: str) -> tuple[str, dict | None, str | None]:
+        """("ok", account, token) or ("invalid" | "expired" | "used" | "throttled", None, None). The token is returned once and stored
+        only as a hash. A code works once: a retried request after a lost answer needs a new code (the first token stays valid
+        until the user revokes that device)."""
+        if self.throttled(client):
+            return "throttled", None, None
+        c = norm_pair_code(code)
+        if len(c) != 8 or any(ch not in PAIR_ALPHABET for ch in c):
+            self._failed(client)
+            return "invalid", None, None
+        dev = re.sub(r"[\x00-\x1f]", "", str(device or "PC"))[:60] or "PC"
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                r = self.db.execute("SELECT id, account_id, expires_utc, used_utc FROM pairings WHERE hash=?", (_sha(c),)).fetchone()
+                why = "invalid" if not r else "used" if r[3] else "expired" if r[2] <= now_utc() else None
+                a = self.get(r[1]) if r and not why else None
+                if not why and (not a or a["disabled"]):
+                    why = "invalid"
+                if why:
+                    self.db.execute("ROLLBACK")
+                    self._failed(client)
+                    return why, None, None
+                self.db.execute("UPDATE pairings SET used_utc=?, device=? WHERE id=?", (now_utc(), dev, r[0]))
+                self.db.execute("INSERT INTO tokens(hash, account_id, device, created_utc) VALUES(?,?,?,?)", (_sha(token), a["id"], dev, now_utc()))
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+        log.info("Accounts: a launcher (%s) paired with account %s", dev, a["id"])
+        return "ok", a, token
+
+    def devices(self, account_id: int) -> list[dict]:
+        with self._lock:
+            rows = self.db.execute("SELECT id, device, created_utc, last_used_utc FROM tokens WHERE account_id=? AND revoked_utc IS NULL ORDER BY id DESC",
+                                   (account_id,)).fetchall()
+        return [{"id": r[0], "device": r[1], "createdUtc": r[2], "lastUsedUtc": r[3]} for r in rows]
+
+    def revoke_device(self, account_id: int, token_id: int) -> bool:
+        with self._lock:
+            n = self.db.execute("UPDATE tokens SET revoked_utc=? WHERE id=? AND account_id=? AND revoked_utc IS NULL", (now_utc(), token_id, account_id)).rowcount
+        if n:
+            log.info("Accounts: device %s of account %s revoked", token_id, account_id)
+        return bool(n)
+
+
+@dataclass
+class AccountCtx:
+    """One account's queue, Mini App and Game Shelf, all on that account's own SQLite file."""
+    account: dict
+    store: "Store"
+    gops: "GameOps"
+    games: "GamesApp"
+    app: "MiniApp | None"
+    bot: "Bot | None"
+
+
+class Hub:
+    """Account → its context, created on first use and kept. The owner's context uses the queue the service opened at start."""
+
+    def __init__(self, accounts: Accounts, owner_store: "Store", cfg: dict, tg=None, vndb=None, app_url: str | None = None,
+                 owner_app: "MiniApp | None" = None, catalog=None, igdb=None):
+        self.accounts, self.owner_store, self.cfg, self.tg, self.vndb, self.app_url = accounts, owner_store, cfg, tg, vndb, app_url
+        self.owner_app, self.catalog, self.igdb = owner_app, catalog, igdb
+        self.show_explicit = bool(cfg.get("show_explicit_covers", False))
+        self._ctx: dict[int, AccountCtx] = {}
+        self._lock = threading.Lock()
+
+    def ctx(self, a: dict) -> AccountCtx:
+        with self._lock:
+            c = self._ctx.get(a["id"])
+            if c is None:
+                store = self.owner_store if a["role"] == "owner" else Store(self.accounts.db_path(a), int(self.cfg.get("first_item_id") or 1001) or 1001)
+                gops = GameOps(store)
+                games = GamesApp(gops, self.catalog, self.igdb)
+                app = self.owner_app if a["role"] == "owner" and self.owner_app is not None else (
+                    MiniApp(store, self.vndb, int(a["tg"] or 0), self.show_explicit) if self.vndb is not None or self.owner_app is not None else None)
+                bot = Bot(store, self.tg, int(a["tg"]), self.vndb, self.show_explicit, self.app_url) if self.tg is not None and a["tg"] else None
+                c = self._ctx[a["id"]] = AccountCtx(a, store, gops, games, app, bot)
+            else:
+                c.account = a
+            return c
+
+    def owner_ctx(self) -> AccountCtx:
+        return self.ctx(self.accounts.owner())
+
+
+class Router:
+    """v1.57 the Telegram updates of every account: each account's chat runs on its own queue (the same Bot as before). The
+    getUpdates offset stays in the owner's queue file, as before. Someone without an account gets an answer only for an
+    invitation link (/start inv_…): a button that opens the Mini App, where the invitation is checked with Telegram's signature."""
+
+    def __init__(self, hub: Hub):
+        self.hub = hub
+
+    @staticmethod
+    def _sender(upd: dict) -> tuple[int | None, dict | None, dict | None]:
+        if upd.get("callback_query"):
+            cq = upd["callback_query"]
+            return (cq.get("from") or {}).get("id"), (cq.get("message") or {}).get("chat"), None
+        m = upd.get("message") or upd.get("edited_message") or {}
+        return (m.get("from") or {}).get("id"), m.get("chat"), m
+
+    def handle(self, upd: dict) -> None:
+        uid = int(upd.get("update_id", 0))
+        owner_store = self.hub.owner_store
+        try:
+            sender, chat, msg = self._sender(upd)
+            a = self.hub.accounts.by_tg(sender) if sender else None
+            ctx = self.hub.ctx(a) if a else None
+            if ctx and ctx.bot:
+                ctx.bot.handle(upd)
+            elif msg and chat and chat.get("type") == "private" and self.hub.tg is not None:
+                text = (msg.get("text") or "").strip()
+                m = re.fullmatch(r"/start(?:@\w+)?\s+inv_([A-Za-z0-9_-]{16,64})", text)
+                if m and self.hub.app_url:
+                    self.hub.tg.send(chat["id"], "You're invited to VN Library: your own list, and adding titles to VN Library on your PC from here. "
+                                                 "Open the app to accept.",
+                                     [[{"text": "Accept invitation", "web_app": {"url": self.hub.app_url + "?invite=" + m.group(1)}}]])  # the query (Telegram uses the hash)
+                    log.info("update %s: invitation link from a new account (opens the Mini App)", uid)
+                elif sender:
+                    log.info("update %s from an account without access ignored", uid)
+        except Exception as e:  # never stall the poll loop (the content is not logged)
+            log.warning("update %s failed (%s); skipped", uid, type(e).__name__)
+        owner_store.skip_update(uid)  # the global offset (idempotent)
+
+
+LIBRARY_COVER_HOSTS = ("https://t.vndb.org/",) + GAME_IMG_HOSTS
+
+
+def clean_library_snapshot(body: dict) -> tuple[list[dict], list[dict], str | None]:
+    """v1.57 the launcher's library for the Mini App: titles, ids, status, favourite, play time, last played and a public cover
+    address (VNDB / store / IGDB CDNs only), plus collection names and members. Local paths, executables, saves and personal
+    artwork never reach the service (anything not listed here is dropped)."""
+    raw = body.get("items")
+    if not isinstance(raw, list) or len(raw) > 20000:
+        raise ValueError("items must be a list (at most 20000)")
+    items, seen = [], set()
+    for x in raw:
+        if not isinstance(x, dict):
+            raise ValueError("every item must be an object")
+        iid = str(x.get("id") or "")[:64]
+        if not re.fullmatch(r"[A-Za-z0-9_:.-]{1,64}", iid) or iid in seen:
+            continue
+        seen.add(iid)
+        cover = x.get("coverUrl")
+        cover = cover if isinstance(cover, str) and len(cover) < 500 and cover.startswith(LIBRARY_COVER_HOSTS) else None
+        vid = str(x.get("vnId") or "").lower()
+        gid = game_id(x.get("gameId")) if x.get("gameId") else None
+
+        def num(k, hi):
+            try:
+                return max(0, min(hi, int(x.get(k) or 0)))
+            except (TypeError, ValueError):
+                return 0
+
+        def frac(k):
+            try:
+                return max(0.0, min(2.0, float(x.get(k) or 0)))
+            except (TypeError, ValueError):
+                return 0.0
+        ch = str(x.get("coverHash") or "").lower()  # v1.58 the cover the PC shows, uploaded as a small JPEG (PUT /v1/covers)
+        items.append({"id": iid, "title": str(x.get("title") or iid)[:300], "shelf": "games" if x.get("shelf") == "games" else "vn",
+                      "coverHash": ch if _COVER_HASH.fullmatch(ch) else None,
+                      "vnId": vid if _VID.fullmatch(vid) else None, "gameId": gid, "edition": str(x.get("edition") or "")[:60] or None,
+                      "status": str(x.get("status") or "")[:30] or None, "favorite": bool(x.get("favorite")),
+                      "playMinutes": num("playMinutes", 10_000_000), "lastPlayedUtc": str(x.get("lastPlayedUtc") or "")[:40] or None,
+                      "year": num("year", 3000) or None, "coverUrl": cover, "coverSexual": frac("coverSexual"), "coverViolence": frac("coverViolence"),
+                      # v1.58.1 a title without VNDB data (an installed demo): its Steam app, demo flag and the full game Steam names for it
+                      "steamAppId": num("steamAppId", 99_999_999) or None, "demo": bool(x.get("demo")),
+                      "baseSteamAppId": (num("baseSteamAppId", 99_999_999) or None) if x.get("demo") else None})
+    cols = []
+    rawc = body.get("collections") or []
+    if not isinstance(rawc, list) or len(rawc) > 500:
+        raise ValueError("collections must be a list (at most 500)")
+    for c in rawc:
+        if not isinstance(c, dict):
+            continue
+        ids = [str(i)[:64] for i in (c.get("ids") or []) if str(i)[:64] in seen][:20000]
+        cols.append({"id": str(c.get("id") or "")[:64], "name": str(c.get("name") or "Collection")[:120], "shelf": "games" if c.get("shelf") == "games" else "vn",
+                     "ids": ids, "smart": bool(c.get("smart"))})
+    gen = body.get("generatedUtc")
+    return items, cols, (str(gen)[:40] if gen else None)
+
+
+# ---------------------------------------------------------------- v1.58.1 Steam store details for synced titles without VNDB data
+# A library title can be a Steam app VNDB knows nothing about (an installed demo). Its Details read the store: the app's own page, and for
+# a demo whose page is empty, the full game Steam names for it (the store's "fullgame", else the parent the launcher read from Steam's
+# appinfo and synced as baseSteamAppId) — never a title match. Public data, so one cache serves every account. Price is never read.
+STEAM_SHOT_HOSTS = ("https://shared.akamai.steamstatic.com/", "https://cdn.akamai.steamstatic.com/")  # what the Mini App's CSP allows
+STEAM_PAGE_HOSTS = ("store.steampowered.com", "steamcommunity.com", "steamstore-a.akamaihd.net")
+
+
+def steam_news_url(url: str | None, app: int) -> str:
+    """A Steam-hosted news page as is; an external post becomes the game's news hub (the Mini App opens Steam pages only)."""
+    try:
+        u = urllib.parse.urlparse(url or "")
+        if u.scheme == "https" and u.hostname in STEAM_PAGE_HOSTS:
+            return url
+    except ValueError:
+        pass
+    return f"https://store.steampowered.com/news/app/{app}"
+
+
+def steam_release_line(own: dict | None, base: dict | None, is_demo: bool) -> str | None:
+    def when(r):
+        return (r or {}).get("date", "").replace(",", "").strip() or None
+    o, b = (own or {}).get("release_date"), (base or {}).get("release_date")
+    parts = []
+    if when(o):
+        if is_demo:
+            parts.append(("Demo coming " if o.get("coming_soon") else "Demo out ") + when(o))
+        else:
+            parts.append(("Coming " if o.get("coming_soon") else "Released ") + when(o))
+    if when(b) and when(b) != when(o):
+        parts.append(("full game coming " if b.get("coming_soon") else "full game released ") + when(b) if parts else ("Coming " if b.get("coming_soon") else "Released ") + when(b))
+    return " · ".join(parts) or None
+
+
+def steam_merge(app: int, own: dict | None, base_id: int | None, base: dict | None, news: dict | None) -> dict:
+    """The Mini App's view of one Steam app (pure; tests use the recorded answers for 5167480 / 4818880)."""
+    def text(d):
+        if not d:
+            return None
+        s, a = game_text(d.get("short_description"), 600), game_text(d.get("about_the_game"), 2400)
+        t = a if len(a) > len(s) + 40 else s
+        return t or None
+
+    def shots(d):
+        out = []
+        for s in (d or {}).get("screenshots") or []:
+            full, th = s.get("path_full") or "", s.get("path_thumbnail") or ""
+            if not full.startswith(STEAM_SHOT_HOSTS):
+                continue
+            m = re.search(r"\.(\d{3,4})x(\d{3,4})\.jpg", full)
+            w, hh = (int(m.group(1)), int(m.group(2))) if m else (1920, 1080)
+            mt = re.search(r"\.(\d{3,4})x(\d{3,4})\.jpg", th)
+            out.append({"url": full, "thumb": th if th.startswith(STEAM_SHOT_HOSTS) else full, "w": w, "h": hh,
+                        "tw": int(mt.group(1)) if mt else 600, "th": int(mt.group(2)) if mt else 338})
+            if len(out) >= 16:
+                break
+        return out
+
+    def trailer(d, page):
+        ms = (d or {}).get("movies") or []
+        m = next((x for x in ms if x.get("highlight")), ms[0] if ms else None)
+        if not m:
+            return None
+        th = m.get("thumbnail") or ""
+        return {"name": str(m.get("name") or "Trailer")[:120], "url": f"https://store.steampowered.com/app/{page}/", "thumb": th if th.startswith(STEAM_SHOT_HOSTS) else None}
+
+    is_demo = (own or {}).get("type") == "demo"
+    use_base = base is not None and base_id and base_id != app
+    desc, from_base = text(own), False
+    if not desc and use_base and (desc := text(base)):
+        from_base = True
+    sh = shots(own)
+    shots_base = False
+    if not sh and use_base and (sh := shots(base)):
+        shots_base = True
+    page = base_id if use_base else app
+    tr = trailer(own, app) or (trailer(base, base_id) if use_base else None)
+    items = []
+    for n in ((news or {}).get("appnews") or {}).get("newsitems") or []:
+        if not n.get("title"):
+            continue
+        items.append({"title": str(n["title"])[:200], "url": steam_news_url(n.get("url"), page),
+                      "date": datetime.fromtimestamp(int(n.get("date") or 0), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        if len(items) >= 5:
+            break
+    devs = (own or {}).get("developers") or (base or {}).get("developers") or []
+    return {"appId": app, "demo": is_demo, "name": (own or {}).get("name"), "baseAppId": base_id if use_base else None,
+            "baseName": (base or {}).get("name") if use_base else None, "description": desc, "descriptionFromBase": from_base,
+            "screenshots": sh, "screenshotsFromBase": shots_base, "releaseLine": steam_release_line(own, base if use_base else None, is_demo),
+            "developer": str(devs[0])[:120] if devs else None, "trailer": tr, "news": items,
+            "storeUrl": f"https://store.steampowered.com/app/{page}/", "newsUrl": f"https://store.steampowered.com/news/app/{page}"}
+
+
+class SteamStore:
+    """appdetails + news through a small cache (a day while the game is coming, a week otherwise; the last answer when Steam fails)."""
+
+    def __init__(self, store_base: str = "https://store.steampowered.com", api_base: str = "https://api.steampowered.com"):
+        self.store_base, self.api_base = store_base.rstrip("/"), api_base.rstrip("/")
+        self._cache: dict[tuple, tuple[float, dict]] = {}
+        self._lock = threading.Lock()
+        self.requests = 0
+
+    def _get(self, url: str) -> dict | None:
+        self.requests += 1
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    def _data(self, app: int) -> dict | None:
+        d = self._get(f"{self.store_base}/api/appdetails?appids={app}&l=english") or {}
+        x = d.get(str(app)) or {}
+        return x.get("data") if x.get("success") else None
+
+    def info(self, app: int, base_id: int | None) -> dict | None:
+        key = (app, base_id)
+        with self._lock:
+            hit = self._cache.get(key)
+        if hit and time.time() < hit[0]:
+            return hit[1]
+        try:
+            own = self._data(app)
+            fg = ((own or {}).get("fullgame") or {}).get("appid")
+            parent = int(fg) if str(fg or "").isdigit() and int(fg) > 0 else (base_id if base_id and base_id != app else None)
+            base = self._data(parent) if parent else None
+            try:
+                news = self._get(f"{self.api_base}/ISteamNews/GetNewsForApp/v2/?appid={parent or app}&count=5&maxlength=1&format=json")
+            except (urllib.error.URLError, OSError, ValueError):
+                news = None
+            got = steam_merge(app, own, parent, base, news)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            log.warning("Steam store %s unavailable: %s", app, type(e).__name__)
+            return hit[1] if hit else None
+        coming = any(((x or {}).get("release_date") or {}).get("coming_soon") for x in (own, base))
+        with self._lock:
+            self._cache[key] = (time.time() + (86400 if coming else 7 * 86400), got)
+        log.info("Steam store %s: description %s, %d screenshot(s), trailer %s, %d news%s", app,
+                 "from the full game" if got["descriptionFromBase"] else ("own" if got["description"] else "none"), len(got["screenshots"]),
+                 "yes" if got["trailer"] else "no", len(got["news"]), f", full game {got['baseAppId']}" if got["baseAppId"] else "")
+        return got
+
+
+# ---------------------------------------------------------------- v1.58.1 profile photos through the bot
+# Telegram puts photo_url in a Mini App's initData only when it was opened from the attachment menu; a normal launch (menu button, link,
+# Swiftgram) has none, so Account fell back to initials. The service asks the bot for the signed-in user's photo instead
+# (getUserProfilePhotos → getFile → the file), keeps it in memory under a content hash and serves /app/avatar/<hash>.jpg. The bot token
+# stays on the service: the client only ever sees that path. A user who hides their photo from bots simply keeps the initials.
+AVATAR_MAX_BYTES = 512 * 1024
+
+
+class Avatars:
+    def __init__(self, tg: "Telegram | None", file_base: str, ttl: float = 6 * 3600):
+        self.tg, self.file_base, self.ttl = tg, file_base.rstrip("/"), ttl
+        self._by_user: dict[int, tuple[float, str | None]] = {}
+        self._files: dict[str, bytes] = {}
+        self._lock = threading.Lock()
+
+    def get(self, h: str) -> bytes | None:
+        with self._lock:
+            return self._files.get(h)
+
+    def url_for(self, uid: int) -> tuple[str | None, str]:
+        """(/app/avatar/<hash>.jpg or None, why)."""
+        with self._lock:
+            hit = self._by_user.get(uid)
+        if hit and time.time() < hit[0]:
+            return (f"/app/avatar/{hit[1]}.jpg" if hit[1] else None), "cached" if hit[1] else "no photo"
+        if self.tg is None:
+            return None, "no bot"
+        try:
+            ph = self.tg.call("getUserProfilePhotos", {"user_id": uid, "limit": 1}, timeout=10)["result"]
+            sizes = (ph.get("photos") or [[]])[0] if ph.get("total_count") else []
+            if not sizes:
+                with self._lock:
+                    self._by_user[uid] = (time.time() + self.ttl, None)
+                return None, "no photo"
+            best = min(sizes, key=lambda s: abs(int(s.get("width") or 0) - 320))
+            fp = self.tg.call("getFile", {"file_id": best["file_id"]}, timeout=10)["result"].get("file_path")
+            if not fp or ".." in fp:
+                return None, "no file"
+            data = self.tg.download(fp, AVATAR_MAX_BYTES)
+            if data[:3] != b"\xff\xd8\xff":
+                return None, "not a JPEG"
+        except (TelegramError, urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as e:
+            log.warning("Profile photo of a Mini App user not available: %s", type(e).__name__ if not isinstance(e, TelegramError) else e)
+            return None, "unavailable"
+        h = hashlib.sha256(data).hexdigest()[:32]
+        with self._lock:
+            old = self._by_user.get(uid)
+            self._by_user[uid] = (time.time() + self.ttl, h)
+            self._files[h] = data
+            if old and old[1] and old[1] != h and all(v[1] != old[1] for v in self._by_user.values()):
+                self._files.pop(old[1], None)
+        return f"/app/avatar/{h}.jpg", "bot"
+
+
+# ---------------------------------------------------------------- v1.58 cover thumbnails
+# The PC uploads the cover it shows (its own or a custom one) as a small JPEG, keyed by the first 32 hex digits of its SHA-256. Only
+# pictures the current library snapshot refers to are kept (older ones are pruned with each snapshot); the Mini App loads them from
+# /app/cover/<account>/<hash>.jpg (an <img> can't send the Telegram signature; the 128-bit content hash is the capability). Paths
+# never reach the service: only the image bytes, after a type and size check.
+_COVER_HASH = re.compile(r"[0-9a-f]{32}")
+COVER_MAX_BYTES = 300 * 1024
+
+
+def _covers_table(store: "Store") -> None:
+    store.db.execute("CREATE TABLE IF NOT EXISTS covers (hash TEXT PRIMARY KEY, data BLOB NOT NULL, kind TEXT NOT NULL, received_utc TEXT NOT NULL)")
+
+
+def cover_kind(data: bytes) -> str | None:
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def covers_referenced(store: "Store") -> set[str]:
+    lib = library_get(store)
+    return {i["coverHash"] for i in (lib or {}).get("items", []) if i.get("coverHash")}
+
+
+def covers_have(store: "Store") -> set[str]:
+    with store._lock:
+        _covers_table(store)
+        return {r[0] for r in store.db.execute("SELECT hash FROM covers")}
+
+
+def covers_prune(store: "Store", keep: set[str]) -> int:
+    with store._lock:
+        _covers_table(store)
+        gone = [r[0] for r in store.db.execute("SELECT hash FROM covers") if r[0] not in keep]
+        for h in gone:
+            store.db.execute("DELETE FROM covers WHERE hash=?", (h,))
+        return len(gone)
+
+
+def covers_put(store: "Store", entries: list, referenced: set[str]) -> tuple[int, int]:
+    """(stored, refused): each {"hash", "data": base64}; the bytes must hash to the name, be an image and at most 300 KB, and be
+    referenced by the current snapshot (nothing else is kept)."""
+    stored = refused = 0
+    with store._lock:
+        _covers_table(store)
+        for e in entries[:2000]:
+            try:
+                h = str(e.get("hash") or "").lower()
+                data = base64.b64decode(str(e.get("data") or ""), validate=True)
+            except (ValueError, AttributeError, binascii.Error):
+                refused += 1
+                continue
+            kind = cover_kind(data)
+            if (not _COVER_HASH.fullmatch(h) or h not in referenced or kind is None or len(data) > COVER_MAX_BYTES
+                    or hashlib.sha256(data).hexdigest()[:32] != h):
+                refused += 1
+                continue
+            store.db.execute("INSERT OR REPLACE INTO covers(hash, data, kind, received_utc) VALUES(?,?,?,?)", (h, data, kind, now_utc()))
+            stored += 1
+    return stored, refused
+
+
+def covers_get(store: "Store", h: str) -> tuple[bytes, str] | None:
+    with store._lock:
+        try:
+            r = store.db.execute("SELECT data, kind FROM covers WHERE hash=?", (h,)).fetchone()
+        except sqlite3.OperationalError:
+            return None
+    return (bytes(r[0]), r[1]) if r else None
+
+
+def library_put(store: "Store", items: list[dict], cols: list[dict], generated: str | None) -> bool:
+    with store._lock:
+        store.db.execute("CREATE TABLE IF NOT EXISTS library_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), items TEXT NOT NULL, collections TEXT NOT NULL, "
+                         "count INTEGER NOT NULL, generated_utc TEXT, received_utc TEXT NOT NULL)")
+        old = store.db.execute("SELECT generated_utc FROM library_snapshot WHERE id=1").fetchone()
+        if old and old[0] and generated and generated < old[0]:
+            return False
+        store.db.execute("INSERT OR REPLACE INTO library_snapshot(id, items, collections, count, generated_utc, received_utc) VALUES(1,?,?,?,?,?)",
+                         (json.dumps(items, ensure_ascii=False), json.dumps(cols, ensure_ascii=False), len(items), generated, now_utc()))
+        return True
+
+
+def library_get(store: "Store") -> dict | None:
+    with store._lock:
+        try:
+            r = store.db.execute("SELECT items, collections, generated_utc, received_utc FROM library_snapshot WHERE id=1").fetchone()
+        except sqlite3.OperationalError:
+            return None
+    return None if not r else {"items": json.loads(r[0]), "collections": json.loads(r[1]), "generatedUtc": r[2], "receivedUtc": r[3]}
+
 
 # ---------------------------------------------------------------- API
 
 
-def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | None = None):
+def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | None = None, hub: "Hub | None" = None):
     token = cfg["api_token"].encode()
     notify = bool(cfg.get("notify_on_import", True))
     bot_token = str(cfg.get("telegram_token") or "")
     allowed = int(cfg.get("allowed_user_id") or 0)
 
-    # v1.45 Game Shelf: own tables and endpoints (older launchers never call /v1/games/..., so they never see a game)
-    gops = GameOps(store)
     # v1.47 IGDB first (credentials from IGDB_CLIENT_ID / IGDB_CLIENT_SECRET; never sent to a client), the keyless sources as fallback.
     # The launcher uses the same catalog through /v1/games/catalog/..., so the secret never leaves this service.
     igdb_client = IgdbClient(cfg.get("igdb_client_id") or os.environ.get("IGDB_CLIENT_ID"), cfg.get("igdb_client_secret") or os.environ.get("IGDB_CLIENT_SECRET"),
                              bases=cfg.get("game_bases"))
     log.info("Game catalog: IGDB %s", "configured" if igdb_client.configured else "not configured (IGDB_CLIENT_ID / IGDB_CLIENT_SECRET unset): keyless sources only")
-    games = GamesApp(gops, None if cfg.get("games_catalog") is False else GameCatalog(bases=cfg.get("game_bases")),
-                     IgdbCatalog(igdb_client) if cfg.get("games_catalog") is not False else None)
+    catalog = None if cfg.get("games_catalog") is False else GameCatalog(bases=cfg.get("game_bases"))
+    igdb = IgdbCatalog(igdb_client) if cfg.get("games_catalog") is not False else None
+    # v1.57 accounts: the registry lives beside the owner's queue; the owner's queue is this store, as before
+    if hub is None:
+        accounts = Accounts(cfg.get("data_dir") or os.path.dirname(os.path.abspath(store.path)), store.path, allowed or None)
+        hub = Hub(accounts, store, cfg, tg, getattr(app, "vndb", None), cfg.get("miniapp_url") if cfg.get("miniapp_menu", True) else None,
+                  owner_app=app, catalog=catalog, igdb=igdb)
+    else:
+        hub.catalog = hub.catalog or catalog
+        hub.igdb = hub.igdb or igdb
+        hub.owner_app = hub.owner_app or app
+    accounts = hub.accounts
+    # v1.58.1 Steam store details for synced titles without VNDB data, and profile photos through the bot (one of each per service)
+    steam = SteamStore(cfg.get("steam_store_base") or "https://store.steampowered.com", cfg.get("steam_api_base") or "https://api.steampowered.com")
+    avatars = Avatars(tg, cfg.get("telegram_api_base") or "https://api.telegram.org")
+    mu = str(cfg.get("miniapp_url") or "")
+    public_url = str(cfg.get("public_url") or (mu[:-len("/app/")] if mu.endswith("/app/") else "")).rstrip("/")
+    bot_name: dict = {}
+
+    def bot_username() -> str | None:
+        if "u" not in bot_name and tg is not None:
+            me = tg._try("getMe", {}) if hasattr(tg, "_try") else None
+            bot_name["u"] = ((me or {}).get("result") or me or {}).get("username") if isinstance(me, dict) else None
+        return bot_name.get("u")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "vnl-inbox"
@@ -2485,12 +3468,19 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
         def log_message(self, fmt, *args):  # never logs headers (the token) or bodies
             log.info("%s %s -> %s", self.command, self.path.split("?")[0], args[1] if len(args) > 1 else "")
 
-        def _auth(self) -> bool:
+        def _launcher(self) -> AccountCtx | None:
+            """v1.57 the account of a launcher token: VNL_API_TOKEN is the owner's (as before); a paired PC has its own token."""
             h = self.headers.get("Authorization", "")
-            ok = h.startswith("Bearer ") and hmac.compare_digest(h[7:].strip().encode(), token)
-            if not ok:
+            t = h[7:].strip() if h.startswith("Bearer ") else ""
+            a = None
+            if t and hmac.compare_digest(t.encode(), token):
+                a = accounts.owner()
+            elif t:
+                a = accounts.by_token(t)
+            if a is None:
                 self._send(401, {"error": "unauthorized"})
-            return ok
+                return None
+            return hub.ctx(a)
 
         def parse_request(self):  # one handler serves every request of a kept-alive connection: each starts unread
             self._read_body = False
@@ -2524,7 +3514,11 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 raise ValueError("body must be an object")
             return b
 
-        # -- v1.41 Mini App: static page (public, holds no data) and its API (Telegram initData of the allowed account)
+        def _client(self) -> str:
+            # Railway's proxy puts the caller first in X-Forwarded-For; used only to slow down guessing pairing codes
+            return (self.headers.get("X-Forwarded-For", "").split(",")[0].strip() or self.client_address[0])[:64]
+
+        # -- v1.41 Mini App: static page (public, holds no data) and its API (Telegram initData; v1.57 any account's)
 
         def _static(self, name: str) -> None:
             ctype, b = WEBAPP_FILES.get(name), None  # a fixed list of files: no path from the request reaches the disk
@@ -2546,33 +3540,141 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             self.end_headers()
             self.wfile.write(b)
 
-        def _app_user(self) -> bool:
-            if app is None or not bot_token or allowed <= 0:
+        def _tg_user(self) -> dict | None:
+            if not bot_token or allowed <= 0:
                 self._send(503, {"error": "The Mini App needs the Telegram bot settings on this service."})
-                return False
+                return None
             user = check_init_data(self.headers.get("X-Telegram-Init-Data", ""), bot_token)
             if user is None:
                 self._send(401, {"error": "Open VN Library from the bot in Telegram (the session is missing or expired)."})
-                return False
-            if user["id"] != allowed:
-                log.info("Mini App call from an unauthorized account refused")
-                self._send(403, {"error": "This VN Library belongs to another Telegram account."})
+            return user
+
+        def _app_ctx(self) -> AccountCtx | None:
+            """The signed-in Telegram user's account (v1.57: the owner or an invited friend). No account: 403 with needInvite."""
+            if app is None and hub.owner_app is None:
+                self._send(503, {"error": "The Mini App needs the Telegram bot settings on this service."})
+                return None
+            user = self._tg_user()
+            if user is None:
+                return None
+            a = accounts.by_tg(user["id"])
+            if a is None:
+                log.info("Mini App call from an account without access refused")
+                self._send(403, {"error": "This VN Library is private. Ask its owner for an invitation link.", "needInvite": True})
+                return None
+            c = hub.ctx(a)
+            if c.app is None:
+                self._send(503, {"error": "The Mini App isn't available on this service."})
+                return None
+            return c
+
+        def _owner_only(self, c: AccountCtx) -> bool:
+            if c.account["role"] != "owner":
+                self._send(403, {"error": "Only the owner can do that."})
                 return False
             return True
 
+        def _cover(self, account_id: int, h: str) -> None:
+            """v1.58 a cover thumbnail of that account (unknown account or picture: 404; nothing else is revealed)."""
+            a = accounts.get(account_id)
+            got = covers_get(hub.ctx(a).store, h) if a and not a.get("disabled") else None
+            if got is None:
+                return self._send(404, {"error": "not found"})
+            data, kind = got
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _me(self, c: AccountCtx) -> dict:
+            a = c.account
+            lib = library_get(c.store)
+            return {"name": a["name"], "role": a["role"], "owner": a["role"] == "owner", "devices": accounts.devices(a["id"]),
+                    "librarySynced": bool(lib), "libraryReceivedUtc": (lib or {}).get("receivedUtc"),
+                    "serviceUrl": public_url or None, "invites": a["role"] == "owner"}
+
+        def _libitem(self, c: AccountCtx, iid: str) -> tuple[int, dict]:
+            """v1.58.1 what a synced library title's Details add to what the library already says: VNDB's page when the title is
+            linked to VNDB, else the Steam store's (the full game's for a demo whose page is empty), else nothing more."""
+            lib = library_get(c.store)
+            it = next((i for i in (lib or {}).get("items") or [] if i.get("id") == iid), None)
+            if it is None:
+                return 404, {"error": "This title isn't in the library your PC shared."}
+            if it.get("vnId"):
+                code, d = c.app.details(it["vnId"])
+                return code, ({"source": "vndb", **d} if code == 200 else d)
+            if it.get("steamAppId"):
+                got = steam.info(int(it["steamAppId"]), it.get("baseSteamAppId"))
+                if got is None:
+                    return 502, {"error": "The Steam store isn't answering. Try again in a moment."}
+                return 200, {"source": "steam", **got}
+            return 200, {"source": None}
+
+        def _avatar(self, c: AccountCtx) -> tuple[int, dict]:
+            uid = c.account.get("tg")  # the signed-in account's own Telegram user (checked by _app_ctx)
+            if not uid:
+                return 200, {"url": None, "why": "no Telegram user"}
+            url, why = avatars.url_for(int(uid))
+            return 200, {"url": url, "why": why}
+
+        def _avatar_file(self, h: str) -> None:
+            data = avatars.get(h)
+            if data is None:
+                return self._send(404, {"error": "not found"})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, max-age=21600")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _library(self, c: AccountCtx) -> tuple[int, dict]:
+            lib = library_get(c.store)
+            if not lib:
+                return 200, {"synced": False, "items": [], "collections": []}
+            show = bool(cfg.get("show_explicit_covers", False))
+            have = covers_have(c.store)  # v1.58 the PC's own cover thumbnails come first (what the PC shows), then a public address
+            items = []
+            for i in lib["items"]:
+                explicit = is_explicit({"sexual": i.get("coverSexual"), "violence": i.get("coverViolence")})
+                own = f"/app/cover/{c.account['id']}/{i['coverHash']}.jpg" if i.get("coverHash") in have else None
+                cover = (own or i.get("coverUrl")) if not (explicit and not show) else None
+                items.append({k: i.get(k) for k in ("id", "title", "shelf", "vnId", "gameId", "edition", "status", "favorite", "playMinutes", "lastPlayedUtc", "year",
+                                                    "steamAppId", "demo")}  # v1.58.1
+                             | {"cover": cover, "coverHidden": bool(i.get("coverUrl")) and cover is None})
+            return 200, {"synced": True, "receivedUtc": lib["receivedUtc"], "generatedUtc": lib["generatedUtc"], "items": items, "collections": lib["collections"]}
+
         def _app_get(self, path: str, query: dict) -> None:
-            if not self._app_user():
+            c = self._app_ctx()
+            if c is None:
                 return
+            ap, games = c.app, c.games
             if path == "/app/api/search":
-                return self._send(*app.search((query.get("q") or [""])[0]))
+                return self._send(*ap.search((query.get("q") or [""])[0]))
             if (m := re.fullmatch(r"/app/api/vn/(v\d+)", path)):
-                return self._send(*app.details(m.group(1)))
+                return self._send(*ap.details(m.group(1)))
             if path == "/app/api/queue":
-                return self._send(*app.queue())
+                return self._send(*ap.queue())
             if path == "/app/api/want":
-                return self._send(*app.want())
+                return self._send(*ap.want())
             if path == "/app/api/pulse":
-                return self._send(*app.pulse((query.get("ids") or [""])[0]))
+                return self._send(*ap.pulse((query.get("ids") or [""])[0]))
+            if path == "/app/api/me":  # v1.57 who is signed in, this account's PCs
+                return self._send(200, self._me(c))
+            if path == "/app/api/library":  # v1.57 this account's synced library and collections
+                return self._send(*self._library(c))
+            if (m := re.fullmatch(r"/app/api/libitem/([A-Za-z0-9_:.-]{1,64})", path)):  # v1.58.1 more about one synced title
+                return self._send(*self._libitem(c, m.group(1)))
+            if path == "/app/api/avatar":  # v1.58.1 the signed-in user's profile photo, read by the bot
+                return self._send(*self._avatar(c))
+            if path == "/app/api/invites":  # v1.57 owner only: invitations and members (codes are never listed)
+                if not self._owner_only(c):
+                    return
+                return self._send(200, {"invites": accounts.invites(), "members": accounts.members()})
             if path.startswith("/app/api/games/") and games is not None:  # v1.45 Game Shelf
                 arg = lambda k: (query.get(k) or [""])[0]
                 route = {"search": lambda: games.search(arg("q")), "game": lambda: games.details(arg("id")), "want": games.want,
@@ -2594,15 +3696,22 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return
             if path.startswith("/app/api/"):
                 return self._app_get(path, urllib.parse.parse_qs(u.query))
+            if (m := re.fullmatch(r"/app/cover/(\d{1,9})/([0-9a-f]{32})\.jpg", path)):  # v1.58 a library cover thumbnail
+                return self._cover(int(m.group(1)), m.group(2))
+            if (m := re.fullmatch(r"/app/avatar/([0-9a-f]{32})\.jpg", path)):  # v1.58.1 a profile photo (the 128-bit hash is the capability)
+                return self._avatar_file(m.group(1))
             if path.startswith("/app/"):
                 return self._static(path[5:] or "index.html")
-            if not self._auth():
+            c = self._launcher()
+            if c is None:
                 return
+            store, gops, games = c.store, c.gops, c.games
             if path == "/v1/health":  # v1.42: "changes" = removals waiting (VN Library 1.42 checks this between syncs)
                 return self._send(200, {"ok": True, "version": VERSION, "open": len(store.open_items()), "changes": store.pending_counts()["removals"],
                                         "gameOps": gops.waiting(),  # v1.45: Game Shelf operations waiting (launchers before 1.45 ignore it)
                                         # v1.47: ok | not_configured | invalid_credentials | unavailable | no_match, and IGDB calls since start
-                                        "catalog": {"igdb": games.igdb_state, "igdbRequests": games.igdb.client.requests if games.igdb else 0}})
+                                        "catalog": {"igdb": games.igdb_state, "igdbRequests": games.igdb.client.requests if games.igdb else 0},
+                                        "account": {"role": c.account["role"], "name": c.account["name"]}, "library": True})  # v1.57
             if path == "/v1/items":
                 return self._send(200, {"items": store.open_items()})
             if path == "/v1/games/ops":  # v1.45 Game Shelf: the phone's adds and removals for Want to play, oldest first
@@ -2612,6 +3721,10 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             if path in ("/v1/games/catalog/search", "/v1/games/catalog/game"):  # v1.47 the launcher's catalog (same as the Mini App's)
                 arg = (urllib.parse.parse_qs(u.query).get("q" if path.endswith("search") else "id") or [""])[0]
                 return self._send(*(games.search(arg) if path.endswith("search") else games.details(arg)))
+            if path == "/v1/games/catalog/series":  # v1.49 Game Shelf Series (launchers before 1.49 never ask)
+                return self._send(*games.series((urllib.parse.parse_qs(u.query).get("id") or [""])[0]))
+            if path == "/v1/games/catalog/resolve":  # v1.50 a Steam / GOG id → its IGDB game (launchers before 1.50 never ask)
+                return self._send(*games.resolve_route((urllib.parse.parse_qs(u.query).get("id") or [""])[0]))
             if path == "/v1/changes":  # v1.42: removals from the phone (never listed in /v1/items, so older launchers can't take them for adds)
                 with store._lock:
                     store.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('changes_client_utc',?)", (now_utc(),))
@@ -2619,51 +3732,150 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             self._send(404, {"error": "not found"})
 
         def do_PUT(self):
-            if urllib.parse.urlparse(self.path).path == "/v1/games/want":  # v1.45 Game Shelf's Want to play snapshot
-                if not self._auth():
-                    return
+            path = urllib.parse.urlparse(self.path).path
+            if path not in ("/v1/games/want", "/v1/want", "/v1/library", "/v1/covers"):
+                return self._send(404, {"error": "not found"})
+            c = self._launcher()
+            if c is None:
+                return
+            if path == "/v1/library":  # v1.57 the launcher's library and collections for the Mini App (no paths, no files)
+                try:
+                    items, cols, gen = clean_library_snapshot(self._body(8 * 1024 * 1024))
+                except (ValueError, json.JSONDecodeError) as e:
+                    return self._send(400, {"error": f"bad body: {e}"})
+                stored = library_put(c.store, items, cols, gen)
+                # v1.58 cover thumbnails: drop the ones no title uses any more, and ask for the ones the service doesn't have yet
+                refs = covers_referenced(c.store)
+                pruned = covers_prune(c.store, refs)
+                missing = sorted(refs - covers_have(c.store))[:2000]
+                log.info("Library snapshot: %d title(s), %d collection(s)%s; covers: %d to upload, %d pruned", len(items), len(cols),
+                         "" if stored else " (older than the stored one: ignored)", len(missing), pruned)
+                return self._send(200, {"ok": True, "count": len(items), "stale": not stored, "missingCovers": missing})
+            if path == "/v1/covers":  # v1.58 the cover thumbnails the last snapshot asked for (images only, hash-checked)
+                try:
+                    body = self._body(12 * 1024 * 1024)
+                    entries = body.get("covers") if isinstance(body, dict) else None
+                    if not isinstance(entries, list):
+                        raise ValueError("covers must be a list")
+                except (ValueError, json.JSONDecodeError) as e:
+                    return self._send(400, {"error": f"bad body: {e}"})
+                stored_n, refused = covers_put(c.store, entries, covers_referenced(c.store))
+                log.info("Cover thumbnails: %d stored, %d refused", stored_n, refused)
+                return self._send(200, {"ok": True, "stored": stored_n, "refused": refused})
+            if path == "/v1/games/want":  # v1.45 Game Shelf's Want to play snapshot
                 try:
                     gbody = self._body(4 * 1024 * 1024)
                     gitems, ggen = clean_game_snapshot(gbody)
                     glib = clean_game_library(gbody)  # v1.47
                 except (ValueError, json.JSONDecodeError) as e:
                     return self._send(400, {"error": f"bad body: {e}"})
-                stored = gops.put_want(gitems, ggen, glib)
+                stored = c.gops.put_want(gitems, ggen, glib)
                 log.info("Want to play snapshot: %d game(s)%s%s", len(gitems), "" if glib is None else f", {len(glib)} matched library game(s)",
                          "" if stored else " (older than the stored one: ignored)")
                 return self._send(200, {"ok": True, "count": len(gitems), "stale": not stored})
-            if urllib.parse.urlparse(self.path).path != "/v1/want":
-                return self._send(404, {"error": "not found"})
-            if not self._auth():
-                return
             try:  # v1.41: the launcher's read-only copy of Want to read, after a successful sync
                 items, gen = clean_want_snapshot(self._body(8 * 1024 * 1024))
             except (ValueError, json.JSONDecodeError) as e:
                 return self._send(400, {"error": f"bad body: {e}"})
-            stored = store.put_want(items, gen)
+            stored = c.store.put_want(items, gen)
             log.info("Want to read snapshot: %d title(s)%s", len(items), "" if stored else " (older than the stored one: ignored)")
             self._send(200, {"ok": True, "count": len(items), "stale": not stored})
 
+        def _app_post(self, path: str) -> None:
+            """v1.57 Mini App actions that aren't the queue: invitations, pairing, devices (+ the queue's own below)."""
+            if path == "/app/api/invite/redeem":  # the one call a Telegram user without an account may make
+                user = self._tg_user()
+                if user is None:
+                    return
+                try:
+                    body = self._body(2048)
+                except (ValueError, json.JSONDecodeError):
+                    return self._send(400, {"error": "bad body"})
+                status, a = accounts.redeem(str(body.get("code") or "").strip(), user)
+                if status in ("created", "member"):
+                    if status == "created" and tg is not None and hub.app_url:
+                        set_menu_button(hub.ctx(a).store, tg, int(user["id"]), hub.app_url)
+                    return self._send(200, {"ok": True, "result": status, "name": a["name"]})
+                words = {"invalid": "That invitation link isn't valid.", "expired": "That invitation has expired. Ask for a new one.",
+                         "used": "That invitation was already used. Ask for a new one.", "revoked": "That invitation was cancelled.",
+                         "disabled": "Your access to this VN Library was removed."}
+                return self._send(410 if status in ("expired", "used", "revoked") else 403 if status == "disabled" else 400, {"error": words[status], "result": status})
+            c = self._app_ctx()
+            if c is None:
+                return
+            try:
+                body = self._body(4096)
+            except (ValueError, json.JSONDecodeError):
+                return self._send(400, {"error": "bad body"})
+            a = c.account
+            if path == "/app/api/invites":
+                if not self._owner_only(c):
+                    return
+                inv = accounts.create_invite(a["id"], float(body.get("hours") or INVITE_HOURS), body.get("note"))
+                name = bot_username()
+                link = f"https://t.me/{name}?start=inv_{inv['code']}" if name else None
+                return self._send(200, {**inv, "link": link, "appLink": f"https://t.me/{name}?startapp=inv_{inv['code']}" if name else None})
+            if (m := re.fullmatch(r"/app/api/invites/(\d+)/revoke", path)):
+                if not self._owner_only(c):
+                    return
+                return self._send(200, {"ok": accounts.revoke_invite(int(m.group(1)))})
+            if (m := re.fullmatch(r"/app/api/members/(\d+)/disable", path)):
+                if not self._owner_only(c):
+                    return
+                return self._send(200, {"ok": accounts.disable(int(m.group(1)))})
+            if path == "/app/api/queue/clear":  # v1.58 hide this account's finished queue entries (Recently removed or History)
+                shelf, scope = str(body.get("shelf") or "vn"), str(body.get("scope") or "")
+                if (shelf, scope) not in Store.QUEUE_CLEAR_KEYS:
+                    return self._send(400, {"error": "Choose Recently removed or History."})
+                t = c.store.clear_queue_view(shelf, scope)
+                log.info("Mini App: %s %s cleared up to %s (nothing deleted; pending entries kept)", shelf, scope, t)
+                return self._send(200, {"ok": True, "clearedUtc": t, "seq": c.store.seq()})
+            if path == "/app/api/pairing":  # a one-time code for this account's PC
+                p = accounts.new_pairing(a["id"])
+                return self._send(200, {**p, "url": public_url or None, "bundle": pair_bundle(public_url, p["code"]) if public_url else None})
+            if (m := re.fullmatch(r"/app/api/devices/(\d+)/revoke", path)):
+                return self._send(200, {"ok": accounts.revoke_device(a["id"], int(m.group(1)))})
+            self._send(404, {"error": "not found"})
+
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path
-            if path in ("/app/api/games/add", "/app/api/games/remove") and games is not None:  # v1.45
-                if not self._app_user():
+            if path == "/v1/pair":  # v1.57 a launcher exchanges a one-time pairing code for its own token (no other credential)
+                try:
+                    body = self._body(2048)
+                except (ValueError, json.JSONDecodeError):
+                    return self._send(400, {"error": "bad body"})
+                status, a, tok = accounts.pair(str(body.get("code") or ""), body.get("device"), self._client())
+                if status == "ok":
+                    return self._send(200, {"ok": True, "token": tok, "account": {"name": a["name"], "role": a["role"]}, "url": public_url or None})
+                words = {"invalid": "That pairing code isn't valid.", "expired": "That pairing code has expired. Make a new one in the app.",
+                         "used": "That pairing code was already used. Make a new one in the app.", "throttled": "Too many attempts. Wait a few minutes."}
+                return self._send(429 if status == "throttled" else 400, {"error": words[status], "result": status})
+            if path in ("/app/api/invite/redeem", "/app/api/invites", "/app/api/pairing", "/app/api/queue/clear") or re.fullmatch(r"/app/api/(invites|members|devices)/\d+/(revoke|disable)", path):
+                return self._app_post(path)
+            if path in ("/app/api/games/add", "/app/api/games/remove"):  # v1.45
+                c = self._app_ctx()
+                if c is None:
                     return
+                if c.games is None:
+                    return self._send(404, {"error": "not found"})
                 try:
                     body = self._body(4096)
                 except (ValueError, json.JSONDecodeError):
                     return self._send(400, {"error": "bad body"})
-                return self._send(*games.op("add" if path.endswith("/add") else "remove", body))
+                return self._send(*c.games.op("add" if path.endswith("/add") else "remove", body))
             if path in ("/app/api/add", "/app/api/remove"):
-                if not self._app_user():
+                c = self._app_ctx()
+                if c is None:
                     return
                 try:
                     body = self._body(4096)
                 except (ValueError, json.JSONDecodeError):
                     return self._send(400, {"error": "bad body"})
-                return self._send(*(app.add(body) if path.endswith("/add") else app.remove(body)))
-            if not self._auth():
+                return self._send(*(c.app.add(body) if path.endswith("/add") else c.app.remove(body)))
+            c = self._launcher()
+            if c is None:
                 return
+            store, gops = c.store, c.gops
             try:
                 body = self._body()
             except (ValueError, json.JSONDecodeError):
@@ -2677,14 +3889,14 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                     return self._send(404, {"error": "no such game operation"})
                 log.info("game operation %s acknowledged (%s)", g.group(1), result)
                 return self._send(200, {"ok": True, "changed": changed})
-            if (c := re.fullmatch(r"/v1/changes/(\d+)/ack", path)):
+            if (ch := re.fullmatch(r"/v1/changes/(\d+)/ack", path)):
                 result = body.get("result")
                 if result not in ("applied", "absent"):
                     return self._send(400, {"error": "result must be applied or absent"})
-                found, changed, restore = store.ack_change(int(c.group(1)), result)
+                found, changed, restore = store.ack_change(int(ch.group(1)), result)
                 if not found:
                     return self._send(404, {"error": "no such change"})
-                log.info("change %s acknowledged (%s)%s", c.group(1), result, "; Undo came first, restore queued" if restore else "")
+                log.info("change %s acknowledged (%s)%s", ch.group(1), result, "; Undo came first, restore queued" if restore else "")
                 return self._send(200, {"ok": True, "changed": changed, "restoreQueued": restore})
             m = re.fullmatch(r"/v1/items/(\d+)/(ack|note)", path)
             if not m:
@@ -2828,6 +4040,8 @@ def env_config(env=None) -> dict:
     cfg["first_item_id"] = int(first)
     cfg["telegram_api_base"] = get("TELEGRAM_API_BASE") or "https://api.telegram.org"
     cfg["vndb_api_base"] = get("VNDB_API_BASE") or "https://api.vndb.org/kana"
+    cfg["steam_store_base"] = get("STEAM_STORE_BASE") or "https://store.steampowered.com"  # v1.58.1 tests point these at a stand-in
+    cfg["steam_api_base"] = get("STEAM_API_BASE") or "https://api.steampowered.com"
     cfg["notify_on_import"] = _flag(env.get("VNL_NOTIFY_ON_IMPORT"), True)
     cfg["show_explicit_covers"] = _flag(env.get("VNL_SHOW_EXPLICIT_COVERS"), False)
     # v1.41 the Mini App's address (Telegram opens only HTTPS): VNL_PUBLIC_URL, else the Railway domain
@@ -2836,6 +4050,7 @@ def env_config(env=None) -> dict:
         if not pub.startswith("https://"):
             raise ConfigError("VNL_PUBLIC_URL must start with https:// (Telegram opens Mini Apps over HTTPS only)")
         cfg["miniapp_url"] = pub.rstrip("/") + "/app/"
+        cfg["public_url"] = pub.rstrip("/")  # v1.57 the address a paired launcher uses
     cfg["miniapp_menu"] = _flag(env.get("VNL_MINIAPP_MENU"), True)
     # v1.47 IGDB (a Twitch application's Client ID and Client Secret); optional: without them Game Shelf uses the keyless sources
     cfg["igdb_client_id"], cfg["igdb_client_secret"] = get("IGDB_CLIENT_ID"), get("IGDB_CLIENT_SECRET")
@@ -2952,17 +4167,21 @@ def serve(cfg: dict, tls_cert: str | None = None, tls_key: str | None = None) ->
         show_explicit = bool(cfg.get("show_explicit_covers", False))
         app_url = cfg.get("miniapp_url") if cfg.get("miniapp_menu", True) else None
         app = MiniApp(store, vndb, int(cfg["allowed_user_id"]), show_explicit)
-        bot = Bot(store, tg, int(cfg["allowed_user_id"]), vndb, show_explicit, app_url)
         tg._try("setMyCommands", {"commands": [{"command": "start", "description": "Open VN Library"} if app_url else
                                                {"command": "start", "description": "Menu: Search VNDB, Queue"},
                                                {"command": "queue", "description": "What is waiting and what was imported"}]})
         set_menu_button(store, tg, int(cfg["allowed_user_id"]), app_url)
-        threading.Thread(target=poll_forever, args=(store, tg, bot, stop), daemon=True, name="telegram").start()
-        log.info("Telegram polling started for one authorized account")
     else:
         log.warning("Telegram not configured: API only")
+    # v1.57 accounts: the registry beside the queue (the existing queue is the owner's, in place); every account's chat and Mini App
+    accounts = Accounts(cfg.get("data_dir") or os.path.dirname(os.path.abspath(cfg["db_path"])), cfg["db_path"], int(cfg.get("allowed_user_id") or 0) or None)
+    hub = Hub(accounts, store, cfg, tg, app.vndb if app else None, cfg.get("miniapp_url") if cfg.get("miniapp_menu", True) else None, owner_app=app)
+    log.info("Accounts: %d (owner and invited friends)", len(accounts.members()))
+    if tg is not None:
+        threading.Thread(target=poll_forever, args=(store, tg, Router(hub), stop), daemon=True, name="telegram").start()
+        log.info("Telegram polling started (the owner's and invited accounts' chats)")
     host, port = cfg["listen"].rsplit(":", 1)
-    httpd = ThreadingHTTPServer((host, int(port)), make_handler(store, tg, cfg, app))
+    httpd = ThreadingHTTPServer((host, int(port)), make_handler(store, tg, cfg, app, hub))
     if tls_cert:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(tls_cert, tls_key)

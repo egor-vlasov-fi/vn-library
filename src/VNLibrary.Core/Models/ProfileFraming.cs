@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 
 namespace VNLibrary.Core.Models;
 
@@ -51,7 +51,8 @@ public static class ProfileFraming
         if (n.Fit == ArtFit.Fit) return n with { FocusX = 0.5, FocusY = 0.5 };
         var r = ArtFramingMath.Layout(iw, ih, fw, fh, n);
         if (r.Width <= 0 || r.Height <= 0) return n;
-        return n with { FocusX = Math.Clamp((fw / 2 - r.X) / r.Width, 0, 1), FocusY = Math.Clamp((fh / 2 - r.Y) / r.Height, 0, 1) };
+        double lo = n.Fit == ArtFit.Extend ? -1 : 0, hi = n.Fit == ArtFit.Extend ? 2 : 1; // v1.53 Extend: past the edges, within its limit
+        return n with { FocusX = Math.Clamp((fw / 2 - r.X) / r.Width, lo, hi), FocusY = Math.Clamp((fh / 2 - r.Y) / r.Height, lo, hi) };
     }
 
     /// <summary>Moves the view by (<paramref name="dx"/>, <paramref name="dy"/>) shares of the frame: +x shows more of the picture's
@@ -76,6 +77,22 @@ public static class ProfileFraming
     }
 
     /// <summary>Fill ⇄ Fit; Fill comes back at 1×, centred on what was shown.</summary>
+    /// <summary>v1.53 a chosen fit: Fit shows the whole picture; Fill comes back inside the picture's edges; Soft extension keeps the
+    /// current view and lets it move past them.</summary>
+    public static ArtFraming SetFit(ArtFraming f, ArtFit fit, double iw, double ih, double fw, double fh)
+    {
+        var n = f.Normalize();
+        return fit switch
+        {
+            ArtFit.Fit => n with { Fit = ArtFit.Fit, FocusX = 0.5, FocusY = 0.5 },
+            ArtFit.Extend => Settle(n with { Fit = ArtFit.Extend, Zoom = n.Fit == ArtFit.Fit ? 1 : n.Zoom }, iw, ih, fw, fh),
+            _ => Settle(n with { Fit = ArtFit.Fill, Zoom = n.Fit == ArtFit.Fit ? 1 : n.Zoom, FocusX = Math.Clamp(n.FocusX, 0, 1), FocusY = Math.Clamp(n.FocusY, 0, 1) }, iw, ih, fw, fh),
+        };
+    }
+
+    /// <summary>v1.53 Y / F: Fill → Fit whole image → Soft extension → Fill.</summary>
+    public static ArtFit NextFit(ArtFit fit) => fit switch { ArtFit.Fill => ArtFit.Fit, ArtFit.Fit => ArtFit.Extend, _ => ArtFit.Fill };
+
     public static ArtFraming ToggleFit(ArtFraming f, double iw, double ih, double fw, double fh)
     {
         var n = f.Normalize();

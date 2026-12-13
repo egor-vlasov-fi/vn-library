@@ -182,8 +182,8 @@ public sealed class VndbClient : IDisposable
     public async Task DownloadAsync(string url, string path, CancellationToken ct = default)
     {
         var uri = new Uri(url);
-        if (uri.Scheme != Uri.UriSchemeHttps || !(uri.Host.EndsWith(".vndb.org") || uri.Host == "vndb.org"))
-            throw new VndbException(VndbErrorKind.BadResponse, "Only images hosted on vndb.org are downloaded.");
+        if (!Steam.ImageHosts.Allowed(uri)) // v1.58.1 vndb.org, and the Steam store's own image hosts (Steam store screenshots in Details)
+            throw new VndbException(VndbErrorKind.BadResponse, "Only images hosted on vndb.org or the Steam store are downloaded.");
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(60));
         try

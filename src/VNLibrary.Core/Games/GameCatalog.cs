@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -311,7 +311,116 @@ public sealed class GameCatalog : IDisposable
         }
     }
 
+    // ---------- v1.49 Series ----------
+
+    /// <summary>A series card's cover: IGDB's picture host only, at the sharper size.</summary>
+    public static string? SeriesPicture(string? url) =>
+        url is { Length: < 600 } u && u.StartsWith(IgdbImages, StringComparison.Ordinal) ? IgdbPicture(u) : null;
+
+    /// <summary>
+    /// v1.49 the game's series through the phone inbox service (IGDB). State: "ok" (a series, or none for a standalone game),
+    /// "no_service" (Add from phone isn't set up), "not_igdb" (other catalogs have no series), "unsupported" (a service before 1.49),
+    /// "unavailable" (no connection, IGDB down or not set up there). Only "ok" answers are worth caching.
+    /// </summary>
+    public async Task<(GameSeries? Series, string State)> SeriesAsync(string id, CancellationToken ct = default)
+    {
+        if (GameIds.Split(id) is not { Kind: GameIds.Igdb }) return (null, "not_igdb");
+        if (Remote?.Invoke() is null) return (null, "no_service");
+        try
+        {
+            var d = await RemoteGet($"v1/games/catalog/series?id={Uri.EscapeDataString(id)}", ct).ConfigureAwait(false);
+            var s = GameSeriesRules.Parse(d, id);
+            return s is null ? (null, "unavailable") : (s, "ok");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (RemoteMissing rm) when (rm.Code == HttpStatusCode.NotFound)
+        {
+            Log.Info($"Game catalog: no series for {id} from the service (404: a service before 1.49, or an unknown game)");
+            return (null, "unsupported");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException or RemoteMissing)
+        {
+            Log.Warn($"Game catalog: series of {id} failed ({ex.GetType().Name}: {ex.Message})");
+            return (null, "unavailable");
+        }
+    }
+
+    /// <summary>
+    /// v1.50 the IGDB game a Steam app (steam:&lt;appid&gt;, or gog:&lt;id&gt;) is, from IGDB's own external-game mapping through the inbox
+    /// service (<c>/v1/games/catalog/resolve</c>): never matched by title. State: "ok" (Igdb set), "none" (IGDB has no such mapping),
+    /// "ambiguous" (several games, none chosen), "no_service", "unsupported" (a service before 1.50), "unavailable", "not_store".
+    /// </summary>
+    public async Task<(string? Igdb, string State)> ResolveIgdbAsync(string id, CancellationToken ct = default)
+    {
+        if (GameIds.Split(id) is not { Kind: GameIds.Steam or GameIds.Gog }) return (null, "not_store");
+        if (Remote?.Invoke() is null) return (null, "no_service");
+        try
+        {
+            var d = await RemoteGet($"v1/games/catalog/resolve?id={Uri.EscapeDataString(id)}", ct).ConfigureAwait(false);
+            var status = d?["status"]?.ToString();
+            var igdb = GameIds.Normalize(d?["igdb"]?.ToString());
+            if (status == "ok" && GameIds.Split(igdb) is { Kind: GameIds.Igdb }) return (igdb, "ok");
+            return (null, status is "none" or "ambiguous" ? status : "unavailable");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (RemoteMissing rm) when (rm.Code == HttpStatusCode.NotFound)
+        {
+            Log.Info($"Game catalog: {id} not resolved to IGDB (404: a service before 1.50)");
+            return (null, "unsupported");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException or RemoteMissing)
+        {
+            Log.Warn($"Game catalog: resolving {id} failed ({ex.GetType().Name}: {ex.Message})");
+            return (null, "unavailable");
+        }
+    }
+
     public static string SteamCover(int appId) => $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg";
+
+    /// <summary>v1.53 a Steam app's store artwork as Steam lists it (IStoreBrowseService/GetItems, no key): the 2:3 library capsule,
+    /// the library hero and the full-size screenshots.</summary>
+    public sealed record SteamAssets(string? Capsule, string? Hero, IReadOnlyList<string> Screenshots);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, SteamAssets?> _steamAssets = new();
+
+    /// <summary>
+    /// v1.53 apps published since 2025 keep their art under a hashed folder (…/apps/3768760/1159a69…/library_600x900_2x.jpg), so the
+    /// plain <see cref="SteamCover"/> URL is a 404 for them (007 First Light, Assassin's Creed Black Flag Resynced): the card got no
+    /// cover ("OF") and Details a landscape header cropped to a poster. The real file names come from Steam's own store API.
+    /// <paramref name="refresh"/> asks again (a remembered miss included). Null: Steam couldn't be asked.
+    /// </summary>
+    public async Task<SteamAssets?> SteamAssetsAsync(int appId, CancellationToken ct = default, bool refresh = false)
+    {
+        if (!refresh && _steamAssets.TryGetValue(appId, out var known)) return known;
+        try
+        {
+            var input = "{\"ids\":[{\"appid\":" + appId + "}],\"context\":{\"language\":\"english\",\"country_code\":\"US\"},\"data_request\":{\"include_assets\":true,\"include_screenshots\":true}}";
+            var d = await GetJson($"{SteamBrowseApi}?input_json={Uri.EscapeDataString(input)}", ct).ConfigureAwait(false);
+            var item = d?["response"]?["store_items"]?.AsArray().FirstOrDefault(x => x?["appid"]?.ToString() == appId.ToString());
+            if (item is null) { _steamAssets[appId] = null; return null; }
+            var a = ParseSteamAssets(item);
+            _steamAssets[appId] = a;
+            return a;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException)
+        {
+            Log.Warn($"Game catalog: Steam assets for {appId} unavailable ({ex.GetType().Name})");
+            return null;
+        }
+    }
+
+    public string SteamBrowseApi { get; init; } = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1";
+
+    /// <summary>v1.53 the URLs from one GetItems store item (tested with the live answers for 3768760, 3751950 and 214490).</summary>
+    public static SteamAssets ParseSteamAssets(JsonNode item)
+    {
+        const string cdn = "https://shared.akamai.steamstatic.com/store_item_assets/";
+        var fmt = item["assets"]?["asset_url_format"]?.ToString();
+        string? Asset(string key) => fmt is { Length: > 0 } && item["assets"]?[key]?.ToString() is { Length: > 0 } f ? cdn + fmt.Replace("${FILENAME}", f) : null;
+        var shots = new List<string>();
+        foreach (var s in item["screenshots"]?["all_ages_screenshots"]?.AsArray() ?? [])
+            if (s?["filename"]?.ToString() is { Length: > 0 } fn) shots.Add(cdn + fn);
+        return new SteamAssets(Asset("library_capsule_2x") ?? Asset("library_capsule"), Asset("library_hero"), shots);
+    }
 
     private async Task<GameInfo?> FetchSteam(int appId, CancellationToken ct)
     {
@@ -329,6 +438,8 @@ public sealed class GameCatalog : IDisposable
             CoverUrl = SteamCover(appId),
             OnPc = true,
         };
+        // v1.53 the capsule where Steam really keeps it (hashed folder for new apps); the plain URL stays for older apps
+        if (await SteamAssetsAsync(appId, ct).ConfigureAwait(false) is { Capsule: { } cap }) info.CoverUrl = cap;
         var shortText = GameTitles.PlainText(data["short_description"]?.ToString(), 600);
         var about = GameTitles.PlainText(data["about_the_game"]?.ToString(), 2000);
         info.Description = about.Length > shortText.Length + 40 ? about : shortText;

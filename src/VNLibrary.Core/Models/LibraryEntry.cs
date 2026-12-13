@@ -1,4 +1,4 @@
-using VNLibrary.Core.Vndb;
+﻿using VNLibrary.Core.Vndb;
 
 namespace VNLibrary.Core.Models;
 
@@ -46,6 +46,7 @@ public sealed class LibraryEntry
     // Steam editions
     public int? SteamAppId { get; set; }
     public string? SteamInstallDir { get; set; }
+    public bool SteamOwnershipLinked { get; set; }
     public string? SteamLibraryPath { get; set; }
     public SteamControllerMode SteamControllerMode { get; set; } = SteamControllerMode.SteamInput;
     /// <summary>The user confirmed Steam Input is disabled for this game in Steam (asked before the first VN Library-mode launch).</summary>
@@ -76,6 +77,8 @@ public sealed class LibraryEntry
     public ArtFraming? BannerFraming { get; set; }
     /// <summary>Focus point for the full-window background (always fills). Null = centred.</summary>
     public ArtFraming? BackgroundFraming { get; set; }
+    /// <summary>v1.53 the poster's crop (2:3, from the poster editor) of <see cref="CoverFile"/>; null = the whole cover as before.</summary>
+    public ArtFraming? CoverFraming { get; set; }
 
     // VNDB link. Work and release are stored separately; the release is optional.
     public string? VndbId { get; set; }

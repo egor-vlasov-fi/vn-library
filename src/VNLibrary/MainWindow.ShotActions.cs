@@ -27,6 +27,7 @@ public partial class MainWindow
     /// <summary>The original file for a picture: a local screenshot's own file, or the full-size VNDB image (cached, else fetched now).</summary>
     private async Task<string?> ShotFile(ViewerItem item, Action<string>? progress)
     {
+        if (item.File is { } af) return File.Exists(af) ? af : null; // v1.56 My Artwork: the original kept file
         if (item.Personal is { } p) return File.Exists(p.Path) ? p.Path : null;
         if (item.Vndb is not { } v) return null;
         if (S.Screenshots.TryGet(v.Url) is { } hit) return hit;
@@ -35,7 +36,7 @@ public partial class MainWindow
     }
 
     /// <summary>Part of the suggested file name: local pictures by their time, VNDB ones by their number and file (unique per picture).</summary>
-    private static string ShotLabel(ViewerItem item) => item.Personal is { } p
+    private static string ShotLabel(ViewerItem item) => item.File is { } af ? $"My Artwork {Path.GetFileNameWithoutExtension(af)}" : item.Personal is { } p
         ? $"{(p.FromSteam ? "Steam screenshot" : "VN Library capture")} {p.TakenUtc.ToLocalTime():yyyy-MM-dd HH.mm.ss}"
         : $"VNDB screenshot {Path.GetFileNameWithoutExtension(new Uri(item.Vndb!.Url).AbsolutePath)}";
 
@@ -120,7 +121,7 @@ public partial class MainWindow
         ViewerToolbar.Visibility = v;
         ViewerCaption.Visibility = v;
         ViewerPrev.Visibility = ViewerNext.Visibility = ViewerClose.Visibility = v;
-        if (!clean && _viewerEntryId != Guid.Empty) ViewerSetBanner.Visibility = Visibility.Visible;
+        if (!clean && _viewerEntryId != Guid.Empty && _viewerArtActions is null) ViewerSetBanner.Visibility = Visibility.Visible;
         else if (clean) ViewerSetBanner.Visibility = Visibility.Hidden;
         if (_tv) { TvHints.Visibility = clean ? Visibility.Hidden : Visibility.Visible; QueueTvHints(); }
         FitViewerImage();
@@ -153,6 +154,7 @@ public partial class MainWindow
         switch (cmd)
         {
             case NavCommand.Details: SetViewerClean(!_viewerClean); break;
+            case NavCommand.Menu when _viewerArtActions is not null: OpenViewerArtActions("X"); break; // v1.56 My Artwork: picture actions
             case NavCommand.Back or NavCommand.Menu:
                 if (_viewerClean) { SetViewerClean(false); break; } // B in clean view: controls first (exit stays one more B)
                 CloseOverlays(); break;

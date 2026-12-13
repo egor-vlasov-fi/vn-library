@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
@@ -72,6 +72,80 @@ public static class Art
     /// v1.24 covers: like <see cref="Load"/>, but a thin light scan border on any edge (<see cref="Core.Models.EdgeTrim"/>) is left
     /// out, so a dark rounded poster has no light seam along its edges. Only the outer 1–2 decoded lines; the file is untouched.
     /// </summary>
+    /// <summary>v1.53 the 2:3 part of a picture the poster editor framed (<see cref="PosterCrop"/>), decoded about <paramref name="width"/> wide.</summary>
+    public static BitmapSource? LoadPosterCrop(string? path, ArtFraming framing, int width)
+    {
+        if (path is null || PixelSize(path) is not { } px) return null;
+        if (framing.Normalize().Fit == ArtFit.Fit) return LoadPosterFit(path, width); // v1.55 Fit: the whole picture in the card
+        try
+        {
+            var (x, y, w, h) = Core.Models.PosterCrop.SourceRect(px.Width, px.Height, framing);
+            if (w <= 0 || h <= 0) return null;
+            int decode = (int)Math.Min(px.Width, Math.Ceiling(px.Width * (double)width / Math.Max(1, w)));
+            var src = Load(path, decode);
+            if (src is null) return null;
+            double k = src.PixelWidth / (double)px.Width;
+            var rect = new Int32Rect((int)(x * k), (int)(y * k), Math.Max(1, Math.Min(src.PixelWidth - (int)(x * k), (int)(w * k))), Math.Max(1, Math.Min(src.PixelHeight - (int)(y * k), (int)(h * k))));
+            var crop = new CroppedBitmap(src, rect);
+            crop.Freeze();
+            return crop;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.IO.IOException) { Log.Warn($"Poster crop of {Path.GetFileName(path)} failed ({ex.Message}); the whole cover is used"); return null; }
+    }
+
+    /// <summary>
+    /// v1.55 a poster in Fit: the whole picture, proportions kept, centred in a 2:3 card <paramref name="width"/> pixels wide; the room
+    /// it leaves is filled with its own edge colours (top / bottom, or left / right). Pixel work only, so any thread can build it, and
+    /// the poster editor shows this same bitmap, so the saved card matches the preview exactly.
+    /// </summary>
+    public static BitmapSource? LoadPosterFit(string? path, int width)
+    {
+        if (path is null || PixelSize(path) is not { } px) return null;
+        try
+        {
+            int cw = Math.Max(16, width), ch = (int)Math.Round(cw * 1.5);
+            double s = Math.Min((double)cw / px.Width, (double)ch / px.Height);
+            int iw = Math.Clamp((int)Math.Round(px.Width * s), 1, cw), ih = Math.Clamp((int)Math.Round(px.Height * s), 1, ch);
+            var src = Load(path, Math.Max(1, Math.Min(px.Width, Math.Max(iw, 16))));
+            if (src is null) return null;
+            BitmapSource scaled = new TransformedBitmap(src, new ScaleTransform(iw / (double)src.PixelWidth, ih / (double)src.PixelHeight));
+            scaled = new FormatConvertedBitmap(scaled, PixelFormats.Bgra32, null, 0);
+            int sw = Math.Min(cw, scaled.PixelWidth), sh = Math.Min(ch, scaled.PixelHeight);
+            var img = new byte[scaled.PixelWidth * scaled.PixelHeight * 4];
+            scaled.CopyPixels(img, scaled.PixelWidth * 4, 0);
+            int stride = scaled.PixelWidth * 4;
+            uint Avg(int x0, int x1, int y0, int y1)
+            {
+                long r = 0, g = 0, b = 0, n = 0;
+                for (int y = Math.Max(0, y0); y < Math.Min(sh, y1); y++)
+                    for (int x = Math.Max(0, x0); x < Math.Min(sw, x1); x++) { int i = y * stride + x * 4; b += img[i]; g += img[i + 1]; r += img[i + 2]; n++; }
+                if (n == 0) return 0xFF1A1517;
+                return 0xFF000000u | (uint)(r / n) << 16 | (uint)(g / n) << 8 | (uint)(b / n);
+            }
+            int bandY = Math.Max(1, sh / 33), bandX = Math.Max(1, sw / 33);
+            uint top = Avg(0, sw, 0, bandY), bottom = Avg(0, sw, sh - bandY, sh), left = Avg(0, bandX, 0, sh), right = Avg(sw - bandX, sw, 0, sh);
+            int ox = (cw - sw) / 2, oy = (ch - sh) / 2;
+            var canvas = new byte[cw * ch * 4];
+            for (int y = 0; y < ch; y++)
+            {
+                for (int x = 0; x < cw; x++)
+                {
+                    bool inside = x >= ox && x < ox + sw && y >= oy && y < oy + sh;
+                    if (inside) continue;
+                    uint c = y < oy ? top : y >= oy + sh ? bottom : x < ox ? left : right;
+                    int i = (y * cw + x) * 4;
+                    canvas[i] = (byte)c; canvas[i + 1] = (byte)(c >> 8); canvas[i + 2] = (byte)(c >> 16); canvas[i + 3] = 0xFF;
+                }
+                if (y >= oy && y < oy + sh) Buffer.BlockCopy(img, (y - oy) * stride, canvas, (y * cw + ox) * 4, sw * 4);
+            }
+            for (int i = 3; i < canvas.Length; i += 4) canvas[i] = 0xFF; // opaque (a transparent PNG shows over its band colour as on a card)
+            var bmp = BitmapSource.Create(cw, ch, 96, 96, PixelFormats.Bgra32, null, canvas, cw * 4);
+            bmp.Freeze();
+            return bmp;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.IO.IOException or NotSupportedException) { Log.Warn($"Poster fit of {Path.GetFileName(path)} failed ({ex.Message}); the whole cover is used"); return null; }
+    }
+
     public static BitmapSource? LoadCover(string? path, int decodeWidth)
     {
         var src = Load(path, decodeWidth);
@@ -108,9 +182,19 @@ public static class Art
     /// A small, heavily blurred copy for the ambient backdrop when no full-size background exists. Blurred once on the CPU,
     /// so the window doesn't run a full-screen blur effect every frame; upscaling an already-blurred image stays smooth.
     /// </summary>
-    public static BitmapSource? LoadSoft(string? path, int width = 192, int radius = 7)
+    public static BitmapSource? LoadSoft(string? path, int width = 192, int radius = 7) => Soften(Load(path, width), radius, path);
+
+    /// <summary>v1.50 a blurred copy of an already decoded picture (scaled to about <paramref name="width"/> px first); any thread.</summary>
+    public static BitmapSource? SoftenImage(ImageSource? img, int width = 96, int radius = 5)
     {
-        var src = Load(path, width);
+        if (img is not BitmapSource bs || bs.PixelWidth < 2) return null;
+        double k = Math.Min(1.0, (double)width / bs.PixelWidth);
+        BitmapSource small = k < 1 ? new TransformedBitmap(bs, new ScaleTransform(k, k)) : bs;
+        return Soften(small, radius, "(image)");
+    }
+
+    private static BitmapSource? Soften(BitmapSource? src, int radius, string? path)
+    {
         if (src is null) return null;
         try
         {

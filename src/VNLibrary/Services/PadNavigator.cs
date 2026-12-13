@@ -219,11 +219,106 @@ public sealed class PadNavigator
         Volatile.Write(ref _stickVelocity, v);
         if (v != 0 && Interlocked.CompareExchange(ref _stickLoopQueued, 1, 0) == 0)
             _main.Dispatcher.BeginInvoke(StartStickLoop, DispatcherPriority.Input);
-        foreach (var c in _buffer)
+        bool repeat = _input.LastWasRepeat;
+        foreach (var c in _buffer) Post(c, "pad", repeat && IsMove(c));
+    }
+
+    // ---------- v1.53 queued moves: no backlog, measured ----------
+
+    private int _queuedMoves, _moveGen;
+    /// <summary>Measurement only: VNLIBRARY_DEBUG_V152_PAD=1 queues every command as v1.52 did (the before/after comparison).</summary>
+    internal static readonly bool V152Queue = Environment.GetEnvironmentVariable("VNLIBRARY_DEBUG_V152_PAD") == "1";
+    private NavCommand? _lastQueuedDir;
+    private static readonly double TickMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+    private static bool IsMove(NavCommand c) => c is NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right
+        or NavCommand.StickLeft or NavCommand.StickRight or NavCommand.StickLeftRepeat or NavCommand.StickRightRepeat;
+    private static NavCommand Dir(NavCommand c) => c switch
+    {
+        NavCommand.StickLeft or NavCommand.StickLeftRepeat => NavCommand.Left,
+        NavCommand.StickRight or NavCommand.StickRightRepeat => NavCommand.Right,
+        _ => c,
+    };
+
+    /// <summary>
+    /// v1.53 a controller command from the input thread to the UI thread. Before, every repeat of a held direction was queued even
+    /// while the UI thread was busy (a layout, a decode upload, a save), so moves piled up and kept running after the stick was
+    /// released or reversed. Now a hold-to-repeat move is dropped while another move is still waiting (the next repeat comes 120 ms
+    /// later), and waiting repeats of the old direction are dropped once the direction changes. Fresh presses are always kept.
+    /// Each handled command is timed (queue wait, handler, first frame after it) for <see cref="PadLatency"/>.
+    /// </summary>
+    private void Post(NavCommand cmd, string source, bool repeat)
+    {
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool move = IsMove(cmd);
+        int gen = 0;
+        if (move)
         {
-            var cmd = c;
-            _main.Dispatcher.BeginInvoke(() => Handle(cmd, "pad"), DispatcherPriority.Input);
+            var dir = Dir(cmd);
+            lock (this)
+            {
+                if (_lastQueuedDir != dir) { _moveGen++; _lastQueuedDir = dir; }
+                gen = _moveGen;
+                if (repeat && _queuedMoves > 0 && !V152Queue) { PadLatency.Dropped(cmd, "a move is still waiting"); return; }
+                _queuedMoves++;
+            }
         }
+        _main.Dispatcher.BeginInvoke(() =>
+        {
+            if (move)
+            {
+                bool stale;
+                lock (this) { _queuedMoves--; stale = repeat && gen != _moveGen && !V152Queue; }
+                if (stale) { PadLatency.Dropped(cmd, "direction changed"); return; }
+            }
+            long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+            Handle(cmd, source);
+            long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+            PadLatency.Handled(cmd, (t1 - t0) * TickMs, (t2 - t1) * TickMs, t0, move);
+        }, DispatcherPriority.Input);
+    }
+
+    /// <summary>
+    /// v1.53 verification: a direction held on a stand-in controller, driven exactly like a real one (a background thread at the real
+    /// 250 Hz poll rate through <see cref="PadNavInput"/> and <see cref="Post"/>), e.g. "Right:3000,Left:1200" (D-pad) or with
+    /// "stick" first (left stick). Each step is held for its time; the last one is released. Times are logged by <see cref="PadLatency"/>.
+    /// </summary>
+    public void SimulateHold(string plan)
+    {
+        var parts = plan.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        bool stick = parts.Count > 0 && parts[0] == "stick";
+        if (stick) parts.RemoveAt(0);
+        var steps = parts.Select(p => p.Split(':')).Select(a => (Dir: Enum.Parse<NavCommand>(a[0]), Ms: int.Parse(a[1]))).ToList();
+        PadLatency.Begin(plan);
+        Log.Info($"Pad hold (debug): {plan}");
+        var th = new Thread(() =>
+        {
+            var input = new PadNavInput { MarkHorizontalStick = true };
+            var buf = new List<NavCommand>();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            double last = 0;
+            void Feed(GamepadSnapshot s)
+            {
+                double now = clock.Elapsed.TotalSeconds;
+                buf.Clear(); input.Update(s, now - last, buf); last = now;
+                bool rep = input.LastWasRepeat;
+                foreach (var c in buf) Post(c, "debug", rep && IsMove(c));
+            }
+            var rest = GamepadSnapshot.Disconnected with { Connected = true };
+            Feed(rest); Thread.Sleep(4);
+            foreach (var (dir, ms) in steps)
+            {
+                var snap = stick
+                    ? rest with { LeftX = dir == NavCommand.Left ? -1 : dir == NavCommand.Right ? 1 : 0, LeftY = dir == NavCommand.Up ? -1 : dir == NavCommand.Down ? 1 : 0 }
+                    : rest with { Buttons = GamepadSnapshot.Bit(dir switch { NavCommand.Left => VNLibrary.Core.Models.PadButton.DpadLeft, NavCommand.Right => VNLibrary.Core.Models.PadButton.DpadRight, NavCommand.Up => VNLibrary.Core.Models.PadButton.DpadUp, _ => VNLibrary.Core.Models.PadButton.DpadDown }) };
+                var until = clock.Elapsed.TotalMilliseconds + ms;
+                while (clock.Elapsed.TotalMilliseconds < until) { Feed(snap); Thread.Sleep(4); }
+            }
+            PadLatency.Released();
+            for (int i = 0; i < 10; i++) { Feed(rest); Thread.Sleep(4); }
+            _main.Dispatcher.BeginInvoke(() => PadLatency.Report("released"), DispatcherPriority.ContextIdle);
+        }) { IsBackground = true, Name = "pad hold (debug)" };
+        th.Start();
     }
 
     /// <summary>v1.30 verification hook: the left stick held horizontally at <paramref name="x"/> for <paramref name="ms"/>, then released;

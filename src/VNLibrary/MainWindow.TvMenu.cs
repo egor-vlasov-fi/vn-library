@@ -38,6 +38,7 @@ public partial class MainWindow
     private void OpenTvGameSheet(EntryViewModel vm, FrameworkElement anchor, string part, Guid? rowId, string? focusKey = null)
     {
         if (GamesActive && SteamViewGame(vm.Id) is not null) { OpenSteamViewCardSheet(vm, anchor, part, rowId); return; } // v1.48 a Steam view card
+        if (_tv) { OpenGameMenu(vm, anchor, part, rowId, focusKey); return; } // v1.54 the two-column Game menu (the sheets below stay for reference only)
         var restore = TvGameRestore(vm, part, rowId);
         int queued = _queue.IndexOf(vm.Id);
         int inCollections = _vm.Collections.Of(vm.Id).Count();
@@ -100,12 +101,25 @@ public partial class MainWindow
     /// <summary>Artwork &amp; more: the less-used actions, grouped.</summary>
     private void OpenTvGameMore(EntryViewModel vm, FrameworkElement anchor, string part, Guid? rowId, string? focusKey = null)
     {
+        if (_tv) { OpenGameMenu(vm, anchor, part, rowId, focusKey, GmSectionOf(focusKey) ?? GmSec.Artwork); return; } // v1.54
         var restore = TvGameRestore(vm, part, rowId);
         bool linked = !string.IsNullOrWhiteSpace(vm.Model.VndbId);
         var rows = new List<SheetRow>
         {
             new(null, false, "Artwork", false, "", () => { }) { Heading = true },
             new(null, false, "Change artwork…", false, "Change artwork", () => { EditEntry(vm, EditSection.Artwork); ReturnToTvMenu(() => OpenTvGameMore(vm, anchor, part, rowId, "artwork"), "Artwork"); }) { Glyph = "", Key = "artwork" },
+            new(null, false, "Find a background…", false, "Find a background", () => OpenBgFind(vm, anchor, () => OpenTvGameMore(vm, anchor, part, rowId, "findbg"))) { Glyph = MenuGlyphs.Search, Key = "findbg", Note = "Large wallpapers", Opens = true }, // v1.50
+            new(null, false, "Use automatic background", false, "Use automatic background", () => { ResetBgToAutomatic(vm); OpenTvGameMore(vm, anchor, part, rowId, "findbg"); })
+                { Glyph = "", Key = "autobg", Note = "Removes the custom background", Enabled = !string.IsNullOrEmpty(vm.Model.BackgroundFile) }, // v1.52 (was in Find a background)
+            new(null, false, "Wallpaper rotation…", false, "Wallpaper rotation", () => OpenRotationSheet(vm, anchor, () => OpenTvGameMore(vm, anchor, part, rowId, "rotation")))
+                { Glyph = "", Key = "rotation", Opens = true, Note = S.Rotations.SetOf(vm.Id) is { } rs ? $"Plays “{rs.Name}”" : "Named sets of wallpapers" }, // v1.52
+            new(null, false, "Find a poster…", false, "Find a poster", () => OpenPosterFind(vm, anchor, () => OpenTvGameMore(vm, anchor, part, rowId, "findposter")))
+                { Glyph = "", Key = "findposter", Opens = true, Note = "This edition's covers, fan art, a file" }, // v1.53
+            // v1.53 My Artwork: kept pictures for this title, and the background in use kept with one press
+            new(null, false, "My Artwork…", false, "My Artwork", () => OpenMyArtwork(vm, anchor, () => OpenTvGameMore(vm, anchor, part, rowId, "myart")))
+                { Glyph = "\uE8B9", Key = "myart", Opens = true, Note = MyArtCount(vm) is var mc && mc > 0 ? $"{mc} kept" : "Pictures you keep for this title" },
+            new(null, false, "Save current background to My Artwork", false, "Save current background to My Artwork", () => SaveCurrentBackgroundToMyArtwork(vm, () => OpenTvGameMore(vm, anchor, part, rowId, "savecur")))
+                { Glyph = MenuGlyphs.Save, Key = "savecur", Enabled = CurrentBackgroundOf(vm) is not null, Note = CurrentBackgroundOf(vm) is { } cbg ? $"Keeps {cbg.What}" : "No custom background now" },
             new(null, false, vm.IsPinned ? "Unpin from top" : "Pin to top", false, vm.IsPinned ? "Unpin from top" : "Pin to top", () => TogglePin(vm)) { Glyph = vm.IsPinned ? "" : "", Key = "pin" },
             new(null, false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", false, vm.IsFavorite ? "Remove from favorites" : "Add to favorites", () => ToggleFavorite(vm))
                 { Glyph = vm.IsFavorite ? "" : "", Key = "fav" },

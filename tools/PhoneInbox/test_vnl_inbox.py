@@ -428,11 +428,11 @@ class HostedConfigTests(unittest.TestCase):
         self.assertEqual(v.Store(os.path.join(self.d, "old.sqlite3"), 1001).receive(2, ME, v.parse_links("https://vndb.org/v5"))[0]["id"], 2)
 
     def test_connection_codes_match_the_launcher_format(self):
-        code = v.connect_code("https://vn-inbox-production.up.railway.app/", "b" * 43)
+        code = v.connect_code("https://vn-inbox-example.up.railway.app/", "b" * 43)
         self.assertTrue(code.startswith("vnlinbox1:"))
         raw = code[len("vnlinbox1:"):]
         self.assertEqual(json.loads(__import__("base64").urlsafe_b64decode(raw + "=" * (-len(raw) % 4))),
-                         {"url": "https://vn-inbox-production.up.railway.app", "token": "b" * 43})
+                         {"url": "https://vn-inbox-example.up.railway.app", "token": "b" * 43})
         self.assertIsNotNone(v._check_service_url("http://vn-inbox.example.org"))
         self.assertIsNone(v._check_service_url("http://127.0.0.1:8787"))
 
@@ -516,7 +516,8 @@ class HostedProcessTests(unittest.TestCase):
         self.assertEqual([(i["id"], i["key"]) for i in items], [(1001, "vndb:v12402"), (1002, "steam:658620")])
         self.assertEqual(set(items[0]), {"id", "kind", "key", "url", "receivedUtc", "note", "attempts"})  # the v1.40 contract
         self.assertEqual(self.call("GET", "/v1/health")[1], {"ok": True, "version": 1, "open": 2, "changes": 0, "gameOps": 0,
-                                                        "catalog": {"igdb": "not_configured", "igdbRequests": 0}})  # v1.45 gameOps, v1.47 catalog (older launchers ignore both)
+                                                        "catalog": {"igdb": "not_configured", "igdbRequests": 0},
+                                                        "account": {"role": "owner", "name": "Owner"}, "library": True})  # v1.45 gameOps, v1.47 catalog, v1.57 account (older launchers ignore them)
         self.assertEqual(self.call("POST", "/v1/items/1001/ack", {"result": "imported", "vnId": "v12402", "title": "x"})[0], 200)
         self.wait(lambda: any("Imported to Want to read: The House in Fata Morgana (#1001)" == m.get("text") for m in ft.sent), "import notice")
         self.assertEqual(self.call("POST", "/v1/items/1002/note", {"note": "Choose one"})[0], 200)
@@ -730,7 +731,7 @@ class MiniAppHttpTests(unittest.TestCase):
         self.assertEqual(self.app_get("/app/api/want")[1], {"synced": False, "items": [], "seq": 0})
         snap = {"generatedUtc": "2026-12-09T12:00:00Z", "items": [
             {"vnId": "v4", "title": "CLANNAD", "released": "2004-04-28", "imageUrl": "https://t.vndb.org/cv/1/1.jpg", "imageSexual": 0, "imageViolence": 0,
-             "addedUtc": "2026-12-01T10:00:00Z", "coverFile": "C:\\Users\\x\\covers\\v4.jpg", "playtime": 12345},
+             "addedUtc": "2026-12-01T10:00:00Z", "coverFile": "C:\\Users\\x\\covers\\v4.jpg", "playtime": 12345},  # scan-secrets: test-fixture
             {"vnId": "v99999", "title": "Explicit Cover Test", "imageUrl": "https://t.vndb.org/cv/2/2.jpg", "imageSexual": 2},
             {"vnId": "../etc", "title": "bad"}, {"vnId": "v4", "title": "dup"},
             {"vnId": "v5", "title": "Local", "imageUrl": "file:///C:/covers/v5.jpg"}]}
@@ -774,8 +775,8 @@ class MiniAppHttpTests(unittest.TestCase):
     def test_miniapp_address_from_the_environment(self):
         env = {"VNL_API_TOKEN": "x" * 30, "VNL_DATA_DIR": self.dir}
         self.assertNotIn("miniapp_url", v.env_config(env))
-        self.assertEqual(v.env_config({**env, "RAILWAY_PUBLIC_DOMAIN": "vn-inbox-production.up.railway.app", "RAILWAY_VOLUME_MOUNT_PATH": self.dir})["miniapp_url"],
-                         "https://vn-inbox-production.up.railway.app/app/")
+        self.assertEqual(v.env_config({**env, "RAILWAY_PUBLIC_DOMAIN": "vn-inbox-example.up.railway.app", "RAILWAY_VOLUME_MOUNT_PATH": self.dir})["miniapp_url"],
+                         "https://vn-inbox-example.up.railway.app/app/")
         self.assertEqual(v.env_config({**env, "VNL_PUBLIC_URL": "https://inbox.example.org/"})["miniapp_url"], "https://inbox.example.org/app/")
         self.assertFalse(v.env_config({**env, "VNL_MINIAPP_MENU": "false"})["miniapp_menu"])
         with self.assertRaises(v.ConfigError):
@@ -1306,6 +1307,107 @@ class V147IgdbTests(V145GameShelfTests):
         self.assertEqual("", v.env_config({"VNL_API_TOKEN": "x" * 30, "VNL_DATA_DIR": self.dir})["igdb_client_id"])
         cfg = v.env_config({"VNL_API_TOKEN": "x" * 30, "VNL_DATA_DIR": self.dir, "IGDB_CLIENT_ID": "a", "IGDB_CLIENT_SECRET": "b"})
         self.assertEqual(("a", "b"), (cfg["igdb_client_id"], cfg["igdb_client_secret"]))
+
+class V150ResolveTests(V147IgdbTests):
+    """v1.50 a Steam app's IGDB game from IGDB's external-game mapping only (answers recorded live 2026-12-11), cached, never by title;
+    an additive endpoint (404 on older services, so older launchers never ask)."""
+
+    def resolve(self, gid):
+        return self.launcher("GET", "/v1/games/catalog/resolve?id=" + urllib.parse.quote(gid))
+
+    def test_steam_apps_map_to_their_igdb_games(self):
+        for app, igdb in (("524220", "igdb:11208"), ("220", "igdb:233"), ("2124490", "igdb:222341"), ("653530", "igdb:9643")):
+            c, r = self.resolve("steam:" + app)
+            self.assertEqual((200, "ok", igdb, "IGDB"), (c, r["status"], r["igdb"], r["source"]), app)
+        # the Silent Hill 2 remake's app is the remake, never the 2001 original
+        self.assertEqual("Silent Hill 2", self.resolve("steam:2124490")[1]["title"])
+        self.assertEqual(2024, self.resolve("steam:2124490")[1]["year"])
+
+    def test_ambiguous_editions_none_and_cache(self):
+        c, r = self.resolve("steam:999001")
+        self.assertEqual((200, "ambiguous", None), (c, r["status"], r["igdb"]))
+        self.assertEqual(["igdb:990001", "igdb:990002"], [x["id"] for x in r["candidates"]])
+        self.assertEqual(("ok", "igdb:990010"), (lambda x: (x["status"], x["igdb"]))(self.resolve("steam:999002")[1]))  # an edition folds into its game
+        self.assertEqual(("none", None), (lambda x: (x["status"], x["igdb"]))(self.resolve("steam:1234567")[1]))
+        n = self.fake.stats.get("external", 0)
+        self.resolve("steam:524220"); self.resolve("steam:524220")
+        self.assertLessEqual(self.fake.stats.get("external", 0), n + 1)  # cached after the first answer
+
+    def test_other_ids_errors_and_auth(self):
+        self.assertEqual(("ok", "igdb:481"), (lambda x: (x["status"], x["igdb"]))(self.resolve("igdb:481")[1]))
+        self.assertEqual(("none", None), (lambda x: (x["status"], x["igdb"]))(self.resolve("wd:Q837338")[1]))
+        self.assertEqual(400, self.resolve("nonsense")[0])
+        self.assertEqual(401, self.call("GET", "/v1/games/catalog/resolve?id=steam:220")[0])
+        self.mode("down")
+        self.assertEqual(502, self.resolve("steam:400")[0])
+        self.mode("ok")
+        self.assertEqual("ok", self.resolve("steam:400")[1]["status"])  # an error was never cached
+
+
+class V149SeriesTests(V147IgdbTests):
+    """v1.49 Game Shelf Series: IGDB collections and explicit remake / remaster / port links (recorded live 2026-12-10), cached like
+    Details, empty for a standalone game, an additive endpoint (the older ones are unchanged)."""
+
+    def series(self, gid):
+        return self.launcher("GET", "/v1/games/catalog/series?id=" + urllib.parse.quote(gid))
+
+    def test_silent_hill_4_series(self):
+        c, r = self.series("igdb:483")
+        self.assertEqual((200, "Silent Hill", [63], "IGDB"), (c, r["series"]["name"], r["series"]["collections"], r["source"]))
+        g = {x["id"]: x for x in r["games"]}
+        self.assertTrue(g["igdb:483"]["current"])
+        self.assertEqual(1, sum(x["current"] for x in r["games"]))
+        # the original Silent Hill 2 and the 2024 remake are two cards, told apart by label, year and what the remake is of
+        self.assertEqual(("Silent Hill 2", 2001, "Original", None), (g["igdb:481"]["title"], g["igdb:481"]["year"], g["igdb:481"]["label"], g["igdb:481"]["of"]))
+        self.assertEqual(("Silent Hill 2", 2024, "Remake", {"id": "igdb:481", "title": "Silent Hill 2", "year": 2001}),
+                         (g["igdb:222341"]["title"], g["igdb:222341"]["year"], g["igdb:222341"]["label"], g["igdb:222341"]["of"]))
+        self.assertEqual(("Expanded edition", "igdb:481"), (g["igdb:22066"]["label"], g["igdb:22066"]["of"]["id"]))
+        self.assertEqual("Remaster", g["igdb:222486"]["label"])
+        # left out: the HD Collection bundle, cancelled games (Silent Hills, Silent Hill 5, Cold Heart)
+        for gone in ("igdb:21600", "igdb:7611", "igdb:282697", "igdb:282700"):
+            self.assertNotIn(gone, g)
+        self.assertEqual(len(g), len(r["games"]))                               # no duplicate cards
+        years = [x["year"] or 9999 for x in r["games"]]
+        self.assertEqual(sorted(years), years)                                     # release order, unknown dates last
+        self.assertEqual("upcoming", g["igdb:349441"]["status"])
+        self.assertTrue(all(x["cover"] is None or x["cover"].startswith("https://images.igdb.com/igdb/image/upload/t_cover_big/") for x in r["games"]))
+
+    def test_same_series_from_the_remake_and_cache(self):
+        n = self.fake.stats["games"]
+        c, r = self.series("igdb:222341")
+        self.assertEqual(200, c)
+        self.assertEqual(["igdb:222341"], [x["id"] for x in r["games"] if x["current"]])
+        self.assertIn("igdb:481", [x["id"] for x in r["games"]])
+        asked = self.fake.stats["games"] - n
+        self.assertGreater(asked, 0)
+        for _ in range(2):
+            self.assertEqual(200, self.series("igdb:222341")[0])
+        self.assertEqual(n + asked, self.fake.stats["games"])                     # cached
+        self.stop(); self.start()
+        self.assertEqual(len(r["games"]), len(self.series("igdb:222341")[1]["games"]))
+        self.assertEqual(n + asked, self.fake.stats["games"])                     # SQLite survives a restart
+
+    def test_unrelated_series_and_standalone_games(self):
+        r = self.series("igdb:233")[1]
+        self.assertEqual("Half-Life", r["series"]["name"])
+        g = {x["id"]: x for x in r["games"]}
+        self.assertEqual(("Original", "Port"), (g["igdb:231"]["label"], g["igdb:401474"]["label"]))
+        self.assertFalse(any(x["title"].startswith("Silent Hill") for x in r["games"]))
+        for standalone in ("igdb:9643", "igdb:11737"):                            # Return of the Obra Dinn; Outer Wilds (+ DLC, bundle)
+            c, r = self.series(standalone)
+            self.assertEqual((200, None, []), (c, r["series"], r["games"]))
+
+    def test_errors_and_other_ids(self):
+        self.assertEqual(401, self.call("GET", "/v1/games/catalog/series?id=igdb:483")[0])
+        self.assertEqual(400, self.series("nonsense")[0])
+        self.assertEqual((200, []), (lambda c_r: (c_r[0], c_r[1]["games"]))(self.series("steam:2124490")))
+        self.mode("down")
+        self.assertEqual(502, self.series("igdb:482")[0])
+        self.mode("ok")
+        self.igdb_cfg = {"igdb_client_id": "", "igdb_client_secret": ""}
+        self.stop(); self.start()
+        self.assertEqual(503, self.series("igdb:482")[0])
+        self.assertNotIn("fake-igdb-secret", " ".join(self.logs))
 
 
 if __name__ == "__main__":

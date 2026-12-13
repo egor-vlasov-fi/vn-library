@@ -56,11 +56,11 @@ public sealed class EntryViewModel : ObservableObject
 {
     public LibraryEntry Model { get; private set; }
 
-    public EntryViewModel(LibraryEntry model)
+    public EntryViewModel(LibraryEntry model, bool deferArtwork = false)
     {
         Model = model;
         _galleryFrom = model.Vndb;
-        LoadArt();
+        if (!deferArtwork) LoadArt();
     }
 
     public override string ToString() => HasEdition ? $"{Title} ({Edition})" : Title;
@@ -68,7 +68,9 @@ public sealed class EntryViewModel : ObservableObject
     public string Title => string.IsNullOrWhiteSpace(Model.Title) ? "Untitled" : Model.Title;
     public string Edition => Model.Edition;
     public bool HasEdition => !string.IsNullOrWhiteSpace(Model.Edition);
-    public string Description => Model.EffectiveDescription;
+    public string Description => Model.EffectiveDescription is { Length: > 0 } d ? d : _store?.Description ?? ""; // v1.58.1 Steam store text when VNDB has none
+    /// <summary>v1.58.1 the description came from the Steam store (the full game's page for a demo).</summary>
+    public bool DescriptionFromStore => string.IsNullOrWhiteSpace(Model.EffectiveDescription) && _store?.Description is { Length: > 0 };
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     /// <summary>Roughly more than six lines in the detail panel: shown collapsed with "Show more".</summary>
     public bool IsLongDescription => Description.Length > 330 || Description.Count(c => c == '\n') >= 4;
@@ -101,6 +103,16 @@ public sealed class EntryViewModel : ObservableObject
     /// <summary>Under a cover: "12 h 40 min · Yesterday".</summary>
     public string? CoverPlayText => PlayTimeText.Short(EffectivePlay.Seconds, EffectivePlay.Last, DateTime.UtcNow);
     public bool HasCoverPlayText => CoverPlayText is not null;
+    public string? CoverPlayDisplayText
+    {
+        get
+        {
+            var text = CoverPlayText;
+            if (text is null) return null;
+            int separator = text.IndexOf(" · ", StringComparison.Ordinal);
+            return separator < 0 ? text : text[..(separator + 3)] + text[(separator + 3)..].Replace(' ', '\u00A0');
+        }
+    }
     /// <summary>Where the play figures come from, and how fresh they are.</summary>
     public string PlaySourceText => PlayFromSteam
         ? $"Play time from Steam on this PC{(SteamPlayWrittenUtc is DateTime w ? $" (updated {RelativeTime.FormatLong(w, DateTime.UtcNow)})" : "")}"
@@ -155,7 +167,31 @@ public sealed class EntryViewModel : ObservableObject
         : "Languages available for this work";
 
     /// <summary>Suitable screenshots (not flagged, landscape), safest first.</summary>
-    public IReadOnlyList<VndbImage> Gallery => _gallery ??= ScreenshotPicker.Gallery(Model.Vndb?.Screenshots);
+    public IReadOnlyList<VndbImage> Gallery => _gallery ??= ScreenshotPicker.Gallery(Model.Vndb?.Screenshots) is { Count: > 0 } g ? g : StoreGallery();
+    /// <summary>v1.58.1 the Steam store's screenshots (as unflagged images) for an entry VNDB has none for.</summary>
+    private List<VndbImage> StoreGallery() =>
+        _store?.Shots.Where(s => ImageHosts.Allowed(s.Url)).Select(s => new VndbImage(s.Url, s.Width, s.Height, 0, 0, ImageHosts.Allowed(s.Thumb) ? s.Thumb : null)).ToList() ?? [];
+
+    // ---- v1.58.1 Steam store information (an installed demo or Steam edition without VNDB data) ----
+    private SteamStoreInfo? _store;
+    public SteamStoreInfo? Store => _store;
+    /// <summary>The Steam app whose store page can fill this entry's gaps (its own AppID; the reader adds the full game of a demo).</summary>
+    public int? StoreAppId => Model.SteamAppId is int a && a > 0 ? a : null;
+    /// <summary>VNDB leaves something empty that the store can fill (description, screenshots or a release date).</summary>
+    public bool WantsStore => StoreAppId is not null && (string.IsNullOrWhiteSpace(Model.EffectiveDescription) || ScreenshotPicker.Gallery(Model.Vndb?.Screenshots).Count == 0 || Model.Vndb is null);
+    public bool HasStoreExtras => _store is { } s && (s.Trailer is not null || s.News.Count > 0);
+    /// <summary>"Demo out 14 Oct 2026 · full game coming 16 Dec 2026" (Steam), only for an entry without VNDB data.</summary>
+    public string? StoreReleaseLine => Model.Vndb is null ? _store?.ReleaseLine() : null;
+
+    public void SetStore(SteamStoreInfo? info)
+    {
+        if (info is null || ReferenceEquals(info, _store)) return;
+        bool shots = Gallery.Count == 0 || _gallery is { Count: > 0 } g0 && g0[0].Url.Contains("steamstatic", StringComparison.OrdinalIgnoreCase);
+        _store = info;
+        if (shots) { _gallery = null; _shotThumbs = null; _shotsRequested = false; }
+        foreach (var n in new[] { nameof(Store), nameof(Description), nameof(HasDescription), nameof(IsLongDescription), nameof(DescriptionFromStore), nameof(DetailsEditionText), nameof(HasStoreExtras), nameof(StoreReleaseLine) }) Raise(n);
+        if (shots) { Raise(nameof(Gallery)); Raise(nameof(HasScreenshots)); Raise(nameof(ShotThumbs)); }
+    }
     private List<VndbImage>? _gallery;
     public bool HasScreenshots => Gallery.Count > 0;
     /// <summary>The two thumbnails beside the description.</summary>
@@ -203,6 +239,19 @@ public sealed class EntryViewModel : ObservableObject
                 dispatcher.BeginInvoke(() => t.Thumb = bmp);
             }
         });
+    }
+
+    /// <summary>
+    /// v1.57 the selection moved on: the decoded gallery tiles (VNDB and personal, up to 960 px each) are let go. v1.56 kept them for
+    /// every title ever selected (about 4 MB each: +1.3 GB browsing 400 titles). The lists stay; selecting the title again decodes
+    /// them again (from the screenshot cache on disk, never the network for what is cached).
+    /// </summary>
+    public void ReleaseShots()
+    {
+        if (_shotThumbs is not null) foreach (var t in _shotThumbs) t.Thumb = null;
+        _shotsRequested = false;
+        foreach (var t in _personalThumbs) t.Thumb = null;
+        if (_personal.Count > 0) { ++_personalVersion; _personal = []; _personalThumbs = []; Raise(nameof(Personal)); Raise(nameof(HasPersonal)); Raise(nameof(PersonalThumbs)); }
     }
 
     /// <summary>v1.39 the artwork filter changed: the permitted screenshots are chosen again.</summary>
@@ -263,7 +312,7 @@ public sealed class EntryViewModel : ObservableObject
     /// <summary>The edition name says nothing beyond the platform ("Steam", "Standalone", "Local", empty).</summary>
     public bool EditionIsGeneric => EditionLabels.IsGeneric(Model.Edition);
     /// <summary>Details line: "Steam", "Standalone", or "Full Voice · Steam".</summary>
-    public string DetailsEditionText => EditionIsGeneric ? PlatformText : $"{Edition} · {PlatformText}";
+    public string DetailsEditionText => (EditionIsGeneric ? PlatformText : $"{Edition} · {PlatformText}") + (StoreReleaseLine is { } rl ? $" · {rl}" : ""); // v1.58.1
     /// <summary>v1.19 play information: cumulative time and last launch ("12 h 40 min · Last played yesterday").</summary>
     public string? PlayInfoText => PlayTimeText.Info(EffectivePlay.Seconds, EffectivePlay.Last, DateTime.UtcNow);
     public bool HasPlayInfo => PlayInfoText is not null;
@@ -349,7 +398,7 @@ public sealed class EntryViewModel : ObservableObject
         : Model.RemapperEnabled ? "VN Library mapping" : "Remapper off";
 
     /// <summary>Called every minute so "5 min ago" labels stay current.</summary>
-    public void RefreshTimes() { Raise(nameof(PlayInfoText)); Raise(nameof(CoverPlayText)); Raise(nameof(HasCoverPlayText)); Raise(nameof(PlaySourceText)); Raise(nameof(PlayInfoTooltip));
+    public void RefreshTimes() { Raise(nameof(PlayInfoText)); Raise(nameof(CoverPlayText)); Raise(nameof(CoverPlayDisplayText)); Raise(nameof(HasCoverPlayText)); Raise(nameof(PlaySourceText)); Raise(nameof(PlayInfoTooltip));
         Raise(nameof(PlayedText)); Raise(nameof(HasPlayedText)); Raise(nameof(HasLastPlayed)); Raise(nameof(PlayFromSteam)); Raise(nameof(HasPlayInfo)); Raise(nameof(LastPlayedText)); Raise(nameof(CardMeta)); Raise(nameof(LastPlayedLong)); Raise(nameof(ContinueMeta)); Raise(nameof(RecentMeta)); }
 
     public bool IsSteam => Model.Source == EntrySource.Steam;
@@ -383,14 +432,31 @@ public sealed class EntryViewModel : ObservableObject
     public bool BannerIsFit => !BannerFromCover && Model.BannerFraming?.Fit == ArtFit.Fit;
 
     private ImageSource? _cover;
-    public ImageSource? Cover { get => _cover; private set { if (Set(ref _cover, value)) Raise(nameof(HasRealCover)); } }
+    /// <summary>
+    /// v1.57 v1.56 decoded every cover AND every banner (1600 px) and rendered two placeholder bitmaps per title (kept for good) up
+    /// front: about 4 GB of private bytes with 400 titles. Now covers decode in the background as before (same size, crop and edge
+    /// trim, so a shown cover looks exactly the same), banners only on demand and placeholders only for titles without a cover.
+    /// </summary>
+    public ImageSource? Cover { get { EnsureArt(cover: true); return _cover; } private set { if (Set(ref _cover, value)) Raise(nameof(HasRealCover)); } }
     /// <summary>v1.48 a cover of the game's own (not the placeholder): TV Details shows it beside the title.</summary>
-    public bool HasRealCover => _cover is not null && !ReferenceEquals(_cover, _coverPlaceholder);
+    public bool HasRealCover { get { EnsureArt(cover: true); return _cover is not null && !ReferenceEquals(_cover, _coverPlaceholder); } }
     private ImageSource? _coverPlaceholder;
     /// <summary>v1.25: the cover is the generated title placeholder (no artwork file yet).</summary>
-    public bool CoverIsPlaceholder => _cover is not null && ReferenceEquals(_cover, _coverPlaceholder);
+    public bool CoverIsPlaceholder { get { EnsureArt(cover: true); return _cover is not null && ReferenceEquals(_cover, _coverPlaceholder); } }
     private ImageSource? _banner;
-    public ImageSource? Banner { get => _banner; private set => Set(ref _banner, value); }
+    /// <summary>v1.57 decoded only when something asks for it (nothing in the current UI does: the featured art has its own path).</summary>
+    public ImageSource? Banner { get { EnsureArt(cover: false); return _banner; } private set => Set(ref _banner, value); }
+    // covers are still decoded for every title in the background (many views read Cover once and expect it to arrive); banners only on demand
+    private bool _coverWanted = true, _bannerWanted;
+    internal ImageSource? CoverIfLoaded => _cover; // v1.57 measurement (never starts a decode)
+
+    /// <summary>v1.57 the first read of <see cref="Cover"/> / <see cref="Banner"/> starts that picture's decode (off the UI thread).</summary>
+    private void EnsureArt(bool cover)
+    {
+        if (cover ? _coverWanted : _bannerWanted) return;
+        if (cover) _coverWanted = true; else _bannerWanted = true;
+        LoadArt();
+    }
     /// <summary>True when the banner is derived from the cover (shown blurred).</summary>
     private bool _bannerFromCover;
     public bool BannerFromCover
@@ -460,7 +526,7 @@ public sealed class EntryViewModel : ObservableObject
                                   nameof(IsFavorite), nameof(IsDemo), nameof(IsPinned), nameof(Status), nameof(HasStatus), nameof(StatusText), nameof(ShelfMeta), nameof(HasShelfMeta), nameof(ShelfTooltip),
                                   nameof(StatusLabel), nameof(ReadingNote), nameof(HasNote), nameof(NoteActionText), nameof(RecentMeta),
                                   nameof(PlatformText), nameof(EditionIsGeneric), nameof(DetailsEditionText), nameof(PlayInfoText), nameof(HasPlayInfo),
-                                  nameof(CoverPlayText), nameof(HasCoverPlayText), nameof(PlaySourceText), nameof(PlayInfoTooltip), nameof(PlayFromSteam),
+                                  nameof(CoverPlayText), nameof(CoverPlayDisplayText), nameof(HasCoverPlayText), nameof(PlaySourceText), nameof(PlayInfoTooltip), nameof(PlayFromSteam),
                                   nameof(EditionCue), nameof(HasEditionCue) })
             Raise(n);
         if (!ReferenceEquals(_galleryFrom, Model.Vndb))
@@ -475,33 +541,43 @@ public sealed class EntryViewModel : ObservableObject
     private int _artVersion;
     private VndbDetails? _galleryFrom;
 
+    internal void RefreshArtwork() => LoadArt();
+
     private void LoadArt()
     {
+        if (!_coverWanted && !_bannerWanted) return; // v1.57 nothing shown it yet: decoded on first use (EnsureArt)
         var paths = App.Services.Paths;
-        var coverPath = paths.ResolveArt(Model.EffectiveCoverFile);
-        var bannerPath = paths.ResolveArt(Model.BannerFile);
+        var model = Model;
+        var coverPath = paths.ResolveArt(model.EffectiveCoverFile);
+        var bannerPath = _bannerWanted ? paths.ResolveArt(model.BannerFile) : null;
         var title = Title; var edition = Edition;
-        var coverPh = Art.CoverPlaceholder(title, edition);
-        _coverPlaceholder = coverPh;
-        var bannerPh = Art.BannerPlaceholder(title, edition);
+        bool wantCover = _coverWanted, wantBanner = _bannerWanted;
         int version = ++_artVersion;
 
-        // Placeholders appear at once; real artwork decodes off the UI thread.
-        if (Cover is null || coverPath is null) Cover = coverPh;
-        if (Banner is null || (bannerPath is null && coverPath is null)) { Banner = bannerPh; BannerFromCover = false; }
+        // v1.57 a placeholder only where it is shown: a title without a cover file (generated once, then cached), or while the first
+        // decode of a cover is running (no placeholder: the card's own title shows for that moment instead of a rendered bitmap).
+        if (wantCover && coverPath is null) { _coverPlaceholder = Art.CoverPlaceholder(title, edition); Cover = _coverPlaceholder; }
+        if (wantBanner && bannerPath is null && coverPath is null) { Banner = Art.BannerPlaceholder(title, edition); BannerFromCover = false; }
+        if (coverPath is null && bannerPath is null) return;
         var dispatcher = Application.Current?.Dispatcher;
         if (dispatcher is null) return; // shutting down
         Task.Run(() =>
         {
-            var cover = Art.LoadCover(coverPath, 600);
-            var banner = Art.Load(bannerPath, 1600);
+            var cover = coverPath is null ? null
+                : model.CoverFraming is { } cf && model.CoverFile is not null ? Art.LoadPosterCrop(coverPath, cf, 600) ?? Art.LoadCover(coverPath, 600) : Art.LoadCover(coverPath, 600); // v1.53 the framed poster
+            var banner = wantBanner ? Art.Load(bannerPath, 1600) : null;
             dispatcher.BeginInvoke(() =>
             {
                 if (version != _artVersion) return;
-                Cover = cover ?? coverPh;
+                if (wantCover)
+                {
+                    if (cover is null) _coverPlaceholder = Art.CoverPlaceholder(title, edition);
+                    Cover = cover ?? _coverPlaceholder;
+                }
+                if (!wantBanner) return;
                 if (banner is not null) { Banner = banner; BannerFromCover = false; }
                 else if (cover is not null) { Banner = cover; BannerFromCover = true; }
-                else { Banner = bannerPh; BannerFromCover = false; }
+                else { Banner = Art.BannerPlaceholder(title, edition); BannerFromCover = false; }
             });
         });
     }

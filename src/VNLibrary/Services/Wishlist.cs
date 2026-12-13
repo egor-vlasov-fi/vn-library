@@ -299,6 +299,7 @@ public static class Wishlist
     /// <summary>The poster: the user's own (framed) when set, else the cached cover (null when hidden by the content filter or not cached).</summary>
     public static ImageSource? Cover(WantToReadItem item, int decodeWidth = 300)
     {
+        if (item.PosterArt is { Framing.Fit: ArtFit.Fit } pf && Art.LoadPosterFit(Path.Combine(App.Services.Paths.Root, pf.File), decodeWidth) is { } fitted) return fitted; // v1.55 Fit: the editor's own bitmap
         if (item.PosterArt is { } pa && Art.Load(Path.Combine(App.Services.Paths.Root, pa.File), Math.Max(decodeWidth * 3, 900)) is { } src)
             return Art.Framed(src, PosterAspect, pa.Framing, decodeWidth);
         return item.CoverHidden || item.CoverFile is null ? null : Art.LoadCover(Path.Combine(App.Services.Paths.Root, item.CoverFile), decodeWidth);

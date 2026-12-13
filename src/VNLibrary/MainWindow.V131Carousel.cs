@@ -23,7 +23,7 @@ namespace VNLibrary;
 /// </summary>
 public partial class MainWindow
 {
-    private bool LibCarousel => string.Equals(S.Settings.TvLibraryView, "Carousel", StringComparison.OrdinalIgnoreCase);
+    private bool LibCarousel => string.Equals(PageView("Library"), "Carousel", StringComparison.OrdinalIgnoreCase); // v1.56 per shelf
     private Controls.CoverCarousel? _libCarouselField;
     private Controls.CoverCarousel LibCar => _libCarouselField ??= new(() => TvMotion, MotionEase, Dispatcher) { Geometry = Rail with { Centered = true }, KeepBefore = 6, KeepAfter = 6 };
     private bool _libCarHooked, _libCarDirty = true;
@@ -65,7 +65,12 @@ public partial class MainWindow
         Log.Info($"TV Library carousel: covers {cw:0}×{ch:0} centred at {g.Left:0} (page {w:0}×{h:0})");
     }
 
-    private void RebuildLibCarousel()
+    private int _libCarouselStart;
+    private long _libCarLastMove;
+    private int _libCarouselCount;
+    private bool LibCarouselNeedsRebuild => _libCarDirty || _libCarouselCount != _tvLibrary.Count;
+
+    private void RebuildLibCarousel(int? selectedIndex = null)
     {
         HookLibCarousel();
         _libCarDirty = false;
@@ -73,7 +78,11 @@ public partial class MainWindow
         TvLibCarouselCanvas.Children.Clear();
         LibCar.Items.Clear();
         CentreLibCarousel();
-        foreach (var vm in _tvLibrary)
+        const int window = 23;
+        _libCarouselCount = _tvLibrary.Count;
+        int selected = Math.Max(0, selectedIndex ?? (keep is null ? 0 : _tvLibrary.IndexOf(keep)));
+        _libCarouselStart = Math.Clamp(selected - window / 2, 0, Math.Max(0, _libCarouselCount - window));
+        foreach (var vm in _tvLibrary.Skip(_libCarouselStart).Take(window))
         {
             var img = new Image { Stretch = Stretch.UniformToFill };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
@@ -87,10 +96,10 @@ public partial class MainWindow
             TvLibCarouselCanvas.Children.Add(b);
             LibCar.Items.Add(b);
         }
-        LibCar.Index = Math.Max(0, keep is null ? 0 : _tvLibrary.IndexOf(keep));
+        LibCar.Index = selected - _libCarouselStart;
         LibCar.Place(animate: false);
         UpdateLibCarouselInfo();
-        Log.Info($"TV Library carousel: {LibCar.Items.Count} cover(s), selected {LibCar.Index + 1}");
+        Log.Info($"TV Library carousel: {_libCarouselCount} cover(s), selected {_libCarouselStart + LibCar.Index + 1}");
     }
 
     /// <summary>v1.39 the DEMO ribbon in a poster's upper-left corner, bound to the edition (shown only for demos; every cover, neighbours too).</summary>
@@ -122,15 +131,17 @@ public partial class MainWindow
     {
         if (sender is not Button { DataContext: EntryViewModel vm } b) return;
         int i = LibCar.Items.IndexOf(b);
-        if (i >= 0 && i != LibCar.Index) { SelectLibCarousel(i, "click"); return; } // a click on a small cover selects it first
+        if (i >= 0 && i != LibCar.Index) { SelectLibCarousel(_libCarouselStart + i, "click"); return; } // a click on a small cover selects it first
         TvCoverAccept(vm, b);
     }
 
     private FrameworkElement? LibCarouselFocusTarget(EntryViewModel vm)
     {
-        if (_libCarDirty || LibCar.Items.Count != _tvLibrary.Count) RebuildLibCarousel();
         int i = _tvLibrary.IndexOf(vm);
+        if (LibCarouselNeedsRebuild || i < _libCarouselStart || i >= _libCarouselStart + LibCar.Items.Count)
+            RebuildLibCarousel(i < 0 ? null : i);
         if (i < 0) return LibCar.Items.FirstOrDefault();
+        i -= _libCarouselStart;
         if (i != LibCar.Index) { LibCar.Index = i; LibCar.Place(animate: false); UpdateLibCarouselInfo(); }
         var p = LibCar.Items[i];
         p.Focusable = true;
@@ -144,19 +155,31 @@ public partial class MainWindow
         // v1.36 Up from a cover: the filter bar's View button (its pair: Down from it comes back here); Sort is one Right away
         if (cmd == NavCommand.Up && TvLibCarouselCanvas.IsAncestorOf(f) && TvLibViewButton.IsVisible) { PadNavigator.SetFocus(TvLibViewButton); OnTvFocus(TvLibViewButton); QueueTvHints(); return true; }
         if (cmd is not (NavCommand.Left or NavCommand.Right) || !TvLibCarouselCanvas.IsAncestorOf(f)) return false;
-        SelectLibCarousel(LibCar.Index + (cmd == NavCommand.Right ? 1 : -1), cmd.ToString());
+        SelectLibCarousel(_libCarouselStart + LibCar.Index + (cmd == NavCommand.Right ? 1 : -1), cmd.ToString());
         return true;
     }
 
     private void SelectLibCarousel(int index, string how)
     {
-        int n = LibCar.Items.Count;
+        int n = _tvLibrary.Count;
         if (n == 0) return;
         index = Math.Clamp(index, 0, n - 1);
-        bool moved = index != LibCar.Index;
-        LibCar.Index = index;
-        if (moved) LibCar.Place(animate: true);
-        var p = LibCar.Items[index];
+        bool moved = index != _libCarouselStart + LibCar.Index;
+        int relative = index - _libCarouselStart;
+        bool recenter = (_libCarouselStart > 0 && relative < 4)
+            || (_libCarouselStart + LibCar.Items.Count < n && relative >= LibCar.Items.Count - 4);
+        // v1.53 held or reversed input (moves under 260 ms apart) glides briefly, so the cover keeps up with the controller
+        long nowTick = Environment.TickCount64;
+        bool rapid = moved && nowTick - _libCarLastMove < 470 && !Services.PadNavigator.V152Queue; // the previous glide (460 ms) still in flight, the hold delay (400 ms) included
+        if (moved) _libCarLastMove = nowTick;
+        if (recenter) RebuildLibCarousel(index);
+        else
+        {
+            LibCar.Index = relative;
+            if (moved) LibCar.Place(animate: true, rapid: rapid);
+        }
+        if (moved) CarouselLag.Moved(LibCar, rapid);
+        var p = LibCar.Items[LibCar.Index];
         p.Focusable = true;
         PadNavigator.SetFocus(p);
         OnTvFocus(p);
@@ -177,30 +200,29 @@ public partial class MainWindow
         // v1.32 the same figures as Details: total play time (Steam's own total for Steam editions; v1.31 showed VN Library's count,
         // so a short latest session read like the total) and last played on its own line. The position counts the list on screen
         // (the collection when one is open) and is left out when there is one title (the header already says so).
-        int n = LibCar.Items.Count;
-        TvLibCarCaption.Show(vm, n > 1 ? $"{LibCar.Index + 1} / {n}" : null);
+        int n = _libCarouselCount;
+        int index = _libCarouselStart + LibCar.Index;
+        foreach (var nearby in _tvLibrary.Skip(Math.Max(0, index - 3)).Take(7)) RequestSteamCover(nearby);
+        TvLibCarCaption.Show(vm, n > 1 ? $"{index + 1} / {n}" : null);
     }
 
-    /// <summary>View: Grid ⇄ Carousel. The selected title stays selected (and in view) in the other view; focus stays on the button.</summary>
-    private void TvLibView_Click(object sender, RoutedEventArgs e)
+    /// <summary>v1.56 View: a choice of Grid, Carousel and Wallpaper (MainWindow.V156Wallpaper.cs).</summary>
+    private void TvLibView_Click(object sender, RoutedEventArgs e) => OpenPageViewSheet("Library", (FrameworkElement)sender);
+
+    /// <summary>Switch the Library between Grid and Carousel (Wallpaper is applied by <see cref="ApplyPageView"/>); the selected title stays selected.</summary>
+    private void ApplyLibraryLayout(EntryViewModel? sel)
     {
-        var sel = (PadNavigator.FocusOf(this) as FrameworkElement)?.DataContext as EntryViewModel ?? _vm.Selected;
-        S.Settings.TvLibraryView = LibCarousel ? "Grid" : "Carousel";
-        S.SaveSettings();
-        UpdateLibViewButton();
         if (LibCarousel) { RebuildLibCarousel(); if (sel is not null) LibCarouselFocusTarget(sel); }
         UpdateTvEmptyStates();
-        if (!LibCarousel && sel is not null && TvPart(TvLibraryList, sel, "cover") is { } g) TvReveal(g);
-        Cue(UiCue.Confirm, "library view");
-        Log.Info($"TV Library view → {S.Settings.TvLibraryView} (selected '{sel?.Title}')");
-        QueueTvHints();
+        if (!LibCarousel && !WallOn && sel is not null && TvPart(TvLibraryList, sel, "cover") is { } g) TvReveal(g);
     }
 
     private void UpdateLibViewButton()
     {
-        TvLibViewText.Text = LibCarousel ? "View: Carousel" : "View: Grid";
-        TvLibViewIcon.Text = LibCarousel ? "" : "";
-        AutomationProperties.SetName(TvLibViewButton, LibCarousel ? "Library view: Carousel. Press for Grid" : "Library view: Grid. Press for Carousel");
+        string v = PageView("Library");
+        TvLibViewText.Text = $"View: {v}";
+        TvLibViewIcon.Text = v switch { "Carousel" => "", "Wallpaper" => "", "Minimal" => "", _ => "" };
+        AutomationProperties.SetName(TvLibViewButton, $"Library view: {v}. Press to choose Grid, Carousel, Wallpaper or Minimal");
     }
 
     // ---------- Discover rail: the carousel's emphasis on the selected poster ----------

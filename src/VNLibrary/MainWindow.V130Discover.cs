@@ -780,7 +780,8 @@ public partial class MainWindow
     private void UpdateTvDiscoverCount()
     {
         int n = _dPool.Count;
-        if (n == 0) { TvDiscoverStripCount.Text = _discover?.Applied is { Count: 0 } ? "0 suggestions" : ""; return; }
+        if (n == 0) { TvDiscoverStripCount.Text = _discover?.Applied is { Count: 0 } ? "0 suggestions" : ""; TvDiscoverStripCountPill.Visibility = TvDiscoverStripCount.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed; return; }
+        TvDiscoverStripCountPill.Visibility = Visibility.Visible; // v1.55 the count's own pill
         // v1.34 the rail holds every suggestion once: the selected card's place is always its real position
         int at = Math.Clamp(_dFocus, 0, n - 1) + 1;
         TvDiscoverStripCount.Text = $"{at} / {n}";
