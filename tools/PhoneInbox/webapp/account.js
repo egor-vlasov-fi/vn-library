@@ -89,9 +89,21 @@
       L.me = await api('me');
       if (L.me.owner) { try { L.admin = await api('invites'); } catch (_) { L.admin = null; } }
       renderAccount();
+      watchActivity();
     } catch (e) {
       fill($('acct-body'), errorBox(e.message, loadAccount));
     }
+  }
+
+  // v1.60 while Account is on screen, Your PCs follows what each PC is running (every 30 s; redrawn only when that changed)
+  const actSig = (me) => JSON.stringify([(me.devices || []).map((d) => [d.id, d.activity, d.playing && d.playing.title]), me.mainPc && [me.mainPc.activity, me.mainPc.playing && me.mainPc.playing.title]]);
+  function watchActivity() {
+    if (L.actTimer) return;
+    L.actTimer = setInterval(async () => {
+      const body = V().$('acct-body');
+      if (!body || !body.offsetParent || document.hidden || L.pairing || !L.me) return;
+      try { const me = await V().api('me'); if (actSig(me) !== actSig(L.me)) { L.me = me; renderAccount(); } } catch (_) { }
+    }, 30000);
   }
 
   function copy(text, what) {
@@ -232,13 +244,23 @@
     }
     drawPair();
     // v1.58 paired: the PCs and their last sync first, a smaller "Add another PC"; not paired: connecting a PC is the main action
-    const pcRows = devs.map((d) => h('div', { class: 'row pc-row' },
+    // v1.60 the game the launcher on that PC is tracking as running right now (poster + title); nothing when idle, stale or unknown
+    const nowCard = (d) => {
+      const p = d && d.playing;
+      if (!p) return null;
+      return h('button', { type: 'button', class: 'pc-now', 'aria-label': `Running now: ${p.title}`, onclick: () => { if (window.VNLSocial && window.VNLSocial.openTitle) window.VNLSocial.openTitle(p, () => window.VNLSocial.close()); } },
+        p.cover ? h('img', { class: 'pc-now-cover', src: p.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: 'pc-now-cover ph', 'aria-hidden': 'true', text: (p.title || '?').slice(0, 1) }),
+        h('div', { class: 'pc-now-txt' }, h('div', { class: 'pc-now-k', text: p.shelf === 'games' ? 'Playing now' : 'Reading now' }), h('div', { class: 'pc-now-t', text: p.title })));
+    };
+    const pcRows = devs.map((d) => h('div', { class: 'pc-item' }, h('div', { class: 'row pc-row' },
       h('div', { class: 'pc-dot ok', 'aria-hidden': 'true' }),
       h('div', { class: 'txt' }, h('div', { class: 't', text: d.device || 'PC' }),
         h('div', { class: 'm', text: `Paired${d.lastUsedUtc ? ` · last sync ${ago(d.lastUsedUtc)}` : ` ${ago(d.createdUtc)} · not synced yet`}` })),
-      h('button', { type: 'button', class: 'btn quiet small', text: 'Remove', onclick: () => confirmThen(`Remove “${d.device}”? That PC stops syncing until it is paired again.`, async () => { await V().api(`devices/${d.id}/revoke`, { method: 'POST', body: {} }); loadAccount(); }) })));
-    if (me.librarySynced && !devs.length) pcRows.push(h('div', { class: 'row pc-row' }, h('div', { class: 'pc-dot ok', 'aria-hidden': 'true' }),
-      h('div', { class: 'txt' }, h('div', { class: 't', text: 'Main PC' }), h('div', { class: 'm', text: `Connected with the service code · last shared ${ago(me.libraryReceivedUtc)}` }))));
+      h('button', { type: 'button', class: 'btn quiet small', text: 'Remove', onclick: () => confirmThen(`Remove “${d.device}”? That PC stops syncing until it is paired again.`, async () => { await V().api(`devices/${d.id}/revoke`, { method: 'POST', body: {} }); loadAccount(); }) })),
+      nowCard(d)));
+    if (me.librarySynced && (!devs.length || (me.mainPc && me.mainPc.activity !== 'unknown'))) pcRows.push(h('div', { class: 'pc-item' }, h('div', { class: 'row pc-row' }, h('div', { class: 'pc-dot ok', 'aria-hidden': 'true' }),
+      h('div', { class: 'txt' }, h('div', { class: 't', text: 'Main PC' }), h('div', { class: 'm', text: `Connected with the service code · last shared ${ago(me.libraryReceivedUtc)}` }))),
+      nowCard(me.mainPc)));
     if (paired) {
       kids.push(section('Your PCs', h('div', { class: 'list' }, pcRows),
         me.librarySynced ? h('p', { class: 'muted small', text: `Library shared ${ago(me.libraryReceivedUtc)}.` }) : null));

@@ -2836,6 +2836,12 @@ class Accounts:
                 self.db.execute("UPDATE tokens SET last_used_utc=? WHERE id=?", (now_utc(), r[0]))
             return a
 
+    def token_id(self, token: str) -> int | None:
+        """v1.60 the paired device a launcher token belongs to (its tokens row id)."""
+        with self._lock:
+            r = self.db.execute("SELECT id FROM tokens WHERE hash=? AND revoked_utc IS NULL", (_sha(token),)).fetchone()
+        return r[0] if r else None
+
     def db_path(self, a: dict) -> str:
         f = a["dbFile"]
         return f if os.path.isabs(f) else os.path.join(self.dir, f)
@@ -3488,18 +3494,14 @@ def share_payload(body: dict) -> dict | None:
     return None
 
 
-def library_stats(lib: dict | None, with_status: bool) -> dict:
-    """VN Library and Game Shelf separately, from the synced library: titles, finished, total play time (and now playing, opt-in)."""
+def library_stats(lib: dict | None) -> dict:
+    """VN Library and Game Shelf separately, from the synced library: titles, finished, total play time. v1.60: saved Reading /
+    Playing statuses are no longer reported as "now" (live activity comes from the launcher's running session, class Activity)."""
     out = {}
     for shelf in ("vn", "games"):
         items = [i for i in (lib or {}).get("items") or [] if (i.get("shelf") or "vn") == shelf]
-        st = {"titles": len(items), "finished": sum(1 for i in items if (i.get("status") or "").lower() in ("finished", "completed")),
-              "playMinutes": sum(int(i.get("playMinutes") or 0) for i in items)}
-        if with_status:
-            now = [i for i in items if (i.get("status") or "").lower() in ("reading", "playing")]
-            now.sort(key=lambda i: i.get("lastPlayedUtc") or "", reverse=True)
-            st["now"] = [i.get("title") for i in now[:3]]
-        out[shelf] = st
+        out[shelf] = {"titles": len(items), "finished": sum(1 for i in items if (i.get("status") or "").lower() in ("finished", "completed")),
+                      "playMinutes": sum(int(i.get("playMinutes") or 0) for i in items)}
     return out
 
 
@@ -3712,6 +3714,73 @@ class Social:
 
 
 # the launcher's imported collections: the recipient's own store (its PC turns each into a new collection once)
+# ---------------------------------------------------------------- v1.60 live activity (what each paired PC is running right now)
+
+ACTIVITY_TTL = 150      # seconds without a launcher heartbeat (it sends one every 60 s while a game runs): the record is stale
+_LIB_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def activity_title(x) -> dict | None:
+    """The running title a launcher reports: public catalog fields (share_item) plus its library id and start time. No device
+    names, paths, arguments or process details are accepted (anything not listed is dropped)."""
+    it = share_item(x) if isinstance(x, dict) else None
+    if it is None:
+        return None
+    lid = str(x.get("libId") or "").lower()
+    it["libId"] = lid if _LIB_ID.fullmatch(lid) else None
+    st = str(x.get("startedUtc") or "")
+    it["startedUtc"] = st if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", st) else None
+    return it
+
+
+class Activity:
+    """One short-lived record per paired PC (the main token is device 0): the game its launcher is tracking as running, or none.
+    Written only by that PC's launcher; a lower sequence number than the stored one (an older request arriving late) is ignored.
+    Revoking the device deletes it; a record without a heartbeat for ACTIVITY_TTL seconds counts as unknown."""
+
+    def __init__(self, accounts: "Accounts"):
+        self.db, self._lock = accounts.db, accounts._lock
+        with self._lock:
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS activity (account_id INTEGER NOT NULL, device_id INTEGER NOT NULL, seq INTEGER NOT NULL,
+                    playing TEXT, updated_utc TEXT NOT NULL, updated_ts REAL NOT NULL, PRIMARY KEY(account_id, device_id));
+            """)
+
+    def put(self, account_id: int, device_id: int, seq: int, playing: dict | None) -> bool:
+        with self._lock:
+            r = self.db.execute("SELECT seq FROM activity WHERE account_id=? AND device_id=?", (account_id, device_id)).fetchone()
+            if r and seq < r[0]:
+                return False
+            self.db.execute("INSERT OR REPLACE INTO activity(account_id, device_id, seq, playing, updated_utc, updated_ts) VALUES(?,?,?,?,?,?)",
+                            (account_id, device_id, seq, json.dumps(playing, ensure_ascii=False) if playing else None, now_utc(), time.time()))
+        return True
+
+    def clear_device(self, account_id: int, device_id: int) -> None:
+        with self._lock:
+            self.db.execute("DELETE FROM activity WHERE account_id=? AND device_id=?", (account_id, device_id))
+
+    def of(self, account_id: int) -> dict[int, dict]:
+        """device id -> {"state": "playing"|"idle"|"stale", "playing", "updatedUtc"}; a device that never reported is absent (unknown)."""
+        with self._lock:
+            rows = self.db.execute("SELECT device_id, playing, updated_utc, updated_ts FROM activity WHERE account_id=?", (account_id,)).fetchall()
+        out = {}
+        for dev, playing, upd, ts in rows:
+            stale = time.time() - ts > ACTIVITY_TTL
+            p = json.loads(playing) if playing else None
+            out[dev] = {"state": "stale" if stale else "playing" if p else "idle", "playing": None if stale else p, "updatedUtc": upd}
+        return out
+
+    def live(self, account_id: int) -> list[dict]:
+        """The titles running on any of the account's PCs now (fresh records only), newest start first, one per title."""
+        seen, out = set(), []
+        for a in sorted((v["playing"] for v in self.of(account_id).values() if v["playing"]), key=lambda p: p.get("startedUtc") or "", reverse=True):
+            k = (a.get("vnId") or a.get("gameId") or a.get("title") or "").lower()
+            if k not in seen:
+                seen.add(k)
+                out.append(a)
+        return out
+
+
 def collection_imports_table(store: "Store") -> None:
     store.db.execute("CREATE TABLE IF NOT EXISTS collection_imports (id INTEGER PRIMARY KEY AUTOINCREMENT, share_id INTEGER NOT NULL UNIQUE, name TEXT NOT NULL, "
                      "shelf TEXT NOT NULL, items TEXT NOT NULL, from_name TEXT, created_utc TEXT NOT NULL, delivered_utc TEXT, result TEXT)")
@@ -3769,6 +3838,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
         hub.owner_app = hub.owner_app or app
     accounts = hub.accounts
     social = Social(accounts)  # v1.59 sharing, friends, profile privacy
+    activity = Activity(accounts)  # v1.60 what each PC is running now
     # v1.58.1 Steam store details for synced titles without VNDB data, and profile photos through the bot (one of each per service)
     steam = SteamStore(cfg.get("steam_store_base") or "https://store.steampowered.com", cfg.get("steam_api_base") or "https://api.steampowered.com")
     avatars = Avatars(tg, cfg.get("telegram_api_base") or "https://api.telegram.org")
@@ -3794,10 +3864,13 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             h = self.headers.get("Authorization", "")
             t = h[7:].strip() if h.startswith("Bearer ") else ""
             a = None
+            self._device_id = None
             if t and hmac.compare_digest(t.encode(), token):
                 a = accounts.owner()
+                self._device_id = 0  # v1.60 the main PC (the service's connection code)
             elif t:
                 a = accounts.by_token(t)
+                self._device_id = accounts.token_id(t) if a else None
             if a is None:
                 self._send(401, {"error": "unauthorized"})
                 return None
@@ -3911,10 +3984,38 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             self.end_headers()
             self.wfile.write(data)
 
+        def _activity_card(self, c: AccountCtx, p: dict, own: bool, lib: dict | None = None) -> dict:
+            """v1.60 a running title as a card: title, poster, shelf and catalog ids (for Details). The account owner sees the PC's
+            own cover thumbnail; anyone else only a public catalog cover (the PC's cover, else the catalog's)."""
+            show = bool(cfg.get("show_explicit_covers", False))
+            cover = None
+            if own and p.get("libId"):
+                lib = lib if lib is not None else library_get(c.store)
+                it = next((i for i in (lib or {}).get("items") or [] if i.get("id") == p["libId"]), None)
+                if it and it.get("coverHash") and it["coverHash"] in covers_have(c.store):
+                    cover = f"/app/cover/{c.account['id']}/{it['coverHash']}.jpg"
+            if cover is None and p.get("cover") and (show or float(p.get("coverSexual") or 0) < 1.5):
+                cover = p["cover"]
+            if cover is None and p.get("gameId") and c.games is not None:
+                try:
+                    code, d = c.games.details(p["gameId"])
+                    cover = d.get("cover") if code == 200 else None
+                except Exception as e:  # a catalog hiccup leaves the card without a poster
+                    log.info("Activity: no catalog cover for %s (%s)", p["gameId"], e)
+            return {"title": p["title"], "shelf": p["shelf"], "vnId": p.get("vnId"), "gameId": p.get("gameId"), "steamAppId": p.get("steamAppId"),
+                    "year": p.get("year"), "cover": cover, "startedUtc": p.get("startedUtc"), **({"libId": p.get("libId")} if own else {})}
+
         def _me(self, c: AccountCtx) -> dict:
             a = c.account
             lib = library_get(c.store)
-            return {"name": a["name"], "role": a["role"], "owner": a["role"] == "owner", "devices": accounts.devices(a["id"]),
+            act = activity.of(a["id"])
+
+            def with_act(d: dict, dev: int) -> dict:  # v1.60 the game running on that PC (or idle / unknown)
+                r = act.get(dev)
+                return d | {"activity": "unknown" if r is None else r["state"], "activityUtc": r and r["updatedUtc"],
+                            "playing": self._activity_card(c, r["playing"], True, lib) if r and r["playing"] else None}
+            return {"name": a["name"], "role": a["role"], "owner": a["role"] == "owner", "devices": [with_act(d, d["id"]) for d in accounts.devices(a["id"])],
+                    "mainPc": with_act({}, 0) if a["role"] == "owner" else None,
                     "librarySynced": bool(lib), "libraryReceivedUtc": (lib or {}).get("receivedUtc"),
                     "serviceUrl": public_url or None, "invites": a["role"] == "owner"}
 
@@ -4109,7 +4210,10 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 fa = accounts.get(fid)
                 lib = library_get(hub.ctx(fa).store) if fa else None
                 out["synced"] = bool(lib)
-                out["stats"] = library_stats(lib, with_status=pv["shareStatus"])
+                out["stats"] = library_stats(lib)
+            if pv["shareStatus"] and pv["shareStats"]:  # v1.60 live activity only (as before: needs statistics on too) (the launcher's running session), never a saved status; no device details
+                fa = accounts.get(fid)
+                out["live"] = [self._activity_card(hub.ctx(fa), p, False) for p in activity.live(fid)] if fa else []
             self._send(200, out); return True
 
         def _social_post(self, path: str) -> bool:
@@ -4289,11 +4393,28 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
 
         def do_PUT(self):
             path = urllib.parse.urlparse(self.path).path
-            if path not in ("/v1/games/want", "/v1/want", "/v1/library", "/v1/covers"):
+            if path not in ("/v1/games/want", "/v1/want", "/v1/library", "/v1/covers", "/v1/activity"):
                 return self._send(404, {"error": "not found"})
             c = self._launcher()
             if c is None:
                 return
+            if path == "/v1/activity":  # v1.60 the game this PC's launcher tracks as running (or none); a heartbeat while it runs
+                try:
+                    body = self._body(64 * 1024)
+                    seq = int(body.get("seq"))
+                    if not 0 <= seq < 2 ** 62:
+                        raise ValueError("seq out of range")
+                    playing = activity_title(body.get("playing")) if body.get("playing") else None
+                    if body.get("playing") and playing is None:
+                        raise ValueError("playing has no title")
+                except (ValueError, TypeError, AttributeError, json.JSONDecodeError) as e:
+                    return self._send(400, {"error": f"bad body: {e}"})
+                if self._device_id is None:
+                    return self._send(401, {"error": "unauthorized"})
+                fresh = activity.put(c.account["id"], self._device_id, seq, playing)
+                log.info("Activity: account %s device %s %s%s", c.account["id"], self._device_id,
+                         f"playing ({playing['shelf']})" if playing else "idle", "" if fresh else " (older than the stored one: ignored)")
+                return self._send(200, {"ok": True, "stale": not fresh, "ttl": ACTIVITY_TTL})
             if path == "/v1/library":  # v1.57 the launcher's library and collections for the Mini App (no paths, no files)
                 try:
                     items, cols, gen = clean_library_snapshot(self._body(8 * 1024 * 1024))
@@ -4390,7 +4511,10 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 p = accounts.new_pairing(a["id"])
                 return self._send(200, {**p, "url": public_url or None, "bundle": pair_bundle(public_url, p["code"]) if public_url else None})
             if (m := re.fullmatch(r"/app/api/devices/(\d+)/revoke", path)):
-                return self._send(200, {"ok": accounts.revoke_device(a["id"], int(m.group(1)))})
+                ok = accounts.revoke_device(a["id"], int(m.group(1)))
+                if ok:
+                    activity.clear_device(a["id"], int(m.group(1)))  # v1.60 an unpaired PC shows no activity
+                return self._send(200, {"ok": ok})
             self._send(404, {"error": "not found"})
 
         def do_POST(self):
