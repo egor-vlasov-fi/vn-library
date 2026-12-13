@@ -351,6 +351,7 @@
   function closeDetails(restoreOrigin) {
     S.detailsSeq++;
     S.detailsId = null;
+    S.libItem = null;
     S.details = null;
     $('v-details').hidden = true;
     fill($('details-body'));
@@ -593,6 +594,140 @@
     fact('VNDB rating', d.rating ? `${d.rating.toFixed(1)} (${d.votes} votes)` : null);
     rows.push(h('button', { class: 'linkrow', type: 'button', onclick: () => openLink(d.vndbUrl) }, 'Open on VNDB', IC.ext()));
     return h('section', { class: 'block', 'aria-label': 'About' }, h('h2', { text: 'About' }), h('div', { class: 'facts' }, rows));
+  }
+
+  // ---------------------------------------------------------------- v1.58.1 details of a synced Library title
+  // Every Library tile opens Details at once, a title without a VNDB id too (an installed demo). What the PC synced (cover, title, edition,
+  // status, play time) is drawn first and never redrawn: the hero, the title and the library card stay where they are whether more
+  // arrives quickly, late or not at all. VNDB's page (or the Steam store's, for a Steam title) fills only the part below them. A title
+  // opened before is drawn whole at once from memory, then refreshed quietly (redrawn only when the answer changed).
+  const LIBD = new Map(); // library item id -> the last answer of api/libitem
+  function libPlay(min) {
+    if (!min) return null;
+    if (min < 60) return `${min} min played`;
+    const hrs = Math.floor(min / 60), m = min % 60;
+    return (m ? `${hrs} h ${m} min` : `${hrs} h`) + ' played';
+  }
+
+  function openLibDetails(item) {
+    tap();
+    if (S.viewer) closeViewer();
+    if (S.detailsId) closeDetails(false);
+    S.scrollMemo.library = $(SCROLLER.library).scrollTop;
+    S.detailsOrigin = 'library';
+    S.detailsId = 'lib:' + item.id;
+    S.details = null;
+    S.libItem = item;
+    $('details-back-label').textContent = TAB_NAME.library;
+    $(VIEW.library).hidden = true;
+    $('v-details').hidden = false;
+    $('details-scroll').scrollTop = 0;
+    const known = LIBD.get(item.id) || null;
+    renderLibDetails(item, known);
+    syncBackButton();
+    loadLibDetails(item);
+  }
+
+  function libHero(item) {
+    const box = h('div', { class: 'hero lib-hero', 'data-cover': item.cover ? '1' : '0' });
+    if (item.cover) {
+      box.append(h('div', { class: 'bg', style: `background-image:url("${encodeURI(item.cover)}")` }));
+      box.append(img(item.cover, { class: 'art contain', fetchpriority: 'high' }, () => box.append(h('div', { class: 'hero-ph', text: item.title }))));
+    } else box.append(h('div', { class: 'hero-ph', text: item.coverHidden ? 'Cover hidden' : item.title }));
+    return box;
+  }
+
+  /** The hero had no picture of its own: a picture from VNDB / Steam fades in inside the same box (its size never changes). */
+  function libHeroArt(d) {
+    const box = document.querySelector('#details-body .lib-hero');
+    if (!box || box.dataset.cover === '1' || box.dataset.late) return;
+    const src = (d && (d.cover || (d.screenshots && d.screenshots[0] && d.screenshots[0].url))) || null;
+    if (!src) return;
+    box.dataset.late = '1';
+    box.prepend(h('div', { class: 'bg', style: `background-image:url("${encodeURI(src)}")` }));
+    box.append(img(src, { class: 'art' + (d.cover ? ' contain' : '') }, () => { }));
+  }
+
+  function renderLibDetails(item, d) {
+    const body = $('details-body');
+    const meta = [item.edition, item.year ? String(item.year) : null, item.demo ? 'Demo' : null].filter(Boolean);
+    const card = h('div', { class: 'status lib-status' }, item.favorite ? h('span', { class: 'lib-star', text: '★', 'aria-label': 'Favourite' }) : IC.check(),
+      h('div', { class: 'grow' },
+        h('div', { class: 's1', text: item.status || 'In your library' }),
+        h('div', { class: 's2', text: [libPlay(item.playMinutes) || 'Not played yet', item.lastPlayedUtc ? `last played ${ago(item.lastPlayedUtc)}` : null].filter(Boolean).join(' · ') })));
+    fill(body,
+      libHero(item),
+      h('div', { class: 'dhead' }, h('h1', { text: item.title }), h('div', { class: 'meta' }, (meta.length ? meta : [item.shelf === 'games' ? 'Game Shelf' : 'VN Library']).map((m) => h('span', { text: m })))),
+      h('div', { class: 'actions lib-primary', id: 'lib-primary' }, card),
+      h('div', { id: 'lib-more' }));
+    fillLibMore(item, d);
+  }
+
+  /** Everything below the library card: loading lines, then the description, trailer and news, screenshots and facts. */
+  function fillLibMore(item, d, err) {
+    const box = document.getElementById('lib-more');
+    if (!box) return;
+    if (err) {
+      fill(box, h('div', { class: 'lib-err' }, h('p', { class: 'muted-line', text: `More about this title couldn’t be loaded. ${err}` }),
+        h('button', { class: 'btn small', type: 'button', text: 'Try again', onclick: () => { fillLibMore(item, null); loadLibDetails(item); } })));
+      return;
+    }
+    if (!d) {
+      fill(box, h('div', { class: 'skeleton lib-skel', 'aria-hidden': 'true' }, ['92%', '86%', '58%'].map((w) => h('div', { class: 'bar', style: `width:${w}` }))),
+        h('p', { class: 'muted-line loading-note', text: item.vnId ? 'Loading details from VNDB…' : item.steamAppId ? 'Loading details from the Steam store…' : '' }));
+      return;
+    }
+    const kids = [];
+    if (d.description) {
+      const long = d.description.length > 150 || d.description.includes('\n');
+      const p = h('p', { class: 'desc' + (long ? ' clamp' : ''), text: d.description });
+      kids.push(p);
+      if (long) {
+        const more = h('button', { class: 'more', type: 'button', text: 'Read more', onclick: () => { const c = p.classList.toggle('clamp'); more.textContent = c ? 'Read more' : 'Show less'; } });
+        kids.push(more);
+      }
+    }
+    if (d.source === 'steam') {
+      const rows = [];
+      if (d.trailer) rows.push(h('button', { class: 'linkrow', type: 'button', onclick: () => openLink(d.trailer.url) }, h('span', {}, 'Watch the trailer', h('small', { class: 'lr-sub', text: `${d.trailer.name} · Steam store page` })), IC.ext()));
+      (d.news || []).slice(0, 3).forEach((n) => rows.push(h('button', { class: 'linkrow', type: 'button', onclick: () => openLink(n.url) },
+        h('span', {}, n.title, h('small', { class: 'lr-sub', text: `Steam news · ${ago(n.date)}` })), IC.ext())));
+      if ((d.news || []).length) rows.push(h('button', { class: 'linkrow', type: 'button', onclick: () => openLink(d.newsUrl) }, 'All Steam news', IC.ext()));
+      if (rows.length) kids.push(h('section', { class: 'block', 'aria-label': 'Trailer and news' }, h('h2', { text: d.trailer ? 'Trailer & news' : 'News' }), h('div', { class: 'facts' }, rows)));
+      if (d.screenshots && d.screenshots.length) kids.push(screenshotsBlock(d));
+      const facts = [];
+      const fact = (k, v) => v && facts.push(h('div', { class: 'fact' }, h('div', { class: 'k', text: k }), h('div', { class: 'v', text: v })));
+      fact('Release', d.releaseLine);
+      fact('Developer', d.developer);
+      fact('Steam', d.baseAppId ? `From the full game's store page (${d.baseName || 'AppID ' + d.baseAppId}); this demo stays as it is on your PC` : `AppID ${d.appId}`);
+      facts.push(h('button', { class: 'linkrow', type: 'button', onclick: () => openLink(d.storeUrl) }, 'Open the Steam store page', IC.ext()));
+      kids.push(h('section', { class: 'block', 'aria-label': 'About' }, h('h2', { text: 'About' }), h('div', { class: 'facts' }, facts)));
+    } else if (d.source === 'vndb') {
+      if (!d.description) kids.push(h('p', { class: 'desc', style: 'color:var(--muted)', text: 'No description on VNDB.' }));
+      kids.push(screenshotsBlock(d));
+      kids.push(factsBlock(d));
+    } else {
+      kids.push(h('p', { class: 'muted-line lib-none', text: 'VN Library on your PC hasn’t linked this title to VNDB or a store page, so there is nothing more to show here.' }));
+    }
+    fill(box, kids);
+    libHeroArt(d);
+  }
+
+  async function loadLibDetails(item, quiet) {
+    const seq = ++S.detailsSeq;
+    const key = 'lib:' + item.id;
+    try {
+      const d = await api('libitem/' + encodeURIComponent(item.id));
+      if (seq !== S.detailsSeq || S.detailsId !== key) return;
+      const prev = LIBD.get(item.id);
+      LIBD.set(item.id, d);
+      if (d.source === 'vndb' && d.id) remember(d.id, d);
+      if (prev && JSON.stringify(prev) === JSON.stringify(d)) return; // the same: nothing moves
+      fillLibMore(item, d);
+    } catch (e) {
+      if (seq !== S.detailsSeq || S.detailsId !== key || LIBD.has(item.id) || quiet) return; // keep what is shown
+      fillLibMore(item, null, e.message);
+    }
   }
 
   // ---------------------------------------------------------------- viewer
@@ -848,7 +983,7 @@
 
   function idsOnScreen() {
     const ids = new Set();
-    if (S.detailsId) ids.add(S.detailsId);
+    if (S.detailsId && !S.detailsId.startsWith('lib:')) ids.add(S.detailsId); // v1.58.1 a library title isn't a Want to read state
     if (S.tab === 'search' && !S.detailsId) document.querySelectorAll('#search-body .row[data-vn]').forEach((r) => ids.add(r.dataset.vn));
     return [...ids].slice(0, 40);
   }
@@ -895,7 +1030,8 @@
   function refreshAll() {
     if (document.visibilityState === 'hidden') return;
     if (S.shelf === 'games') { if (G.detailsId) gLoadDetails(G.detailsId, true); else gShow(G.tab); gPulse(); return; } // v1.45
-    if (S.detailsId) loadDetails(S.detailsId, true);
+    if (S.detailsId && S.detailsId.startsWith('lib:')) { if (S.libItem) loadLibDetails(S.libItem, true); } // v1.58.1
+    else if (S.detailsId) loadDetails(S.detailsId, true);
     else if (S.tab === 'want') loadWant();
     else if (S.tab === 'queue') loadQueue();
     pulse();
@@ -1314,7 +1450,7 @@
       return;
     }
     // v1.57 helpers for account.js (Library, Account: pairing a PC, invitations)
-    window.VNL = { h, fill, api, toast, haptic, tap, openLink, ago, $, IC, tg, skeletonRows, errorBox, openDetails, gOpenDetails, go };
+    window.VNL = { h, fill, api, toast, haptic, tap, openLink, ago, $, IC, tg, skeletonRows, errorBox, openDetails, gOpenDetails, go, openLibDetails };
     if (!(await acceptInvite())) return;
     $('acct-open').addEventListener('click', () => { tap(); go('account'); });
     $('search-form').addEventListener('submit', (e) => { e.preventDefault(); runSearch($('q').value); $('q').blur(); });
