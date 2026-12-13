@@ -241,6 +241,28 @@ Executables, paths, saves, screenshots and your own artwork files never leave th
   works exactly as before; friends can't sign in until the new version is back (their data stays on the volume).
 * **Bot**: the menu button for a friend's chat is set when they accept the invitation. One poller per bot token, as before.
 
+## Sharing and friends (v1.59)
+
+* **Share links** (`https://t.me/<bot>?start=sh_<code>`, also `?startapp=` and `<app url>?share=<code>`): a snapshot of public catalog
+  fields made from explicit fields only (title, shelf, VNDB / game id, Steam app, year, public cover address). Created from the Mini
+  App (Library title Details › Share, a collection chip › Share) or by a paired launcher (`POST /v1/shares`). Anyone signed in with
+  Telegram can look (`GET /app/api/share/<code>`); saving a title or importing a collection needs an account. A link is never an
+  invitation, a pairing code or a token. The owner turns links off (`POST /app/api/shares/<id>/revoke`); they then answer 410.
+* **Imported collections** wait in the recipient's own queue file (`collection_imports`) until their PC (1.59+) makes the collection
+  (`GET /v1/collections/imports`, `POST /v1/collections/imports/<id>/ack`); importing twice changes nothing.
+* **Friends**: a single-use friend link (`fr_<code>`, 14 days) the other person accepts or declines; remove any time. A friend's
+  profile shows a name and photo; statistics (VN Library and Game Shelf separately) only when that person turned them on
+  (`POST /app/api/privacy`), current titles only with a second switch. Both are off by default.
+
+### Deploying the sharing version (Railway)
+
+* Additive only: new tables in `accounts.sqlite3` (`shares`, `share_imports`, `friend_links`, `friendships`, `privacy`), one new
+  column `accounts.username` (`ALTER TABLE … ADD COLUMN`), and `collection_imports` in each account's queue file, created on first
+  use. Existing queues, invitations, pairings and libraries are untouched. No new environment variables.
+* The image must include `webapp/social.js` (listed in `.dockerignore`).
+* Older launchers keep working (they never ask for the new endpoints); a 1.59 launcher against an older service says sharing isn't
+  available there. Rollback = redeploy the previous image; the new tables are ignored by it.
+
 ## Run it on this PC (local test)
 
 ```powershell

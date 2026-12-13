@@ -394,3 +394,20 @@ button.pair-code.copied .pair-copied { color: #49c27a; }
 .lib-none { margin-top: 18px; }
 .linkrow .lr-sub { display: block; margin-top: 3px; color: var(--muted); font-weight: 400; font-size: 13.5px; }
 .linkrow > span { text-align: left; min-width: 0; }
+
+/* v1.59 sharing, friends */
+.social { position: fixed; inset: 0; z-index: 60; background: var(--bg, #0e0e15); display: flex; flex-direction: column; }
+.social[hidden] { display: none; }
+.social-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px 6px; }
+.social-head h1 { font-size: 20px; margin: 0; }
+.social .scroll { flex: 1; overflow: auto; padding: 4px 16px 32px; }
+.share-what { font-weight: 600; margin: 8px 0 10px; }
+.share-row { display: flex; align-items: center; gap: 12px; }
+.share-cover { width: 46px; height: 64px; object-fit: cover; border-radius: 6px; flex: none; background: rgba(255,255,255,.06); font-size: 9px; display: flex; align-items: center; justify-content: center; text-align: center; }
+.share-state { font-size: 12px; opacity: .75; white-space: nowrap; }
+.toggle-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; }
+.toggle-row small { display: block; opacity: .7; font-size: 12px; margin-top: 2px; }
+.profile-head { display: flex; gap: 14px; align-items: center; margin: 10px 0 16px; }
+.profile-head .avatar { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; display: flex; align-items: center; justify-content: center; font-size: 26px; background: rgba(255,255,255,.08); }
+.lib-share { margin-top: 10px; }
+.btn.danger { color: #ff8a80; }
