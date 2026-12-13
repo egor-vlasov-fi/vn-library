@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const V = () => window.VNL;
-  const L = { lib: null, filter: '', col: '', loading: false, me: null, pairing: null, pairTimer: 0, invite: null, admin: null };
+  const L = { lib: null, filter: '', col: '', loading: false, me: null, pairing: null, pairTimer: 0, invite: null, admin: null, shelf: 'vn', photo: undefined };
 
   function fmtPlay(min) {
     if (!min) return null;
@@ -64,9 +64,10 @@
         img.addEventListener('load', () => img.classList.add('ok'));
         img.addEventListener('error', () => { const box = img.parentNode; img.remove(); if (box) box.prepend(ph()); });
       } else img = ph();
+      // v1.58.1 every tile opens Details at once (a title without a VNDB id too); Game Shelf titles with a catalog id keep their game page
       const open = () => {
-        if (i.shelf !== 'games' && i.vnId) V().openDetails(i.vnId, 'library', { id: i.vnId, title: i.title, cover: i.cover });
-        else if (i.shelf === 'games' && i.gameId && V().gOpenDetails) { V().go('search'); V().gOpenDetails(i.gameId, 'search', { id: i.gameId, title: i.title, cover: i.cover }); }
+        if (i.shelf === 'games' && i.gameId && V().gOpenDetails) { V().go('search'); V().gOpenDetails(i.gameId, 'search', { id: i.gameId, title: i.title, cover: i.cover }); }
+        else V().openLibDetails(i);
       };
       return h('button', { type: 'button', class: 'lib-card', onclick: open, 'aria-label': i.title },
         h('div', { class: 'lib-cover' }, img, i.favorite ? h('span', { class: 'lib-fav', text: '★', 'aria-label': 'Favourite' }) : null),
@@ -121,28 +122,59 @@
     try { const u = V().tg && V().tg.initDataUnsafe && V().tg.initDataUnsafe.user; return u || null; } catch (_) { return null; }
   }
 
+  /** v1.58.1 the photo: Telegram's photo_url when the client sends one (only attachment-menu launches do), else the service asks the
+   *  bot for this user's profile photo (/app/api/avatar; the bot token never reaches the phone). Initials stay underneath until it loads. */
+  function photoUrl() {
+    const u = tgUser();
+    if (u && typeof u.photo_url === 'string' && /^https:\/\//.test(u.photo_url)) return u.photo_url;
+    return L.photo || null;
+  }
+
+  function loadPhoto() {
+    if (L.photo !== undefined || photoUrl()) return;
+    L.photo = null; // asked once per session
+    V().api('avatar').then((r) => {
+      if (!r || !r.url || !/^\/app\/avatar\/[0-9a-f]{32}\.jpg$/.test(r.url)) return;
+      L.photo = r.url;
+      const box = document.querySelector('#acct-body .acct-avatar');
+      if (box && !box.querySelector('img')) addPhoto(box, r.url);
+    }, () => { });
+  }
+
+  function addPhoto(box, src) {
+    const im = V().h('img', { src, alt: '', referrerpolicy: 'no-referrer' });
+    im.addEventListener('load', () => box.classList.add('has-photo'));
+    im.addEventListener('error', () => { im.remove(); box.classList.remove('has-photo'); });
+    box.append(im);
+  }
+
   function avatar(name) {
     const { h } = V();
-    const u = tgUser();
     const letters = String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
     const box = h('div', { class: 'acct-avatar', 'aria-hidden': 'true' }, h('span', { text: letters }));
-    if (u && typeof u.photo_url === 'string' && /^https:\/\//.test(u.photo_url)) {
-      const im = h('img', { src: u.photo_url, alt: '', referrerpolicy: 'no-referrer' });
-      im.addEventListener('load', () => box.classList.add('has-photo'));
-      im.addEventListener('error', () => im.remove());
-      box.append(im);
-    }
+    const src = photoUrl();
+    if (src) addPhoto(box, src); else loadPhoto();
     return box;
   }
 
-  /** v1.58 compact numbers from the library the PC already shared (nothing new is asked of the PC). */
+  /** v1.58 compact numbers from the library the PC already shared (nothing new is asked of the PC); v1.58.1 for the shelf chosen at
+   *  the top (VN Library / Game Shelf), like the Library page. */
   function stats() {
     const lib = L.lib;
     if (!lib || !lib.synced) return null;
-    const vn = lib.items.filter((i) => (i.shelf || 'vn') === 'vn').length, games = lib.items.filter((i) => i.shelf === 'games').length;
-    const min = lib.items.reduce((s, i) => s + (i.playMinutes || 0), 0);
-    return [vn ? `${vn} visual novel${vn === 1 ? '' : 's'}` : null, games ? `${games} game${games === 1 ? '' : 's'}` : null, min ? `${Math.round(min / 60)} h played` : null]
-      .filter(Boolean).join(' · ');
+    const games = L.shelf === 'games';
+    const items = lib.items.filter((i) => (i.shelf || 'vn') === (games ? 'games' : 'vn'));
+    const n = items.length, min = items.reduce((s, i) => s + (i.playMinutes || 0), 0);
+    const count = games ? `${n} game${n === 1 ? '' : 's'}` : `${n} visual novel${n === 1 ? '' : 's'}`;
+    return [count, min >= 60 ? `${Math.round(min / 60)} h played` : min > 0 ? `${min} min played` : 'Not played yet'].join(' · ');
+  }
+
+  /** v1.58.1 "Owner", plus the account's own name only when it says something else ("Owner · Owner" before). */
+  function roleLine(me, display) {
+    const role = me.owner ? 'Owner' : 'Member';
+    const n = String(me.name || '').trim();
+    const generic = !n || /^(owner|member|friend)$/i.test(n) || n.toLowerCase() === role.toLowerCase() || n === display;
+    return generic ? role : `${role} · ${n}`;
   }
 
   function renderAccount() {
@@ -159,8 +191,8 @@
     const st = stats();
     kids.push(h('section', { class: 'acct-head' }, avatar(display),
       h('div', { class: 'acct-who' }, h('div', { class: 'acct-name', text: display }),
-        h('div', { class: 'acct-role', text: `${me.owner ? 'Owner' : 'Member'}${me.name && me.name !== display ? ` · ${me.name}` : ''}` }),
-        st ? h('div', { class: 'acct-stats', text: st }) : null)));
+        h('div', { class: 'acct-role', text: roleLine(me, display) }),
+        st ? h('div', { class: 'acct-stats', 'data-shelf': L.shelf, text: st }) : null)));
     // pairing a PC
     const pairBox = h('div', { class: 'pair' });
     function drawPair() {
@@ -272,7 +304,7 @@
   window.VNLX = {
     show(tab, shelf) {
       if (tab === 'library') { if (L.lib) renderLibrary(shelf); loadLibrary(shelf); }
-      if (tab === 'account') loadAccount();
+      if (tab === 'account') { L.shelf = shelf === 'games' ? 'games' : 'vn'; if (L.me) renderAccount(); loadAccount(); } // v1.58.1 the stats follow the shelf
     },
   };
 })();

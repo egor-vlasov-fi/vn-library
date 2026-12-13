@@ -380,3 +380,17 @@ button.pair-code.copied .pair-copied { color: #49c27a; }
 /* v1.58 Queue: Clear beside a section's label */
 .section-label.with-action { display: flex; align-items: center; justify-content: space-between; }
 .clear-btn { border: 0; background: none; color: var(--accent); font: 600 13px/1 inherit; letter-spacing: .02em; text-transform: none; padding: 6px 4px; cursor: pointer; }
+
+/* v1.58.1 Details of a synced Library title: hero / title / library card stay fixed; more fills in below */
+.lib-hero .hero-ph { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 28px 130px; text-align: center; font: italic 22px/1.3 var(--serif); color: var(--muted); background: linear-gradient(160deg, var(--bg-2), var(--surface)); }
+.lib-hero img.art.contain { object-fit: contain; object-position: center 30%; }
+.lib-primary { min-height: 74px; }
+.lib-status { margin: 0; }
+.lib-status .lib-star { width: 26px; text-align: center; color: #f3c969; font-size: 20px; }
+.lib-skel { margin: 14px 20px 0; }
+.lib-skel .bar { height: 15px; margin: 11px 0; }
+.lib-err { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.lib-err .btn { margin-left: 20px; }
+.lib-none { margin-top: 18px; }
+.linkrow .lr-sub { display: block; margin-top: 3px; color: var(--muted); font-weight: 400; font-size: 13.5px; }
+.linkrow > span { text-align: left; min-width: 0; }

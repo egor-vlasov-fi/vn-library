@@ -92,6 +92,8 @@ Accounts (v1.57; one service, several people, each with their own SQLite file; s
   POST /v1/pair              {"code", "device"} (no other credential) -> {"token", "account"}: a one-time code from the Mini App
   PUT  /v1/library           {"generatedUtc", "items": [...], "collections": [...]}: titles, ids, status, play time, public cover URLs
   GET  /app/api/me | library                       the signed-in account, its PCs; its synced library and collections
+  GET  /app/api/libitem/<id>                        v1.58.1 more about one synced title: VNDB's page, else the Steam store's (a demo: its full game's)
+  GET  /app/api/avatar                             v1.58.1 the signed-in user's profile photo, read by the bot -> /app/avatar/<hash>.jpg
   POST /app/api/pairing                            a pairing code for this account (10 minutes, single use)
   POST /app/api/devices/<id>/revoke                remove a paired PC
   POST /app/api/invites  |  GET /app/api/invites   owner: create an invitation (72 h, single use) | list invitations and people
@@ -705,6 +707,16 @@ class TelegramError(Exception):
 class Telegram:
     def __init__(self, token: str, base: str = "https://api.telegram.org"):
         self._base = f"{base.rstrip('/')}/bot{token}/"
+        self._files = f"{base.rstrip('/')}/file/bot{token}/"  # v1.58.1 profile photos (getFile paths)
+
+    def download(self, file_path: str, limit: int) -> bytes:
+        """v1.58.1 a file the bot may read (getFile's file_path), at most limit bytes; the token never leaves this process."""
+        req = urllib.request.Request(self._files + urllib.parse.quote(file_path), headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = r.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("file too large")
+        return data
 
     def call(self, method: str, payload: dict, timeout: float = 70) -> dict:
         data = json.dumps(payload).encode()
@@ -3101,7 +3113,10 @@ def clean_library_snapshot(body: dict) -> tuple[list[dict], list[dict], str | No
                       "vnId": vid if _VID.fullmatch(vid) else None, "gameId": gid, "edition": str(x.get("edition") or "")[:60] or None,
                       "status": str(x.get("status") or "")[:30] or None, "favorite": bool(x.get("favorite")),
                       "playMinutes": num("playMinutes", 10_000_000), "lastPlayedUtc": str(x.get("lastPlayedUtc") or "")[:40] or None,
-                      "year": num("year", 3000) or None, "coverUrl": cover, "coverSexual": frac("coverSexual"), "coverViolence": frac("coverViolence")})
+                      "year": num("year", 3000) or None, "coverUrl": cover, "coverSexual": frac("coverSexual"), "coverViolence": frac("coverViolence"),
+                      # v1.58.1 a title without VNDB data (an installed demo): its Steam app, demo flag and the full game Steam names for it
+                      "steamAppId": num("steamAppId", 99_999_999) or None, "demo": bool(x.get("demo")),
+                      "baseSteamAppId": (num("baseSteamAppId", 99_999_999) or None) if x.get("demo") else None})
     cols = []
     rawc = body.get("collections") or []
     if not isinstance(rawc, list) or len(rawc) > 500:
@@ -3114,6 +3129,201 @@ def clean_library_snapshot(body: dict) -> tuple[list[dict], list[dict], str | No
                      "ids": ids, "smart": bool(c.get("smart"))})
     gen = body.get("generatedUtc")
     return items, cols, (str(gen)[:40] if gen else None)
+
+
+# ---------------------------------------------------------------- v1.58.1 Steam store details for synced titles without VNDB data
+# A library title can be a Steam app VNDB knows nothing about (an installed demo). Its Details read the store: the app's own page, and for
+# a demo whose page is empty, the full game Steam names for it (the store's "fullgame", else the parent the launcher read from Steam's
+# appinfo and synced as baseSteamAppId) — never a title match. Public data, so one cache serves every account. Price is never read.
+STEAM_SHOT_HOSTS = ("https://shared.akamai.steamstatic.com/", "https://cdn.akamai.steamstatic.com/")  # what the Mini App's CSP allows
+STEAM_PAGE_HOSTS = ("store.steampowered.com", "steamcommunity.com", "steamstore-a.akamaihd.net")
+
+
+def steam_news_url(url: str | None, app: int) -> str:
+    """A Steam-hosted news page as is; an external post becomes the game's news hub (the Mini App opens Steam pages only)."""
+    try:
+        u = urllib.parse.urlparse(url or "")
+        if u.scheme == "https" and u.hostname in STEAM_PAGE_HOSTS:
+            return url
+    except ValueError:
+        pass
+    return f"https://store.steampowered.com/news/app/{app}"
+
+
+def steam_release_line(own: dict | None, base: dict | None, is_demo: bool) -> str | None:
+    def when(r):
+        return (r or {}).get("date", "").replace(",", "").strip() or None
+    o, b = (own or {}).get("release_date"), (base or {}).get("release_date")
+    parts = []
+    if when(o):
+        if is_demo:
+            parts.append(("Demo coming " if o.get("coming_soon") else "Demo out ") + when(o))
+        else:
+            parts.append(("Coming " if o.get("coming_soon") else "Released ") + when(o))
+    if when(b) and when(b) != when(o):
+        parts.append(("full game coming " if b.get("coming_soon") else "full game released ") + when(b) if parts else ("Coming " if b.get("coming_soon") else "Released ") + when(b))
+    return " · ".join(parts) or None
+
+
+def steam_merge(app: int, own: dict | None, base_id: int | None, base: dict | None, news: dict | None) -> dict:
+    """The Mini App's view of one Steam app (pure; tests use the recorded answers for 5167480 / 4818880)."""
+    def text(d):
+        if not d:
+            return None
+        s, a = game_text(d.get("short_description"), 600), game_text(d.get("about_the_game"), 2400)
+        t = a if len(a) > len(s) + 40 else s
+        return t or None
+
+    def shots(d):
+        out = []
+        for s in (d or {}).get("screenshots") or []:
+            full, th = s.get("path_full") or "", s.get("path_thumbnail") or ""
+            if not full.startswith(STEAM_SHOT_HOSTS):
+                continue
+            m = re.search(r"\.(\d{3,4})x(\d{3,4})\.jpg", full)
+            w, hh = (int(m.group(1)), int(m.group(2))) if m else (1920, 1080)
+            mt = re.search(r"\.(\d{3,4})x(\d{3,4})\.jpg", th)
+            out.append({"url": full, "thumb": th if th.startswith(STEAM_SHOT_HOSTS) else full, "w": w, "h": hh,
+                        "tw": int(mt.group(1)) if mt else 600, "th": int(mt.group(2)) if mt else 338})
+            if len(out) >= 16:
+                break
+        return out
+
+    def trailer(d, page):
+        ms = (d or {}).get("movies") or []
+        m = next((x for x in ms if x.get("highlight")), ms[0] if ms else None)
+        if not m:
+            return None
+        th = m.get("thumbnail") or ""
+        return {"name": str(m.get("name") or "Trailer")[:120], "url": f"https://store.steampowered.com/app/{page}/", "thumb": th if th.startswith(STEAM_SHOT_HOSTS) else None}
+
+    is_demo = (own or {}).get("type") == "demo"
+    use_base = base is not None and base_id and base_id != app
+    desc, from_base = text(own), False
+    if not desc and use_base and (desc := text(base)):
+        from_base = True
+    sh = shots(own)
+    shots_base = False
+    if not sh and use_base and (sh := shots(base)):
+        shots_base = True
+    page = base_id if use_base else app
+    tr = trailer(own, app) or (trailer(base, base_id) if use_base else None)
+    items = []
+    for n in ((news or {}).get("appnews") or {}).get("newsitems") or []:
+        if not n.get("title"):
+            continue
+        items.append({"title": str(n["title"])[:200], "url": steam_news_url(n.get("url"), page),
+                      "date": datetime.fromtimestamp(int(n.get("date") or 0), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        if len(items) >= 5:
+            break
+    devs = (own or {}).get("developers") or (base or {}).get("developers") or []
+    return {"appId": app, "demo": is_demo, "name": (own or {}).get("name"), "baseAppId": base_id if use_base else None,
+            "baseName": (base or {}).get("name") if use_base else None, "description": desc, "descriptionFromBase": from_base,
+            "screenshots": sh, "screenshotsFromBase": shots_base, "releaseLine": steam_release_line(own, base if use_base else None, is_demo),
+            "developer": str(devs[0])[:120] if devs else None, "trailer": tr, "news": items,
+            "storeUrl": f"https://store.steampowered.com/app/{page}/", "newsUrl": f"https://store.steampowered.com/news/app/{page}"}
+
+
+class SteamStore:
+    """appdetails + news through a small cache (a day while the game is coming, a week otherwise; the last answer when Steam fails)."""
+
+    def __init__(self, store_base: str = "https://store.steampowered.com", api_base: str = "https://api.steampowered.com"):
+        self.store_base, self.api_base = store_base.rstrip("/"), api_base.rstrip("/")
+        self._cache: dict[tuple, tuple[float, dict]] = {}
+        self._lock = threading.Lock()
+        self.requests = 0
+
+    def _get(self, url: str) -> dict | None:
+        self.requests += 1
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    def _data(self, app: int) -> dict | None:
+        d = self._get(f"{self.store_base}/api/appdetails?appids={app}&l=english") or {}
+        x = d.get(str(app)) or {}
+        return x.get("data") if x.get("success") else None
+
+    def info(self, app: int, base_id: int | None) -> dict | None:
+        key = (app, base_id)
+        with self._lock:
+            hit = self._cache.get(key)
+        if hit and time.time() < hit[0]:
+            return hit[1]
+        try:
+            own = self._data(app)
+            fg = ((own or {}).get("fullgame") or {}).get("appid")
+            parent = int(fg) if str(fg or "").isdigit() and int(fg) > 0 else (base_id if base_id and base_id != app else None)
+            base = self._data(parent) if parent else None
+            try:
+                news = self._get(f"{self.api_base}/ISteamNews/GetNewsForApp/v2/?appid={parent or app}&count=5&maxlength=1&format=json")
+            except (urllib.error.URLError, OSError, ValueError):
+                news = None
+            got = steam_merge(app, own, parent, base, news)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            log.warning("Steam store %s unavailable: %s", app, type(e).__name__)
+            return hit[1] if hit else None
+        coming = any(((x or {}).get("release_date") or {}).get("coming_soon") for x in (own, base))
+        with self._lock:
+            self._cache[key] = (time.time() + (86400 if coming else 7 * 86400), got)
+        log.info("Steam store %s: description %s, %d screenshot(s), trailer %s, %d news%s", app,
+                 "from the full game" if got["descriptionFromBase"] else ("own" if got["description"] else "none"), len(got["screenshots"]),
+                 "yes" if got["trailer"] else "no", len(got["news"]), f", full game {got['baseAppId']}" if got["baseAppId"] else "")
+        return got
+
+
+# ---------------------------------------------------------------- v1.58.1 profile photos through the bot
+# Telegram puts photo_url in a Mini App's initData only when it was opened from the attachment menu; a normal launch (menu button, link,
+# Swiftgram) has none, so Account fell back to initials. The service asks the bot for the signed-in user's photo instead
+# (getUserProfilePhotos → getFile → the file), keeps it in memory under a content hash and serves /app/avatar/<hash>.jpg. The bot token
+# stays on the service: the client only ever sees that path. A user who hides their photo from bots simply keeps the initials.
+AVATAR_MAX_BYTES = 512 * 1024
+
+
+class Avatars:
+    def __init__(self, tg: "Telegram | None", file_base: str, ttl: float = 6 * 3600):
+        self.tg, self.file_base, self.ttl = tg, file_base.rstrip("/"), ttl
+        self._by_user: dict[int, tuple[float, str | None]] = {}
+        self._files: dict[str, bytes] = {}
+        self._lock = threading.Lock()
+
+    def get(self, h: str) -> bytes | None:
+        with self._lock:
+            return self._files.get(h)
+
+    def url_for(self, uid: int) -> tuple[str | None, str]:
+        """(/app/avatar/<hash>.jpg or None, why)."""
+        with self._lock:
+            hit = self._by_user.get(uid)
+        if hit and time.time() < hit[0]:
+            return (f"/app/avatar/{hit[1]}.jpg" if hit[1] else None), "cached" if hit[1] else "no photo"
+        if self.tg is None:
+            return None, "no bot"
+        try:
+            ph = self.tg.call("getUserProfilePhotos", {"user_id": uid, "limit": 1}, timeout=10)["result"]
+            sizes = (ph.get("photos") or [[]])[0] if ph.get("total_count") else []
+            if not sizes:
+                with self._lock:
+                    self._by_user[uid] = (time.time() + self.ttl, None)
+                return None, "no photo"
+            best = min(sizes, key=lambda s: abs(int(s.get("width") or 0) - 320))
+            fp = self.tg.call("getFile", {"file_id": best["file_id"]}, timeout=10)["result"].get("file_path")
+            if not fp or ".." in fp:
+                return None, "no file"
+            data = self.tg.download(fp, AVATAR_MAX_BYTES)
+            if data[:3] != b"\xff\xd8\xff":
+                return None, "not a JPEG"
+        except (TelegramError, urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as e:
+            log.warning("Profile photo of a Mini App user not available: %s", type(e).__name__ if not isinstance(e, TelegramError) else e)
+            return None, "unavailable"
+        h = hashlib.sha256(data).hexdigest()[:32]
+        with self._lock:
+            old = self._by_user.get(uid)
+            self._by_user[uid] = (time.time() + self.ttl, h)
+            self._files[h] = data
+            if old and old[1] and old[1] != h and all(v[1] != old[1] for v in self._by_user.values()):
+                self._files.pop(old[1], None)
+        return f"/app/avatar/{h}.jpg", "bot"
 
 
 # ---------------------------------------------------------------- v1.58 cover thumbnails
@@ -3238,6 +3448,9 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
         hub.igdb = hub.igdb or igdb
         hub.owner_app = hub.owner_app or app
     accounts = hub.accounts
+    # v1.58.1 Steam store details for synced titles without VNDB data, and profile photos through the bot (one of each per service)
+    steam = SteamStore(cfg.get("steam_store_base") or "https://store.steampowered.com", cfg.get("steam_api_base") or "https://api.steampowered.com")
+    avatars = Avatars(tg, cfg.get("telegram_api_base") or "https://api.telegram.org")
     mu = str(cfg.get("miniapp_url") or "")
     public_url = str(cfg.get("public_url") or (mu[:-len("/app/")] if mu.endswith("/app/") else "")).rstrip("/")
     bot_name: dict = {}
@@ -3383,6 +3596,42 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                     "librarySynced": bool(lib), "libraryReceivedUtc": (lib or {}).get("receivedUtc"),
                     "serviceUrl": public_url or None, "invites": a["role"] == "owner"}
 
+        def _libitem(self, c: AccountCtx, iid: str) -> tuple[int, dict]:
+            """v1.58.1 what a synced library title's Details add to what the library already says: VNDB's page when the title is
+            linked to VNDB, else the Steam store's (the full game's for a demo whose page is empty), else nothing more."""
+            lib = library_get(c.store)
+            it = next((i for i in (lib or {}).get("items") or [] if i.get("id") == iid), None)
+            if it is None:
+                return 404, {"error": "This title isn't in the library your PC shared."}
+            if it.get("vnId"):
+                code, d = c.app.details(it["vnId"])
+                return code, ({"source": "vndb", **d} if code == 200 else d)
+            if it.get("steamAppId"):
+                got = steam.info(int(it["steamAppId"]), it.get("baseSteamAppId"))
+                if got is None:
+                    return 502, {"error": "The Steam store isn't answering. Try again in a moment."}
+                return 200, {"source": "steam", **got}
+            return 200, {"source": None}
+
+        def _avatar(self, c: AccountCtx) -> tuple[int, dict]:
+            uid = c.account.get("tg")  # the signed-in account's own Telegram user (checked by _app_ctx)
+            if not uid:
+                return 200, {"url": None, "why": "no Telegram user"}
+            url, why = avatars.url_for(int(uid))
+            return 200, {"url": url, "why": why}
+
+        def _avatar_file(self, h: str) -> None:
+            data = avatars.get(h)
+            if data is None:
+                return self._send(404, {"error": "not found"})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, max-age=21600")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+
         def _library(self, c: AccountCtx) -> tuple[int, dict]:
             lib = library_get(c.store)
             if not lib:
@@ -3394,7 +3643,8 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 explicit = is_explicit({"sexual": i.get("coverSexual"), "violence": i.get("coverViolence")})
                 own = f"/app/cover/{c.account['id']}/{i['coverHash']}.jpg" if i.get("coverHash") in have else None
                 cover = (own or i.get("coverUrl")) if not (explicit and not show) else None
-                items.append({k: i.get(k) for k in ("id", "title", "shelf", "vnId", "gameId", "edition", "status", "favorite", "playMinutes", "lastPlayedUtc", "year")}
+                items.append({k: i.get(k) for k in ("id", "title", "shelf", "vnId", "gameId", "edition", "status", "favorite", "playMinutes", "lastPlayedUtc", "year",
+                                                    "steamAppId", "demo")}  # v1.58.1
                              | {"cover": cover, "coverHidden": bool(i.get("coverUrl")) and cover is None})
             return 200, {"synced": True, "receivedUtc": lib["receivedUtc"], "generatedUtc": lib["generatedUtc"], "items": items, "collections": lib["collections"]}
 
@@ -3417,6 +3667,10 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return self._send(200, self._me(c))
             if path == "/app/api/library":  # v1.57 this account's synced library and collections
                 return self._send(*self._library(c))
+            if (m := re.fullmatch(r"/app/api/libitem/([A-Za-z0-9_:.-]{1,64})", path)):  # v1.58.1 more about one synced title
+                return self._send(*self._libitem(c, m.group(1)))
+            if path == "/app/api/avatar":  # v1.58.1 the signed-in user's profile photo, read by the bot
+                return self._send(*self._avatar(c))
             if path == "/app/api/invites":  # v1.57 owner only: invitations and members (codes are never listed)
                 if not self._owner_only(c):
                     return
@@ -3444,6 +3698,8 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 return self._app_get(path, urllib.parse.parse_qs(u.query))
             if (m := re.fullmatch(r"/app/cover/(\d{1,9})/([0-9a-f]{32})\.jpg", path)):  # v1.58 a library cover thumbnail
                 return self._cover(int(m.group(1)), m.group(2))
+            if (m := re.fullmatch(r"/app/avatar/([0-9a-f]{32})\.jpg", path)):  # v1.58.1 a profile photo (the 128-bit hash is the capability)
+                return self._avatar_file(m.group(1))
             if path.startswith("/app/"):
                 return self._static(path[5:] or "index.html")
             c = self._launcher()
@@ -3784,6 +4040,8 @@ def env_config(env=None) -> dict:
     cfg["first_item_id"] = int(first)
     cfg["telegram_api_base"] = get("TELEGRAM_API_BASE") or "https://api.telegram.org"
     cfg["vndb_api_base"] = get("VNDB_API_BASE") or "https://api.vndb.org/kana"
+    cfg["steam_store_base"] = get("STEAM_STORE_BASE") or "https://store.steampowered.com"  # v1.58.1 tests point these at a stand-in
+    cfg["steam_api_base"] = get("STEAM_API_BASE") or "https://api.steampowered.com"
     cfg["notify_on_import"] = _flag(env.get("VNL_NOTIFY_ON_IMPORT"), True)
     cfg["show_explicit_covers"] = _flag(env.get("VNL_SHOW_EXPLICIT_COVERS"), False)
     # v1.41 the Mini App's address (Telegram opens only HTTPS): VNL_PUBLIC_URL, else the Railway domain
