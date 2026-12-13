@@ -50,11 +50,60 @@ public static class PhoneInbox
     {
         var c = InboxConnection.FromCode(code);
         if (c is null) { Log.Warn("Add from phone: that isn't a connection code (or the address isn't HTTPS)"); return null; }
+        if (Connection is { } old && old.Url != c.Url) ArchiveState("connected to another service"); // v1.57 item numbers belong to one queue
         var path = Path.Combine(App.Services.Paths.Root, KeyFile);
         File.WriteAllBytes(path, Dpapi.Protect(Encoding.UTF8.GetBytes(code.Trim())));
         Log.Info($"Add from phone: connected to {c.Display}");
         Changed?.Invoke();
         return c;
+    }
+
+    /// <summary>
+    /// v1.57 pairs this PC with an account on a shared inbox: a short code from the Mini App (with the service address typed beside
+    /// it, the current connection's, or <c>phoneInboxUrl</c> in VNLibrary.defaults.json next to the exe) or a full "vnlpair1:" code.
+    /// The token the service returns is stored exactly like a connection code. Moving to another account or service starts a new
+    /// local inbox state (the old one is kept as a file), so item numbers from the other queue can never be mistaken for these.
+    /// </summary>
+    public static async Task<(InboxConnection? Connection, string? Account, string? Error)> PairAsync(string text)
+    {
+        var p = PhonePairing.Parse(text, Connection?.Url ?? DefaultServiceUrl, out var why);
+        if (p is not { } pc) return (null, null, why ?? "That isn't a pairing code (8 letters and digits, like K7QM-4TZP).");
+        Log.Info($"Add from phone: pairing with {new InboxConnection(pc.Url, new string('x', 24)).Display}");
+        var r = await PhonePairing.PairAsync(pc.Url, pc.Code, Environment.MachineName, CancellationToken.None);
+        if (r.Connection is not { } c) { Log.Warn($"Add from phone: pairing refused ({r.Error})"); return (null, null, r.Error); }
+        if (Connection is { } old && (old.Url != c.Url || old.Token != c.Token)) ArchiveState("paired with an account");
+        Connect(PhonePairing.ToConnectionCode(c));
+        Log.Info($"Add from phone: paired with {c.Display} as '{r.AccountName}'");
+        return (c, r.AccountName, null);
+    }
+
+    /// <summary>v1.57 the shared service's address for typed pairing codes (VNLibrary.defaults.json beside the exe: {"phoneInboxUrl": "https://…"}).</summary>
+    public static string? DefaultServiceUrl
+    {
+        get
+        {
+            try
+            {
+                var f = Path.Combine(AppContext.BaseDirectory, "VNLibrary.defaults.json");
+                if (!File.Exists(f)) return null;
+                var u = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(f))?["phoneInboxUrl"]?.GetValue<string>()?.Trim();
+                return u is { Length: > 0 } && InboxConnection.IsAllowedUrl(u) ? u.TrimEnd('/') : null;
+            }
+            catch (Exception ex) { Log.Warn($"VNLibrary.defaults.json not read ({ex.GetType().Name})"); return null; }
+        }
+    }
+
+    private static void ArchiveState(string why)
+    {
+        var root = App.Services.Paths.Root;
+        var f = Path.Combine(root, InboxState.FileName);
+        try
+        {
+            if (File.Exists(f)) File.Move(f, Path.Combine(root, $"phone-inbox.before-{DateTime.Now:yyyyMMdd-HHmmss}.json"));
+            _state = null; _sharedSignature = null; _librarySignature = null; LastResult = null;
+            Log.Info($"Add from phone: a new inbox state ({why}); the previous one was kept beside it");
+        }
+        catch (IOException ex) { Log.Warn($"Add from phone: previous inbox state not moved: {ex.Message}"); }
     }
 
     public static void Disconnect()
@@ -84,6 +133,7 @@ public static class PhoneInbox
             {
                 foreach (var gone in State.ExpireStashes(DateTime.UtcNow)) Wishlist.DeleteFiles(gone); // removed from the phone over 30 days ago
                 await ShareWantAsync(api, force: true);
+                await ShareLibraryAsync(api, force: false); // v1.57
             }
             return r;
         }
@@ -140,6 +190,7 @@ public static class PhoneInbox
             health = await api.HealthAsync(CancellationToken.None);
             if (health is { Open: 0, Changes: 0 } && _wantDirtyUtc is { } d && DateTime.UtcNow - d > TimeSpan.FromSeconds(5))
                 await ShareWantAsync(api, force: false);
+            if (health is { Open: 0, Changes: 0 } && _librarySignature != "-") await ShareLibraryAsync(api, force: false); // v1.57 only when it changed
         }
         catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
@@ -197,7 +248,32 @@ public static class PhoneInbox
     }
 
     private static DateTime? _wantDirtyUtc;
-    private static string? _sharedSignature;
+    private static string? _sharedSignature, _librarySignature;
+
+    /// <summary>v1.57 the library and collections for the Mini App (set by the window): titles, ids, statuses, play time and public
+    /// cover addresses only.</summary>
+    public static Func<System.Text.Json.Nodes.JsonObject?>? LibrarySnapshot { get; set; }
+
+    /// <summary>v1.57 shares the library when it changed since the last upload (or always when forced); quiet on failure.</summary>
+    private static async Task ShareLibraryAsync(IInboxApi api, bool force)
+    {
+        try
+        {
+            if (LibrarySnapshot?.Invoke() is not { } snap) return;
+            var sig = snap["items"]!.ToJsonString() + snap["collections"]!.ToJsonString();
+            if (!force && sig == _librarySignature) return;
+            if (await api.PutLibraryAsync(snap, CancellationToken.None))
+            {
+                _librarySignature = sig;
+                Log.Info($"Add from phone: library shared with the phone ({(snap["items"] as System.Text.Json.Nodes.JsonArray)?.Count} title(s), {(snap["collections"] as System.Text.Json.Nodes.JsonArray)?.Count} collection(s))");
+            }
+            else if (_librarySignature != "-") { _librarySignature = "-"; Log.Info("Add from phone: this inbox doesn't keep a library (older service); skipped"); }
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
+        {
+            Log.Warn($"Add from phone: library not shared ({ex.Message}); next sync tries again");
+        }
+    }
 
     /// <summary>Want to read changed on this PC: the phone gets the new list at the next check.</summary>
     public static void WantChanged() { if (Connected) _wantDirtyUtc = DateTime.UtcNow; }

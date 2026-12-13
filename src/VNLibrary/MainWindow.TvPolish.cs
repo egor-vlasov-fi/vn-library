@@ -468,6 +468,7 @@ public partial class MainWindow
         // v1.53 the footer (90 % opaque, above the pages) covered Settings' own hint row, so A / B there were barely visible; and in the
         // background preview it added a second A / Y / B strip under the preview's toolbar. It steps aside in both cases.
         TvFooter.Visibility = ReferenceEquals(host, TvSetHints) || BgPreviewOpen || PosterEditOpen || GameMenuOpen || BgResultsOpen || WallpaperViewerOpen ? Visibility.Hidden : Visibility.Visible;
+        WallFooter(WallOn && _wallHost is { Visibility: Visibility.Visible } && !TvDetailsOpen && !TvSheetOpen && !TvSettingsOpen); // v1.57 compact over the Wallpaper view
         TvHints.Children.Clear(); TvSetHints.Children.Clear(); _bgHints?.Children.Clear();
         foreach (var h in hints)
         {

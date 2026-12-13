@@ -883,6 +883,7 @@ public partial class MainWindow
         if (f.Tag is "cover" or "allgames" or "noresultsclear" && _tvPage == LibraryPage.Library && (_vm.ActiveCollectionId is not null || _tvColSub)) { OpenTvCollectionsPage(_vm.ActiveCollectionId, "B in a collection"); return; }
         // v1.29: B in opened Play Next closes it (focus on its entry); with nothing played yet the entry is all there is
         if (TvQueueSection.IsAncestorOf(f) && _tvPage == LibraryPage.Continue) { SetTvQueueOpen(false, "B", focus: true); return; }
+        if (ReferenceEquals(f, TvQueueViewButton)) { FocusTvQueueEntry(); return; } // v1.57 the View button beside the entry
         if (f.Tag is "pick" or "discover" or "wishlist" or "shuffle" or "qview") { FocusTvGame(null, _tvRecent.Count > 0 ? "rcover" : "qposter"); return; }
         if (f.Tag is "search" or "statusfilter" or "clearfilter" or "collections" or "allgames" or "libsort" or "libview" or "gsadd" or "gssteam") { FocusTvGame(null, "cover"); return; }
         if (f.Tag is "wsort" or "wview") { FocusWantCard(null); return; } // v1.36 (v1.56 View)

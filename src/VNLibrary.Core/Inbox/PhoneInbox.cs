@@ -203,6 +203,10 @@ public interface IInboxApi
 
     /// <summary>v1.42 between syncs: how many adds and removals wait (cheap). Null when unknown.</summary>
     Task<(int Open, int Changes)?> WaitingAsync(CancellationToken ct) => Task.FromResult<(int, int)?>(null);
+
+    /// <summary>v1.57: replaces the service's copy of the library and collections (titles, ids, status, play time, public cover
+    /// addresses: no paths or files). False when the service is older (nothing to do then).</summary>
+    Task<bool> PutLibraryAsync(JsonObject snapshot, CancellationToken ct) => Task.FromResult(false);
 }
 
 /// <summary>
@@ -271,6 +275,14 @@ public sealed class InboxHttpApi : IInboxApi, IDisposable
         using var r = await _http.PutAsync("v1/want", new StringContent(snapshot.ToJsonString(), Encoding.UTF8, "application/json"), ct);
         // a v1.40 service doesn't know the call (404, or 501 for the method): the queue still works, the phone just has no list
         if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotImplemented) return false;
+        Ensure(r);
+        return true;
+    }
+
+    public async Task<bool> PutLibraryAsync(JsonObject snapshot, CancellationToken ct)
+    {
+        using var r = await _http.PutAsync("v1/library", new StringContent(snapshot.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotImplemented) return false; // before 1.57
         Ensure(r);
         return true;
     }

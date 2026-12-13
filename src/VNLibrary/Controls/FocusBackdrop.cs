@@ -23,6 +23,7 @@ public sealed class FocusBackdrop : Grid
 {
     private static readonly Color Neutral = Color.FromRgb(0x0B, 0x08, 0x09);
     private static readonly LinkedList<(string Key, BitmapSource Bmp)> Cache = new();
+    internal static long CachedBytes() { lock (Cache) return Cache.Sum(c => (long)c.Bmp.PixelWidth * c.Bmp.PixelHeight * 4); } // v1.57 measurement
     private const int CacheMax = 16;
 
     private readonly Border _grad = new() { Background = new SolidColorBrush(Neutral) };

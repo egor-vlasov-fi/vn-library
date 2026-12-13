@@ -4,6 +4,7 @@ using VNLibrary.Core;
 using VNLibrary.Core.Inbox;
 using VNLibrary.Core.Models;
 using VNLibrary.Services;
+using VNLibrary.ViewModels;
 
 namespace VNLibrary;
 
@@ -17,9 +18,11 @@ public partial class MainWindow
 {
     private void InitPhoneInbox()
     {
+        AfterUpdateStart(); // v1.57
         PhoneInbox.ExpireKept(); // v1.43 Recently removed keeps entries 30 days, connected or not
         UpdateProfileAvatar();   // v1.43 the header's My Profile avatar
         PhoneInbox.Changed += () => Dispatcher.BeginInvoke(UpdatePhoneButton);
+        PhoneInbox.LibrarySnapshot = BuildPhoneLibrary; // v1.57 the Mini App's Library page
         TvWantScroll.SizeChanged += (_, e) => { if (e.WidthChanged) FitWantToolbar(); };
         UpdatePhoneButton();
         // v1.42 while VN Library runs: a cheap check every 45 s (adds or removals waiting → sync; Want to read changed here → the
@@ -212,9 +215,15 @@ public partial class MainWindow
                 : (PhoneInbox.State.LastSyncUtc is { } t ? $"Last sync {Ago(t)}. " : "Not synced yet. ") + (PhoneInbox.LastResult?.Summary ?? "")
                   // v1.41 the Mini App's read-only list: titles, years and VNDB covers only
                   + (PhoneInbox.State.WantSharedUtc is { } w ? $" Want to read (titles, years and VNDB covers) shared with the phone app {Ago(w)}." : " After each sync the phone app gets a read-only copy of Want to read (titles, years and VNDB covers).") },
+        // v1.57 a friend's PC (or any PC of an account on a shared service): the one-time code from the Mini App's Account page
+        new SetRow { Key = "phonepair", Label = "Pair with code", Kind = SetKind.Action, Verb = "Type",
+            Run = () => AskName("Pairing code", "", "Pair", code => ConnectPhone(code, "typed pairing code"), maxLength: 400, freeText: true),
+            Help = () => "In Telegram open VN Library › Account (person icon) › Make a pairing code, then type the 8 characters here"
+                         + (PhoneInbox.Connection is null && PhoneInbox.DefaultServiceUrl is null ? " with the service address the app shows (for example https://… K7QM-4TZP)." : ".")
+                         + " It works once, for 10 minutes." },
         new SetRow { Key = "phonepaste", Label = "Paste connection code", Kind = SetKind.Action, Verb = "Paste",
             Run = () => ConnectPhone(ReadClipboardText(), "pasted"),
-            Help = () => "Copy the code (vnlinbox1:…) on this PC, then Paste. It is stored encrypted for your Windows account, never in settings or backups." },
+            Help = () => "Copy the code (vnlinbox1:… or a full pairing code vnlpair1:…) on this PC, then Paste. It is stored encrypted for your Windows account, never in settings or backups." },
         new SetRow { Key = "phonetype", Label = "Type connection code", Kind = SetKind.Action, Verb = "Type",
             Run = () => AskName("Connection code", "", "Connect", code => ConnectPhone(code, "typed"), maxLength: 400, freeText: true),
             Help = () => "The on-screen keyboard (or a keyboard)." },
@@ -233,6 +242,7 @@ public partial class MainWindow
 
     private void ConnectPhone(string code, string how)
     {
+        if (!code.TrimStart().StartsWith(InboxConnection.CodePrefix, StringComparison.Ordinal)) { _ = PairPhoneAsync(code, how); return; } // v1.57 a pairing code
         if (PhoneInbox.Connect(code) is not { } c)
         {
             _vm.SetStatus("That isn't a connection code (vnlinbox1:…, HTTPS address).", error: true);
@@ -242,5 +252,61 @@ public partial class MainWindow
         Log.Info($"Add from phone: connection code {how}");
         if (TvSettingsOpen) RefreshSetRows();
         _ = SyncPhoneAsync("just connected");
+    }
+
+    /// <summary>v1.57 exchanges a pairing code from the Mini App for this PC's own token, then syncs.</summary>
+    private async Task PairPhoneAsync(string code, string how)
+    {
+        _vm.SetStatus("Pairing with your phone app…");
+        var (c, account, error) = await PhoneInbox.PairAsync(code);
+        if (c is null)
+        {
+            _vm.SetStatus(error ?? "That isn't a pairing code.", error: true);
+            return;
+        }
+        Log.Info($"Add from phone: {how}");
+        _vm.SetStatus($"Paired with {c.Display}{(account is { Length: > 0 } ? $" ({account})" : "")}. Syncing…");
+        if (TvSettingsOpen) RefreshSetRows();
+        await SyncPhoneAsync("just paired");
+    }
+
+    /// <summary>
+    /// v1.57 what the Mini App's Library page shows: each title's name, shelf, VNDB / store id, edition, status, favourite, play time,
+    /// last played, year and a PUBLIC cover address (VNDB's, or Steam's library art), plus collection names and members. Executables,
+    /// paths, saves, screenshots and your own artwork files never leave this PC.
+    /// </summary>
+    private System.Text.Json.Nodes.JsonObject BuildPhoneLibrary()
+    {
+        var items = new System.Text.Json.Nodes.JsonArray();
+        var seen = new HashSet<Guid>();
+        void Add(EntryViewModel e, string shelf)
+        {
+            if (!seen.Add(e.Id)) return;
+            var m = e.Model;
+            string? cover = m.Vndb?.CoverUrl is { } cu && cu.StartsWith("https://", StringComparison.Ordinal) ? cu
+                : m.SteamAppId is int app ? $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app}/library_600x900_2x.jpg" : null;
+            int? year = m.Vndb?.Released is { Length: >= 4 } r && int.TryParse(r[..4], out var y) ? y : null;
+            items.Add(new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = e.Id.ToString("N"), ["title"] = e.Title, ["shelf"] = shelf, ["vnId"] = m.VndbId,
+                ["gameId"] = shelf == "games" && m.SteamAppId is int sa ? $"steam:{sa}" : null,
+                ["edition"] = e.EditionIsGeneric ? null : e.Edition, ["status"] = e.HasStatus ? e.StatusText : null, ["favorite"] = m.Favorite,
+                ["playMinutes"] = (e.EffectivePlaySeconds ?? 0) / 60, ["lastPlayedUtc"] = e.EffectiveLastPlayedUtc?.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                ["year"] = year, ["coverUrl"] = cover, ["coverSexual"] = m.Vndb?.CoverSensitive == true ? 2 : 0,
+            });
+        }
+        var vn = GamesActive ? _shelfVn : _vm.Entries.ToList();
+        var games = (GamesActive ? _vm.Entries.ToList() : _shelfGames).Where(e => !_steamView.ContainsKey(e.Id)).ToList();
+        foreach (var e in vn) Add(e, "vn");
+        foreach (var e in games) Add(e, "games");
+        // the current shelf's collections (Favorites and your own, manual and smart); All games and the other built-ins are left out
+        var cols = new System.Text.Json.Nodes.JsonArray();
+        foreach (var t in CollectionTiles().Where(t => t.Id is not null && (!t.BuiltIn || t.Id == SmartCollections.Favorites.Id)))
+            cols.Add(new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = t.Id!.Value.ToString("N"), ["name"] = t.Name, ["shelf"] = GamesActive ? "games" : "vn", ["smart"] = t.Rule is not null,
+                ["ids"] = new System.Text.Json.Nodes.JsonArray(t.Games.Select(g => (System.Text.Json.Nodes.JsonNode?)g.Id.ToString("N")).ToArray()),
+            });
+        return new System.Text.Json.Nodes.JsonObject { ["generatedUtc"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"), ["items"] = items, ["collections"] = cols };
     }
 }

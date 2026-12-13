@@ -120,6 +120,8 @@ public partial class MainWindow : Window
             switch (e.PropertyName)
             {
                 case nameof(MainViewModel.Selected):
+                    if (_shotsHeldBy is { } held && !ReferenceEquals(held, _vm.Selected)) held.ReleaseShots(); // v1.57 only the selected title keeps decoded gallery tiles
+                    _shotsHeldBy = _vm.Selected;
                     foreach (var en in _vm.Entries) en.IsCurrent = ReferenceEquals(en, _vm.Selected);
                     // A search or filter hid the selected edition: show the first one still on the shelf instead of a blank area.
                     if (_vm.Selected is null && !_vm.IsEmpty)
@@ -1032,6 +1034,7 @@ public partial class MainWindow : Window
 
     // ---------- Featured artwork ----------
 
+    private EntryViewModel? _shotsHeldBy; // v1.57
     private int _heroVersion;
     private string? _heroKey;
     private bool _heroFrontIsA = true;
@@ -1054,6 +1057,26 @@ public partial class MainWindow : Window
             if (FollowArtwork) ThemeService.Apply(ThemePalette.Neutral);
             ShowHero(ThemedNeutral(), null, null);
             ShowAmbient(null, null);
+            return;
+        }
+        if (_tv && entry is not null)
+        {
+            // v1.57 TV Mode covers the Desktop featured area: v1.56 still decoded its banner, glass and backdrop for every title the TV
+            // selection passed. Only the artwork theme (Follow novel artwork also colours TV Mode) is kept here; leaving TV Mode runs
+            // the full path again for the selected title.
+            _heroKey = null;
+            if (!FollowArtwork) return;
+            var tpaths = S.Paths; var tshots = S.Screenshots; var te = entry;
+            Task.Run(() =>
+            {
+                if (v != Volatile.Read(ref _heroVersion)) return null;
+                var c = ResolveHeroArt(te, tpaths, tshots, allowDownload: false);
+                return ThemeFor(c.Path);
+            }).ContinueWith(t =>
+            {
+                if (t.IsFaulted || t.Result is not { } th || v != _heroVersion || !FollowArtwork) return;
+                try { ThemeService.Apply(th); } catch (Exception ex) { Log.Error("Applying the artwork theme failed", ex); }
+            }, TaskScheduler.FromCurrentSynchronizationContext());
             return;
         }
         var dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;

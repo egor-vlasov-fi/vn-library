@@ -516,7 +516,8 @@ class HostedProcessTests(unittest.TestCase):
         self.assertEqual([(i["id"], i["key"]) for i in items], [(1001, "vndb:v12402"), (1002, "steam:658620")])
         self.assertEqual(set(items[0]), {"id", "kind", "key", "url", "receivedUtc", "note", "attempts"})  # the v1.40 contract
         self.assertEqual(self.call("GET", "/v1/health")[1], {"ok": True, "version": 1, "open": 2, "changes": 0, "gameOps": 0,
-                                                        "catalog": {"igdb": "not_configured", "igdbRequests": 0}})  # v1.45 gameOps, v1.47 catalog (older launchers ignore both)
+                                                        "catalog": {"igdb": "not_configured", "igdbRequests": 0},
+                                                        "account": {"role": "owner", "name": "Owner"}, "library": True})  # v1.45 gameOps, v1.47 catalog, v1.57 account (older launchers ignore them)
         self.assertEqual(self.call("POST", "/v1/items/1001/ack", {"result": "imported", "vnId": "v12402", "title": "x"})[0], 200)
         self.wait(lambda: any("Imported to Want to read: The House in Fata Morgana (#1001)" == m.get("text") for m in ft.sent), "import notice")
         self.assertEqual(self.call("POST", "/v1/items/1002/note", {"note": "Choose one"})[0], 200)
@@ -730,7 +731,7 @@ class MiniAppHttpTests(unittest.TestCase):
         self.assertEqual(self.app_get("/app/api/want")[1], {"synced": False, "items": [], "seq": 0})
         snap = {"generatedUtc": "2026-12-09T12:00:00Z", "items": [
             {"vnId": "v4", "title": "CLANNAD", "released": "2004-04-28", "imageUrl": "https://t.vndb.org/cv/1/1.jpg", "imageSexual": 0, "imageViolence": 0,
-             "addedUtc": "2026-12-01T10:00:00Z", "coverFile": "C:\\Users\\x\\covers\\v4.jpg", "playtime": 12345},
+             "addedUtc": "2026-12-01T10:00:00Z", "coverFile": "C:\\Users\\x\\covers\\v4.jpg", "playtime": 12345},  # scan-secrets: test-fixture
             {"vnId": "v99999", "title": "Explicit Cover Test", "imageUrl": "https://t.vndb.org/cv/2/2.jpg", "imageSexual": 2},
             {"vnId": "../etc", "title": "bad"}, {"vnId": "v4", "title": "dup"},
             {"vnId": "v5", "title": "Local", "imageUrl": "file:///C:/covers/v5.jpg"}]}

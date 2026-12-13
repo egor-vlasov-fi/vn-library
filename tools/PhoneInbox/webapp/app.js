@@ -191,12 +191,15 @@
   }
 
   // ---------------------------------------------------------------- navigation
-  const VIEW = { search: 'v-search', want: 'v-want', queue: 'v-queue' };
-  const SCROLLER = { search: 'search-scroll', want: 'want-scroll', queue: 'queue-scroll' };
-  const TAB_NAME = { search: 'Search', want: 'Want to read', queue: 'Queue' };
+  const VIEW = { search: 'v-search', want: 'v-want', queue: 'v-queue', library: 'v-library', account: 'v-account' };
+  // v1.57 Library and Account are pages of their own on both shelves (the library shows the selected shelf's titles)
+  const SCROLLER = { search: 'search-scroll', want: 'want-scroll', queue: 'queue-scroll', library: 'lib-scroll', account: 'acct-scroll' };
+  const TAB_NAME = { search: 'Search', want: 'Want to read', queue: 'Queue', library: 'Library', account: 'Account' };
+  const EXTRA = { library: true, account: true };
 
   function go(tab) {
-    if (S.shelf === 'games') return gGo(tab); // v1.45 Game Shelf's own pages
+    if (S.shelf === 'games' && !EXTRA[tab]) return gGo(tab); // v1.45 Game Shelf's own pages
+    if (EXTRA[tab]) { if (G.detailsId) gCloseDetails(false); for (const k in GVIEW) $(GVIEW[k]).hidden = true; } // v1.57
     if (S.viewer) closeViewer();
     if (S.detailsId) closeDetails(tab === S.detailsOrigin);
     if (tab === S.tab && !$(VIEW[tab]).hidden) {
@@ -214,6 +217,7 @@
     if (tab === 'want') loadWant();
     if (tab === 'queue') loadQueue();
     if (tab === 'search') renderSearchStates();
+    if (EXTRA[tab] && window.VNLX) window.VNLX.show(tab, S.shelf); // v1.57
     pulse();
   }
 
@@ -914,6 +918,12 @@
     $('tab-want-label').textContent = shelf === 'games' ? 'Want to play' : 'Want to read';
     for (const k in VIEW) $(VIEW[k]).hidden = true;
     for (const k in GVIEW) $(GVIEW[k]).hidden = true;
+    if (EXTRA[S.tab]) { // v1.57 Library / Account stay open: the library switches to this shelf's titles
+      $(VIEW[S.tab]).hidden = false;
+      if (window.VNLX) window.VNLX.show(S.tab, shelf);
+      syncBackButton();
+      return;
+    }
     const tab = shelf === 'games' ? G.tab : S.tab;
     document.querySelectorAll('.tab').forEach((b) => { if (b.dataset.go === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (shelf === 'games') { $(GVIEW[G.tab]).hidden = false; gShow(G.tab); gPulse(); }
@@ -923,6 +933,7 @@
 
   function gGo(tab) {
     if (G.detailsId) gCloseDetails(tab === G.origin);
+    $('v-library').hidden = $('v-account').hidden = true; // v1.57 the shelf-independent pages give way
     if (!$(GVIEW[G.tab]).hidden) G.memo[G.tab] = $(GSCROLL[G.tab]).scrollTop;
     for (const k in GVIEW) $(GVIEW[k]).hidden = k !== tab;
     G.tab = tab;
@@ -1251,12 +1262,36 @@
   }
 
   // ---------------------------------------------------------------- start
-  function start() {
+  /** v1.57 an invitation link (t.me/<bot>?start=inv_… opens the app with #invite=…, or ?startapp=inv_… as start_param): accepted
+   *  first, with Telegram's signed initData (the service checks it), so the rest of the app opens on the new account. */
+  async function acceptInvite() {
+    let code = null;
+    try { const qv = new URLSearchParams(location.search).get('invite'); if (qv && /^[A-Za-z0-9_-]{16,64}$/.test(qv)) code = qv; } catch (_) { }
+    try { const m = /(?:^|[#&])invite=([A-Za-z0-9_-]{16,64})/.exec(location.hash || ''); if (!code && m) code = m[1]; } catch (_) { }
+    try { const sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param; if (!code && sp && /^inv_[A-Za-z0-9_-]{16,64}$/.test(sp)) code = sp.slice(4); } catch (_) { }
+    if (!code) return true;
+    try { history.replaceState(null, '', location.pathname + location.hash.replace(/(^#|&)invite=[^&]*/, '$1')); } catch (_) { }
+    try {
+      const r = await api('invite/redeem', { method: 'POST', body: { code } });
+      toast(r.result === 'created' ? `Welcome, ${r.name}! This is your own VN Library.` : 'You already have access.');
+      haptic('success');
+      return true;
+    } catch (e) {
+      gate('Invitation', e.message || 'That invitation could not be used.');
+      return false;
+    }
+  }
+
+  async function start() {
     setupTelegram();
     if (!initData) {
       gate('VN Library', 'Open this app from the VN Library bot in Telegram (menu button “Open VN Library”).');
       return;
     }
+    // v1.57 helpers for account.js (Library, Account: pairing a PC, invitations)
+    window.VNL = { h, fill, api, toast, haptic, tap, openLink, ago, $, IC, tg, skeletonRows, errorBox, openDetails, gOpenDetails, go };
+    if (!(await acceptInvite())) return;
+    $('acct-open').addEventListener('click', () => { tap(); go('account'); });
     $('search-form').addEventListener('submit', (e) => { e.preventDefault(); runSearch($('q').value); $('q').blur(); });
     $('q').addEventListener('input', onQueryInput);
     $('q-clear').addEventListener('click', () => { $('q').value = ''; onQueryInput(); $('q').focus(); });

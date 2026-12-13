@@ -27,6 +27,7 @@ namespace VNLibrary;
 public partial class MainWindow
 {
     private const double WallPW = 176, WallPH = 264, WallGap = 22;
+    private const double WallCapH = 132, WallCapW = 560; // v1.57 the caption lane under the strip: two title lines + one metadata line
 
     // ---------- the setting ----------
 
@@ -76,7 +77,7 @@ public partial class MainWindow
 
     private void TvPageView_Click(object sender, RoutedEventArgs e)
     {
-        string page = ReferenceEquals(sender, TvColViewButton) ? "Collections" : ReferenceEquals(sender, TvQueueViewButton) ? "Continue" : "Want";
+        string page = ReferenceEquals(sender, TvColViewButton) ? "Collections" : ReferenceEquals(sender, TvQueueViewButton) || ReferenceEquals(sender, TvContinueEmptyView) ? "Continue" : "Want";
         OpenPageViewSheet(page, (FrameworkElement)sender);
     }
 
@@ -119,6 +120,7 @@ public partial class MainWindow
         TvColViewButtonText.Text = $"View: {PageView("Collections")}";
         TvWantViewButtonText.Text = $"View: {PageView("Want")}";
         TvQueueViewButtonText.Text = $"View: {PageView("Continue")}";
+        TvContinueEmptyViewText.Text = $"View: {PageView("Continue")}";
         AutomationProperties.SetName(TvColViewButton, $"Collections view: {PageView("Collections")}");
         AutomationProperties.SetName(TvWantViewButton, $"Want to read view: {PageView("Want")}");
         AutomationProperties.SetName(TvQueueViewButton, $"Continue view: {PageView("Continue")}");
@@ -129,6 +131,8 @@ public partial class MainWindow
 
     private Grid? _wallHost, _wallBody, _wallClip;
     private Border? _wallShade, _wallCaption, _wallEmptyBox;
+    private Canvas? _wallCapLane;
+    private StackPanel? _wallText;
     private ScrollViewer? _wallScroll;
     private StackPanel? _wallRow, _wallActions;
     private WrapPanel? _wallBar;
@@ -151,16 +155,23 @@ public partial class MainWindow
         AutomationProperties.SetName(_wallHost, "Wallpaper view");
         Grid.SetRow(_wallHost, 1); Grid.SetColumnSpan(_wallHost, 2);
         Panel.SetZIndex(_wallHost, 6); // over My Collections and the Game Shelf pages (5), under Details and sheets
-        // a subtle local gradient under the strip and caption only (the wallpaper above stays untouched; Dim wallpapers still applies)
+        // v1.57 one smooth local fade behind the strip and its caption that runs down to the screen's bottom edge (it spans the footer
+        // row, so there is no seam where the page row ends). It lives in TvScaled under the pages and the footer; the wallpaper above
+        // stays untouched and Dim wallpapers still applies. Eased stops (no visible band); the bottom keeps the wallpaper visible.
+        var shadeStops = new GradientStopCollection();
+        for (int s = 0; s <= 10; s++)
+        {
+            double t = s / 10.0, ease = t * t * (3 - 2 * t); // smoothstep
+            shadeStops.Add(new GradientStop(Color.FromArgb((byte)(0x8E * ease), 0x0E, 0x0A, 0x0C), t));
+        }
         _wallShade = new Border
         {
-            VerticalAlignment = VerticalAlignment.Bottom, Height = WallPH + 250, Margin = new Thickness(-72, 0, -72, 0), IsHitTestVisible = false,
-            Background = new LinearGradientBrush(new GradientStopCollection
-            {
-                new(Color.FromArgb(0x00, 0x0E, 0x0A, 0x0C), 0), new(Color.FromArgb(0x52, 0x0E, 0x0A, 0x0C), 0.55), new(Color.FromArgb(0x8C, 0x0E, 0x0A, 0x0C), 1),
-            }, new Point(0, 0), new Point(0, 1)),
+            VerticalAlignment = VerticalAlignment.Bottom, Height = WallPH + 44 + WallCapH + 200, IsHitTestVisible = false, Visibility = Visibility.Collapsed,
+            Background = new LinearGradientBrush(shadeStops, new Point(0, 0), new Point(0, 1)),
         };
-        _wallHost.Children.Add(_wallShade);
+        AutomationProperties.SetName(_wallShade, "Wallpaper strip fade"); _wallShade.Name = "WallShade";
+        Grid.SetRow(_wallShade, 1); Grid.SetRowSpan(_wallShade, 2);
+        TvScaled.Children.Insert(0, _wallShade); // first child: drawn under the pages, the header and the footer
         // Continue's compact toolbar (the page's own toolbar is hidden with the rail): Pick something, Pick from my library, View
         _wallBar = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(20, 0, 0, 0), Visibility = Visibility.Collapsed };
         AutomationProperties.SetName(_wallBar, "Play Next toolbar");
@@ -171,9 +182,10 @@ public partial class MainWindow
         _wallBar.Children.Add(_wallBarView);
         _wallHost.Children.Add(_wallBar);
 
-        _wallBody = new Grid { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 18) };
-        _wallBody.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _wallBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // v1.57 the strip over a fixed caption lane: the selected title's caption sits directly under its poster
+        _wallBody = new Grid { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 4) };
+        _wallBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _wallBody.RowDefinitions.Add(new RowDefinition { Height = new GridLength(WallCapH) });
         _wallClip = new Grid { ClipToBounds = true, Height = WallPH + 44, HorizontalAlignment = HorizontalAlignment.Left };
         _wallScroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, CanContentScroll = false };
         _wallRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(14, 22, 14, 22) };
@@ -184,27 +196,40 @@ public partial class MainWindow
         EnableMouseDragScroll(_wallScroll, "Wallpaper strip"); // sideways, like the other strips
         _wallScroll.PreviewMouseWheel += (_, e) => { StopWallGlide(); _wallScroll.ScrollToHorizontalOffset(_wallScroll.HorizontalOffset - e.Delta); e.Handled = true; };
 
-        // the selected title beside the strip, on a readable surface
-        _wallTitle = new TextBlock { FontFamily = (FontFamily)FindResource("SerifDisplayFont"), FontWeight = FontWeights.SemiBold, FontSize = 38, LineHeight = 44, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-            TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.WordEllipsis, MaxHeight = 92, Foreground = Brushes.White };
+        // v1.57 the selected title directly under its poster: two title lines and one metadata line are always reserved (the lane has
+        // a fixed height), so the strip never moves when focus changes. The caption slides along the lane with the poster and is kept
+        // on-screen at both ends (WallPlaceCaption). Readability on bright art without Dim: a soft radial glow behind the text (no box
+        // edge) and a light text shadow.
+        _wallTitle = new TextBlock { FontFamily = (FontFamily)FindResource("SerifDisplayFont"), FontWeight = FontWeights.SemiBold, FontSize = 36, LineHeight = 42, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.WordEllipsis, MaxHeight = 84, Foreground = Brushes.White };
         AutomationProperties.SetName(_wallTitle, "Selected title");
-        _wallLine = new TextBlock { FontSize = 23, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap, MaxHeight = 64, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(Color.FromRgb(0xEA, 0xDF, 0xD9)) };
+        _wallLine = new TextBlock { FontSize = 22, Margin = new Thickness(0, 4, 0, 0), Height = 30, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0xE8, 0xE2)) };
         AutomationProperties.SetName(_wallLine, "Selected title status");
-        _wallActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0), Visibility = Visibility.Collapsed };
+        _wallActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
         _wallPlay = WallBarButton("Play", "", "wallplay", _ => WallPlaySelected("Play button"), "Play selected", primary: true);
         _wallDetails = WallBarButton("Details", "", "walldetails", b => WallDetailsSelected(b, "Details button"), "Details of selected");
         _wallActions.Children.Add(_wallPlay); _wallActions.Children.Add(_wallDetails);
+        _wallText = new StackPanel { Width = WallCapW, Children = { _wallTitle, _wallLine } };
+        _wallText.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 10, ShadowDepth = 0, Opacity = 0.85, Color = Color.FromRgb(0x08, 0x05, 0x06) };
+        var capRow = new StackPanel { Orientation = Orientation.Horizontal, Children = { _wallText, _wallActions } };
         _wallCaption = new Border
         {
-            Child = new StackPanel { Children = { _wallTitle, _wallLine, _wallActions } },
-            VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 640, Margin = new Thickness(10, 0, 0, 26),
-            Padding = new Thickness(26, 16, 28, 18), CornerRadius = new CornerRadius(18),
-            Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x12, 0x0D, 0x0F)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
+            Child = capRow, Padding = new Thickness(0, 6, 0, 0),
+            // a soft glow under the text only (it fades to nothing: no box, no edge)
+            Background = new RadialGradientBrush(new GradientStopCollection
+            {
+                new(Color.FromArgb(0x58, 0x0C, 0x08, 0x0A), 0), new(Color.FromArgb(0x30, 0x0C, 0x08, 0x0A), 0.5), new(Color.FromArgb(0x10, 0x0C, 0x08, 0x0A), 0.8), new(Color.FromArgb(0x00, 0x0C, 0x08, 0x0A), 1),
+            }) { RadiusX = 0.75, RadiusY = 0.95 },
         };
-        AutomationProperties.SetName(_wallCaption, "Wallpaper caption");
-        Grid.SetColumn(_wallCaption, 1);
-        _wallBody.Children.Add(_wallCaption);
+        AutomationProperties.SetName(_wallCaption, "Wallpaper caption"); _wallCaption.Name = "WallCaption"; _wallTitle.Name = "WallCaptionTitle";
+        _wallCapLane = new Canvas { Height = WallCapH, ClipToBounds = false };
+        AutomationProperties.SetName(_wallCapLane, "Wallpaper caption lane");
+        _wallCapLane.Children.Add(_wallCaption);
+        Grid.SetRow(_wallCapLane, 1);
+        _wallBody.Children.Add(_wallCapLane);
         _wallHost.Children.Add(_wallBody);
+        _wallScroll.ScrollChanged += (_, _) => { WallRealize(); WallPlaceCaption(); };
+        _wallCaption.SizeChanged += (_, _) => WallPlaceCaption();
 
         _wallEmptyText = new TextBlock { FontSize = 24, TextWrapping = TextWrapping.Wrap, MaxWidth = 900, Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0xF1, 0xEC)) };
         _wallEmptyBox = new Border
@@ -215,9 +240,77 @@ public partial class MainWindow
         AutomationProperties.SetName(_wallEmptyBox, "Wallpaper view empty");
         _wallHost.Children.Add(_wallEmptyBox);
         TvPages.Children.Add(_wallHost);
-        _wallHost.SizeChanged += (_, _) => FitWallStrip();
+        _wallHost.SizeChanged += (_, _) => { FitWallStrip(); WallPlaceCaption(); };
         _wallRow.SizeChanged += (_, _) => FitWallStrip();
     }
+
+    /// <summary>v1.57 creates the faces of the posters in view (plus a few each side) and drops faces far outside it.</summary>
+    private void WallRealize()
+    {
+        if (_wallScroll is null || _wallItems.Count == 0) return;
+        double off = _wallScroll.HorizontalOffset, view = _wallScroll.ViewportWidth > 0 ? _wallScroll.ViewportWidth : (_wallHost?.ActualWidth ?? 0);
+        if (view <= 0) view = 3000;
+        double x = _wallRow!.Margin.Left;
+        int first = -1, last = -1;
+        for (int i = 0; i < _wallItems.Count; i++)
+        {
+            var b = _wallItems[i];
+            double w = b.Width + b.Margin.Right;
+            if (first < 0 && x + w >= off) first = i;
+            if (x <= off + view) last = i;
+            x += w;
+        }
+        if (first < 0) first = 0;
+        if (last < first) last = first;
+        int lo = Math.Max(0, first - WallRealizeAhead), hi = Math.Min(_wallItems.Count - 1, last + WallRealizeAhead);
+        for (int i = lo; i <= hi; i++)
+        {
+            var b = _wallItems[i];
+            if (_wallRealized.Add(b) && _wallFaces.TryGetValue(b, out var f)) b.Content = f();
+        }
+        // the selected poster always has its face (focus restore before a scroll)
+        if (_wallItems.ElementAtOrDefault(_wallIndex) is { } sel && _wallRealized.Add(sel) && _wallFaces.TryGetValue(sel, out var sf)) sel.Content = sf();
+        int keepLo = first - WallKeepAhead, keepHi = last + WallKeepAhead;
+        foreach (var b in _wallRealized.ToList())
+        {
+            int i = _wallItems.IndexOf(b);
+            if (i >= 0 && (i < keepLo || i > keepHi) && i != _wallIndex && !b.IsKeyboardFocusWithin) { b.Content = null; _wallRealized.Remove(b); }
+        }
+    }
+
+    /// <summary>v1.57 the caption under the selected poster: left-aligned under it, or right-aligned to its right edge when the strip's
+    /// end leaves no room; never beyond the page on either side.</summary>
+    private void WallPlaceCaption()
+    {
+        if (_wallCaption is null || _wallHost is null || _wallCapLane is null) return;
+        var b = _wallItems.ElementAtOrDefault(_wallIndex);
+        double hostW = _wallHost.ActualWidth;
+        if (b is null || hostW <= 0 || !b.IsLoaded) return;
+        Point p;
+        try { p = b.TranslatePoint(new Point(0, 0), _wallCapLane); } catch (InvalidOperationException) { return; }
+        double capW = _wallCaption.ActualWidth > 0 ? _wallCaption.ActualWidth : WallCapW;
+        double left = p.X, right = p.X + b.ActualWidth;
+        bool fitsLeft = left + capW <= hostW;
+        double x = fitsLeft ? Math.Max(0, left) : Math.Max(0, right - capW);
+        x = Math.Clamp(x, 0, Math.Max(0, hostW - capW));
+        var align = fitsLeft ? TextAlignment.Left : TextAlignment.Right;
+        if (_wallTitle!.TextAlignment != align) { _wallTitle.TextAlignment = align; _wallLine!.TextAlignment = align; }
+        // the actions (Continue) stay after the text: with right alignment the whole row still ends at the poster's right edge
+        Canvas.SetLeft(_wallCaption, Math.Round(x));
+    }
+
+    /// <summary>v1.57 the footer in the Wallpaper view: a compact backing sized to the hints (not the near full-width bar), so the
+    /// wallpaper stays visible across the rest of the bottom; restored for every other page.</summary>
+    private void WallFooter(bool on)
+    {
+        if (on == _wallFooterCompact) return;
+        _wallFooterCompact = on;
+        TvFooter.HorizontalAlignment = on ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+        TvStatus.MaxWidth = on ? 640 : double.PositiveInfinity;
+        TvStatus.Margin = on ? new Thickness(28, 0, 4, 0) : new Thickness(36, 0, 0, 0);
+        Log.Info($"TV Wallpaper view: footer {(on ? "compact (sized to the hints)" : "full width")}");
+    }
+    private bool _wallFooterCompact;
 
     private Button WallBarButton(string text, string glyph, string tag, Action<Button> run, string name, bool primary = false, bool chevron = false)
     {
@@ -233,15 +326,14 @@ public partial class MainWindow
         return b;
     }
 
-    /// <summary>The strip's visible width: up to the page width less room for the caption, so a short strip has its caption right after it.</summary>
+    /// <summary>The strip's visible width: the whole page width (v1.57: the caption is under the poster now, not beside the strip).</summary>
     private void FitWallStrip()
     {
         if (_wallHost is null || _wallClip is null || _wallRow is null) return;
         double avail = _wallHost.ActualWidth;
         if (avail <= 0) return;
-        double room = Math.Max(WallPW * 2, avail - 560);
         double want = _wallRow.ActualWidth + _wallRow.Margin.Left + _wallRow.Margin.Right;
-        _wallClip.Width = Math.Min(room, Math.Max(WallPW, want));
+        _wallClip.Width = Math.Min(Math.Max(WallPW * 2, avail), Math.Max(WallPW, want));
     }
 
     /// <summary>Called whenever the TV pages change (UpdateTvEmptyStates): shows the strip for the page in the Wallpaper view and hides that page's own grid.</summary>
@@ -252,6 +344,8 @@ public partial class MainWindow
         if (page is null || !_tv)
         {
             if (_wallHost is { Visibility: not Visibility.Collapsed }) { _wallHost.Visibility = Visibility.Collapsed; Log.Info("TV Wallpaper view: off"); }
+            if (_wallShade is not null) _wallShade.Visibility = Visibility.Collapsed;
+            WallFooter(false);
             _wallBuilt = null;
             _wallArtEntry = null;
             if (_tv) RestorePageChrome();
@@ -294,7 +388,8 @@ public partial class MainWindow
         _wallEmptyBox!.Visibility = empty is not null ? Visibility.Visible : Visibility.Collapsed;
         if (empty is not null) _wallEmptyText!.Text = empty;
         bool show = !ownEmpty || page == "Continue";
-        if (!show) { _wallHost!.Visibility = Visibility.Collapsed; return; }
+        if (!show) { _wallHost!.Visibility = Visibility.Collapsed; _wallShade!.Visibility = Visibility.Collapsed; WallFooter(false); return; }
+        WallFooter(!TvDetailsOpen && !TvSheetOpen && !TvSettingsOpen);
         if (_wallHost!.Visibility == Visibility.Collapsed) { _wallHost.Visibility = Visibility.Visible; Log.Info($"TV Wallpaper view: {WallShelfKey} {page} ({count} item(s))"); }
         string key = $"{WallShelfKey}:{page}:{WallSignature(page)}";
         if (key != _wallBuilt) BuildWall(page, key);
@@ -345,36 +440,38 @@ public partial class MainWindow
         object? keep = _wallIndex >= 0 && _wallIndex < _wallItems.Count ? _wallItems[_wallIndex].DataContext : null;
         _wallRow!.Children.Clear();
         _wallItems.Clear();
+        _wallFaces.Clear(); _wallRealized.Clear();
         _wallBuilt = key;
         switch (page)
         {
             case "Library":
-                foreach (var vm in _tvLibrary) AddWallItem(vm, "cover", WallCoverFace(nameof(EntryViewModel.Cover), nameof(EntryViewModel.Title), entryBadges: true), vm.Title);
+                foreach (var vm in _tvLibrary) AddWallItem(vm, "cover", () => WallCoverFace(nameof(EntryViewModel.Cover), nameof(EntryViewModel.Title), entryBadges: true), vm.Title);
                 break;
             case "Continue":
-                foreach (var row in _vm.PlayNext) AddWallItem(row, "qposter", WallCoverFace(nameof(PlayNextRowViewModel.Cover), nameof(PlayNextRowViewModel.Title)), $"Play Next {row.Position}: {row.Title}");
+                foreach (var row in _vm.PlayNext) AddWallItem(row, "qposter", () => WallCoverFace(nameof(PlayNextRowViewModel.Cover), nameof(PlayNextRowViewModel.Title)), $"Play Next {row.Position}: {row.Title}");
                 break;
             case "Want" when GsPageShown:
                 foreach (var w in _gdoc.Want)
                 {
                     var card = GsCardFor(w.Id, w.Title, w.Year, w.Note, w.CoverUrl, null, w.CoverFile);
-                    AddWallItem(card, "gscard", WallCoverFace(nameof(GsCard.Cover), nameof(GsCard.Title)), card.Title);
+                    AddWallItem(card, "gscard", () => WallCoverFace(nameof(GsCard.Cover), nameof(GsCard.Title)), card.Title);
                 }
                 break;
             case "Want":
-                foreach (var c in _wantCards) AddWallItem(c, "wcover", WallCoverFace(nameof(WantCard.Cover), nameof(WantCard.Title)), c.Title);
+                foreach (var c in _wantCards) AddWallItem(c, "wcover", () => WallCoverFace(nameof(WantCard.Cover), nameof(WantCard.Title)), c.Title);
                 break;
             case "Collections":
                 foreach (var t in CollectionTiles())
                 {
                     var tile = BuildCollectionTile(t, tv: true);
                     var face = (UIElement)tile.Content; tile.Content = null;
-                    AddWallItem(t, "colcard", face, AutomationProperties.GetName(tile), scale: WallPH / tile.Height, nativeW: tile.Width, nativeH: tile.Height);
+                    AddWallItem(t, "colcard", () => face, AutomationProperties.GetName(tile), scale: WallPH / tile.Height, nativeW: tile.Width, nativeH: tile.Height);
                 }
                 break;
         }
         _wallRow.UpdateLayout();
         FitWallStrip();
+        WallRealize(); // the faces in view (more follow the scroll position)
         // the same title stays selected (by identity, else by id)
         int at = keep is null ? -1 : _wallItems.FindIndex(b => ReferenceEquals(b.DataContext, keep) || SameWallItem(b.DataContext, keep));
         _wallIndex = at >= 0 ? at : Math.Clamp(WallCurrentIndex(page), 0, Math.Max(0, _wallItems.Count - 1));
@@ -417,19 +514,32 @@ public partial class MainWindow
         var title = new TextBlock { FontFamily = (FontFamily)FindResource("SerifHeadingFont"), FontStyle = FontStyles.Italic, FontSize = 21, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14), Foreground = (Brush)FindResource("MutedBrush") };
         title.SetBinding(TextBlock.TextProperty, new Binding(titlePath));
-        var img = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        // v1.57 a tile-sized copy owned by the face (Controls.TileImage): the strip no longer keeps every cover's render copy alive
+        var img = new Controls.TileImage { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-        img.SetBinding(Image.SourceProperty, new Binding(coverPath));
+        img.SetBinding(Controls.TileImage.PictureProperty, new Binding(coverPath));
         var g = new Grid { Children = { title, img } };
         if (entryBadges) { g.Children.Add(DemoRibbonFor(0.5, 92)); g.Children.Add(CarouselFavoriteBadge()); }
         return g;
     }
 
-    private void AddWallItem(object data, string tag, UIElement face, string name, double scale = 1, double nativeW = WallPW, double nativeH = WallPH)
+    // v1.57 virtualized faces: every poster keeps its slot (a sized, focusable button: navigation, focus restore and scrolling are
+    // unchanged), but its face (image binding, badges) exists only near the viewport. v1.56 built all of them up front.
+    private readonly Dictionary<Button, Func<UIElement>> _wallFaces = new();
+    private readonly HashSet<Button> _wallRealized = new();
+    private const int WallRealizeAhead = 6, WallKeepAhead = 18;
+
+    private void AddWallItem(object data, string tag, Func<UIElement> makeFace, string name, double scale = 1, double nativeW = WallPW, double nativeH = WallPH)
     {
-        // a larger tile (My Collections) is scaled inside the button: a LayoutTransform on the button would clip its focus ring
-        if (Math.Abs(scale - 1) > 0.001 && face is FrameworkElement fe) { fe.Width = nativeW; fe.Height = nativeH; face = new Viewbox { Stretch = Stretch.Uniform, Child = fe }; }
-        var b = new Button { Style = (Style)FindResource("TvRailCard"), Tag = tag, DataContext = data, Content = face, Width = nativeW * scale, Height = nativeH * scale, Margin = new Thickness(0, 0, WallGap, 0) };
+        Func<UIElement> factory = () =>
+        {
+            var face = makeFace();
+            // a larger tile (My Collections) is scaled inside the button: a LayoutTransform on the button would clip its focus ring
+            if (Math.Abs(scale - 1) > 0.001 && face is FrameworkElement fe) { fe.Width = nativeW; fe.Height = nativeH; face = new Viewbox { Stretch = Stretch.Uniform, Child = fe }; }
+            return face;
+        };
+        var b = new Button { Style = (Style)FindResource("TvRailCard"), Tag = tag, DataContext = data, Width = nativeW * scale, Height = nativeH * scale, Margin = new Thickness(0, 0, WallGap, 0) };
+        _wallFaces[b] = factory;
         AutomationProperties.SetName(b, name);
         b.Click += (_, e) => WallClicked(b);
         b.GotFocus += (_, _) => { if (_wallItems.Contains(b)) WallFocused(b, "focus"); };
@@ -450,6 +560,7 @@ public partial class MainWindow
         bool moved = i != _wallIndex;
         if (moved) { _wallMovedAt = Environment.TickCount64; _wallMovedTo = i; } // a click that focused this poster only selects it
         _wallIndex = i;
+        if (!_wallRealized.Contains(f as Button ?? new Button())) WallRealize(); // v1.57 a focus restore far from the view
         if (moved) MarkWallSelected();
         UpdateWallCaption();
         WallScrollTo(i, animate: moved);
@@ -533,6 +644,7 @@ public partial class MainWindow
         _wallActions!.Visibility = cont ? Visibility.Visible : Visibility.Collapsed;
         if (cont) _wallPlay!.IsEnabled = o is PlayNextRowViewModel { CanPlay: true };
         _wallCaption!.Visibility = o is null ? Visibility.Collapsed : Visibility.Visible;
+        WallPlaceCaption();
     }
 
     /// <summary>"Reading · 7 h 36 min" (VN Library) or "12 h 40 min played" (Game Shelf), as the mockups show.</summary>

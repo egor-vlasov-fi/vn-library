@@ -1,101 +1,69 @@
 # VN Library
 
-A personal, offline-first Windows launcher for installed visual novels. C# / WPF on .NET 10 (LTS).
+A Windows launcher for visual novels and games, built for a couch: a TV Mode you drive with an Xbox controller, artwork-first pages
+(Library, My Collections, Continue, Want to read / Want to play, Discover), wallpapers and wallpaper rotation, and an optional
+Telegram Mini App that adds titles to your PC while it is off. C# / WPF on .NET 10. Everything you keep (library, artwork, settings,
+saves) stays on your PC in `%LOCALAPPDATA%\VNLibrary`.
 
-## Run
+Feature reference: [docs/FEATURES.md](docs/FEATURES.md) · Releasing: [docs/RELEASING.md](docs/RELEASING.md) ·
+Phone inbox service: [tools/PhoneInbox/README.md](tools/PhoneInbox/README.md)
 
-`publish\VNLibrary-win-x64\VNLibrary.exe` is a self-contained x64 build, so it doesn't need a .NET install. Keep the whole folder together, because `SDL3.dll` must sit next to the exe.
+## Run it
 
-## Data
+Download `VNLibrary-win-x64-<version>.zip` from Releases, extract it anywhere (keep the folder together) and run `VNLibrary.exe`.
+It is self-contained: no .NET install is needed. Windows SmartScreen may ask the first time ("More info › Run anyway") because the
+build isn't code-signed.
 
-Everything lives in `%LOCALAPPDATA%\VNLibrary` (open it from Settings → Open data folder):
+* **TV Mode** is where VN Library opens by default (`--tv` always opens it; `--desktop` starts in Desktop Mode). From Desktop Mode
+  the TV Mode button in the title bar enters it; Desktop Mode in TV Mode's header (or `F11`) leaves it. Controller: D-pad / left stick
+  move, A open, B back, X game menu, Y details, LB / RB switch pages.
+* **Add games**: Desktop Mode › Add (an executable), or Import from Steam for installed Steam games.
+* **Your data**: `%LOCALAPPDATA%\VNLibrary` (Settings › Data › Open data folder). `--data-dir <folder>` uses another folder.
 
-| Path | Contents |
-|---|---|
-| `library.json` (+ `.bak`) | entries: title, edition, description, source, AppID / exe, working dir, args, tracked exe, remapper on/off, Steam controller mode, VNDB ids + cached VNDB details, language override/note, banner/background framing (Fit/Fill, focus point), last played, play time (`playTimeSeconds`, v1.4+), favorite, reading status, aliases, imported title, VN Library screenshot choice (v1.5+) |
-| `art\<entry-id>\cover-*`, `banner-*`, `background-*`, `vndbcover-*` | imported artwork and cached VNDB cover (copies; originals untouched) |
-| `profiles\<entry-id>.json` | per-entry controller profile |
-| `settings.json` | tilt animation, shelf glow toggle, Continue Playing banner toggle, screenshot shortcut, window transparency and blur, poster size, Steam folder override, window state, controller navigation and Return to launcher (v1.14) |
-| `cache\downloads` | temporary VNDB downloads before Save (cleared at startup) |
-| `cache\screenshots` | VNDB screenshots and thumbnails, kept between sessions (at most 400 files) |
-| `screenshots\<entry-id>\*.png` | your VN Library captures, one folder per edition (kept when an edition is removed) |
-| `logs\vnlibrary.log` | diagnostics |
+## Optional integrations
 
-Entries are keyed by ID, not title, so two editions of the same novel stay independent. Pass `--data-dir <path>` (or set `VNLIBRARY_DATA_DIR`) to use another folder.
+All optional; the launcher works offline without any of them.
 
-## Launch modes
+| What | Where | Notes |
+|---|---|---|
+| VNDB (titles, covers, screenshots) | built in | public API, no key |
+| Steam library and play time | TV Settings › Steam | reads the local Steam install; a Steam Web API key (optional) adds owned-but-uninstalled games |
+| SteamGridDB artwork search | TV Settings › Integrations | your own API key, stored encrypted for your Windows account |
+| Phone app (Telegram Mini App) | TV Settings › Add from phone | needs a running VN Inbox service, see below |
+| Updates | TV Settings › About & updates | GitHub Releases of the repository in `VNLibrary.defaults.json` |
 
-* **Steam editions** always run through `steam://run/<appid>`, so Steam owns account checks, playtime and presence. Each Steam edition has a **controller mode** (Controller dialog, shown on the detail card):
-  * **Steam Input** (default, v1 behavior): Steam manages the controller; VN Library never opens it for the session.
-  * **VN Library**: VN Library's remapper runs for the session. Disable Steam Input for that one game in Steam (Library → right-click → Properties → Controller → "Disable Steam Input"); VN Library asks you to confirm this before the first launch and never changes Steam settings. The game is identified by its install folder and the launch time (or an exact `.exe` path set in Edit, for titles with a separate launcher). The remapper stays idle until the game window appears; Steam, its overlay and unrelated windows never receive mapped input. The Xbox/Guide button is never mapped in Steam sessions: pressing it pauses mapping (the Steam overlay draws inside the game window, so it can't be detected otherwise) until pressed again. Mode changes apply on the next launch.
-* **Local editions** start the `.exe` directly, with an optional working directory and arguments. There are no Steam shortcuts and no game-file edits. The optional remapper (SDL3 → SendInput) applies only while the game's window is in front. Child processes are followed automatically, and you can name an extra executable to track. Held inputs are released on focus loss, disconnect, exit or Stop, and buttons must be pressed again after any interruption.
+### Pair the phone app
 
-Default profile (v3; B changed in v1.7): A = left click, B = right click (one per press), Menu (three lines, SDL Start) = Esc tap, View (two rectangles, SDL Back) = **Take screenshot (VN Library)** (the app action, not a synthetic F12), D-pad = arrow keys (hold), LB/RB = wheel up/down, both sticks = mouse cursor (dead zone 18 %, 1400 px/s; the stick pushed further wins, they never add up). X, Y and Share are unbound. Each stick can be turned off per edition. New editions get these defaults; saved profiles are never changed until you use **Reset controller profile to defaults** (Controller dialog, asks for confirmation; Save keeps the defaults, Cancel discards them). The defaults apply whenever an edition uses VN Library's remapper (standalone editions, Steam editions in VN Library mode); Steam Input mode keeps Steam's layout (the Controller dialog explains how to bind View to Steam's own Screenshot command). View captures only while VN Library screenshots are on for the edition (default for standalone editions).
+The phone app is a Telegram Mini App served by **VN Inbox** (`tools/PhoneInbox`, one Python file, e.g. on Railway). One service can
+hold several people's libraries:
 
-**Key taps (v1.6)**: a "Key (tap)" binding holds the key for 80 ms instead of sending down and up back to back. Engines that poll the keyboard once per frame (GetAsyncKeyState / DirectInput, e.g. Artemis, which Tsui no Sora Remake uses) never saw the instant tap, so Menu → Esc appeared to do nothing while B worked through the game's own controller support. One tap per press, released on focus loss as before. Controller diagnostics show the last button with its Xbox description (Menu: three lines, View: two rectangles, Share: below the Xbox button), what it's bound to, and SDL's name for it. Button names follow the connected controller (A/B/X/Y/Menu on Xbox, ✕/○/□/△ on PlayStation, positional names when unknown); stored ids are positional and never change.
+* **The owner** (the Telegram account in `TELEGRAM_ALLOWED_USER_ID`) connects their PC once with the connection code the service
+  prints (`vnl_inbox.py new-connect-code`): TV Settings › Add from phone › Paste connection code.
+* **A friend**: the owner opens the Mini App › Account (person icon) › **Create invitation** and sends the link. The friend opens it in
+  Telegram and gets an account of their own. Then, in the friend's Mini App › Account › **Make a pairing code**, and on the friend's
+  PC: TV Settings › Add from phone › **Pair with code** (type the 8 characters; add the service address if VN Library asks for it).
+  The code works once, for 10 minutes.
 
-## Controller navigation and returning from a game (v1.14)
-
-* **Navigate with a controller** (Settings → Controller and games, on by default). While a VN Library window is in front: **D-pad or left stick** moves focus between visible controls and covers (hold to repeat after 0.4 s, about 8 moves a second; the stick needs a clear push past 55 % and lets go below 35 %, so drift never moves focus), **A** activates the focused control or plays the focused cover, **B** goes back (closes a menu, dialog, overlay or the screenshot viewer; otherwise returns focus to the selected cover), **X** opens the focused game's menu (Play, Edit, Controller, VNDB, Pin, favorites and status…) beside the cover, **LB / RB** switch to Library / Continue. Moving onto a cover selects it, as the arrow keys do. A white ring with an accent glow marks the focused control and the page scrolls to keep it in view; the ring hides again on mouse or keyboard input, which work exactly as before. Message boxes (launch errors, the Steam Input question) work too: left/right choose a button, A presses it, B cancels. Dialogs: LB / RB change tabs, B cancels.
-* **The controller is only read while VN Library is in front.** When a game (or any other app) comes to the front, VN Library lets go of the controller, so Steam Input keeps Steam editions and a standalone edition's own profile (left stick as mouse, Menu as Esc, …) keeps the game. Every button must be released before VN Library acts on the controller again, so the A that launched a game, or anything pressed in the game, never spills over; the remapper likewise ignores buttons already held when the game window first comes to the front.
-* **Focus stays on the same game** when the shelf re-sorts or re-filters (for example when a launch moves it under Last played), and a standalone game that is already running is brought forward instead of starting a second copy.
-* **Return to launcher when the game closes** (Settings → Controller and games, on by default). After a *confirmed* exit VN Library comes to the front with the same page (Library or Continue), scroll position, selected game and focused control, ready for the next pick. If you were using another app (it was in front for 2 seconds while the game still ran, or you typed or clicked in it after the game closed), VN Library stays behind it and its taskbar button flashes. Off: VN Library doesn't change the foreground (Windows may still show it when the game window closes) but keeps the same selection and focus. A launch that fails (missing executable, Steam unavailable, cancelled UAC) shows the error and returns to the same selection and focus at once.
-* **What counts as the game closing**:
-  * *Standalone editions*: the launched process and every process it starts, including children of a launcher that has already quit, plus the optional Tracked executable (Edit). The exit is confirmed when they have all gone and the game showed a window (or ran for at least 10 seconds). A process that quits within 10 seconds without a window is reported as unconfirmed ("exited after a few seconds without showing a window"): VN Library doesn't bring itself back and doesn't record a launch, because the game may have been handed to a program it can't follow. Set Tracked executable for such titles.
-  * *Steam editions*: the game's processes in its install folder (started after the launch; Steam's own processes never count) and Steam's RunningAppID. The exit is confirmed only when both are gone for 3 seconds, so a Steam or launcher hand-off isn't mistaken for the end. A Steam edition without a recorded install folder falls back to RunningAppID alone. If nothing appears within 3 minutes the launch is treated as never started.
-  * Returning manually (Alt+Tab, the taskbar) always works; VN Library is never hidden or minimized when a game starts.
-
-## VNDB, languages and artwork
-
-* **Find on VNDB** (Kana API): the poster menu, the featured area's ⋯ button, or **Find on VNDB** when an edition isn't linked. The default is the visual novel itself: search, select the work, **Link this visual novel**; it's saved at once. The preview lists the languages available for the work (deduplicated, English and Russian first). Steam editions are found by the release's Steam link first. **Choose a specific release (advanced)** lists releases with platform, languages, date and flags (patch, unofficial, 18+), Windows releases in English or Russian first. An edition linked to one release shows **Link the work itself instead**, which keeps the same visual novel and changes nothing else. Edit → Find on VNDB uses the same dialog.
-* Linking changes only VNDB fields: your title, description, cover, banner, background, framing, language override, launch and controller settings and play history are kept (unless you tick "Use VNDB's title" or "Use the VNDB cover").
-* Cached locally per edition: description (spoilers stripped), original title, cover, release date, languages, screenshot list, source link. Works offline. Refresh (Edit) updates only the cache.
-* Languages (v1.6): the work's VNDB availability ("Available for this work", or "Linked release") shows English and Russian first, then a **+N** button (keyboard-focusable; Enter/Space) that reveals the rest inline; without English or Russian, the first two available languages lead. Your installed edition's languages (Edit → language override), when set, get their own line ("Installed edition"), so the two are never confused. Optional note (e.g. "Russian fan patch") in Edit.
-* **Layout (v1.7)**: the upper area is two real columns. The artwork column (about 60 %) holds the banner or cover with the title, Play, Controller and play time on its left; the details column (about 40 %) is its own opaque surface, so it never covers or darkens the art. A wide banner is scaled to the column's height (Fit keeps the full height; Fill covers the column) and its subject point is placed in the open part of the column beside the title. The subject point is your saved focus (Edit → Artwork: drag or arrow keys; the preview has the artwork column's exact shape and a dashed line where the subject goes), or, while the focus is centred, an automatic estimate from the picture's detail and skin tones. **Reset framing (automatic)** returns to the estimate. In short windows the work languages share the Read more · VNDB line.
-* **Gallery quality (v1.7)**: VNDB tiles show VNDB's small thumbnail (about 256 px wide) at once and then the full screenshot from the screenshot cache, decoded at up to 960 px (never above the source); My screenshots decode the original the same way. Each tile's decoded source is logged ("full 1280x960, decoded 960x720").
-* **Earlier layout (v1.6)**: at normal desktop widths the details column takes about 40 % of the upper area and the title, Play, Controller and play time about 30 %; body text is 16 px. Wide artwork places its focus point in the open middle between the two columns (zooming in by at most 12 %), so the details don't cover the subject. Two screenshot thumbnails show when each is at least 210 px wide; otherwise one larger preview with **View all (N)**.
-* **Portrait fallback (v1.6)**: with no suitable wide artwork, the cover is shown once, sharp and whole at its own proportions, with a soft shadow, centred in the open middle over a clean gradient from its colours. No blurred, enlarged copy of the cover is used (the shelf glow is for wide art only). No artwork: a neutral dark gradient.
-* **Colours (v1.6)**: Settings → Appearance → **Warm sunset (fixed)** or **Follow novel artwork**. The latter takes a restrained palette (accent hue and a light tint for surfaces) from the selected backdrop or cover and applies it to VN Library's window, dialogs, menus, selection states and primary buttons; each colour keeps its luminance, so text contrast matches the warm theme. Warnings, errors, destructive actions and Steam blue keep their colours; no artwork gives a neutral palette. Palettes are extracted once per picture and cross-fade (about 0.4 s); a newer selection always wins. Windows' colours and other apps are untouched. Known limitation: the standard check boxes and radio buttons still use the Windows accent colour, as before.
-* **Featured artwork**: the selected novel fills the upper area. Order: your custom background (Edit → Featured background), a wide banner (at least 1200 px wide and 16:10 or wider), a suitable VNDB screenshot (16:10 or wider, not flagged, near-safe ratings), then the cover at its own shape on a gradient made from its colours, then a neutral dark gradient. The area takes the artwork's proportions when there's room (a 1920×620 banner shows whole), otherwise it's cropped around the focus point; nothing is stretched and there are no blurred letterbox strips. Fit art that's shorter than the area is shown whole with its sides feathered into its own colours.
-* **Framing**: Edit → Artwork shows banner and background crop previews in the featured area's current shape. Drag to reframe (arrow keys also work), **Reset to center**, and **Fit / Fill**. Saved per edition.
-* **Screenshots gallery** (beside the description): a **Screenshots** heading with two tabs, **VNDB** and **My screenshots**, and **View all**. Two equal tiles use the column's full width; every picture keeps its proportions inside its tile (4:3 and 16:9 alike). Click a tile to open the viewer at that picture, View all to open it at the first (← → or the arrows, Esc or click outside to close; the caption names the source). In small windows the tiles get smaller and the heading gives way to the tabs. Hidden when an edition has neither kind.
-  * VNDB: only screenshots VNDB doesn't flag as suggestive/explicit or brutal, safest first (VNDB has no spoiler rating for screenshots, so its own order is kept otherwise). Downloaded in the background into `cache\screenshots`.
-  * My screenshots: your VN Library captures (labelled VN Library) and, for Steam editions, Steam's own screenshots for that AppID (labelled Steam, read only: VN Library never changes Steam's files or settings). Steam's folder is used only when it can be identified reliably (the most recent Steam login, or the only account with screenshots for the game). The folder button opens the edition's capture folder (or Steam's when there are no VN Library captures); the poster menu has **Open screenshot folder** too.
-* **Window transparency**: Settings → Appearance, 0–80 % with live preview. The backdrop and artwork become see-through; text, controls and covers stay opaque. Optional acrylic blur (Windows 11 22H2+). Solid fallback when Windows transparency effects are off.
-
-## Screenshots (VN Library capture)
-
-* **Standalone editions**: press **F12** (Settings → Screenshots: another key, or Disabled) while the game is in front. A controller button can be set to **Take screenshot (VN Library)** under Controller; it's unassigned until you pick one and works independently of the keyboard shortcut.
-* Captures only the game's client area at its own resolution: no title bar, borders, launcher, other windows or desktop. The window is asked to render itself, so windows covering it don't appear; if that comes back empty and the game is in front, its client rectangle is copied from the screen. If both are empty (typically exclusive fullscreen or protected content), you get a clear message instead of a black file.
-* One capture per press: key auto-repeat and held buttons count once. Presses while the game isn't in front are ignored and the key reaches other windows as usual; the key is kept from the game only for a press that captures.
-* Saved as `screenshots\<entry-id>\yyyy-MM-dd_HH-mm-ss-fff.png`, so editions with the same title never mix. A brief note appears over the game (it never takes focus) and the picture shows under My screenshots.
-* **Controller View (v1.7)**: the default binding for View (two rectangles) is Take screenshot; profiles saved before v1.6 may not have it (use Reset to defaults, or set View to Take screenshot under Controller). Presses of View, Menu, Share and the Xbox button during a remapper session are logged with their binding and whether the game was in front. A press that reaches the capture action but is blocked (capture off, game not in front, window not found) shows the reason in the status line (and over the game when capture is off). Successful saves play a short, quiet shutter sound (Settings → Screenshots) and name the trigger (keyboard shortcut or controller) in the status line and log.
-* **Steam editions** use Steam's screenshot key and controller layout by default; their screenshots show under My screenshots. Controller → **VN Library screenshots for this edition** turns on VN Library capture too (the Steam Input or VN Library controller mode is kept). If Steam and VN Library use the same key you may get two screenshots: change Steam's (Steam → Settings → In Game → Screenshot shortcut keys) or VN Library's.
-
-## Library
-
-* **Top bar**: Library (every edition, A–Z), Continue (launched editions, most recent first), Search (Ctrl+F), **Add** (Import from Steam, Add local novel) and Settings. The bar is also the window's title bar (drag to move, double-click to maximize; Windows 11 snap layouts on the maximize button).
-* **Featured area**: title, edition (when it isn't just "Steam"), **Play**, **Controller**, ⋯ (Edit details, Find on VNDB, Change artwork, Technical details), and a plain line such as "2 h 15 min played · Last played 4 hours ago" (hover Last played for the exact date and time). On the right: about 3–4 lines of description with **Read more** (full text in a scrollable panel), languages, the VNDB link or lookup, and screenshots. In smaller windows the excerpt gets shorter before anything shrinks.
-* **Launch history (v1.14)**: Last played (Continue, the Last played sort) is written once the game is evidently running, not when the launch is requested: Steam editions when Steam reports the AppID running (or the game's window appears), standalone editions when the game's window appears or its processes have run for 10 seconds. A Steam request that never starts the game, a missing executable or a process that quits at once leaves the history unchanged.
-* **Play time**: counted from v1.4 for confirmed sessions only: standalone editions from process start to the exit of the game's processes, Steam editions from Steam reporting the AppID running until it stops. Failed launches, sessions under 30 seconds, dry runs and overlapping relaunches aren't counted; one session adds at most 24 hours. Older launches weren't timed, so play time is shown only once something has been measured. If VN Library is closed while a game runs, the time up to then is counted.
-* **Continue Playing banner** (saved toggle next to the shelf heading, and in Settings): a slim strip with the most recently launched edition. Off gives its space back to the artwork and shelf; it also steps aside on its own when the window is too short. Play launches normally; it doesn't load a save.
-* **Shelf**: one row of portrait covers that scrolls sideways (mouse wheel, arrow keys, scroll bar), with the saved poster-size slider. Titles use up to two lines; hover shows the full title. Hover tilts, click selects, double-click plays.
-* **Favorites and reading status** (v1.5): right-click a poster → **Add to favorites** / **Remove from favorites**, and **Not started**, **Reading**, **On hold**, **Completed** or **No status**. A small star marks favorites; the status shows under the title. Statuses are manual and independent of launch history.
-* **Filter** (next to the Library heading): one menu with **Favorites only** and the reading statuses (any ticked status matches). The button shows the active filter, and **Clear** next to it shows everything again. If a filter hides the selected edition, the first one still on the shelf is shown.
-* **Search** matches the display title, the title the edition was added with, your **Also known as** names (Edit), cached VNDB titles (including the original script), edition, AppID and VNDB id, ignoring case, spaces, punctuation and accents. So Wonderful Everyday, Subarashiki Hibi and an alias like SubaHibi all find the same edition, even after renaming it.
-* Right-click any poster for **Play**, **Edit details**, **Controller**, **Find on VNDB**, **Change artwork**, favorites and status, **Open screenshot folder** and **Technical details** (AppID, install folder, executable, VNDB ids). Actions target that exact edition (by ID), even when another poster is selected. The menu key / Shift+F10 opens it beside the focused poster.
-
-**Steam Desktop Layout:** if Steam is running with a Desktop Layout enabled for your pad, Steam also turns the pad into mouse/keyboard input outside Steam games. Disable it while playing standalone editions, or you'll get double input.
-
-If a game runs as administrator, Windows blocks input from a non-elevated VN Library. The app tells you when that happens.
+Titles added on the phone wait on the service until that account's PC syncs; nothing is lost while the PC is off. Executables, saves,
+paths and your own artwork files never leave the PC.
 
 ## Build
 
-```
-dotnet test tests/VNLibrary.Tests
-dotnet publish src/VNLibrary -c Release -r win-x64 --self-contained true -o publish/VNLibrary-win-x64
+Requirements: Windows 10/11 x64, .NET 10 SDK, PowerShell 7 (for the scripts), Python 3.10+ (only for the inbox service and its tests).
+
+```powershell
+dotnet build VNLibrary.slnx -c Debug                     # framework-dependent debug build
+dotnet test tests/VNLibrary.Tests                         # launcher tests
+python -m unittest discover -s tools/PhoneInbox -p "test_*.py"   # inbox service tests
+.\tools\release\Package-VNLibrary.ps1 -Version 1.57.0     # self-contained ZIP + SHA256SUMS.txt in _release\1.57.0
 ```
 
-`tools/VNLibrary.Diag` is a verification harness and isn't shipped. Commands: `scan`, `steam-verify <appid>`, `steam-remap-e2e <appid>`, `remap-e2e --exe <path>`, `probe`, `quit-test --exe <path>`, `gamepads`, `labels [seconds]`. Set `VNLIBRARY_DEBUG_ART_DELAY_MS` to simulate slow artwork loads, `VNLIBRARY_DEBUG_NO_LAUNCH=1` to make Play log and record a launch without starting Steam or the game (no play time is counted), and `VNLIBRARY_DEBUG_WINDOW=left,top,width,height` to open the window there without activating it or its dialogs (for UI checks on a second monitor against a copied library). With that variable set, `WM_APP+0x51` (wParam 1/0 = key down/up, lParam 1 = skip the foreground check) and `WM_APP+0x52` (controller press) posted to the main window drive the screenshot pipeline for verification.
+`Package-VNLibrary.ps1 -UpdateRepo owner/name -PhoneInboxUrl https://…` writes `VNLibrary.defaults.json` into the ZIP, so a friend's copy
+checks your releases for updates and already knows your inbox address when pairing.
 
-Third-party: SDL 3.4.20 (zlib licence, `licenses/SDL3-LICENSE.txt`).
+## Licence and third-party components
+
+No licence has been chosen for this repository yet (see docs/RELEASING.md). Bundled components: **SDL3** (zlib licence,
+`third_party/SDL3/LICENSE.txt`) and the **Microsoft Edge WebView2** SDK (Microsoft's licence; the runtime ships with Windows). The tag
+card illustrations are drawn by `tools/VNLibrary.TagArt` (original). VNDB, Steam, IGDB and SteamGridDB content is shown from their
+services and isn't part of this repository.

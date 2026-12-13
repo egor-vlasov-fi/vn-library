@@ -281,6 +281,26 @@ public partial class MainWindow : IPadHost
             Log.Info($"Debug captions ({name}): {string.Join(" ;; ", list)}");
             return;
         }
+        if (verb == "mem") // v1.57 measurement: bytes held by the image caches and the view models' covers
+        {
+            static long B(System.Windows.Media.ImageSource? i) => i is System.Windows.Media.Imaging.BitmapSource b ? (long)b.PixelWidth * b.PixelHeight * 4 : 0;
+            long covers = 0; int nc = 0;
+            foreach (var e in _shelfVn.Concat(_shelfGames).Concat(_vm.Entries).Distinct()) { var c = e.CoverIfLoaded; if (c is not null) { covers += B(c); nc++; } }
+            long bg; lock (_bgCache) bg = _bgCache.Values.Sum(x => B(x));
+            long dt = _detailsThumbs.Values.Sum(x => B(x)) + _detailsLarge.Values.Sum(x => B(x));
+            long sheet; lock (_sheetThumbs) sheet = _sheetThumbs.Values.Sum(x => B(x));
+            Log.Info($"Debug mem ({name}): covers {nc} = {covers >> 20} MB, bg cache {_bgCache.Count} = {bg >> 20} MB, details pics {dt >> 20} MB, sheet thumbs {sheet >> 20} MB, focus backdrops {Controls.FocusBackdrop.CachedBytes() >> 20} MB, wall faces {_wallRealized.Count}/{_wallItems.Count}, render tier {System.Windows.Media.RenderCapability.Tier >> 16}, mode {(PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource)?.CompositionTarget?.RenderMode}");
+            return;
+        }
+        if (verb == "gc") // v1.57 measurement: what stays after a full collection (retained) versus garbage not collected yet
+        {
+            using var pr = System.Diagnostics.Process.GetCurrentProcess();
+            long before = pr.PrivateMemorySize64;
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            pr.Refresh();
+            Log.Info($"Debug gc ({name}): private {before / 1048576} → {pr.PrivateMemorySize64 / 1048576} MB, working set {pr.WorkingSet64 / 1048576} MB, managed heap {GC.GetTotalMemory(false) / 1048576} MB");
+            return;
+        }
         if (verb == "where") { Log.Info($"Debug where ({name}): focus {PadNavigator.DescribeFocus(this)}"); return; } // v1.45 verification: where focus is now
         if (verb == "demo" && DebugHooks) { _ = ClassifyDemosAsync("debug hook", force: true); return; } // v1.39 verification: check every edition again
 #if DEBUG

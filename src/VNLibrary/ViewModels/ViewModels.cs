@@ -215,6 +215,19 @@ public sealed class EntryViewModel : ObservableObject
         });
     }
 
+    /// <summary>
+    /// v1.57 the selection moved on: the decoded gallery tiles (VNDB and personal, up to 960 px each) are let go. v1.56 kept them for
+    /// every title ever selected (about 4 MB each: +1.3 GB browsing 400 titles). The lists stay; selecting the title again decodes
+    /// them again (from the screenshot cache on disk, never the network for what is cached).
+    /// </summary>
+    public void ReleaseShots()
+    {
+        if (_shotThumbs is not null) foreach (var t in _shotThumbs) t.Thumb = null;
+        _shotsRequested = false;
+        foreach (var t in _personalThumbs) t.Thumb = null;
+        if (_personal.Count > 0) { ++_personalVersion; _personal = []; _personalThumbs = []; Raise(nameof(Personal)); Raise(nameof(HasPersonal)); Raise(nameof(PersonalThumbs)); }
+    }
+
     /// <summary>v1.39 the artwork filter changed: the permitted screenshots are chosen again.</summary>
     public void ResetGallery()
     {
@@ -393,14 +406,31 @@ public sealed class EntryViewModel : ObservableObject
     public bool BannerIsFit => !BannerFromCover && Model.BannerFraming?.Fit == ArtFit.Fit;
 
     private ImageSource? _cover;
-    public ImageSource? Cover { get => _cover; private set { if (Set(ref _cover, value)) Raise(nameof(HasRealCover)); } }
+    /// <summary>
+    /// v1.57 v1.56 decoded every cover AND every banner (1600 px) and rendered two placeholder bitmaps per title (kept for good) up
+    /// front: about 4 GB of private bytes with 400 titles. Now covers decode in the background as before (same size, crop and edge
+    /// trim, so a shown cover looks exactly the same), banners only on demand and placeholders only for titles without a cover.
+    /// </summary>
+    public ImageSource? Cover { get { EnsureArt(cover: true); return _cover; } private set { if (Set(ref _cover, value)) Raise(nameof(HasRealCover)); } }
     /// <summary>v1.48 a cover of the game's own (not the placeholder): TV Details shows it beside the title.</summary>
-    public bool HasRealCover => _cover is not null && !ReferenceEquals(_cover, _coverPlaceholder);
+    public bool HasRealCover { get { EnsureArt(cover: true); return _cover is not null && !ReferenceEquals(_cover, _coverPlaceholder); } }
     private ImageSource? _coverPlaceholder;
     /// <summary>v1.25: the cover is the generated title placeholder (no artwork file yet).</summary>
-    public bool CoverIsPlaceholder => _cover is not null && ReferenceEquals(_cover, _coverPlaceholder);
+    public bool CoverIsPlaceholder { get { EnsureArt(cover: true); return _cover is not null && ReferenceEquals(_cover, _coverPlaceholder); } }
     private ImageSource? _banner;
-    public ImageSource? Banner { get => _banner; private set => Set(ref _banner, value); }
+    /// <summary>v1.57 decoded only when something asks for it (nothing in the current UI does: the featured art has its own path).</summary>
+    public ImageSource? Banner { get { EnsureArt(cover: false); return _banner; } private set => Set(ref _banner, value); }
+    // covers are still decoded for every title in the background (many views read Cover once and expect it to arrive); banners only on demand
+    private bool _coverWanted = true, _bannerWanted;
+    internal ImageSource? CoverIfLoaded => _cover; // v1.57 measurement (never starts a decode)
+
+    /// <summary>v1.57 the first read of <see cref="Cover"/> / <see cref="Banner"/> starts that picture's decode (off the UI thread).</summary>
+    private void EnsureArt(bool cover)
+    {
+        if (cover ? _coverWanted : _bannerWanted) return;
+        if (cover) _coverWanted = true; else _bannerWanted = true;
+        LoadArt();
+    }
     /// <summary>True when the banner is derived from the cover (shown blurred).</summary>
     private bool _bannerFromCover;
     public bool BannerFromCover
@@ -489,31 +519,39 @@ public sealed class EntryViewModel : ObservableObject
 
     private void LoadArt()
     {
+        if (!_coverWanted && !_bannerWanted) return; // v1.57 nothing shown it yet: decoded on first use (EnsureArt)
         var paths = App.Services.Paths;
-        var coverPath = paths.ResolveArt(Model.EffectiveCoverFile);
-        var bannerPath = paths.ResolveArt(Model.BannerFile);
+        var model = Model;
+        var coverPath = paths.ResolveArt(model.EffectiveCoverFile);
+        var bannerPath = _bannerWanted ? paths.ResolveArt(model.BannerFile) : null;
         var title = Title; var edition = Edition;
-        var coverPh = Art.CoverPlaceholder(title, edition);
-        _coverPlaceholder = coverPh;
-        var bannerPh = Art.BannerPlaceholder(title, edition);
+        bool wantCover = _coverWanted, wantBanner = _bannerWanted;
         int version = ++_artVersion;
 
-        // Placeholders appear at once; real artwork decodes off the UI thread.
-        if (Cover is null || coverPath is null) Cover = coverPh;
-        if (Banner is null || (bannerPath is null && coverPath is null)) { Banner = bannerPh; BannerFromCover = false; }
+        // v1.57 a placeholder only where it is shown: a title without a cover file (generated once, then cached), or while the first
+        // decode of a cover is running (no placeholder: the card's own title shows for that moment instead of a rendered bitmap).
+        if (wantCover && coverPath is null) { _coverPlaceholder = Art.CoverPlaceholder(title, edition); Cover = _coverPlaceholder; }
+        if (wantBanner && bannerPath is null && coverPath is null) { Banner = Art.BannerPlaceholder(title, edition); BannerFromCover = false; }
+        if (coverPath is null && bannerPath is null) return;
         var dispatcher = Application.Current?.Dispatcher;
         if (dispatcher is null) return; // shutting down
         Task.Run(() =>
         {
-            var cover = Model.CoverFraming is { } cf && Model.CoverFile is not null ? Art.LoadPosterCrop(coverPath, cf, 600) ?? Art.LoadCover(coverPath, 600) : Art.LoadCover(coverPath, 600); // v1.53 the framed poster
-            var banner = Art.Load(bannerPath, 1600);
+            var cover = coverPath is null ? null
+                : model.CoverFraming is { } cf && model.CoverFile is not null ? Art.LoadPosterCrop(coverPath, cf, 600) ?? Art.LoadCover(coverPath, 600) : Art.LoadCover(coverPath, 600); // v1.53 the framed poster
+            var banner = wantBanner ? Art.Load(bannerPath, 1600) : null;
             dispatcher.BeginInvoke(() =>
             {
                 if (version != _artVersion) return;
-                Cover = cover ?? coverPh;
+                if (wantCover)
+                {
+                    if (cover is null) _coverPlaceholder = Art.CoverPlaceholder(title, edition);
+                    Cover = cover ?? _coverPlaceholder;
+                }
+                if (!wantBanner) return;
                 if (banner is not null) { Banner = banner; BannerFromCover = false; }
                 else if (cover is not null) { Banner = cover; BannerFromCover = true; }
-                else { Banner = bannerPh; BannerFromCover = false; }
+                else { Banner = Art.BannerPlaceholder(title, edition); BannerFromCover = false; }
             });
         });
     }

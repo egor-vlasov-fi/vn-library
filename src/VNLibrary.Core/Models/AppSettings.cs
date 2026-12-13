@@ -96,6 +96,10 @@ public sealed class AppSettings
     /// wallpaper at its own brightness (off; tabs, the clock and captions keep their own compact backings). Preview sidecar only.
     /// </summary>
     public bool TvWallpaperDim { get; set; } = true;
+    /// <summary>v1.57 updates: "Stable" (default: full releases only) or "Preview" (opt-in: prereleases too).</summary>
+    public string UpdateChannel { get; set; } = "Stable";
+    /// <summary>v1.57 the GitHub repository ("owner/name") whose Releases are the update feed; null = VNLibrary.defaults.json's updateRepo.</summary>
+    public string? UpdateRepo { get; set; }
     /// <summary>
     /// v1.39 Settings → Appearance "Hide NSFW artwork": off by default (covers and screenshots VNDB flags are shown like any other
     /// artwork); on, they are hidden everywhere (the pre-v1.39 rule). A saved choice is always kept. Preview sidecar only.

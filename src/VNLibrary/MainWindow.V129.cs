@@ -338,7 +338,19 @@ public partial class MainWindow
                     if (!_tvQueueOpen) return true;
                     if (_vm.PlayNext.Count > 0) return FocusQueue(TvQueueRemembered(), "qposter");
                     return FocusPickButton();
+                case NavCommand.Right when TvQueueViewButton.IsVisible: // v1.57 the View button beside the entry
+                    PadNavigator.SetFocus(TvQueueViewButton); OnTvFocus(TvQueueViewButton); return true;
                 case NavCommand.Left or NavCommand.Right: return true;
+                default: return false;
+            }
+        }
+        if (ReferenceEquals(f, TvQueueViewButton)) // v1.57 Left back to the entry; Up / Down as from the entry
+        {
+            switch (cmd)
+            {
+                case NavCommand.Left: FocusTvQueueEntry(); return true;
+                case NavCommand.Right: return true;
+                case NavCommand.Up or NavCommand.Down: return TvQueueNav(TvQueueEntry, cmd);
                 default: return false;
             }
         }

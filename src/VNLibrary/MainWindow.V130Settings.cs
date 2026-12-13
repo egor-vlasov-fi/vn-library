@@ -324,6 +324,7 @@ public partial class MainWindow
                     Help = () => d.BackupStatus.Text is { Length: > 0 } st ? st : "Choose a backup to preview. Nothing changes until you confirm." },
                 new SetRow { Key = "about", Label = "About", Kind = SetKind.Note, Help = () => d.AboutText.Text, Value = () => d.AboutText.Text },
             ]),
+            new("about", "About & updates", AboutRows), // v1.57 Check for updates (GitHub Releases)
         ];
 
         SetRow Toggle(string key, string label, CheckBox c, Func<string> help, Func<bool>? enabled = null) => new()
