@@ -263,6 +263,42 @@ Executables, paths, saves, screenshots and your own artwork files never leave th
 * Older launchers keep working (they never ask for the new endpoints); a 1.59 launcher against an older service says sharing isn't
   available there. Rollback = redeploy the previous image; the new tables are ignored by it.
 
+## Live activity, usernames, collections on the phone (v1.60)
+
+* **Live activity**: a 1.60 launcher reports the game it is actually running (a confirmed session, never a saved Reading / Playing
+  status) with `PUT /v1/activity {"seq", "playing": {title, shelf, vnId | gameId, steamAppId, year, cover, libId, startedUtc} | null}`:
+  one short-lived record per paired PC (`activity` in `accounts.sqlite3`; the main token is device 0). A lower `seq` than the stored one
+  is ignored (an old request arriving late); a heartbeat every 60 s keeps it fresh and after 150 s without one it counts as stale.
+  Revoking the PC deletes it; an older launcher never reports, so its PC shows nothing (unknown). `GET /app/api/me` adds per device
+  `activity` (playing | idle | stale | unknown) and `playing` (title + poster) for the account owner. A friend's profile has `live`
+  (title, poster, catalog ids) only when that person shares statistics **and** current titles; never a device, path, argument or process.
+  Saved statuses are no longer reported as "now".
+* **Usernames and requests**: `POST /app/api/handle {"handle"}` (3–20 of a–z 0–9 _, unique, case-insensitive; empty = none: nobody can
+  find you by name). `GET /app/api/users/lookup?handle=` (exact match only, 30 per minute) shows the person before
+  `POST /app/api/friends/request {"handle"}`; the recipient answers with `POST /app/api/friends/requests/<id>/accept|decline`, the
+  sender can `…/cancel`. Asking someone who already asked you makes you friends; duplicates and requests to yourself are refused.
+  Friend links keep working. `GET /app/api/friends/preview` is your profile built by the same code as the friend's view.
+* **Launcher Friends panel**: `GET /v1/friends`, `GET /v1/friends/<id>/profile`, `GET /v1/users/lookup`, `POST /v1/friends/request`,
+  `POST /v1/friends/requests/<id>/<action>`, `POST /v1/friends/link` with the PC's token: the same account and rules.
+* **Collections made on the phone**: `POST /app/api/collections/ops {"opId", "colId", "kind": create|update|delete, "shelf", "name",
+  "items", "baseRev"}`; the same `opId` twice is stored once, edits of a collection still waiting are folded into one. The PC applies
+  them at its next sync (`GET /v1/collections/ops`, `POST /v1/collections/ops/<id>/ack {"result": applied|conflict|failed|gone}`) and
+  answers `conflict` when its collection no longer has the revision the phone saw (`rev`, now passed through in the library snapshot);
+  nothing is overwritten. `GET /app/api/collections/ops` lists the phone's edits and their results; `/v1/health` adds `colOps`.
+* **Share selection**: `POST /app/api/shares {"kind": "selection", "items": [{libId} | {title, vnId | gameId, cover}], "days": 1|7|30}`:
+  a one-off ordered snapshot (public catalog fields only) that can expire or be turned off on its own; imports and saves stay with the
+  recipient.
+
+### Deploying the v1.60 version (Railway)
+
+* Additive only: in `accounts.sqlite3` the tables `activity` and `friend_requests`, the columns `accounts.handle` (unique index where
+  set), `accounts.photo_url` and `shares.expires_utc` (`ALTER TABLE … ADD COLUMN`); `collection_ops` in each account's queue file, made
+  on first use. Existing friendships, links, shares, queues and libraries are untouched. No new environment variables.
+* The image must include `webapp/collections.js` (added to `.dockerignore`). The Mini App's CSP now allows `https://t.me` images
+  (Telegram's own profile-photo address, used when the bot can't read a photo).
+* Older launchers keep working (they never call the new endpoints). Rollback = redeploy the previous image; it ignores the new tables
+  and columns.
+
 ## Run it on this PC (local test)
 
 ```powershell

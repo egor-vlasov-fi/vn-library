@@ -17,6 +17,7 @@
     if (!L.lib) fill($('lib-body'), skeletonRows(6));
     try {
       L.lib = await api('library');
+      if (window.VNLCol) await window.VNLCol.loadOps(); // v1.60 phone edits waiting for the PC
       renderLibrary(shelf);
     } catch (e) {
       if (!L.lib) fill($('lib-body'), errorBox(e.message, () => loadLibrary(shelf)));
@@ -35,7 +36,10 @@
       return;
     }
     const items = lib.items.filter((i) => (i.shelf || 'vn') === shelf);
-    const cols = (lib.collections || []).filter((c) => (c.shelf || 'vn') === shelf && c.ids.length);
+    // v1.60 the PC's collections plus phone edits it hasn't applied yet (empty manual collections too: they can be filled here)
+    const XC = window.VNLCol;
+    const cols = XC ? XC.merged(lib, shelf).filter((c) => c.ids.length || !c.smart) : (lib.collections || []).filter((c) => (c.shelf || 'vn') === shelf && c.ids.length);
+    const rerender = () => renderLibrary(shelf);
     if (L.col && !cols.some((c) => c.id === L.col)) L.col = '';
     const inCol = L.col ? new Set((cols.find((c) => c.id === L.col) || { ids: [] }).ids) : null;
     const q = L.filter.trim().toLowerCase();
@@ -45,7 +49,8 @@
     search.addEventListener('input', () => { L.filter = search.value; drawGrid(); });
     const chips = cols.length ? h('div', { class: 'lib-chips', role: 'tablist', 'aria-label': 'Collections' },
       [{ id: '', name: 'All' }, ...cols].map((c) => h('button', {
-        type: 'button', class: 'chip-btn' + (L.col === c.id ? ' on' : ''), 'aria-selected': String(L.col === c.id), text: c.name,
+        type: 'button', class: 'chip-btn' + (L.col === c.id ? ' on' : '') + (c.waiting ? ' waiting' : ''), 'aria-selected': String(L.col === c.id),
+        text: c.waiting === 'delete' ? `${c.name} · deleting` : c.waiting ? `${c.name} · waiting for PC` : c.name,
         onclick: () => { L.col = c.id; renderLibrary(shelf); },
       }))) : null;
     const grid = h('div', { class: 'lib-grid' });
@@ -69,13 +74,22 @@
         if (i.shelf === 'games' && i.gameId && V().gOpenDetails) { V().go('search'); V().gOpenDetails(i.gameId, 'search', { id: i.gameId, title: i.title, cover: i.cover }); }
         else V().openLibDetails(i);
       };
+      if (XC && XC.selecting()) { // v1.60 Share selection: a tap picks the title (in the order picked)
+        const on = XC.picked(i.id);
+        const b = h('button', { type: 'button', class: 'lib-card pick' + (on ? ' on' : ''), 'aria-pressed': String(on), 'aria-label': i.title,
+          onclick: () => { XC.toggle(i); rerender(); } },
+          h('div', { class: 'lib-cover' }, img, h('span', { class: 'lib-check', 'aria-hidden': 'true', text: on ? '✓' : '' })),
+          h('div', { class: 'lib-t', text: i.title }));
+        return b;
+      }
       return h('button', { type: 'button', class: 'lib-card', onclick: open, 'aria-label': i.title },
         h('div', { class: 'lib-cover' }, img, i.favorite ? h('span', { class: 'lib-fav', text: '★', 'aria-label': 'Favourite' }) : null),
         h('div', { class: 'lib-t', text: i.title }), meta ? h('div', { class: 'lib-m', text: meta }) : null);
     }
     const colNow = L.col ? cols.find((c) => c.id === L.col) : null; // v1.59 share the shown collection (a snapshot)
     const shareCol = colNow && window.VNLSocial ? h('button', { type: 'button', class: 'btn quiet small', text: `Share “${colNow.name}”`, onclick: () => window.VNLSocial.shareCollection(colNow) }) : null;
-    fill($('lib-body'), h('div', { class: 'lib-tools' }, search, chips, shareCol), grid,
+    const colTools = XC ? h('div', { class: 'col-tools' }, XC.tools(shelf, lib, colNow, rerender)) : null;
+    fill($('lib-body'), ...(XC ? XC.notices(shelf, lib) : []), h('div', { class: 'lib-tools' }, search, chips, colTools, (XC && XC.selecting()) ? null : shareCol), XC ? XC.selectionBar(shelf, rerender) : null, grid,
       h('p', { class: 'foot', text: 'Titles, statuses and play time as VN Library on your PC shared them. Files, paths and saves stay on the PC.' }));
     drawGrid();
     void shown;
@@ -89,9 +103,21 @@
       L.me = await api('me');
       if (L.me.owner) { try { L.admin = await api('invites'); } catch (_) { L.admin = null; } }
       renderAccount();
+      watchActivity();
     } catch (e) {
       fill($('acct-body'), errorBox(e.message, loadAccount));
     }
+  }
+
+  // v1.60 while Account is on screen, Your PCs follows what each PC is running (every 30 s; redrawn only when that changed)
+  const actSig = (me) => JSON.stringify([(me.devices || []).map((d) => [d.id, d.activity, d.playing && d.playing.title]), me.mainPc && [me.mainPc.activity, me.mainPc.playing && me.mainPc.playing.title]]);
+  function watchActivity() {
+    if (L.actTimer) return;
+    L.actTimer = setInterval(async () => {
+      const body = V().$('acct-body');
+      if (!body || !body.offsetParent || document.hidden || L.pairing || !L.me) return;
+      try { const me = await V().api('me'); if (actSig(me) !== actSig(L.me)) { L.me = me; renderAccount(); } } catch (_) { }
+    }, 30000);
   }
 
   function copy(text, what) {
@@ -232,13 +258,23 @@
     }
     drawPair();
     // v1.58 paired: the PCs and their last sync first, a smaller "Add another PC"; not paired: connecting a PC is the main action
-    const pcRows = devs.map((d) => h('div', { class: 'row pc-row' },
+    // v1.60 the game the launcher on that PC is tracking as running right now (poster + title); nothing when idle, stale or unknown
+    const nowCard = (d) => {
+      const p = d && d.playing;
+      if (!p) return null;
+      return h('button', { type: 'button', class: 'pc-now', 'aria-label': `Running now: ${p.title}`, onclick: () => { if (window.VNLSocial && window.VNLSocial.openTitle) window.VNLSocial.openTitle(p, () => window.VNLSocial.close()); } },
+        p.cover ? h('img', { class: 'pc-now-cover', src: p.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: 'pc-now-cover ph', 'aria-hidden': 'true', text: (p.title || '?').slice(0, 1) }),
+        h('div', { class: 'pc-now-txt' }, h('div', { class: 'pc-now-k', text: p.shelf === 'games' ? 'Playing now' : 'Reading now' }), h('div', { class: 'pc-now-t', text: p.title })));
+    };
+    const pcRows = devs.map((d) => h('div', { class: 'pc-item' }, h('div', { class: 'row pc-row' },
       h('div', { class: 'pc-dot ok', 'aria-hidden': 'true' }),
       h('div', { class: 'txt' }, h('div', { class: 't', text: d.device || 'PC' }),
         h('div', { class: 'm', text: `Paired${d.lastUsedUtc ? ` · last sync ${ago(d.lastUsedUtc)}` : ` ${ago(d.createdUtc)} · not synced yet`}` })),
-      h('button', { type: 'button', class: 'btn quiet small', text: 'Remove', onclick: () => confirmThen(`Remove “${d.device}”? That PC stops syncing until it is paired again.`, async () => { await V().api(`devices/${d.id}/revoke`, { method: 'POST', body: {} }); loadAccount(); }) })));
-    if (me.librarySynced && !devs.length) pcRows.push(h('div', { class: 'row pc-row' }, h('div', { class: 'pc-dot ok', 'aria-hidden': 'true' }),
-      h('div', { class: 'txt' }, h('div', { class: 't', text: 'Main PC' }), h('div', { class: 'm', text: `Connected with the service code · last shared ${ago(me.libraryReceivedUtc)}` }))));
+      h('button', { type: 'button', class: 'btn quiet small', text: 'Remove', onclick: () => confirmThen(`Remove “${d.device}”? That PC stops syncing until it is paired again.`, async () => { await V().api(`devices/${d.id}/revoke`, { method: 'POST', body: {} }); loadAccount(); }) })),
+      nowCard(d)));
+    if (me.librarySynced && (!devs.length || (me.mainPc && me.mainPc.activity !== 'unknown'))) pcRows.push(h('div', { class: 'pc-item' }, h('div', { class: 'row pc-row' }, h('div', { class: 'pc-dot ok', 'aria-hidden': 'true' }),
+      h('div', { class: 'txt' }, h('div', { class: 't', text: 'Main PC' }), h('div', { class: 'm', text: `Connected with the service code · last shared ${ago(me.libraryReceivedUtc)}` }))),
+      nowCard(me.mainPc)));
     if (paired) {
       kids.push(section('Your PCs', h('div', { class: 'list' }, pcRows),
         me.librarySynced ? h('p', { class: 'muted small', text: `Library shared ${ago(me.libraryReceivedUtc)}.` }) : null));

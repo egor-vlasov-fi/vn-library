@@ -174,10 +174,11 @@ class FriendTests(SocialBase):
         p = self.s.call("GET", f"/app/api/friends/{owner_id}/profile", user=FRIEND)[1]
         self.assertEqual(p["stats"]["vn"], {"titles": 2, "finished": 1, "playMinutes": 1290})
         self.assertEqual(p["stats"]["games"], {"titles": 1, "finished": 0, "playMinutes": 600})
-        self.assertNotIn("now", p["stats"]["vn"])  # current titles: a separate permission
+        self.assertNotIn("live", p)  # current titles: a separate permission
         self.s.call("POST", "/app/api/privacy", {"shareStatus": True}, user=ME)
         p = self.s.call("GET", f"/app/api/friends/{owner_id}/profile", user=FRIEND)[1]
-        self.assertEqual((p["stats"]["vn"]["now"], p["stats"]["games"]["now"]), (["Saya no Uta"], ["Hades"]))
+        # v1.60 saved Reading / Playing statuses are never presented as "now": only a launcher's running session (none here)
+        self.assertEqual((p["live"], "now" in p["stats"]["vn"]), ([], False))
         self.assert_no_private({k: v for k, v in p.items() if k != "stats"})
         # privacy is independent from share links: a share still works with stats off, and stats don't open shares
         self.s.call("POST", "/app/api/privacy", {"shareStats": False, "shareStatus": False}, user=ME)

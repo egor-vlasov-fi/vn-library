@@ -194,7 +194,7 @@
   const VIEW = { search: 'v-search', want: 'v-want', queue: 'v-queue', library: 'v-library', account: 'v-account' };
   // v1.57 Library and Account are pages of their own on both shelves (the library shows the selected shelf's titles)
   const SCROLLER = { search: 'search-scroll', want: 'want-scroll', queue: 'queue-scroll', library: 'lib-scroll', account: 'acct-scroll' };
-  const TAB_NAME = { search: 'Search', want: 'Want to read', queue: 'Queue', library: 'Library', account: 'Account' };
+  const TAB_NAME = { search: 'Search', want: 'Want to read', queue: 'Queue', library: 'Library', account: 'Back' }; // v1.60 Details from a friend's profile or Your PCs
   const EXTRA = { library: true, account: true };
 
   function go(tab) {
@@ -222,6 +222,7 @@
   }
 
   function back() {
+    if (window.VNLCol && window.VNLCol.isOpen()) return window.VNLCol.close(); // v1.60 the collection editor / Share selection
     if (window.VNLSocial && window.VNLSocial.isOpen()) return window.VNLSocial.close(); // v1.59 a share, friend or profile page
     if (S.viewer) return closeViewer();
     if (G.detailsId) return gCloseDetails(true); // v1.45
@@ -365,6 +366,7 @@
       $(SCROLLER[o]).scrollTop = S.scrollMemo[o] || 0;
       if (o === 'want' && S.wantStale) loadWant();
       if (o === 'queue') loadQueue();
+      if (o === 'account' && window.VNLSocial) window.VNLSocial.detailsClosed(); // v1.60 back to the friend's profile
     }
     syncBackButton();
   }
@@ -1044,9 +1046,9 @@
   // (an older VN Library on the PC never sees a game). Paths and launch settings stay on the PC: the phone only knows "installed".
   const SHELF_KEY = 'vnl.shelf';
   const G = { tab: 'search', q: '', seq: 0, results: null, states: {}, want: null, queue: null, details: null, detailsId: null, origin: null, dseq: 0, memo: {}, waiting: 0, busy: 0 };
-  const GVIEW = { search: 'g-search', want: 'g-want', queue: 'g-queue' };
-  const GSCROLL = { search: 'g-search-scroll', want: 'g-want-scroll', queue: 'g-queue-scroll' };
-  const GNAME = { search: 'Search', want: 'Want to play', queue: 'Queue' };
+  const GVIEW = { search: 'g-search', want: 'g-want', queue: 'g-queue', account: 'v-account' }; // v1.60 account: a friend's or a PC's running game
+  const GSCROLL = { search: 'g-search-scroll', want: 'g-want-scroll', queue: 'g-queue-scroll', account: 'acct-scroll' };
+  const GNAME = { search: 'Search', want: 'Want to play', queue: 'Queue', account: 'Back' };
   S.shelf = 'vn';
 
   function gRemember(id, st) { if (id && st && st.status) G.states[id] = { status: st.status, installed: !!st.installed, op: st.op || null, note: st.note || null, library: st.library || null }; }
@@ -1265,6 +1267,7 @@
       if (G.origin === 'search') gRenderStates();
       if (G.origin === 'want') gLoadWant();
       if (G.origin === 'queue') gLoadQueue();
+      if (G.origin === 'account' && window.VNLSocial) window.VNLSocial.detailsClosed(); // v1.60 back to the friend's profile
     }
     syncBackButton();
   }
@@ -1455,6 +1458,7 @@
     window.VNL = { h, fill, api, toast, haptic, tap, openLink, ago, $, IC, tg, skeletonRows, errorBox, openDetails, gOpenDetails, go, openLibDetails };
     if (!(await acceptInvite())) return;
     setTimeout(() => { try { if (window.VNLSocial) window.VNLSocial.boot(); } catch (_) { } }, 0); // v1.59 a share / friend link (social.js loads after this file)
+    setTimeout(() => { try { if (window.VNLCol) window.VNLCol.boot(); } catch (_) { } }, 0); // v1.60 resend collection edits saved offline
     $('acct-open').addEventListener('click', () => { tap(); go('account'); });
     $('search-form').addEventListener('submit', (e) => { e.preventDefault(); runSearch($('q').value); $('q').blur(); });
     $('q').addEventListener('input', onQueryInput);
