@@ -136,6 +136,7 @@ public static class PhoneInbox
                 await ShareWantAsync(api, force: true);
                 await ShareLibraryAsync(api, force: false); // v1.57
                 await ImportCollectionsAsync(api); // v1.59 collections imported on the phone from someone's share
+                await ApplyCollectionOpsAsync(api); // v1.60 collections made or edited on the phone
             }
             return r;
         }
@@ -278,6 +279,34 @@ public static class PhoneInbox
 
     /// <summary>v1.59 makes a collection on this PC for each one imported on the phone (once: the service is told when it's done).</summary>
     public static Func<JsonObject, string?>? CollectionImporter { get; set; }
+
+    /// <summary>v1.60 applies one collection edit from the phone on the UI thread: (result, note), or null when it belongs to the other
+    /// shelf (applied when that shelf is open; it waits on the service).</summary>
+    public static Func<JsonObject, (string Result, string Note)?>? CollectionOpApplier { get; set; }
+
+    private static async Task ApplyCollectionOpsAsync(IInboxApi api)
+    {
+        if (CollectionOpApplier is not { } apply) return;
+        try
+        {
+            if (await api.CollectionOpsAsync(CancellationToken.None) is not { Count: > 0 } ops) return;
+            foreach (var op in ops)
+            {
+                if (op["id"]?.GetValue<long>() is not long id) continue;
+                (string Result, string Note)? r;
+                try { r = await System.Windows.Application.Current.Dispatcher.InvokeAsync(() => apply(op)); }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException) { r = ("failed", ex.Message); }
+                if (r is null) continue;
+                await api.AckCollectionOpAsync(id, r.Value.Result, r.Value.Note, CancellationToken.None);
+                Log.Info($"Add from phone: collection edit {id} ({(string?)op["kind"]}) → {r.Value.Result}{(r.Value.Note.Length > 0 ? $" ({r.Value.Note})" : "")}");
+            }
+            _librarySignature = null; // the phone sees the result at once (with the new revisions)
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            Log.Warn($"Add from phone: collection edits not read ({ex.Message}); next sync tries again");
+        }
+    }
 
     private static async Task ImportCollectionsAsync(IInboxApi api)
     {

@@ -226,6 +226,16 @@ public interface IInboxApi
 
     /// <summary>v1.59 the collection was made (or skipped, with the reason) on this PC.</summary>
     Task AckCollectionImportAsync(long id, string result, CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>v1.60 the game this PC's launcher tracks as running (or null: none), with a sequence number that only grows; false
+    /// when the service is older (no live activity: friends and the phone then show it as unknown).</summary>
+    Task<bool> PutActivityAsync(long seq, JsonObject? playing, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>v1.60 collections made or edited on the phone, oldest first (null: older service).</summary>
+    Task<List<JsonObject>?> CollectionOpsAsync(CancellationToken ct) => Task.FromResult<List<JsonObject>?>(null);
+
+    /// <summary>v1.60 the edit was applied, or not ("conflict": changed on this PC too; "failed"; "gone": the collection is gone).</summary>
+    Task AckCollectionOpAsync(long id, string result, string note, CancellationToken ct) => Task.CompletedTask;
 }
 
 /// <summary>
@@ -311,6 +321,15 @@ public sealed class InboxHttpApi : IInboxApi, IDisposable
 
     public IReadOnlyList<string> MissingCovers { get; private set; } = [];
 
+    public async Task<bool> PutActivityAsync(long seq, JsonObject? playing, CancellationToken ct)
+    {
+        var body = new JsonObject { ["seq"] = seq, ["playing"] = playing?.DeepClone() };
+        using var r = await _http.PutAsync("v1/activity", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotImplemented) return false; // before 1.60
+        Ensure(r);
+        return true;
+    }
+
     public async Task<int> PutCoversAsync(IReadOnlyList<(string Hash, byte[] Data)> covers, CancellationToken ct)
     {
         var arr = new JsonArray(covers.Select(c => (JsonNode)new JsonObject { ["hash"] = c.Hash, ["data"] = Convert.ToBase64String(c.Data) }).ToArray());
@@ -354,7 +373,44 @@ public sealed class InboxHttpApi : IInboxApi, IDisposable
         using var r = await _http.GetAsync("v1/health", ct);
         Ensure(r);
         var n = JsonNode.Parse(await r.Content.ReadAsStringAsync(ct));
-        return (n?["open"]?.GetValue<int>() ?? 0, n?["changes"]?.GetValue<int>() ?? 0);
+        // v1.60 collection edits from the phone count as changes (they bring a sync); a service before 1.60 has none
+        return (n?["open"]?.GetValue<int>() ?? 0, (n?["changes"]?.GetValue<int>() ?? 0) + (n?["colOps"]?.GetValue<int>() ?? 0));
+    }
+
+    public async Task<List<JsonObject>?> CollectionOpsAsync(CancellationToken ct)
+    {
+        using var r = await _http.GetAsync("v1/collections/ops", ct);
+        if (r.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed) return null; // before 1.60
+        Ensure(r);
+        return (JsonNode.Parse(await r.Content.ReadAsStringAsync(ct))?["ops"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+    }
+
+    public async Task AckCollectionOpAsync(long id, string result, string note, CancellationToken ct)
+    {
+        using var r = await _http.PostAsync($"v1/collections/ops/{id}/ack", new StringContent(new JsonObject { ["result"] = result, ["note"] = note }.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        if (r.StatusCode != System.Net.HttpStatusCode.NotFound) Ensure(r); // 404: already acknowledged (a retry)
+    }
+
+    /// <summary>v1.60 a JSON call for the Friends panel: (HTTP status, the answer object or null). Never throws for an HTTP error
+    /// status (the caller shows the service's own "error" text); network failures still throw.</summary>
+    public async Task<(int Status, JsonObject? Body)> SendJsonAsync(HttpMethod method, string path, JsonObject? body, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(method, path.TrimStart('/'));
+        if (body is not null || method == HttpMethod.Post) req.Content = new StringContent((body ?? new JsonObject()).ToJsonString(), Encoding.UTF8, "application/json");
+        using var r = await _http.SendAsync(req, ct);
+        var text = await r.Content.ReadAsStringAsync(ct);
+        JsonObject? obj = null;
+        try { obj = JsonNode.Parse(text) as JsonObject; } catch (System.Text.Json.JsonException) { }
+        return ((int)r.StatusCode, obj);
+    }
+
+    /// <summary>v1.60 a small picture from the service (a friend's photo at /app/avatar/…), or null.</summary>
+    public async Task<byte[]?> GetBytesAsync(string path, int maxBytes, CancellationToken ct)
+    {
+        using var r = await _http.GetAsync(path.TrimStart('/'), HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!r.IsSuccessStatusCode || r.Content.Headers.ContentLength > maxBytes) return null;
+        var b = await r.Content.ReadAsByteArrayAsync(ct);
+        return b.Length <= maxBytes ? b : null;
     }
 
     private static void Ensure(HttpResponseMessage r)

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -36,6 +36,10 @@ public partial class MainWindow
     private TextBlock? _mTitle, _mSub, _mTime, _mStatus;
     private StackPanel? _mBar;
     private Button? _mPlay, _mBack10, _mFwd10, _mFull, _mSteam, _mClose, _mTimeline;
+    private Button? _mVolDown, _mVolUp, _mMute; // v1.60
+    private DispatcherTimer? _mIdle;             // v1.60 hides the pointer over the launcher's part of the player while it plays
+    private Border? _mActionArea;                // v1.60 the reader's / page's action surface
+    private bool _mPointerHidden;
     private Border? _mTrack, _mFill;
     private WebView2? _mView;
     private ScrollViewer? _mNewsScroll;
@@ -53,7 +57,10 @@ public partial class MainWindow
 
     // ---------- Trailer & news (the sheet) ----------
 
-    private void OpenStoreSheet(EntryViewModel vm, FrameworkElement anchor, string? focusKey = null)
+    private void OpenStoreSheet(EntryViewModel vm, FrameworkElement anchor, string? focusKey = null) => OpenStoreHub(vm, anchor, focusKey); // v1.60 a page
+
+    /// <summary>v1.59's sheet (kept for reference; v1.60 opens <see cref="OpenStoreHub"/>).</summary>
+    private void OpenStoreSheetV159(EntryViewModel vm, FrameworkElement anchor, string? focusKey = null)
     {
         if (vm.Store is not { } s) return;
         int page = s.BaseAppId ?? s.AppId;
@@ -146,7 +153,12 @@ public partial class MainWindow
         _mSteam = MediaButton("Watch on Steam", "msteam", MediaOpenOnSteam);
         _mClose = MediaButton("Close", "mclose", () => CloseMedia("Close button"));
         AutomationProperties.SetName(_mBack10, "Back 10 seconds"); AutomationProperties.SetName(_mFwd10, "Ahead 10 seconds");
-        _mBar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Children = { _mPlay, _mBack10, _mFwd10, _mFull, _mSteam, _mClose } };
+        // v1.60 the player's own volume and mute (kept in VN Library's settings; Windows volume is never touched)
+        _mVolDown = MediaButton("Vol −", "mvoldown", () => PlayerVolume(-0.1, "button"));
+        _mVolUp = MediaButton("Vol +", "mvolup", () => PlayerVolume(0.1, "button"));
+        _mMute = MediaButton("Mute", "mmute", () => PlayerMute(!S.Settings.TrailerMuted, "button"));
+        AutomationProperties.SetName(_mVolDown, "Volume down"); AutomationProperties.SetName(_mVolUp, "Volume up");
+        _mBar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Children = { _mPlay, _mBack10, _mFwd10, _mVolDown, _mVolUp, _mMute, _mFull, _mSteam, _mClose } };
         _mStatus = new TextBlock { FontSize = 18, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 1300, TextAlignment = TextAlignment.Center };
         _mStatus.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
         var controls = new StackPanel { Margin = new Thickness(48, 16, 48, 26), Children = { timeRow, _mBar, _mStatus }, LayoutTransform = TvScale };
@@ -155,7 +167,61 @@ public partial class MainWindow
         _media.Children.Add(controls);
         Panel.SetZIndex(_media, 886);
         TvRoot.Children.Add(_media);
+        // v1.60 idle pointer: hidden after 2.5 s without movement while the trailer plays; any movement brings it back
+        _mIdle = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(2500) };
+        _mIdle.Tick += (_, _) => { _mIdle!.Stop(); if (MediaOpen && _mediaKind == "trailer" && !_mPaused && !_mFailed) SetMediaPointer(true, "idle while playing"); };
+        _media.PreviewMouseMove += (_, _) => MediaPointerMoved();
     }
+
+    private Point _mLastMouse = new(double.NaN, double.NaN);
+    private void MediaPointerMoved()
+    {
+        var p = Mouse.GetPosition(_media);
+        if (p == _mLastMouse) return; // WPF repeats MouseMove on layout changes; only a real move counts
+        _mLastMouse = p;
+        if (_mPointerHidden) SetMediaPointer(false, "mouse moved");
+        _mIdle?.Stop(); _mIdle?.Start();
+    }
+
+    private void SetMediaPointer(bool hidden, string why)
+    {
+        if (_media is null || _mPointerHidden == hidden) return;
+        _mPointerHidden = hidden;
+        _media.Cursor = hidden ? Cursors.None : null;
+        Log.Info($"Trailer: pointer {(hidden ? "hidden" : "shown")} ({why})");
+    }
+
+    private void UpdateVolumeUi()
+    {
+        if (_mMute is null) return;
+        int pct = (int)Math.Round(S.Settings.TrailerVolume * 100);
+        _mMute.Content = S.Settings.TrailerMuted ? $"Unmute ({pct}%)" : $"Mute ({pct}%)";
+        AutomationProperties.SetName(_mMute, S.Settings.TrailerMuted ? "Unmute" : "Mute");
+        _mVolDown!.IsEnabled = _mVolUp!.IsEnabled = !_mFailed;
+    }
+
+    /// <summary>v1.60 the player's volume in steps of 10 %, remembered for the next trailer (independent of Windows volume).</summary>
+    private void PlayerVolume(double delta, string how)
+    {
+        S.Settings.TrailerVolume = Math.Round(Math.Clamp(S.Settings.TrailerVolume + delta, 0, 1), 2);
+        if (S.Settings.TrailerMuted && delta > 0) S.Settings.TrailerMuted = false;
+        S.SaveSettings();
+        PlayerScript($"vnl.volume({S.Settings.TrailerVolume.ToString(System.Globalization.CultureInfo.InvariantCulture)}); vnl.mute({(EffectiveMute ? "true" : "false")})");
+        UpdateVolumeUi();
+        Log.Info($"Trailer: volume {S.Settings.TrailerVolume:P0} ({how}){(S.Settings.TrailerMuted ? ", muted" : "")}");
+    }
+
+    private void PlayerMute(bool on, string how)
+    {
+        S.Settings.TrailerMuted = on;
+        S.SaveSettings();
+        PlayerScript($"vnl.mute({(EffectiveMute ? "true" : "false")})");
+        UpdateVolumeUi();
+        Log.Info($"Trailer: {(on ? "muted" : "unmuted")} ({how}), volume {S.Settings.TrailerVolume:P0}");
+    }
+
+    /// <summary>Muted by the user, or always in a test window (tests never make a sound).</summary>
+    private bool EffectiveMute => S.Settings.TrailerMuted || PlayerMuted;
 
     private void ShowMedia(string kind)
     {
@@ -163,15 +229,30 @@ public partial class MainWindow
         _mediaKind = kind;
         _mFailed = false; _mLoggedPlaying = false; _mLoggedReady = false; _mNow = 0; _mDur = 0; _mPaused = true; _mQuality = null;
         bool trailer = kind == "trailer";
-        foreach (var b in new[] { _mPlay!, _mBack10!, _mFwd10!, _mFull! }) { b.Visibility = trailer ? Visibility.Visible : Visibility.Collapsed; b.IsEnabled = trailer; }
+        foreach (var b in new[] { _mPlay!, _mBack10!, _mFwd10!, _mFull!, _mVolDown!, _mVolUp!, _mMute! }) { b.Visibility = trailer ? Visibility.Visible : Visibility.Collapsed; b.IsEnabled = trailer; }
+        UpdateVolumeUi();
+        SetMediaPointer(false, "opened");
         ((FrameworkElement)_mTimeline!.Parent).Visibility = trailer ? Visibility.Visible : Visibility.Collapsed;
-        _mSteam!.Content = trailer ? "Watch on Steam" : "Open in Steam";
-        AutomationProperties.SetName(_mSteam, (string)_mSteam.Content);
+        _mSteam!.Content = trailer ? "Watch on Steam ↗" : "Open in Steam ↗"; // v1.60 the mark: it opens outside VN Library
+        AutomationProperties.SetName(_mSteam, trailer ? "Watch on Steam" : "Open in Steam");
         _mSteam.Style = (Style)FindResource(trailer ? "TvButton" : "TvAccentButton");
         _mStatus!.Text = "";
         _mTime!.Text = "";
         _mFill!.Width = 0;
         SetMediaFullscreen(false, null);
+        // v1.60 the reader's and the page's action area is a surface of its own with a divider; the text scrolls above it
+        if (_mControls is StackPanel cp && cp.Parent is Grid)
+        {
+            bool area = kind is "news" or "hub";
+            var holder = _mControls.Parent as Grid;
+            if (_mActionArea is null)
+            {
+                _mActionArea = new Border { BorderThickness = new Thickness(0, 1.5, 0, 0), BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)), Background = new SolidColorBrush(Color.FromRgb(0x0D, 0x0B, 0x0C)), IsHitTestVisible = false };
+                Grid.SetRow(_mActionArea, 2);
+                holder!.Children.Insert(holder.Children.IndexOf(_mControls), _mActionArea);
+            }
+            _mActionArea.Visibility = area ? Visibility.Visible : Visibility.Collapsed;
+        }
         _media!.Visibility = Visibility.Visible;
         QueueTvHints();
     }
@@ -248,7 +329,8 @@ public partial class MainWindow
                     {
                         int maxH = ActualHeight * VisualTreeHelper.GetDpi(this).DpiScaleY >= 1000 ? 1080 : 720;
                         var poster = t.Thumb is { } th && ImageHosts.Allowed(th) ? JsonSerializer.Serialize(th) : "''";
-                        _ = _mView?.CoreWebView2?.ExecuteScriptAsync($"vnl.poster({poster}); vnl.load({JsonSerializer.Serialize(t.Hls)}, {{maxHeight: {maxH}, muted: {(PlayerMuted ? "true" : "false")}, autoplay: true}})");
+                        var vol = S.Settings.TrailerVolume.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        _ = _mView?.CoreWebView2?.ExecuteScriptAsync($"vnl.poster({poster}); vnl.load({JsonSerializer.Serialize(t.Hls)}, {{maxHeight: {maxH}, muted: {(EffectiveMute ? "true" : "false")}, volume: {vol}, autoplay: true}})");
                     }
                     break;
                 case "ready":
@@ -261,6 +343,8 @@ public partial class MainWindow
                     _mNow = m.GetProperty("time").GetDouble();
                     if (m.GetProperty("dur").GetDouble() is var d && d > 0) _mDur = d;
                     _mPaused = m.GetProperty("paused").GetBoolean();
+                    if (_mPaused || m.GetProperty("ended").GetBoolean()) { _mIdle?.Stop(); SetMediaPointer(false, "paused"); }
+                    else if (!_mPointerHidden && _mIdle is { IsEnabled: false }) _mIdle.Start(); // playing: hide after 2.5 s without movement
                     bool waiting = m.GetProperty("waiting").GetBoolean(), ended = m.GetProperty("ended").GetBoolean();
                     _mPlay!.Content = ended ? "Play again" : _mPaused ? "Play" : "Pause";
                     AutomationProperties.SetName(_mPlay, (string)_mPlay.Content);
@@ -278,6 +362,9 @@ public partial class MainWindow
                     break;
                 case "note":
                     Log.Info($"Trailer: {m.GetProperty("msg").GetString()}");
+                    break;
+                case "pointer": // v1.60 the picture's own idle pointer (fullscreen: the whole screen)
+                    Log.Info($"Trailer: pointer over the picture {(m.GetProperty("hidden").GetBoolean() ? "hidden (idle while playing)" : "shown (mouse moved)")}");
                     break;
                 case "key": // the picture had keyboard focus (a click on it): Esc / Space / F as in the launcher
                     var k = m.GetProperty("key").GetString();
@@ -307,7 +394,8 @@ public partial class MainWindow
             Text = $"{why}\nWatch on Steam opens the trailer on the store page.", Foreground = Brushes.White, FontSize = 26, TextWrapping = TextWrapping.Wrap, MaxWidth = 1000,
             TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, LayoutTransform = TvScale,
         };
-        foreach (var b in new[] { _mPlay!, _mBack10!, _mFwd10!, _mFull! }) b.IsEnabled = false;
+        foreach (var b in new[] { _mPlay!, _mBack10!, _mFwd10!, _mFull!, _mVolDown!, _mVolUp!, _mMute! }) b.IsEnabled = false;
+        SetMediaPointer(false, "can't play");
         _mTimeline!.IsEnabled = false;
         _mStatus!.Text = "";
         _mSteam!.Style = (Style)FindResource("TvAccentButton");
@@ -329,6 +417,7 @@ public partial class MainWindow
 
     private void MediaOpenOnSteam()
     {
+        if (_mediaKind == "hub" && _hubFrom is { } hf && hf.Vm.Store is { } st) { OpenSteamUrl(st.StoreUrl, "store page"); return; } // v1.60
         if (_mediaKind == "news" && _mNews is { } n)
         {
             var url = SteamNewsUrl(n.Url, _mStorePage);
@@ -355,12 +444,20 @@ public partial class MainWindow
     private void CloseMedia(string how)
     {
         if (!MediaOpen) return;
-        string what = _mediaKind == "trailer" ? $"trailer closed at {Clock(_mNow)}; playback stopped" : "news reader closed";
+        string what = _mediaKind == "trailer" ? $"trailer closed at {Clock(_mNow)}; playback stopped" : _mediaKind == "hub" ? "page closed" : "news reader closed";
         DisposePlayer();
+        _mIdle?.Stop(); SetMediaPointer(false, "closed"); // v1.60
+        _hubRows.Clear(); // v1.60 the page's buttons (and its decoded preview) are not kept after it closes
         _mediaHost!.Child = null; _mNewsScroll = null;
         _media!.Visibility = Visibility.Collapsed;
         SetMediaFullscreen(false, null);
         Log.Info($"Trailer & news: {what} ({how})");
+        if (_mediaKind == "hub") // v1.60 the page itself: back to where it was opened
+        {
+            var hub = _hubFrom; _hubFrom = null; _mediaKind = "";
+            Dispatcher.BeginInvoke(() => { if (hub is { } h && h.Anchor.IsVisible) PadNavigator.SetFocus(h.Anchor); else EnsureTvFocus(); QueueTvHints(); }, DispatcherPriority.Loaded);
+            return;
+        }
         if (_mediaFrom is { } from)
         {
             _mediaFrom = null;
@@ -385,7 +482,7 @@ public partial class MainWindow
         var col = new StackPanel { MaxWidth = 1180, Margin = new Thickness(48, 8, 48, 40), HorizontalAlignment = HorizontalAlignment.Center };
         var blocks = SteamNewsText.Blocks(n.Contents);
         TextBlock Text(string t, double size, FontWeight w, Thickness m) { var tb = new TextBlock { Text = t, FontSize = size, FontWeight = w, TextWrapping = TextWrapping.Wrap, Margin = m, Foreground = Brushes.White, LineHeight = size * 1.45 }; return tb; }
-        int images = 0;
+        int images = 0, cards = 0;
         foreach (var b in blocks)
         {
             switch (b.Kind)
@@ -393,6 +490,9 @@ public partial class MainWindow
                 case NewsBlockKind.Heading: col.Children.Add(Text(b.Text, b.Level <= 1 ? 34 : b.Level == 2 ? 29 : 25, FontWeights.SemiBold, new Thickness(0, 22, 0, 10))); break;
                 case NewsBlockKind.Paragraph: col.Children.Add(Text(b.Text, 23, FontWeights.Normal, new Thickness(0, 0, 0, 16))); break;
                 case NewsBlockKind.Bullet: col.Children.Add(Text("•  " + b.Text, 23, FontWeights.Normal, new Thickness(18, 0, 0, 8))); break;
+                case NewsBlockKind.Link when b.Url is { } su && SteamLinkCard(b.Text, su) is { } card: // v1.60
+                    col.Children.Add(card); cards++;
+                    break;
                 case NewsBlockKind.Link:
                     var link = Text(b.Text, 21, FontWeights.SemiBold, new Thickness(0, 0, 0, 8));
                     link.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
@@ -416,7 +516,7 @@ public partial class MainWindow
         _mediaHost!.Child = _mNewsScroll;
         _mediaHost.Background = Brushes.Transparent;
         PadNavigator.SetFocus(_mSteam!);
-        Log.Info($"News: '{n.Title}' opened for '{vm.Title}' ({blocks.Count} block(s), {images} picture(s){(n.Contents is null ? ", no text cached" : "")})");
+        Log.Info($"News: '{n.Title}' opened for '{vm.Title}' ({blocks.Count} block(s), {images} picture(s), {cards} Steam card(s){(n.Contents is null ? ", no text cached" : "")})");
     }
 
     private async Task LoadNewsImage(Image img, string url)
@@ -466,6 +566,8 @@ public partial class MainWindow
             }
         }
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
+        if (_mediaKind == "hub" && cmd is NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right) return HandleHubPad(cmd); // v1.60
+        if (_mediaKind == "news" && cmd is NavCommand.Left or NavCommand.Right && f is Button card && _mNewsScroll is { } ns && ns.IsAncestorOf(card)) { PadNavigator.SetFocus(_mSteam!); return true; }
         switch (cmd)
         {
             case NavCommand.Back: CloseMedia("B"); return true;
@@ -483,12 +585,32 @@ public partial class MainWindow
                 }
                 return true;
             case NavCommand.Up or NavCommand.Down when _mediaKind == "news":
+                // v1.60 Steam title cards in the text are focusable: Up from the actions enters the cards on screen, Down leaves them
+                var cards = NewsCardsOnScreen();
+                int ci = f is Button fb ? cards.IndexOf(fb) : -1;
+                if (ci >= 0 && cmd == NavCommand.Down) { if (ci + 1 < cards.Count) PadNavigator.SetFocus(cards[ci + 1]); else PadNavigator.SetFocus(_mSteam!); return true; }
+                if (ci > 0 && cmd == NavCommand.Up) { PadNavigator.SetFocus(cards[ci - 1]); return true; }
+                if (ci < 0 && cmd == NavCommand.Up && cards.Count > 0) { PadNavigator.SetFocus(cards[^1]); return true; }
                 _mNewsScroll?.ScrollToVerticalOffset(Math.Max(0, _mNewsScroll.VerticalOffset + (cmd == NavCommand.Down ? 1 : -1) * _mNewsScroll.ViewportHeight * 0.6));
                 return true;
             case NavCommand.Up when _mediaKind == "trailer" && _mTimeline!.IsEnabled: PadNavigator.SetFocus(_mTimeline); return true;
             case NavCommand.Down when _mediaKind == "trailer": if (ReferenceEquals(f, _mTimeline)) PadNavigator.SetFocus(_mPlay!.IsEnabled ? _mPlay : _mSteam!); return true;
             default: return true; // nothing underneath reacts while the player or the reader is open
         }
+    }
+
+    /// <summary>v1.60 the reader's Steam cards that are on screen now, top to bottom.</summary>
+    private List<Button> NewsCardsOnScreen()
+    {
+        var list = new List<Button>();
+        if (_mNewsScroll?.Content is not Border { Child: StackPanel col }) return list;
+        foreach (var b in col.Children.OfType<Button>())
+        {
+            if (!b.IsVisible) continue;
+            var top = b.TranslatePoint(new Point(0, 0), _mNewsScroll).Y;
+            if (top >= 0 && top + b.ActualHeight * TvScale.ScaleY <= _mNewsScroll.ViewportHeight + 1) list.Add(b);
+        }
+        return list;
     }
 
     /// <summary>Keyboard in the player / reader: Esc closes, Space plays or pauses, arrows as the controller.</summary>

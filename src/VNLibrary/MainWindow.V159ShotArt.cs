@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -22,6 +22,33 @@ namespace VNLibrary;
 public partial class MainWindow
 {
     private void ViewerArtwork_Click(object sender, RoutedEventArgs e) => _ = OpenShotArtworkActions("button");
+
+    /// <summary>v1.60 Set as game background: the screenshot in the background preview with its framing controls; Apply makes it this
+    /// title's fullscreen background (the one Wallpaper and Minimal show), with its source kept; Cancel / B come back to the same picture.</summary>
+    private void ViewerSetGameBg_Click(object sender, RoutedEventArgs e) => _ = SetShotAsGameBackground("button");
+
+    private async Task SetShotAsGameBackground(string how)
+    {
+        if (ViewerOverlay.Visibility != Visibility.Visible || _viewerWantId is not null || _viewerEntryId == Guid.Empty) return;
+        if (_vm.Entries.FirstOrDefault(x => x.Id == _viewerEntryId) is not { } vm || _viewerItems.ElementAtOrDefault(_viewerIndex) is not { } item) return;
+        var items = _viewerItems.ToList();
+        int index = _viewerIndex;
+        ViewerSetBanner.IsEnabled = false;
+        ViewerLoading.Visibility = Visibility.Visible; ViewerLoading.Text = "Getting the full-size picture…";
+        (string Path, string Source, string? Page)? got;
+        try { got = await ViewerShotFile(item, vm); }
+        finally { ViewerSetBanner.IsEnabled = true; ViewerLoading.Visibility = Visibility.Collapsed; }
+        if (got is not { } g || Art.PixelSize(g.Path) is not { } px)
+        {
+            ViewerLoading.Visibility = Visibility.Visible; ViewerLoading.Text = "Couldn't get the full-size picture. You may be offline.";
+            Log.Warn($"Viewer: Set as game background ({how}) — no full-size file for picture {index + 1}");
+            return;
+        }
+        string label = $"{g.Source} {index + 1} of {items.Count}";
+        Log.Info($"Viewer: Set as game background ({how}) for '{vm.Title}' {label} ({px.Width}×{px.Height})");
+        CloseViewerQuietly();
+        PreviewShotArt(vm, g.Path, g.Source, g.Page, px, label, rotation: false, () => Dispatcher.BeginInvoke(() => ReopenViewer(vm.Id, items, index, "game background"), DispatcherPriority.Loaded));
+    }
 
     /// <summary>The picture behind a viewer item: its full-size file (VNDB through the screenshot cache), where it came from, its page.</summary>
     private async Task<(string Path, string Source, string? Page)?> ViewerShotFile(ViewerItem item, EntryViewModel vm)
