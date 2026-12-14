@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -53,6 +53,9 @@ public static class Backdrop
         }
         finally { if (rgn != 0) DeleteObject(rgn); }
     }
+
+    /// <summary>v1.60.1 the in-game overlay: per-pixel alpha for a plain (non-layered) window, composed by DWM on the GPU.</summary>
+    public static bool EnableClearAlpha(nint hwnd) => SetPerPixelAlpha(hwnd, true);
 
     private const int DWMWA_CAPTION_COLOR = 35, DWMWA_SYSTEMBACKDROP_TYPE = 38;
     private const int DWMSBT_NONE = 1, DWMSBT_TRANSIENTWINDOW = 3;

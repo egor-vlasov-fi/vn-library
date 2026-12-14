@@ -1,4 +1,4 @@
-using VNLibrary.Core.Models;
+﻿using VNLibrary.Core.Models;
 
 namespace VNLibrary.Core.Steam;
 
@@ -9,6 +9,16 @@ namespace VNLibrary.Core.Steam;
 /// </summary>
 public static class SteamImportRules
 {
+    /// <summary>
+    /// v1.60.1 a Steam title newly added to VN Library starts in VN Input mode (VN Library's controller profile; the Steam Input
+    /// conflict warning asks before its first launch). Game Shelf games keep Steam Input, and titles already in the library are never
+    /// passed here, so their saved choice stays. The screenshot shortcut default (F12) lives in the app settings.
+    /// </summary>
+    public static void ApplyNewTitleControllerDefaults(Models.LibraryEntry entry, bool gameShelf)
+    {
+        if (!gameShelf && entry.Source == Models.EntrySource.Steam) entry.SteamControllerMode = Models.SteamControllerMode.VnLibrary;
+    }
+
     public static HashSet<int> SteamAppIds(IEnumerable<LibraryEntry> library) =>
         library.Where(e => e.Source == EntrySource.Steam && e.SteamAppId is int).Select(e => e.SteamAppId!.Value).ToHashSet();
 

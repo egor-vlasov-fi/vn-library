@@ -178,6 +178,7 @@ public partial class MainWindow
 
     private void BuildSkyProfile(ProfileModel m)
     {
+        DropFriendsTab(); // v1.60.1 a rebuild shows My Profile itself
         var card = _profCard!;
         double room = _profRoot?.Parent is FrameworkElement host && host.ActualHeight > 0 ? host.ActualHeight - card.Margin.Top - card.Margin.Bottom : 950;
         _profDense = room < 900;
@@ -226,11 +227,11 @@ public partial class MainWindow
         var edit = ProfTile("edit", editRow, "Edit profile", $"Name, avatar, {FavoriteLabel} and background", () => OpenEditProfileSheet());
         edit.Height = 62; edit.HorizontalAlignment = HorizontalAlignment.Left; edit.HorizontalContentAlignment = HorizontalAlignment.Center; edit.Margin = new Thickness(0, 14, 0, 0);
         edit.SetResourceReference(BackgroundProperty, "T_B3150F11");
-        // v1.60 Friends: the compact panel that slides up from the lower right (the same paired account as the Mini App)
+        // v1.60.1 Friends: a tab inside My Profile (the same paired account as the Mini App)
         var frRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(26, 0, 28, 0) };
         frRow.Children.Add(new TextBlock { Style = (Style)FindResource("Icon"), Text = "\uE716", FontSize = 20, Margin = new Thickness(0, 1, 14, 0), VerticalAlignment = VerticalAlignment.Center });
         frRow.Children.Add(new TextBlock { Text = "Friends", FontSize = 23, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        var friends = ProfTile("friends", frRow, "Friends", "Friends, requests and Add friend (your VN Inbox account)", () => OpenFriendsPanel("My Profile"));
+        var friends = ProfTile("friends", frRow, "Friends", "Friends, requests and Add friend (your VN Inbox account)", () => OpenFriendsTab("Friends tile"));
         friends.Height = 62; friends.HorizontalContentAlignment = HorizontalAlignment.Center; friends.Margin = new Thickness(16, 14, 0, 0);
         friends.SetResourceReference(BackgroundProperty, "T_B3150F11");
         var profActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };

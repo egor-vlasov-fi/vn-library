@@ -2127,6 +2127,9 @@ public partial class MainWindow : Window
         foreach (var entry in imports)
         {
             entry.ImportedTitle ??= entry.Title; // the Steam name stays searchable after a rename
+            // v1.60.1 a new VN Library title starts in VN Input mode (VN Library's controller profile; the Steam Input warning asks
+            // before its first launch). Game Shelf games keep Steam Input. Existing titles keep their saved choice (never touched here).
+            SteamImportRules.ApplyNewTitleControllerDefaults(entry, gameShelf: GamesActive);
             // v1.59 a card without a copy for the same work (Link a copy, or VNDB lists this AppID for it) gets the Steam launch
             if ((_attachTarget is { } t && IsCatalogCard(t) ? t : CatalogCardFor(entry)) is { } card)
             {

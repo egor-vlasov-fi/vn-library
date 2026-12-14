@@ -26,7 +26,9 @@ public static class GameExit
 }
 
 /// <summary>Who owns the foreground window while a game session runs.</summary>
-public enum ForegroundOwner { None, Launcher, Game, Steam, Shell, Other }
+public enum ForegroundOwner { None, Launcher, Game, Steam, Shell, Other,
+    /// <summary>v1.60.1 VN Library's in-game Friends overlay: part of playing the game (the launcher window is not in front).</summary>
+    Overlay }
 
 /// <summary>
 /// Decides whether VN Library may come back to the front when a game closes. If the user switched to another app while the
@@ -47,7 +49,7 @@ public sealed class ReturnWatch
     {
         switch (owner)
         {
-            case ForegroundOwner.Game:
+            case ForegroundOwner.Game or ForegroundOwner.Overlay:
                 _otherSeconds = 0; UserBusyElsewhere = false;
                 break;
             case ForegroundOwner.Launcher:

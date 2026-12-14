@@ -237,8 +237,18 @@ public partial class MainWindow : IPadHost
             Log.Info($"Debug xf ({name}): {string.Join(" < ", parts)}");
             return;
         } // v1.53 latency: a held direction through the real input path
-        if (verb == "friends") { OpenFriendsPanel("debug"); return; } // v1.60 verification: the Friends panel / the in-game overlay
-        if (verb == "overlay") { ToggleOverlay("debug"); return; }
+        if (verb == "friends") { if (!ProfileOpen) OpenProfile(null, "debug", "friends"); OpenFriendsTab("debug"); return; } // v1.60.1 verification: My Profile › Friends
+        if (verb == "overlay") { ToggleOverlay("debug"); return; } // the in-game overlay (same checks as the shortcuts)
+        if (verb == "overlayshot" && _overlay is { } osh) { DebugCapture.Capture(osh, name); return; } // v1.60.1 verification: the overlay's own render
+        if (verb == "ctlpage" && _vm.Entries.FirstOrDefault(e => e.Title.StartsWith(name, StringComparison.OrdinalIgnoreCase)) is { } cv) { OpenTvController(cv, null); return; } // v1.60.1 verification
+        if (verb == "ctlinfo" && _tvCtl is { } ci) { Log.Info($"Debug controller page: {ci.DescribeView(PadNavigator.FocusOf(this) as FrameworkElement)}"); return; }
+        if (verb == "friendsink") { Log.Info($"Debug friends ink: {FriendsInk()}"); return; }
+        if (verb == "overlaylayout") { Log.Info($"Debug overlay layout: {(_overlay is { } ol ? ol.DescribeLayout() : "closed")}"); return; } // v1.60.2 area / dim / card / place
+        if (verb == "overlaydrag" && _overlay is { } odr) { var n = name.Split(','); Log.Info($"Debug overlay drag: {(n.Length >= 4 ? odr.DebugDrag(int.Parse(n[0]), int.Parse(n[1]), int.Parse(n[2]), int.Parse(n[3])) : "needs x,y,dx,dy")}"); return; } // v1.60.2
+        if (verb == "overlayclick" && _overlay is { } ocl) { var n = name.Split(','); Log.Info($"Debug overlay click: {(n.Length >= 2 ? ocl.DebugClick(int.Parse(n[0]), int.Parse(n[1])) : "needs x,y")}"); return; } // v1.60.2
+        if (verb == "overlayfocus") { Log.Info($"Debug overlay focus: {(_overlay is { } of ? of.DescribeFocusBounds() : "closed")}"); return; } // v1.60.2 is the whole ring inside the viewport
+        if (verb == "zorder") { Log.Info($"Debug z-order: {ZOrderReport()}"); return; }
+        if (verb == "overlayinfo") { Log.Info($"Debug overlay: {(_overlay is { } o ? $"open, focus {o.DescribeFocus()}, {WindowActivation.DescribeWindow(o.Handle)}" : "closed")}; launcher {WindowActivation.DescribeWindow(MainHandle)}; foreground {WindowActivation.Describe(Core.Native.Win32.GetForegroundWindow())}; friends tab {(FriendsTabOpen ? _profFriends!.DescribeFocus() : "closed")}"); return; }
         if (verb == "play" && DebugHooks && _vm.Entries.FirstOrDefault(e => e.Title.StartsWith(name, StringComparison.OrdinalIgnoreCase)) is { } pv) { Launch(pv, "debug hook"); return; } // v1.60 verification
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
         if (verb == "dd" && DebugHooks) { _ = DebugOpenDiscoverDetails(name); return; } // v1.39 verification: Discover Details of one VNDB work
@@ -779,6 +789,8 @@ public partial class MainWindow : IPadHost
         public bool Tracked { get; set; }
         /// <summary>Tick count when the game's processes were first seen gone (null while it runs).</summary>
         public uint? GoneTick { get; set; }
+        /// <summary>v1.60.1: the page and focus were already restored when the game was seen gone with the launcher in front.</summary>
+        public bool Resumed { get; set; }
     }
 
     private ReturnContext? _awaiting;
@@ -826,6 +838,7 @@ public partial class MainWindow : IPadHost
         bool alive = session is not null ? !session.HasEnded && session.Tracker.TrackedPids.Count > 0
             : ctx.SteamAppId is int app && SteamLauncher.GetRunningAppId() == app;
         SampleFocus("watch"); // v1.38: judge focus and stacking, act, log changes
+        WatchOverlay(); // v1.60.1
         // v1.38: a game whose window has closed is no longer "running" for the return decision, even while its processes take
         // a few more seconds to go: the window that comes to the front then was put there by the game closing, not chosen by
         // the user, and the launcher wasn't "used during the game".
@@ -873,11 +886,13 @@ public partial class MainWindow : IPadHost
         var action = ReturnPolicy.Decide(S.Settings.ReturnToLauncherOnExit, kind, ctx.Watch.UserBusyElsewhere, owner, typedElsewhere);
         Log.Info($"Return: decision {action} (setting {(S.Settings.ReturnToLauncherOnExit ? "on" : "off")}, front {owner}, busy elsewhere during the game {ctx.Watch.UserBusyElsewhere}, keyboard/mouse input since the game closed {typedElsewhere})");
         bool userMoved = _vm.Page != ctx.Page || _vm.Selected?.Id != ctx.SelectedId;
-        if (ctx.Watch.LauncherUsedDuringGame && userMoved)
+        if (ctx.Resumed)
+            Log.Info("Return: page and focus were restored when the game was seen gone; the controller has been working since (not restored again)");
+        else if (ctx.Watch.LauncherUsedDuringGame && userMoved)
             Log.Info("Return: VN Library was used while the game ran and the page or selection changed; keeping the current view");
         else
             RestoreContext(ctx);
-        _pad.Disarm();
+        if (!ctx.Resumed) _pad.Disarm();
         switch (action)
         {
             case ReturnAction.Activate:

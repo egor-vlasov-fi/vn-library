@@ -187,13 +187,43 @@ public class V138FocusTests
     }
 
     [Fact]
-    public void Presses_stay_held_from_the_game_closing_until_the_return_and_never_longer_than_the_limit()
+    public void Once_the_game_is_gone_the_launcher_resumes_at_once_without_waiting_for_the_session_end()
     {
-        // The app drops the arbiter when the session ends (the return restores focus); until then, also with the processes
-        // already gone, presses are held.
+        // v1.60.1 (real Steam sessions: RunningAppID stayed set 3-6 s after the processes were gone, and presses were dropped while
+        // "Game closed" was already shown). Processes still exiting hold; processes gone resume once, then accept.
         var a = Playing();
-        Assert.Equal(LauncherInput.HoldClosing, a.Decide(S(11, ForegroundOwner.Launcher, alive: false)).Input);
-        Assert.Equal(LauncherInput.Accept, a.Decide(S(11 + FocusArbiter.CloseHold.TotalSeconds + 0.1, ForegroundOwner.Launcher, alive: false)).Input);
+        Assert.Equal(LauncherInput.HoldClosing, a.Decide(S(11, ForegroundOwner.Launcher)).Input);
+        var d = a.Decide(S(11.5, ForegroundOwner.Launcher, alive: false));
+        Assert.Equal(LauncherInput.Accept, d.Input);
+        Assert.Equal(FocusAction.ResumeLauncher, d.Action);
+        d = a.Decide(S(11.75, ForegroundOwner.Launcher, alive: false));
+        Assert.Equal(LauncherInput.Accept, d.Input);
+        Assert.Equal(FocusAction.None, d.Action);
+    }
+
+    [Fact]
+    public void The_game_closing_behind_another_app_resumes_only_when_the_launcher_is_in_front()
+    {
+        var a = Playing();
+        var d = a.Decide(S(11, ForegroundOwner.Other, alive: false));
+        Assert.Equal(FocusAction.None, d.Action); // never takes the foreground from the app the user chose
+        Assert.Equal(FocusAction.ResumeLauncher, a.Decide(S(14, ForegroundOwner.Launcher, alive: false)).Action);
+    }
+
+    [Fact]
+    public void The_in_game_overlay_in_front_never_rearranges_the_game_or_holds_its_input()
+    {
+        var a = Playing();
+        for (int i = 0; i < 6; i++)
+        {
+            var d = a.Decide(S(11 + i, ForegroundOwner.Overlay, shown: true, covers: true, topmost: true));
+            Assert.Equal(LauncherInput.Accept, d.Input);
+            Assert.Equal(FocusAction.None, d.Action);
+        }
+        var w = new ReturnWatch();
+        for (int i = 0; i < 20; i++) w.Tick(ForegroundOwner.Overlay, gameAlive: true, 0.25);
+        Assert.False(w.UserBusyElsewhere);
+        Assert.False(w.LauncherUsedDuringGame);
     }
 
     [Fact]

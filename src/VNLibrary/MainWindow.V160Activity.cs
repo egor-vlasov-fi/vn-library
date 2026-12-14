@@ -1,4 +1,4 @@
-using System.Text.Json.Nodes;
+﻿using System.Text.Json.Nodes;
 using VNLibrary.Core;
 using VNLibrary.Core.Inbox;
 using VNLibrary.Services;
@@ -48,6 +48,6 @@ public partial class MainWindow
         if (_activity?.Current is { } cur && (string?)cur["libId"] == id.ToString("N")) Log.Info($"Activity: running game ended ({why})");
         _ = _activity?.Ended(id);
         UpdateOverlayKey("game ended");
-        if (_activity?.Current is null && _friendsPanel is { IsOverlay: true } ov) ov.Dismiss("the game ended");
+        if (_activity?.Current is null) CloseOverlayForExit("the game ended"); // v1.60.1 no focus hand-back: the return path decides
     }
 }

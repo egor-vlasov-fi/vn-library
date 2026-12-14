@@ -85,6 +85,29 @@ public static class WindowActivation
         return SetForegroundWindow(h);
     }
 
+    /// <summary>v1.60.1 the in-game Friends overlay's window while it is open (0 otherwise): it counts as part of playing the game,
+    /// never as the launcher being in front.</summary>
+    public static nint OverlayWindow { get; set; }
+
+    /// <summary>
+    /// v1.60.1 gives the in-game overlay keyboard focus over the game. Only the overlay's own window is activated: the main launcher
+    /// window is never restored, activated or raised. Returns whether the overlay is now the foreground window.
+    /// </summary>
+    public static bool ActivateOverlay(nint h)
+    {
+        if (ActivationGuard.Enabled && ForegroundDebug.Override is not null) { ForegroundDebug.Override = () => h; Log.Info("Activation guard: foreground stand-in moved to the overlay (test launch)"); return true; }
+        if (ActivationGuard.Enabled) { Log.Info("Activation guard: activating the overlay was skipped (test launch)"); return false; }
+        if (SetForegroundWindow(h) && Win32.GetForegroundWindowRaw() == h) return true;
+        // a controller shortcut has no keyboard event behind it: join the game's input queue for the call (standard approach)
+        var fg = Win32.GetForegroundWindowRaw();
+        uint fgThread = fg == 0 ? 0 : Win32.GetWindowThreadProcessId(fg, out _);
+        uint me = GetCurrentThreadId();
+        bool attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
+        try { SetForegroundWindow(h); }
+        finally { if (attached) AttachThreadInput(me, fgThread, false); }
+        return Win32.GetForegroundWindowRaw() == h;
+    }
+
     public static nint RootOf(nint h) => GetAncestor(h, 2 /* GA_ROOT */) is var r && r != 0 ? r : h;
 
     /// <summary>v1.38 diagnostics: a window with its place and the styles that decide stacking.</summary>
@@ -110,7 +133,7 @@ public static class WindowActivation
         var fg = Win32.GetForegroundWindow();
         if (fg == 0) return ForegroundOwner.None;
         Win32.GetWindowThreadProcessId(fg, out var pid);
-        if (pid == OwnPid) return ForegroundOwner.Launcher;
+        if (pid == OwnPid) return OverlayWindow != 0 && (fg == OverlayWindow || GetAncestor(fg, 2) == OverlayWindow) ? ForegroundOwner.Overlay : ForegroundOwner.Launcher;
         if (gamePids is not null && gamePids.Contains(pid)) return ForegroundOwner.Game;
         var root = GetAncestor(fg, 2 /* GA_ROOT */);
         var cls = ClassName(root == 0 ? fg : root);
