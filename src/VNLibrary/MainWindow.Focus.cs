@@ -174,6 +174,9 @@ public partial class MainWindow
                 _vm.SetStatus($"\"{title}\" is still running, but its window couldn't be moved. VN Library stays above it while you use VN Library.");
                 _focusState = "";
                 break;
+            case FocusAction.ResumeLauncher:
+                ResumeAfterGame(d.Why);
+                break;
             case FocusAction.PutGameBehindForeground:
                 if (!S.Settings.KeepGameWindowsInOrder) { LogOnce("Focus: the game's window is always-on-top over another app; not moved (Keep game windows in order is off)"); break; }
                 nint fg = Win32.GetForegroundWindow();
@@ -187,6 +190,24 @@ public partial class MainWindow
     }
 
     private bool _launcherRaised;
+
+    /// <summary>
+    /// v1.60.1: the game's window and processes are gone and VN Library is in front, but the session hasn't formally ended yet
+    /// (Steam clears RunningAppID seconds later). Restore the page and focus now, close the in-game overlay, and let the controller
+    /// navigate at once; the formal end later doesn't restore again. Never takes the foreground (only runs with the launcher in front).
+    /// </summary>
+    private void ResumeAfterGame(string why)
+    {
+        if (_awaiting is not { Resumed: false } ctx) return;
+        ctx.Resumed = true;
+        CloseOverlayForExit("the game closed");
+        LowerLauncher("the game closed");
+        bool userMoved = _vm.Page != ctx.Page || _vm.Selected?.Id != ctx.SelectedId;
+        if (ctx.Watch.LauncherUsedDuringGame && userMoved) Log.Info("Return: VN Library was used while the game ran; keeping the current view");
+        else RestoreContext(ctx);
+        _pad.Disarm(); // a button still held from the game must be released first; the next press navigates
+        Log.Info($"Focus: '{ctx.Title}' has closed and VN Library is in front: controller navigation resumed ({why}); waiting for the session's end only for play time and history");
+    }
 
     /// <summary>End the temporary always-on-top state: directly behind whatever is in front now (never over it).</summary>
     private void LowerLauncher(string why)

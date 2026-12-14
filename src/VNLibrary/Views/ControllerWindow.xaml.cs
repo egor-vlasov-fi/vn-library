@@ -100,7 +100,7 @@ public static class KeyNames
     };
 }
 
-public partial class ControllerWindow : Window
+public partial class ControllerWindow : Window, IPadDialog, IPadScrollDialog
 {
     private readonly LibraryEntry _entry;
     private readonly bool _isSteam;
@@ -172,21 +172,137 @@ public partial class ControllerWindow : Window
         Embedded = true;
         var root = (Grid)Content;
         Content = null;
+        _root = root;
         root.Resources.MergedDictionaries.Add(Resources); // the form's own templates and styles come along
-        if (CaptureRow.Parent is Panel footer && ModePanel.Parent is Grid grid)
+        if (CaptureRow.Parent is Panel footer)
         {
+            // v1.60.1 into the one scroll area, above the mode cards (it used to be a fixed row of its own)
             footer.Children.Remove(CaptureRow);
-            grid.Children.Remove(ModePanel);
-            var top = new StackPanel();
-            Grid.SetRow(top, 1);
             CaptureRow.Margin = new Thickness(28, 4, 28, 12);
-            top.Children.Add(CaptureRow);
-            top.Children.Add(ModePanel);
-            grid.Children.Add(top);
+            FormStack.Children.Insert(0, CaptureRow);
         }
         CancelButton.Click += (_, _) => Finish(false);
         return root;
     }
+
+    private FrameworkElement? _root;
+    private FrameworkElement FormRoot => _root ?? (FrameworkElement)Content;
+
+    // ---------- v1.60.1 controller navigation: row by row through the whole form, the focused row scrolled into view ----------
+
+    /// <summary>
+    /// Up / Down go to the previous / next row of controls in the form's order (also rows scrolled out of view, which spatial
+    /// search used to skip for the footer), to the control nearest the same column; Left / Right move within the row (a slider
+    /// changes its value). The focused control is scrolled into view with some room around it. Returns the new focus.
+    /// </summary>
+    public FrameworkElement? PadMove(NavCommand dir)
+    {
+        var root = FormRoot;
+        var focused = Keyboard.FocusedElement as FrameworkElement ?? PadNavigator.FocusOf(root) as FrameworkElement;
+        if (focused is Slider sl && dir is NavCommand.Left or NavCommand.Right && root.IsAncestorOf(sl))
+        {
+            sl.Value = Math.Clamp(sl.Value + (dir == NavCommand.Right ? 1 : -1) * Math.Max(sl.SmallChange, (sl.Maximum - sl.Minimum) / 40), sl.Minimum, sl.Maximum);
+            return sl;
+        }
+        var rows = PadRows(root);
+        if (rows.Count == 0) return null;
+        int r = -1, c = -1;
+        for (int i = 0; i < rows.Count && r < 0; i++)
+            for (int j = 0; j < rows[i].Count; j++)
+                if (ReferenceEquals(rows[i][j].El, focused)) { r = i; c = j; break; }
+        FrameworkElement? to;
+        if (r < 0) to = rows[0][0].El;
+        else
+        {
+            double x = rows[r][c].Cx;
+            to = dir switch
+            {
+                NavCommand.Up => r > 0 ? Nearest(rows[r - 1], x) : null,
+                NavCommand.Down => r < rows.Count - 1 ? Nearest(rows[r + 1], x) : null,
+                NavCommand.Left => c > 0 ? rows[r][c - 1].El : null,
+                NavCommand.Right => c < rows[r].Count - 1 ? rows[r][c + 1].El : null,
+                _ => null,
+            };
+            if (to is null && dir is NavCommand.Up or NavCommand.Down && FormScroll.IsAncestorOf(focused!))
+            {
+                // at the first / last row: show the rest of the text there
+                if (dir == NavCommand.Up) FormScroll.ScrollToVerticalOffset(0); else FormScroll.ScrollToEnd();
+                return null;
+            }
+        }
+        if (to is null) return null;
+        PadNavigator.SetFocus(to);
+        RevealInForm(to);
+        return to;
+
+        static FrameworkElement Nearest(List<(FrameworkElement El, double Cx)> row, double x) => row.OrderBy(e => Math.Abs(e.Cx - x)).First().El;
+    }
+
+    /// <summary>The form's controls grouped into visual rows (top to bottom, left to right), in form coordinates.</summary>
+    private List<List<(FrameworkElement El, double Cx)>> PadRows(FrameworkElement root)
+    {
+        // the scroll area's rows in their own order first (also those scrolled out of view), then the fixed footer: by screen
+        // position alone the footer sat between the visible rows and the ones below the fold
+        double scrollTop = PadNavigator.RectIn(FormScroll, root).Y;
+        var items = PadNavigator.Collect(root, null)
+            .Select(e => (El: e, R: PadNavigator.RectIn(e, root)))
+            .Where(t => t.R.W > 0 && t.R.H > 0)
+            .OrderBy(t => FormScroll.IsAncestorOf(t.El) ? 1 : t.R.Y < scrollTop ? 0 : 2)
+            .ThenBy(t => t.R.Y + t.R.H / 2).ThenBy(t => t.R.X).ToList();
+        var rows = new List<List<(FrameworkElement, double)>>();
+        double top = double.NegativeInfinity, bottom = double.NegativeInfinity;
+        int curGroup = 0;
+        var cur = new List<(FrameworkElement El, double Cx, double X)>();
+        foreach (var (el, rc) in items)
+        {
+            double cy = rc.Y + rc.H / 2;
+            int group = FormScroll.IsAncestorOf(el) ? 1 : 2;
+            if (cur.Count > 0 && (cy > bottom || group != curGroup)) { rows.Add(cur.OrderBy(t => t.X).Select(t => (t.El, t.Cx)).ToList()); cur = new(); }
+            if (cur.Count == 0) { top = rc.Y; bottom = rc.Y + rc.H; curGroup = group; }
+            else bottom = Math.Max(bottom, rc.Y + rc.H);
+            cur.Add((el, rc.X + rc.W / 2, rc.X));
+        }
+        if (cur.Count > 0) rows.Add(cur.OrderBy(t => t.X).Select(t => (t.El, t.Cx)).ToList());
+        return rows;
+    }
+
+    /// <summary>Scrolls the form so the control is in view with a row of room above and below (nothing happens in the footer).</summary>
+    public void RevealInForm(FrameworkElement e)
+    {
+        if (!FormScroll.IsAncestorOf(e)) return;
+        e.BringIntoView(new Rect(-16, -48, e.ActualWidth + 32, e.ActualHeight + 96));
+    }
+
+    /// <summary>Where a control sits in the scroll area: "in view" or how far outside (verification and support logs).</summary>
+    public string DescribeView(FrameworkElement? e)
+    {
+        if (e is null) return "no focus";
+        string name = System.Windows.Automation.AutomationProperties.GetName(e) is { Length: > 0 } n ? n : e.Name;
+        if (!FormScroll.IsAncestorOf(e)) return $"'{name}' (footer, always visible)";
+        FormScroll.UpdateLayout();
+        var r = e.TransformToAncestor(FormScroll).TransformBounds(new Rect(e.RenderSize));
+        bool inView = r.Top >= -0.5 && r.Bottom <= FormScroll.ViewportHeight + 0.5;
+        return $"'{name}' {(inView ? "in view" : "NOT in view")} ({r.Top:0}..{r.Bottom:0} of {FormScroll.ViewportHeight:0}; scroll {FormScroll.VerticalOffset:0} of {FormScroll.ScrollableHeight:0})";
+    }
+
+    /// <summary>The first control of the form (the top row), focused and in view.</summary>
+    public void FocusFirst()
+    {
+        var rows = PadRows(FormRoot);
+        if (rows.Count == 0) return;
+        PadNavigator.SetFocus(rows[0][0].El);
+        FormScroll.ScrollToVerticalOffset(0);
+    }
+
+    // The Desktop window: the same row navigation; A, B and the bumpers stay the generic dialog's.
+    bool IPadDialog.HandlePad(NavCommand command)
+    {
+        if (command is not (NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right)) return false;
+        PadMove(command);
+        return true;
+    }
+
+    public ScrollViewer? PadScrollTarget() => FormScroll;
 
     /// <summary>Embedded: the main window forwards keys (Set key… waits for one).</summary>
     public void ForwardKey(KeyEventArgs e) => OnPreviewKeyDown(this, e);
@@ -342,12 +458,32 @@ public partial class ControllerWindow : Window
         ulong mask = snap.ButtonsWithTriggers(_profile.TriggerThreshold);
         foreach (var r in _rows) r.IsPressed = (mask & GamepadSnapshot.Bit(r.Button)) != 0;
 
-        // Stick visualisers: 70px pad, 10px dot.
-        Canvas.SetLeft(LeftStickDot, 30 + snap.LeftX * 30);
-        Canvas.SetTop(LeftStickDot, 30 + snap.LeftY * 30);
-        Canvas.SetLeft(StickDot, 30 + snap.RightX * 30);
-        Canvas.SetTop(StickDot, 30 + snap.RightY * 30);
+        // Stick visualisers: 70px pad, 10px dot. v1.60.1: resting noise inside the configured dead zone is drawn at the exact centre
+        // (the effective neutral position; a real pad reads a few hundredths off zero at rest, which drew both dots visibly off
+        // centre at TV scale). Outside the dead zone the raw position is drawn. Gameplay sensitivity is unchanged.
+        double dz = DeadZoneSlider.Value;
+        var (lx, ly) = Effective(snap.LeftX, snap.LeftY, dz);
+        var (rx, ry) = Effective(snap.RightX, snap.RightY, dz);
+        Canvas.SetLeft(LeftStickDot, 30 + lx * 30);
+        Canvas.SetTop(LeftStickDot, 30 + ly * 30);
+        Canvas.SetLeft(StickDot, 30 + rx * 30);
+        Canvas.SetTop(StickDot, 30 + ry * 30);
+        if (st.Connected)
+            StickRawText.Text = $"Sticks (raw): left {snap.LeftX:+0.000;-0.000} {snap.LeftY:+0.000;-0.000} · right {snap.RightX:+0.000;-0.000} {snap.RightY:+0.000;-0.000} · dead zone {dz * 100:0}%";
+        else StickRawText.Text = "";
+        if (st.Connected && !_restLogged && Math.Abs(snap.LeftX) + Math.Abs(snap.LeftY) + Math.Abs(snap.RightX) + Math.Abs(snap.RightY) < 0.2 && (DateTime.Now - _openedAt).TotalSeconds > 1.5)
+        {
+            _restLogged = true;
+            Log.Info($"Controller page: sticks at rest (raw) left {snap.LeftX:0.000},{snap.LeftY:0.000} right {snap.RightX:0.000},{snap.RightY:0.000}; dead zone {dz:0.00}; drawn left {lx:0.000},{ly:0.000} right {rx:0.000},{ry:0.000}");
+        }
     }
+
+    private bool _restLogged;
+    private readonly DateTime _openedAt = DateTime.Now;
+
+    /// <summary>Where a stick is drawn: the centre inside the dead zone (radial), the raw position outside it.</summary>
+    public static (double X, double Y) Effective(double x, double y, double deadZone) =>
+        Math.Sqrt(x * x + y * y) <= deadZone ? (0, 0) : (Math.Clamp(x, -1, 1), Math.Clamp(y, -1, 1));
 
     /// <summary>SDL's own name for the button, so a report can be matched with SDL's documentation.</summary>
     private static string SdlName(PadButton b) => b switch
@@ -364,7 +500,8 @@ public partial class ControllerWindow : Window
         if (DeadZoneValue is null || SpeedValue is null) return;
         DeadZoneValue.Text = $"{DeadZoneSlider.Value * 100:0}%";
         SpeedValue.Text = $"{SpeedSlider.Value:0} px/s";
-        DeadZoneRing.Width = DeadZoneRing.Height = LeftDeadZoneRing.Width = LeftDeadZoneRing.Height = Math.Max(4, 70 * DeadZoneSlider.Value);
+        // the ring is the dead zone at the dot's own scale (it travels 30 px from the centre at full tilt)
+        DeadZoneRing.Width = DeadZoneRing.Height = LeftDeadZoneRing.Width = LeftDeadZoneRing.Height = Math.Max(4, 60 * DeadZoneSlider.Value + 10);
     }
 
     private void OpenInSteam_Click(object sender, RoutedEventArgs e)

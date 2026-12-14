@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -117,6 +117,7 @@ public partial class MainWindow
     private void CloseProfile(string how, bool refocus = true, bool quiet = false)
     {
         if (!ProfileOpen) return;
+        DropFriendsTab(); // v1.60.1
         CoverTvUnderProfile(false);
         _profRoot!.BeginAnimation(OpacityProperty, null);
         _profRoot.Visibility = Visibility.Collapsed;
@@ -219,6 +220,7 @@ public partial class MainWindow
 
     private void HandleProfilePad(NavCommand cmd)
     {
+        if (_profFriends is { } fv) { fv.HandlePad(cmd); QueueTvHints(); return; } // v1.60.1 My Profile › Friends
         var f = PadNavigator.FocusOf(this) as FrameworkElement;
         bool inPage = f is not null && _profCard!.IsAncestorOf(f) && f.IsVisible;
         switch (cmd)
@@ -236,6 +238,7 @@ public partial class MainWindow
 
     private bool ProfileKey(KeyEventArgs e)
     {
+        if (_profFriends is { } fv) { bool used = fv.HandleKey(e); if (used) QueueTvHints(); return used; } // v1.60.1 text boxes keep their keys
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         NavCommand? c = key switch
         {
@@ -249,6 +252,12 @@ public partial class MainWindow
 
     private IEnumerable<(string Pad, string Key, string Text, Action Run)> ProfileHints()
     {
+        if (_profFriends is { } fv)
+        {
+            yield return ("A", "Enter", PadNavigator.FocusOf(this) is System.Windows.Controls.TextBox ? "Type a username" : "Select", () => fv.HandlePad(NavCommand.Accept));
+            yield return ("B", "Esc", fv.ShowingProfile ? "Back to Friends" : "Back to My Profile", () => fv.Back("footer"));
+            yield break;
+        }
         if (PadNavigator.FocusOf(this) is Button b && _profCard!.IsAncestorOf(b))
             yield return ("A", "Enter", AutomationProperties.GetHelpText(b) is { Length: > 0 } h ? h : AutomationProperties.GetName(b), () => HandleProfilePad(NavCommand.Accept));
         yield return ("B", "Esc", "Back", () => CloseProfile("footer"));

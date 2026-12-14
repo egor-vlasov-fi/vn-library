@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -59,6 +59,7 @@ public partial class MainWindow
     {
         if (NoteOverlay.Visibility == Visibility.Visible || PickerOverlay.Visibility == Visibility.Visible || ViewerOverlay.Visibility == Visibility.Visible) return null;
         if (TvSheetOpen) return null; // v1.21 TV status sheet: rows are chosen with the D-pad
+        if (TvControllerOpen && _tvCtl is { } ctl) return (ctl.FormScroll, "Controller settings"); // v1.60.1 the right stick scrolls the form
         if (TvSettingsOpen) return (TvSetScroll, "TV Settings"); // v1.30 the native page
         if (TvDdOpen) return _ddReadMore ? (TvDdSynScroll, "Discover details synopsis") : null; // v1.30
         if (DescriptionOverlay.Visibility == Visibility.Visible) return (DescriptionScroll, "full synopsis");

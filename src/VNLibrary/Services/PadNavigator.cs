@@ -102,6 +102,15 @@ public sealed class PadNavigator
     /// <summary>v1.16: controls that draw their own focus outline (TV Mode); the halo is not added on top of them.</summary>
     public static Func<FrameworkElement, bool>? OwnsFocusVisual { get; set; }
 
+    /// <summary>
+    /// v1.60.2 an inherited flag: controls under an element with this set draw their own focus ring inside their bounds (the in-game
+    /// Friends panel), so the shared halo (4 px outside the control) is not added. Outside rings were cut by scroll viewports there.
+    /// </summary>
+    public static readonly DependencyProperty DrawsOwnFocusRingProperty = DependencyProperty.RegisterAttached(
+        "DrawsOwnFocusRing", typeof(bool), typeof(PadNavigator), new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits));
+    public static void SetDrawsOwnFocusRing(DependencyObject d, bool v) => d.SetValue(DrawsOwnFocusRingProperty, v);
+    public static bool GetDrawsOwnFocusRing(DependencyObject d) => (bool)d.GetValue(DrawsOwnFocusRingProperty);
+
     // ---------- v1.20 verification fallback for menus ----------
     // A test instance runs on a separate, never-active desktop, so a menu item can't take keyboard focus there. In verification
     // launches only (ActivationGuard.Enabled), the navigator then keeps its own "menu cursor": the item is highlighted exactly
@@ -198,6 +207,7 @@ public sealed class PadNavigator
 
     private void OnTick(in GamepadSnapshot snap, double dt)
     {
+        LastButtons = snap.Connected ? snap.Buttons : 0; // v1.60.1 the overlay waits for B to be released before the game gets focus
         if (!_active) return;
         if (!WindowActivation.OwnsForeground()) { _disarm = true; return; } // a game or another app took over between UI checks
         if (_disarm) { _input.Disarm(); _disarm = false; _stickArmed = false; }
@@ -468,6 +478,8 @@ public sealed class PadNavigator
         if (TryPopupOpen()) return null; // a menu or drop-down is open: the stick does nothing there
         var windows = Application.Current.Windows.OfType<Window>().ToList();
         var dialog = windows.LastOrDefault(w => w.IsVisible && w.Owner is not null && !ReferenceEquals(w, _main));
+        // v1.60.1 an active window of its own (the in-game overlay) scrolls itself, never the launcher under it
+        if (windows.FirstOrDefault(w => w.IsActive && w.Owner is null && !ReferenceEquals(w, _main) && w is IPadScrollDialog) is { } own) dialog = own;
         if (dialog is not null)
         {
             var sv = (dialog as IPadScrollDialog)?.PadScrollTarget() ?? DefaultScroll(dialog);
@@ -509,6 +521,9 @@ public sealed class PadNavigator
     /// <summary>Handle one command on the UI thread. <paramref name="source"/> is "pad" or "debug" (verification hook).</summary>
     /// <summary>v1.44 when the last controller (or posted) command was handled (Environment.TickCount64).</summary>
     public static long LastCommandTick { get; private set; }
+    private static ulong _lastButtons;
+    /// <summary>v1.60.1 the buttons held in the last controller sample read for navigation (0 when none is connected).</summary>
+    public static ulong LastButtons { get => Interlocked.Read(ref _lastButtons); private set => Interlocked.Exchange(ref _lastButtons, value); }
 
     public void Handle(NavCommand cmd, string source)
     {
@@ -546,6 +561,9 @@ public sealed class PadNavigator
             {
                 var windows = Application.Current.Windows.OfType<Window>().ToList();
                 var active = windows.FirstOrDefault(w => w.IsActive);
+                // v1.60.1 the in-game overlay is a window of its own (no owner): it takes the commands whenever it is the foreground window
+                if (WindowActivation.OverlayWindow != 0 && Core.Native.Win32.GetForegroundWindow() == WindowActivation.OverlayWindow)
+                    active = windows.FirstOrDefault(w => new System.Windows.Interop.WindowInteropHelper(w).Handle == WindowActivation.OverlayWindow) ?? active;
                 // A modal dialog (Edit, Settings, Controller…) takes the commands even if Windows still reports its owner active.
                 var dialog = windows.LastOrDefault(w => w.IsVisible && w.Owner is not null && !ReferenceEquals(w, _main));
                 if (dialog is not null && (active is null || ReferenceEquals(active, _main)) && (ComponentDispatcher.IsThreadModal || source == "debug")) active = dialog;
@@ -959,6 +977,7 @@ public sealed class PadNavigator
         // Menus draw their own highlight; v1.20: a combo box's open list gets the halo too (its own highlight is faint).
         if (f is not ComboBoxItem && PresentationSource.FromVisual(f)?.RootVisual is not Window) return null;
         if (OwnsFocusVisual?.Invoke(f) == true) return null;
+        if (GetDrawsOwnFocusRing(f)) return null; // v1.60.2
         if (f is ListBoxItem li && FindDescendantPoster(li) is { } poster) return poster;
         return f;
     }

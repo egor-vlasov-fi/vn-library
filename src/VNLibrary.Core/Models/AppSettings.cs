@@ -180,6 +180,14 @@ public sealed class AppSettings
     /// <summary>v1.60 the overlay's shortcut ("Ctrl+Shift+F" by default: not Steam's Shift+Tab, Game Bar's Win+G or GeForce's Alt+Z).
     /// Preview sidecar only.</summary>
     public string FriendsOverlayKey { get; set; } = "Ctrl+Shift+F";
+    /// <summary>v1.60.1 an optional controller shortcut for the overlay (opt-in; "" = none): a chord of buttons the launcher already
+    /// reads reliably ("Back+Start" = View + Menu, "LeftShoulder+RightShoulder+Back"), or "Guide" (the Xbox button; Steam and Game
+    /// Bar may also react to it). See <see cref="Input.OverlayChord"/>.</summary>
+    public string FriendsOverlayPad { get; set; } = "";
+    /// <summary>v1.60.2 where the in-game overlay's Friends panel was last dragged, relative to the game area: "x;y" (invariant), x = 0–1
+    /// across the free width (1 = the right side), y = the panel's top as a fraction of the game's height. "" = the default place
+    /// (right side, top at 12 %). Clamped to the game area on every open. Preview sidecar only.</summary>
+    public string FriendsOverlayPos { get; set; } = "";
     /// <summary>v1.60 the trailer player's own volume (0–1) and mute, independent of Windows volume. Preview sidecar only.</summary>
     public double TrailerVolume { get; set; } = 0.8;
     public bool TrailerMuted { get; set; }

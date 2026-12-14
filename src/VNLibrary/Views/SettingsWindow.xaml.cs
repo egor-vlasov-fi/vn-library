@@ -72,6 +72,14 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         int cur = App.Services.Settings.ScreenshotKey;
         ShotKeyBox.SelectedItem = ShotKeyBox.Items.Cast<System.Windows.Controls.ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == cur)
                                   ?? ShotKeyBox.Items.Cast<System.Windows.Controls.ComboBoxItem>().First(i => (int)i.Tag == 0x7B);
+        // v1.60.1 the in-game Friends overlay's shortcuts
+        foreach (var ok in OverlayKeys.Append(App.Services.Settings.FriendsOverlayKey).Distinct(StringComparer.OrdinalIgnoreCase))
+            OverlayKeyBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = ok, Tag = ok });
+        OverlayKeyBox.SelectedItem = OverlayKeyBox.Items.Cast<System.Windows.Controls.ComboBoxItem>().First(i => string.Equals((string)i.Tag, App.Services.Settings.FriendsOverlayKey, StringComparison.OrdinalIgnoreCase));
+        foreach (var (val, label) in Core.Input.OverlayChord.Choices)
+            OverlayPadBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = label, Tag = val });
+        OverlayPadBox.SelectedItem = OverlayPadBox.Items.Cast<System.Windows.Controls.ComboBoxItem>().FirstOrDefault(i => string.Equals((string)i.Tag, App.Services.Settings.FriendsOverlayPad, StringComparison.OrdinalIgnoreCase))
+                                     ?? OverlayPadBox.Items[0];
         UpdateTransparencyUi();
         if (Backdrop.Unavailable is { } why) TransparencyHint.Text = $"{why} The setting is kept for when the effect is available.";
         if (!Backdrop.BlurSupported) { AcrylicHint.Text = "Needs Windows 11 version 22H2 or later; what shows through stays unblurred."; }
@@ -204,6 +212,27 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         App.Services.Settings.TiltEnabled = TiltCheck.IsChecked == true;
         App.Services.SaveSettings();
         if (Owner?.DataContext is ViewModels.MainViewModel vm) vm.TiltEnabled = App.Services.Settings.TiltEnabled;
+    }
+
+    /// <summary>v1.60.1 keyboard choices for the Friends overlay (a custom value from settings.json is kept as an extra choice).</summary>
+    public static readonly string[] OverlayKeys = ["Ctrl+Shift+F", "Ctrl+Alt+F", "Ctrl+Shift+O", "Ctrl+Alt+O"];
+
+    private void OverlayKey_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (!_ready || OverlayKeyBox.SelectedItem is not System.Windows.Controls.ComboBoxItem { Tag: string k }) return;
+        App.Services.Settings.FriendsOverlayKey = k;
+        App.Services.SaveSettings();
+        (Application.Current.MainWindow as MainWindow)?.ReapplyOverlayShortcuts("Settings: keyboard shortcut");
+        Core.Log.Info($"Settings: Friends overlay keyboard shortcut → {k}");
+    }
+
+    private void OverlayPad_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (!_ready || OverlayPadBox.SelectedItem is not System.Windows.Controls.ComboBoxItem { Tag: string v }) return;
+        App.Services.Settings.FriendsOverlayPad = v;
+        App.Services.SaveSettings();
+        (Application.Current.MainWindow as MainWindow)?.ReapplyOverlayShortcuts("Settings: controller shortcut");
+        Core.Log.Info($"Settings: Friends overlay controller shortcut → {(v.Length == 0 ? "none" : v)}");
     }
 
     private void ShotKey_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)

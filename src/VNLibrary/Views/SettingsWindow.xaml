@@ -168,6 +168,19 @@
                               AutomationProperties.Name="Keep game windows in order" />
                     <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" TextWrapping="Wrap" Text="A game window left drawn over VN Library, or always-on-top over the app you switched to, is placed behind it. The game is never closed or resized." />
 
+                    <!-- v1.60.1 the in-game Friends overlay's shortcuts -->
+                    <TextBlock Text="IN-GAME FRIENDS OVERLAY" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Keyboard shortcut" VerticalAlignment="Center" Margin="0,0,14,0" MinWidth="150" />
+                        <ComboBox x:Name="OverlayKeyBox" MinWidth="190" SelectionChanged="OverlayKey_Changed" AutomationProperties.Name="Friends overlay keyboard shortcut" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <TextBlock Text="Controller shortcut" VerticalAlignment="Center" Margin="0,0,14,0" MinWidth="150" />
+                        <ComboBox x:Name="OverlayPadBox" MinWidth="190" SelectionChanged="OverlayPad_Changed" AutomationProperties.Name="Friends overlay controller shortcut" />
+                    </StackPanel>
+                    <TextBlock x:Name="OverlayHint" Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap"
+                               Text="Opens Friends over a game in a window or borderless full screen while it is in front; the same shortcut, Esc or B closes it and returns to the game. Works while a game started from VN Library runs and Add from phone is connected. The controller shortcut is off unless you choose one: the Xbox button may also open Steam's overlay or Xbox Game Bar." />
+
                     <TextBlock Text="PER-GAME BINDINGS · INSIDE A GAME" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,26,0,8" />
                     <TextBlock x:Name="GameProfileText" Style="{StaticResource Hint}" Margin="0,0,0,8" TextWrapping="Wrap"
                                Text="Each game has its own stick and button bindings (or uses Steam Input). They apply only while that game runs." />

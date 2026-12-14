@@ -34,6 +34,9 @@ public enum FocusAction
     /// <summary>The game's window couldn't be moved (not responding, or run as administrator): keep the launcher above it
     /// for as long as the launcher is the foreground window.</summary>
     RaiseLauncherAboveGame,
+    /// <summary>v1.60.1 the game's window and processes are gone and the launcher is in front: restore the page and focus now and
+    /// take input (the session's formal end, e.g. Steam's RunningAppID clearing, can follow seconds later).</summary>
+    ResumeLauncher,
 }
 
 /// <summary>One observation of who is in front and what the game's window is doing.</summary>
@@ -83,7 +86,7 @@ public sealed class FocusArbiter
     private double? _windowGoneAt, _lastGameFrontAt, _displayChangedAt, _otherSince, _coveredSince;
     private bool _playedAtDisplayChange;
     private int _handBacks, _reorders, _otherReorders;
-    private bool _raised, _startHandOff;
+    private bool _raised, _startHandOff, _resumed;
     private double? _firstWindowAt;
 
     public FocusArbiter(double now) => _startedAt = now;
@@ -137,8 +140,15 @@ public sealed class FocusArbiter
         }
         if (!window)
         {
-            // Also once the processes are gone: the session's end (which restores the page and focus) follows within a
-            // second or two, and a press in between would move focus just before it is restored.
+            // v1.60.1: once the processes are gone too, the game is over. The launcher restores its page and focus at once and takes
+            // input (found in real sessions: Steam reported the AppID running for 3-6 s more, and every press in between was dropped
+            // while the launcher already said "Game closed"). Only a game that is genuinely still exiting holds presses.
+            if (!s.GameAlive)
+            {
+                if (_resumed) return new(LauncherInput.Accept, FocusAction.None, "the game has closed");
+                _resumed = true;
+                return new(LauncherInput.Accept, FocusAction.ResumeLauncher, "the game has closed; the launcher takes input again");
+            }
             return s.Now - (_windowGoneAt ?? s.Now) < CloseHold.TotalSeconds
                 ? new(LauncherInput.HoldClosing, FocusAction.None, s.GameAlive ? "the game's window closed; its processes are still exiting" : "the game has closed; returning to the launcher")
                 : new(LauncherInput.Accept, FocusAction.None, "no game window for a while");

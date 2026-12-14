@@ -54,6 +54,7 @@ public sealed class PreviewSidecar
         "tvWallpaperDim", // v1.53
         "tvPageViews", // v1.56
         "friendsOverlay", "friendsOverlayKey", "trailerVolume", "trailerMuted", // v1.60
+        "friendsOverlayPad", "friendsOverlayPos", // v1.60.1 (missed in 1.60.1), v1.60.2
     ];
 
     /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>

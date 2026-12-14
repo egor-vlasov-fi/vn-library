@@ -291,6 +291,12 @@ public partial class MainWindow
                     : "A plays, B goes back, X opens the game menu, Y shows details, LB / RB switch tabs, the right stick scrolls long text. Read only while VN Library is in front."),
                 Toggle("return", "Return to launcher when a game closes", d.ReturnCheck, () => "Back on the same page and game. Stays behind if you're using another app."),
                 Toggle("worder", "Keep game windows in order", d.WindowOrderCheck, () => "A game window left over VN Library or over the app you switched to is placed behind it."),
+                new SetRow { Key = "overlaykey", Label = "Friends overlay: keyboard", Kind = SetKind.Choice, // v1.60.1
+                    Options = () => d.OverlayKeyBox.Items.Cast<ComboBoxItem>().Select(i => i.Content as string ?? "").ToList(),
+                    Index = () => d.OverlayKeyBox.SelectedIndex, Choose = i => d.OverlayKeyBox.SelectedIndex = i, Help = () => HintOf(d.OverlayHint) },
+                new SetRow { Key = "overlaypad", Label = "Friends overlay: controller", Kind = SetKind.Choice,
+                    Options = () => d.OverlayPadBox.Items.Cast<ComboBoxItem>().Select(i => i.Content as string ?? "").ToList(),
+                    Index = () => d.OverlayPadBox.SelectedIndex, Choose = i => d.OverlayPadBox.SelectedIndex = i, Help = () => HintOf(d.OverlayHint) },
                 new SetRow { Key = "profile", Label = _setGame is null ? "Controller profile" : $"Controller profile: {_setGame.Title}", Kind = SetKind.Action, Verb = "Open profile",
                     Run = () => { if (_setGame is { } g) OpenTvController(g, () => Dispatcher.BeginInvoke(() => { if (TvSettingsOpen) FocusSetRow("profile"); }, DispatcherPriority.Loaded)); },
                     Help = () => d.GameProfileText.Text, Visible = () => _setGame is not null },

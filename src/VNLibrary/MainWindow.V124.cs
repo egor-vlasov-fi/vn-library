@@ -65,8 +65,7 @@ public partial class MainWindow
         if (Animate) PanelEntrance(TvControllerCard, 180, 16); // v1.25
         Dispatcher.BeginInvoke(() =>
         {
-            var first = PadNavigator.Collect(TvControllerHost, null).FirstOrDefault(c => c.IsVisible);
-            if (first is not null) PadNavigator.SetFocus(first);
+            dlg.FocusFirst(); // v1.60.1 the top row of the form (v1.60 landed on Cancel in the footer)
             QueueTvHints();
             Log.Info($"TV controller page: focus {PadNavigator.DescribeFocus(this)}");
         }, DispatcherPriority.Loaded);
@@ -103,8 +102,9 @@ public partial class MainWindow
                 if (PadNavigator.FocusOf(this) is FrameworkElement f && TvControllerHost.IsAncestorOf(f)) PadNavigator.Activate(f);
                 break;
             case NavCommand.Up or NavCommand.Down or NavCommand.Left or NavCommand.Right:
-                var moved = PadNavigator.Move(TvControllerHost, cmd, null, rowFirst: true);
-                moved?.BringIntoView(new Rect(-20, -24, moved.ActualWidth + 40, moved.ActualHeight + 48));
+                // v1.60.1 row by row through the whole form (rows below the fold included), the focused row scrolled into view
+                var moved = _tvCtl?.PadMove(cmd);
+                if (moved is not null) Dispatcher.BeginInvoke(() => { if (_tvCtl is { } c) Log.Info($"TV controller page: {cmd} → {c.DescribeView(moved)}"); }, DispatcherPriority.Loaded);
                 break;
         }
     }
