@@ -2571,6 +2571,7 @@ public partial class MainWindow : Window
         record.Played = true;
         Log.Info($"Launch history: '{vm}' recorded as played ({why})");
         MarkPlayed(vm);
+        ActivityStarted(vm, why); // v1.60 live activity: the confirmed session
     }
 
     /// <summary>A tracked Steam session: history on confirmation, the return to VN Library on a confirmed exit.</summary>
@@ -2715,6 +2716,7 @@ public partial class MainWindow : Window
 
     private void StopClock(Guid entryId, string why)
     {
+        ActivityEnded(entryId, why); // v1.60
         bool wasOpen = _playClock.IsOpen(entryId);
         var counted = _playClock.Stop(entryId, DateTime.UtcNow);
         var vm = _vm.Entries.FirstOrDefault(x => x.Id == entryId);

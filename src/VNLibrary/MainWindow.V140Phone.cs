@@ -20,6 +20,7 @@ public partial class MainWindow
     {
         AfterUpdateStart(); // v1.57
         InitSharing(); // v1.59 collections imported on the phone
+        InitActivity(); // v1.60 live activity for Your PCs and friends
         PhoneInbox.ExpireKept(); // v1.43 Recently removed keeps entries 30 days, connected or not
         UpdateProfileAvatar();   // v1.43 the header's My Profile avatar
         PhoneInbox.Changed += () => Dispatcher.BeginInvoke(UpdatePhoneButton);
@@ -342,6 +343,8 @@ public partial class MainWindow
             cols.Add(new System.Text.Json.Nodes.JsonObject
             {
                 ["id"] = t.Id!.Value.ToString("N"), ["name"] = t.Name, ["shelf"] = GamesActive ? "games" : "vn", ["smart"] = t.Rule is not null,
+                // v1.60 the revision a phone edit must still match (manual collections only)
+                ["rev"] = t.Rule is null && !t.BuiltIn && _vm.Collections.Get(t.Id!.Value) is { } lc ? Core.Models.CollectionSet.Rev(lc) : null,
                 ["ids"] = new System.Text.Json.Nodes.JsonArray(t.Games.Select(g => (System.Text.Json.Nodes.JsonNode?)g.Id.ToString("N")).ToArray()),
             });
         _phoneCoverFiles = coverFiles;

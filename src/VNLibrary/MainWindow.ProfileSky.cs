@@ -226,7 +226,16 @@ public partial class MainWindow
         var edit = ProfTile("edit", editRow, "Edit profile", $"Name, avatar, {FavoriteLabel} and background", () => OpenEditProfileSheet());
         edit.Height = 62; edit.HorizontalAlignment = HorizontalAlignment.Left; edit.HorizontalContentAlignment = HorizontalAlignment.Center; edit.Margin = new Thickness(0, 14, 0, 0);
         edit.SetResourceReference(BackgroundProperty, "T_B3150F11");
-        who.Children.Add(edit);
+        // v1.60 Friends: the compact panel that slides up from the lower right (the same paired account as the Mini App)
+        var frRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(26, 0, 28, 0) };
+        frRow.Children.Add(new TextBlock { Style = (Style)FindResource("Icon"), Text = "\uE716", FontSize = 20, Margin = new Thickness(0, 1, 14, 0), VerticalAlignment = VerticalAlignment.Center });
+        frRow.Children.Add(new TextBlock { Text = "Friends", FontSize = 23, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        var friends = ProfTile("friends", frRow, "Friends", "Friends, requests and Add friend (your VN Inbox account)", () => OpenFriendsPanel("My Profile"));
+        friends.Height = 62; friends.HorizontalContentAlignment = HorizontalAlignment.Center; friends.Margin = new Thickness(16, 14, 0, 0);
+        friends.SetResourceReference(BackgroundProperty, "T_B3150F11");
+        var profActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
+        profActions.Children.Add(edit); profActions.Children.Add(friends);
+        who.Children.Add(profActions);
         Grid.SetColumn(who, 1); hero.Children.Add(who);
         hero.Children.Add(SkyFavorite(m));
         Grid.SetRow(hero, 1); card.Children.Add(hero);

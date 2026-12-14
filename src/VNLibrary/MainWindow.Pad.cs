@@ -237,6 +237,9 @@ public partial class MainWindow : IPadHost
             Log.Info($"Debug xf ({name}): {string.Join(" < ", parts)}");
             return;
         } // v1.53 latency: a held direction through the real input path
+        if (verb == "friends") { OpenFriendsPanel("debug"); return; } // v1.60 verification: the Friends panel / the in-game overlay
+        if (verb == "overlay") { ToggleOverlay("debug"); return; }
+        if (verb == "play" && DebugHooks && _vm.Entries.FirstOrDefault(e => e.Title.StartsWith(name, StringComparison.OrdinalIgnoreCase)) is { } pv) { Launch(pv, "debug hook"); return; } // v1.60 verification
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
         if (verb == "dd" && DebugHooks) { _ = DebugOpenDiscoverDetails(name); return; } // v1.39 verification: Discover Details of one VNDB work
         if (verb == "steamimport" && DebugHooks && name == "menu") { Log.Info("Debug: Add › Import from Steam (the menu item's handler)"); ImportSteam_Click(this, new RoutedEventArgs()); return; } // v1.50 verification
@@ -314,6 +317,9 @@ public partial class MainWindow : IPadHost
         if (verb == "pointer" && DebugHooks && name.Split(',') is [var px, var py] && double.TryParse(px, out var ptx) && double.TryParse(py, out var pty)) { if (MinChrome && !TvSheetOpen) MinPointer(new Point(ptx, pty), "debug pointer"); Log.Info($"Debug pointer: {ptx},{pty} (TV layout units)"); return; } // v1.58 verification: the pointer path of Minimal
         if (verb == "chromewatch" && DebugHooks && int.TryParse(name, out var cwms)) { DebugChromeWatch(cwms); return; } // v1.58.1 verification: Library chrome per frame over Minimal
         if (verb is "status" or "statuserr" && DebugHooks) { _vm.SetStatus(name, verb == "statuserr"); Log.Info($"Debug status: {name}"); return; } // v1.58.1 verification
+        if (verb == "mediaaudio" && DebugHooks && _mView?.CoreWebView2 is { } mcw) { _ = DebugMediaAudio(mcw); return; } // v1.60 verification: the player's volume / mute / idle pointer
+        if (verb == "mediamouse" && DebugHooks) { _ = _mView?.CoreWebView2?.ExecuteScriptAsync("document.dispatchEvent(new MouseEvent('mousemove'))"); Log.Info("Debug mediamouse: a mouse move in the player page"); return; }
+        if (verb == "mediawpfmove" && DebugHooks) { _mLastMouse = new Point(double.NaN, double.NaN); MediaPointerMoved(); return; } // the launcher part's own move handler
         if (verb == "mediashot" && DebugHooks) { _ = DebugMediaShotAsync(name); return; } // v1.59 verification: the trailer's own picture (WebView2 preview capture)
         if (verb == "where") { Log.Info($"Debug where ({name}): focus {PadNavigator.DescribeFocus(this)}"); return; } // v1.45 verification: where focus is now
         if (verb == "demo" && DebugHooks) { _ = ClassifyDemosAsync("debug hook", force: true); return; } // v1.39 verification: check every edition again
@@ -842,6 +848,7 @@ public partial class MainWindow : IPadHost
     {
         // v1.23 Phase 5A: a confirmed exit may have written a save; the save section re-reads (off the UI thread).
         if (kind == GameExitKind.Confirmed) OnConfirmedExitForSaves(entryId, how);
+        ActivityEnded(entryId, $"{kind}, {how}"); // v1.60
         if (_awaiting is not { } ctx || ctx.EntryId != entryId) return;
         _awaiting = null;
         _returnTimer?.Stop();

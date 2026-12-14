@@ -1,4 +1,4 @@
-using System.Text.Json.Nodes;
+﻿using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using VNLibrary.Core;
@@ -20,7 +20,11 @@ namespace VNLibrary;
 /// </summary>
 public partial class MainWindow
 {
-    private void InitSharing() => PhoneInbox.CollectionImporter = MakeImportedCollection;
+    private void InitSharing()
+    {
+        PhoneInbox.CollectionImporter = MakeImportedCollection;
+        PhoneInbox.CollectionOpApplier = ApplyPhoneCollectionOp; // v1.60
+    }
 
     /// <summary>The fields a share carries for one card (nothing else leaves this PC).</summary>
     private JsonObject ShareTitleNode(EntryViewModel e, bool games)

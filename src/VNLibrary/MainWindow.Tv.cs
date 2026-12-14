@@ -321,6 +321,11 @@ public partial class MainWindow
         if (Math.Abs(TvScale.ScaleX - s) < 0.001) return;
         Log.Info($"TV Mode: scale {s:0.###} (TV UI size {S.Settings.TvUiSize}; layout {TvRoot.ActualWidth / s:0}x{TvRoot.ActualHeight / s:0})");
         TvScale.ScaleX = TvScale.ScaleY = s;
+        // v1.60 the layout is rounded in 1920×1080 units before it is scaled, so the scaled pages could end up to half a unit short of the
+        // window (at 3840×2160 Compact: 1227 × 1.76 = 2159.5 px) and the last pixel row showed the bright wallpaper under every full-screen
+        // dim / matte in here (Settings, Details, Wallpaper and Minimal shades). The scaled layer now bleeds past the right and bottom edges
+        // by one unit; the window edge clips it, so nothing visible moves by more than a pixel.
+        TvScaled.Margin = new Thickness(0, 0, -Math.Ceiling(s), -Math.Ceiling(s));
         ApplyTvOverlayScale();
         ApplyRailCardSize(); // v1.35
     }

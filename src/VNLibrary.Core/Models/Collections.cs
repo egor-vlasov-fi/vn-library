@@ -1,4 +1,4 @@
-namespace VNLibrary.Core.Models;
+﻿namespace VNLibrary.Core.Models;
 
 /// <summary>v1.19 a user-made collection inside VN Library (Steam's own collections are never read or changed).</summary>
 public sealed class LibraryCollection
@@ -60,6 +60,35 @@ public sealed class CollectionSet
         _items.Add(c);
         Changed?.Invoke();
         return c;
+    }
+
+    /// <summary>v1.60 a collection made on the phone: it keeps the phone's id, so later edits from the phone find it.</summary>
+    public LibraryCollection? CreateWithId(Guid id, string name)
+    {
+        if (CleanName(name).Length == 0 || Get(id) is not null) return Get(id);
+        var c = new LibraryCollection { Id = id, Name = UniqueName(name) };
+        _items.Add(c);
+        Changed?.Invoke();
+        return c;
+    }
+
+    /// <summary>v1.60 the titles of a collection, in this order (duplicates dropped).</summary>
+    public bool SetEntries(Guid id, IEnumerable<Guid> entries)
+    {
+        if (Get(id) is not { } c) return false;
+        var list = entries.Distinct().ToList();
+        if (list.SequenceEqual(c.Entries)) return false;
+        c.Entries.Clear(); c.Entries.AddRange(list);
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>v1.60 a short fingerprint of the name and the ordered titles: the phone sends the one it saw with an edit, and the PC
+    /// applies the edit only when its collection still has it (otherwise both sides changed it: a conflict, nothing overwritten).</summary>
+    public static string Rev(LibraryCollection c)
+    {
+        var text = c.Name + "\n" + string.Join(",", c.Entries.Select(e => e.ToString("N")));
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..12].ToLowerInvariant();
     }
 
     public bool Rename(Guid id, string name)

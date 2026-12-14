@@ -174,6 +174,16 @@ public sealed class AppSettings
     /// <summary>v1.24 TV UI size as a scale factor of the 1920×1080 design.</summary>
     public double TvUiScale => TvUiSize switch { "Compact" => 0.88, "Large" => 1.14, _ => 1.0 };
 
+    /// <summary>v1.60 the in-game Friends overlay: on (default) = its shortcut works while a tracked game runs; it is always closed until
+    /// the shortcut is pressed. Preview sidecar only.</summary>
+    public bool FriendsOverlay { get; set; } = true;
+    /// <summary>v1.60 the overlay's shortcut ("Ctrl+Shift+F" by default: not Steam's Shift+Tab, Game Bar's Win+G or GeForce's Alt+Z).
+    /// Preview sidecar only.</summary>
+    public string FriendsOverlayKey { get; set; } = "Ctrl+Shift+F";
+    /// <summary>v1.60 the trailer player's own volume (0–1) and mute, independent of Windows volume. Preview sidecar only.</summary>
+    public double TrailerVolume { get; set; } = 0.8;
+    public bool TrailerMuted { get; set; }
+
     /// <summary>User-chosen Steam folder, used when automatic detection fails or is wrong.</summary>
     public string? SteamPathOverride { get; set; }
     public Guid? LastSelectedEntry { get; set; }

@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -40,6 +40,8 @@ public static class SteamNewsText
         // a line that is only a link (a bare address, or one [url]) is a link line of its own
         s = Regex.Replace(s, @"(?m)^[ \t]*(https?://[^\s\[\]<>""]+)[ \t]*$", "\n[link=$1]$1[/link]\n");
         s = Regex.Replace(s, @"(?m)^[ \t]*\[url=[""']?([^\]""'\s]+)[""']?\]([^\[\n]*)\[/url\][ \t]*$", "\n[link=$1]$2[/link]\n", RegexOptions.IgnoreCase);
+        // v1.60 a link to a Steam store page is always a block of its own (the reader shows it as a title card), also inside a paragraph
+        s = Regex.Replace(s, @"\[url=[""']?(https?://(?:store\.steampowered\.com|steamcommunity\.com)/app/\d+[^\]""'\s]*)[""']?\](.*?)\[/url\]", "\n[link=$1]$2[/link]\n", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         var para = new StringBuilder();
         bool bullet = false;
         void Flush()
