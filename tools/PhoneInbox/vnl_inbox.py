@@ -99,6 +99,14 @@ Accounts (v1.57; one service, several people, each with their own SQLite file; s
   POST /app/api/invites  |  GET /app/api/invites   owner: create an invitation (72 h, single use) | list invitations and people
   POST /app/api/invites/<id>/revoke | /app/api/members/<id>/disable   owner
   POST /app/api/invite/redeem {"code"}             a Telegram user (initData) accepts an invitation
+
+v1.60 (see README "Live activity, usernames, collections on the phone")
+  PUT  /v1/activity {"seq", "playing"}               the game this PC's launcher tracks as running (or null); stale after 150 s
+  GET  /v1/friends | /v1/friends/<id>/profile | /v1/users/lookup?handle=     the launcher's Friends panel (same rules as the app)
+  POST /v1/friends/request | /v1/friends/requests/<id>/<accept|decline|cancel> | /v1/friends/link
+  GET  /v1/collections/ops  ·  POST /v1/collections/ops/<id>/ack {"result"}   collection edits made on the phone
+  POST /app/api/handle | /app/api/friends/request | /app/api/friends/requests/<id>/<action> | /app/api/collections/ops
+  GET  /app/api/users/lookup?handle= | /app/api/friends/preview | /app/api/collections/ops
 """
 from __future__ import annotations
 
