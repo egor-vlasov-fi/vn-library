@@ -56,8 +56,14 @@
     let r;
     try { r = await api('shares', { method: 'POST', body: bodyReq }); } catch (e) { show('Share', [h('p', { class: 'lib-err', text: e.message })]); return; }
     haptic('success');
+    showShare(r, what);
+  }
+
+  /** v1.60 the link sheet for a share that was just made (also Share selection). */
+  function showShare(r, what) {
+    const { api, h, toast } = V();
     const link = r.link || r.appLink || r.webLink;
-    const text = r.kind === 'collection' ? `My VN Library collection “${r.title}” (${r.count} titles)` : `“${r.title}” — from my VN Library`;
+    const text = r.kind === 'collection' ? `My VN Library collection “${r.title}” (${r.count} titles)` : r.kind === 'selection' ? `${r.count} titles from my VN Library` : `“${r.title}” — from my VN Library`;
     const friends = (r.friends || []);
     show('Share', [
       h('p', { class: 'share-what', text: what }),
@@ -105,14 +111,14 @@
       const cov = it.cover ? h('img', { class: 'share-cover', src: it.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: 'share-cover ph', text: it.coverHidden ? 'Cover hidden' : '' });
       return h('div', { class: 'row share-row' }, cov, h('div', { class: 'grow' }, h('div', { class: 's1', text: it.title }), h('div', { class: 's2', text: [it.year, it.vnId ? 'Visual novel' : 'Game'].filter(Boolean).join(' · ') })), st, btn);
     }
-    const head = d.kind === 'collection'
+    const head = d.kind === 'collection' || d.kind === 'selection'
       ? h('div', { class: 'dhead' }, h('h1', { text: d.name }), h('div', { class: 'meta' }, h('span', { text: `${d.items.length} titles` }), h('span', { text: `from ${d.from}` })))
       : h('div', { class: 'dhead' }, h('h1', { text: d.items[0].title }), h('div', { class: 'meta' }, h('span', { text: `Shared by ${d.from}` })));
     const kids = [head];
     if (d.mine) kids.push(h('p', { class: 'muted-line', text: 'This is your own link (what others see when they open it).' }));
     if (!d.joined) kids.push(h('div', { class: 'hint' }, h('h2', { text: 'Join VN Library to save this' }),
       h('p', { text: `This VN Library is private. Ask ${d.from} for an invitation link. After you join, this shared ${d.kind} opens here again.` })));
-    if (d.kind === 'collection' && d.joined && !d.mine) {
+    if ((d.kind === 'collection' || d.kind === 'selection') && d.joined && !d.mine) {
       const imp = h('button', { type: 'button', class: 'btn', text: d.imported ? 'Imported' : 'Import as a new collection', disabled: d.imported,
         onclick: async () => {
           imp.disabled = true;
@@ -126,7 +132,7 @@
     }
     kids.push(h('div', { class: 'list' }, d.items.map(row)));
     kids.push(h('p', { class: 'foot', text: 'A snapshot of public catalog details. Opening or saving never gives access to the sender’s library.' }));
-    show(d.kind === 'collection' ? 'Shared collection' : 'Shared title', kids);
+    show(d.kind === 'collection' ? 'Shared collection' : d.kind === 'selection' ? 'Shared titles' : 'Shared title', kids);
   }
 
   // ---------------------------------------------------------------- friends
@@ -418,5 +424,5 @@
     return true;
   }
 
-  window.VNLSocial = { boot, shareItem, shareCollection, openShare, openFriendLink, openProfile, openFriends, openPreview, openTitle, detailsClosed, face, accountSections, close, isOpen: () => !!root && !root.hidden };
+  window.VNLSocial = { boot, showShare, shareItem, shareCollection, openShare, openFriendLink, openProfile, openFriends, openPreview, openTitle, detailsClosed, face, accountSections, close, isOpen: () => !!root && !root.hidden };
 })();

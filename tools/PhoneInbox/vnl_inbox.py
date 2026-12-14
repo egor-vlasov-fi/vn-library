@@ -2695,8 +2695,9 @@ def clean_want_snapshot(body: dict) -> tuple[list[dict], str | None]:
 
 WEBAPP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp")
 WEBAPP_FILES = {"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8",
-                "account.js": "text/javascript; charset=utf-8", "social.js": "text/javascript; charset=utf-8"}  # v1.57 Library and Account; v1.59 sharing, friends  # v1.57 Library and Account
-WEBAPP_CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' https://t.vndb.org https://shared.akamai.steamstatic.com https://cdn.akamai.steamstatic.com https://*.gog-statics.com https://upload.wikimedia.org https://images.igdb.com data:; "
+                "account.js": "text/javascript; charset=utf-8", "social.js": "text/javascript; charset=utf-8",
+                "collections.js": "text/javascript; charset=utf-8"}  # v1.60 collections on the phone  # v1.57 Library and Account; v1.59 sharing, friends  # v1.57 Library and Account
+WEBAPP_CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' https://t.vndb.org https://shared.akamai.steamstatic.com https://cdn.akamai.steamstatic.com https://*.gog-statics.com https://upload.wikimedia.org https://images.igdb.com https://t.me data:; "
               "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
 
 # ---------------------------------------------------------------- v1.57 accounts (friends with libraries of their own)

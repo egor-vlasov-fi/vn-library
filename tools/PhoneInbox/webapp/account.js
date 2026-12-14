@@ -17,6 +17,7 @@
     if (!L.lib) fill($('lib-body'), skeletonRows(6));
     try {
       L.lib = await api('library');
+      if (window.VNLCol) await window.VNLCol.loadOps(); // v1.60 phone edits waiting for the PC
       renderLibrary(shelf);
     } catch (e) {
       if (!L.lib) fill($('lib-body'), errorBox(e.message, () => loadLibrary(shelf)));
@@ -35,7 +36,10 @@
       return;
     }
     const items = lib.items.filter((i) => (i.shelf || 'vn') === shelf);
-    const cols = (lib.collections || []).filter((c) => (c.shelf || 'vn') === shelf && c.ids.length);
+    // v1.60 the PC's collections plus phone edits it hasn't applied yet (empty manual collections too: they can be filled here)
+    const XC = window.VNLCol;
+    const cols = XC ? XC.merged(lib, shelf).filter((c) => c.ids.length || !c.smart) : (lib.collections || []).filter((c) => (c.shelf || 'vn') === shelf && c.ids.length);
+    const rerender = () => renderLibrary(shelf);
     if (L.col && !cols.some((c) => c.id === L.col)) L.col = '';
     const inCol = L.col ? new Set((cols.find((c) => c.id === L.col) || { ids: [] }).ids) : null;
     const q = L.filter.trim().toLowerCase();
@@ -45,7 +49,8 @@
     search.addEventListener('input', () => { L.filter = search.value; drawGrid(); });
     const chips = cols.length ? h('div', { class: 'lib-chips', role: 'tablist', 'aria-label': 'Collections' },
       [{ id: '', name: 'All' }, ...cols].map((c) => h('button', {
-        type: 'button', class: 'chip-btn' + (L.col === c.id ? ' on' : ''), 'aria-selected': String(L.col === c.id), text: c.name,
+        type: 'button', class: 'chip-btn' + (L.col === c.id ? ' on' : '') + (c.waiting ? ' waiting' : ''), 'aria-selected': String(L.col === c.id),
+        text: c.waiting === 'delete' ? `${c.name} · deleting` : c.waiting ? `${c.name} · waiting for PC` : c.name,
         onclick: () => { L.col = c.id; renderLibrary(shelf); },
       }))) : null;
     const grid = h('div', { class: 'lib-grid' });
@@ -69,13 +74,22 @@
         if (i.shelf === 'games' && i.gameId && V().gOpenDetails) { V().go('search'); V().gOpenDetails(i.gameId, 'search', { id: i.gameId, title: i.title, cover: i.cover }); }
         else V().openLibDetails(i);
       };
+      if (XC && XC.selecting()) { // v1.60 Share selection: a tap picks the title (in the order picked)
+        const on = XC.picked(i.id);
+        const b = h('button', { type: 'button', class: 'lib-card pick' + (on ? ' on' : ''), 'aria-pressed': String(on), 'aria-label': i.title,
+          onclick: () => { XC.toggle(i); rerender(); } },
+          h('div', { class: 'lib-cover' }, img, h('span', { class: 'lib-check', 'aria-hidden': 'true', text: on ? '✓' : '' })),
+          h('div', { class: 'lib-t', text: i.title }));
+        return b;
+      }
       return h('button', { type: 'button', class: 'lib-card', onclick: open, 'aria-label': i.title },
         h('div', { class: 'lib-cover' }, img, i.favorite ? h('span', { class: 'lib-fav', text: '★', 'aria-label': 'Favourite' }) : null),
         h('div', { class: 'lib-t', text: i.title }), meta ? h('div', { class: 'lib-m', text: meta }) : null);
     }
     const colNow = L.col ? cols.find((c) => c.id === L.col) : null; // v1.59 share the shown collection (a snapshot)
     const shareCol = colNow && window.VNLSocial ? h('button', { type: 'button', class: 'btn quiet small', text: `Share “${colNow.name}”`, onclick: () => window.VNLSocial.shareCollection(colNow) }) : null;
-    fill($('lib-body'), h('div', { class: 'lib-tools' }, search, chips, shareCol), grid,
+    const colTools = XC ? h('div', { class: 'col-tools' }, XC.tools(shelf, lib, colNow, rerender)) : null;
+    fill($('lib-body'), ...(XC ? XC.notices(shelf, lib) : []), h('div', { class: 'lib-tools' }, search, chips, colTools, (XC && XC.selecting()) ? null : shareCol), XC ? XC.selectionBar(shelf, rerender) : null, grid,
       h('p', { class: 'foot', text: 'Titles, statuses and play time as VN Library on your PC shared them. Files, paths and saves stay on the PC.' }));
     drawGrid();
     void shown;

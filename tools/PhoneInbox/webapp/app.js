@@ -222,6 +222,7 @@
   }
 
   function back() {
+    if (window.VNLCol && window.VNLCol.isOpen()) return window.VNLCol.close(); // v1.60 the collection editor / Share selection
     if (window.VNLSocial && window.VNLSocial.isOpen()) return window.VNLSocial.close(); // v1.59 a share, friend or profile page
     if (S.viewer) return closeViewer();
     if (G.detailsId) return gCloseDetails(true); // v1.45
@@ -1457,6 +1458,7 @@
     window.VNL = { h, fill, api, toast, haptic, tap, openLink, ago, $, IC, tg, skeletonRows, errorBox, openDetails, gOpenDetails, go, openLibDetails };
     if (!(await acceptInvite())) return;
     setTimeout(() => { try { if (window.VNLSocial) window.VNLSocial.boot(); } catch (_) { } }, 0); // v1.59 a share / friend link (social.js loads after this file)
+    setTimeout(() => { try { if (window.VNLCol) window.VNLCol.boot(); } catch (_) { } }, 0); // v1.60 resend collection edits saved offline
     $('acct-open').addEventListener('click', () => { tap(); go('account'); });
     $('search-form').addEventListener('submit', (e) => { e.preventDefault(); runSearch($('q').value); $('q').blur(); });
     $('q').addEventListener('input', onQueryInput);
