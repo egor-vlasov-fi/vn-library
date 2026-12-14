@@ -521,3 +521,27 @@ button.pair-code.copied .pair-copied { color: #49c27a; }
   border: 2px solid #fff; color: #fff; font-weight: 700; font-size: 14px; }
 .lib-card.pick.on .lib-check { background: var(--accent); }
 .col-days { display: flex; flex-wrap: wrap; gap: 8px; }
+/* v1.61 Friends: Add friend by the heading, requests first, compact rows with the running title; profile with one live card and a shelf switch */
+.fr-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0 4px; min-width: 0; }
+.fr-h { margin: 0; font-size: 14.5px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fr-addbtn { width: auto; color: var(--accent-ink); gap: 6px; }
+.fr-addbtn[aria-expanded="true"] { border-color: var(--accent); }
+.fr-add { margin: 8px 0 4px; padding: 10px 12px 4px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
+.fr-add .linkrow { padding: 10px 0; }
+.who-hi { font-weight: 400; font-size: 13px; color: var(--muted); }
+.who-live { font-size: 13px; color: var(--ok); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr-cover { flex: none; width: 30px; height: 44px; border-radius: 5px; object-fit: cover; background: var(--surface-2); }
+.fr-req .who-h { white-space: normal; }
+.pf-nows { display: grid; gap: 10px; margin: 14px 0 4px; }
+.pf-now { display: flex; align-items: center; gap: 14px; width: 100%; min-width: 0; padding: 10px 12px; text-align: left; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); color: var(--text); }
+.pf-now:active { background: var(--bg-2); }
+.pf-now[disabled] { opacity: .8; }
+.pf-now img, .pf-now-ph { flex: none; width: 54px; height: 78px; border-radius: 8px; object-fit: cover; background: var(--surface-2); display: grid; place-items: center; color: var(--faint); }
+.pf-now-t { flex: 1 1 auto; min-width: 0; }
+.pf-now-k { font-size: 12.5px; font-weight: 600; color: var(--ok); }
+.pf-now-n { font: 600 17px/1.25 var(--serif); overflow-wrap: anywhere; }
+.pf-now-m { font-size: 13px; color: var(--muted); }
+.pf-stats .pf-shelves { display: flex; gap: 6px; margin: 0 0 10px; }
+.pf-stats .shelf { flex: 1 1 0; min-height: 38px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-weight: 600; font-size: 14.5px; }
+.pf-stats .shelf[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pf-private { padding: 12px 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }

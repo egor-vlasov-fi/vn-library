@@ -221,23 +221,43 @@
       h('div', { class: 'stat-row' }, cell(String(st.titles), 'titles'), cell(String(st.finished), 'finished'), cell(fmtPlay(st.playMinutes), 'played')));
   }
 
+  /** v1.61 VN Library | Game Shelf: one shelf's numbers at a time (the switch remembers nothing; VN Library first). */
+  function statSwitch(stats) {
+    const { h } = V();
+    const shelves = [['vn', 'VN Library'], ['games', 'Game Shelf']];
+    const body = h('div', { class: 'pf-stats-body' });
+    const tabs = h('div', { class: 'pf-shelves', role: 'tablist', 'aria-label': 'Statistics for' });
+    const pick = (k) => {
+      for (const b of tabs.children) b.setAttribute('aria-selected', b.dataset.k === k ? 'true' : 'false');
+      const label = shelves.find((x) => x[0] === k)[1];
+      V().fill(body, statCard(label, stats[k]));
+    };
+    for (const [k, label] of shelves) tabs.append(h('button', { type: 'button', class: 'shelf', role: 'tab', 'data-k': k, text: label, onclick: () => pick(k) }));
+    pick('vn');
+    return h('div', { class: 'pf-stats' }, tabs, body);
+  }
+
+  /** v1.61 the running title as one tappable card (cover + title); Details opens, Back comes back to this profile. */
+  function liveCard(t, back) {
+    const { h } = V();
+    const can = !!(t.vnId || t.gameId);
+    return h('button', { type: 'button', class: 'pf-now', 'aria-label': `${t.shelf === 'games' ? 'Playing' : 'Reading'} now: ${t.title}${can ? '. Details' : ''}`, disabled: can ? null : true,
+      onclick: () => openTitle(t, back) },
+      t.cover ? h('img', { src: t.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: 'pf-now-ph', 'aria-hidden': 'true', text: '▶' }),
+      h('div', { class: 'pf-now-t' }, h('div', { class: 'pf-now-k', text: t.shelf === 'games' ? 'Playing now' : 'Reading now' }), h('div', { class: 'pf-now-n', text: t.title }),
+        can ? h('div', { class: 'pf-now-m', text: 'Details · Save to Want to ' + (t.shelf === 'games' ? 'play' : 'read') }) : null),
+      can ? h('span', { class: 'fr-chev', 'aria-hidden': 'true', text: '›' }) : null);
+  }
+
   function profileNodes(p, opts) {
     const { h } = V();
-    const kids = [h('div', { class: 'pf-head' }, face(p, 72), who(p))];
+    const kids = [h('div', { class: 'pf-head' }, face(p, 64), who(p))];
     if (opts.preview) kids.unshift(h('p', { class: 'pf-preview', text: 'This is what your friends see, with your current privacy settings.' }));
-    if (p.statusShared) {
-      const live = p.live || [];
-      kids.push(h('h3', { class: 'pf-sec', text: 'Now playing' }));
-      if (!live.length) kids.push(h('p', { class: 'muted-line', text: opts.preview ? 'Nothing running on your PCs right now.' : 'Not playing anything right now.' }));
-      else kids.push(h('div', { class: 'pf-live' }, live.map((t) => h('button', { type: 'button', class: 'pf-poster', 'aria-label': `${t.title}: details`,
-        onclick: () => openTitle(t, () => { }) },
-        t.cover ? h('img', { src: t.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: 'pf-poster-ph', text: t.title }),
-        h('span', { class: 'pf-badge', text: t.shelf === 'games' ? 'Playing' : 'Reading' }),
-        h('div', { class: 'pf-poster-t', text: t.title })))));
-    }
-    if (!p.statsShared) kids.push(h('p', { class: 'muted-line', text: opts.preview ? 'Your statistics are private: friends see only your name and photo.' : `${p.name} keeps their statistics private.` }));
+    // what runs now: only with "what I'm playing" shared and a game actually running; otherwise nothing (no empty box)
+    if (p.statusShared && (p.live || []).length) kids.push(h('div', { class: 'pf-nows' }, p.live.map((t) => liveCard(t, opts.back))));
+    if (!p.statsShared) kids.push(h('p', { class: 'muted-line pf-private', text: opts.preview ? 'Your statistics are private: friends see only your name and photo.' : `${p.name} keeps their statistics private.` }));
     else if (!p.synced) kids.push(h('p', { class: 'muted-line', text: opts.preview ? 'No statistics yet: your PC hasn’t shared a library.' : 'No statistics yet: their PC hasn’t shared a library.' }));
-    else kids.push(h('h3', { class: 'pf-sec', text: 'Statistics' }), h('div', { class: 'stat-cards' }, statCard('VN Library', p.stats.vn), statCard('Game Shelf', p.stats.games)));
+    else kids.push(h('h3', { class: 'pf-sec', text: 'Statistics' }), statSwitch(p.stats));
     return kids;
   }
 
@@ -246,7 +266,7 @@
     show('Friend', [busy()], onBack);
     let p;
     try { p = await api(`friends/${id}/profile`); } catch (e) { show('Friend', [h('div', { class: 'hint' }, h('p', { text: e.message }))], onBack); return; }
-    const kids = profileNodes(p, {});
+    const kids = profileNodes(p, { back: () => { } }); // Details' Back shows this same page again
     kids.push(h('div', { class: 'pf-foot' }, h('button', { type: 'button', class: 'btn quiet small danger', text: 'Remove friend', onclick: () => confirmThen(`Remove ${p.name} from your friends?`, async () => {
       await api(`friends/${id}/remove`, { method: 'POST', body: {} }); toast(`${p.name} removed.`); if (onBack) onBack(); else close();
     }) })));
@@ -277,29 +297,13 @@
     let f;
     try { f = await api('friends'); } catch (e) { show('Friends', [h('div', { class: 'hint' }, h('p', { text: e.message }))], back); return; }
     const kids = [];
-    // me: my username (how people find me) and the preview
-    const meCard = h('div', { class: 'fr-me' });
-    const drawMe = () => V().fill(meCard,
-      h('div', { class: 'fr-me-row' }, h('div', { class: 'fr-me-txt' }, h('div', { class: 'fr-k', text: 'Your username' }),
-        h('div', { class: 'fr-v', text: f.handle ? '@' + f.handle : 'Not set: people can add you with a link only' })),
-        h('button', { type: 'button', class: 'btn quiet small', text: f.handle ? 'Change' : 'Choose', onclick: () => editHandle() })),
-      h('button', { type: 'button', class: 'linkrow', text: 'Preview what friends see ›', onclick: () => openPreview(again) }));
-    const editHandle = () => {
-      const inp = h('input', { type: 'text', class: 'fr-input', value: f.handle || '', maxlength: '21', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', placeholder: 'username', 'aria-label': 'Username' });
-      const err = h('p', { class: 'fr-err', hidden: true });
-      const save = async () => {
-        try { const r = await api('handle', { method: 'POST', body: { handle: inp.value } }); f.handle = r.handle; haptic('success'); drawMe(); }
-        catch (e) { err.textContent = e.message; err.hidden = false; }
-      };
-      V().fill(meCard, h('div', { class: 'fr-k', text: 'Your username' }),
-        h('form', { class: 'fr-form', onsubmit: (e) => { e.preventDefault(); save(); } }, h('span', { class: 'fr-at', text: '@' }), inp,
-          h('button', { type: 'submit', class: 'btn small', text: 'Save' })),
-        err, h('p', { class: 'foot', text: '3–20 letters, digits or _. Anyone who types it exactly can send you a request; leave it empty to be found by link only.' }));
-      inp.focus();
-    };
-    drawMe();
-    kids.push(meCard);
-    // add a friend: by exact username (shown before sending), or a link
+    // v1.61 heading row: Add friend opens the lookup and the link (no empty form on the page)
+    const addBox = h('div', { class: 'fr-add', hidden: true });
+    const addBtn = h('button', { type: 'button', class: 'btn small fr-addbtn', 'aria-expanded': 'false', onclick: () => {
+      const open = addBox.hidden; addBox.hidden = !open; addBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) { q.value = ''; V().fill(found); setTimeout(() => q.focus(), 30); }
+    } }, h('span', { 'aria-hidden': 'true', text: '＋' }), ' Add friend');
+    kids.push(h('div', { class: 'fr-top' }, h('div', { class: 'fr-h', text: f.friends.length ? `${f.friends.length} friend${f.friends.length === 1 ? '' : 's'}` : 'Find people by username or link' }), addBtn));
     const found = h('div', { class: 'fr-found' });
     const q = h('input', { type: 'search', class: 'fr-input', placeholder: 'username', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Friend’s username' });
     const find = async () => {
@@ -317,11 +321,12 @@
       } }) : h('span', { class: 'fr-state', text: words[r.relation] || '' });
       V().fill(found, h('div', { class: 'fr-row' }, face(p, 44), who(p), act));
     };
-    kids.push(h('h3', { class: 'fr-sec', text: 'Add a friend' }),
+    V().fill(addBox,
       h('form', { class: 'fr-form', onsubmit: (e) => { e.preventDefault(); q.blur(); find(); } }, h('span', { class: 'fr-at', text: '@' }), q, h('button', { type: 'submit', class: 'btn small', text: 'Find' })),
       found,
       h('button', { type: 'button', class: 'linkrow', text: 'Or send a friend link…', onclick: () => friendLink(again) }));
-    // requests (to me, from me, my links)
+    kids.push(addBox);
+    // requests first: to answer (Accept / Decline), then mine and my links (Cancel)
     const inc = f.requests ? f.requests.incoming : [], out = f.requests ? f.requests.outgoing : [];
     const links = f.links.filter((l) => l.state === 'pending');
     const answer = async (id, action, name) => {
@@ -333,7 +338,8 @@
     if (inc.length || out.length || links.length) {
       kids.push(h('h3', { class: 'fr-sec', text: 'Requests' }));
       const list = h('div', { class: 'fr-list' });
-      for (const r of inc) list.append(h('div', { class: 'fr-row' }, face(r.person, 40), who(r.person),
+      for (const r of inc) list.append(h('div', { class: 'fr-row fr-req' }, face(r.person, 40),
+        h('div', { class: 'who' }, h('div', { class: 'who-n', text: r.person.name }), h('div', { class: 'who-h', text: r.person.handle ? '@' + r.person.handle + ' · wants to be friends' : 'Wants to be friends' })),
         h('div', { class: 'fr-acts' }, h('button', { type: 'button', class: 'btn small', text: 'Accept', onclick: () => answer(r.id, 'accept', r.person.name) }),
           h('button', { type: 'button', class: 'btn quiet small', text: 'Decline', onclick: () => answer(r.id, 'decline', r.person.name) }))));
       for (const r of out) list.append(h('div', { class: 'fr-row' }, face(r.person, 40),
@@ -344,11 +350,39 @@
         h('div', { class: 'fr-acts' }, h('button', { type: 'button', class: 'btn quiet small', text: 'Cancel', onclick: async () => { await api(`friends/links/${l.id}/cancel`, { method: 'POST', body: {} }); again(); } }))));
       kids.push(list);
     }
-    // friends
+    // friends: avatar, name, username; the running title and a small cover only when they share it and something runs
     kids.push(h('h3', { class: 'fr-sec', text: f.friends.length ? `Friends · ${f.friends.length}` : 'Friends' }));
-    if (!f.friends.length) kids.push(h('p', { class: 'muted-line', text: 'No friends yet. Sharing a title works without being friends.' }));
-    else kids.push(h('div', { class: 'fr-list' }, f.friends.map((x) => h('button', { type: 'button', class: 'fr-row fr-link', onclick: () => openProfile(x.id, again) },
-      face(x, 44), who(x), h('span', { class: 'fr-chev', 'aria-hidden': 'true', text: '›' })))));
+    if (!f.friends.length) kids.push(h('p', { class: 'muted-line', text: 'No friends yet. Use Add friend, or share a title: that works without being friends.' }));
+    else kids.push(h('div', { class: 'fr-list' }, f.friends.map((x) => {
+      const t = (x.live || [])[0];
+      return h('button', { type: 'button', class: 'fr-row fr-link', onclick: () => openProfile(x.id, again), 'aria-label': `${x.name}${t ? `, ${t.shelf === 'games' ? 'playing' : 'reading'} ${t.title}` : ''}: profile` },
+        face(x, 44),
+        h('div', { class: 'who' }, h('div', { class: 'who-n' }, x.name, x.handle ? h('span', { class: 'who-hi', text: ' @' + x.handle }) : null),
+          t ? h('div', { class: 'who-live', text: `${t.shelf === 'games' ? 'Playing' : 'Reading'} ${t.title}` }) : null),
+        t && t.cover ? h('img', { class: 'fr-cover', src: t.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
+        h('span', { class: 'fr-chev', 'aria-hidden': 'true', text: '›' }));
+    })));
+    // me: my username (how people find me) and the preview
+    const meCard = h('div', { class: 'fr-me' });
+    const drawMe = () => V().fill(meCard,
+      h('div', { class: 'fr-me-row' }, h('div', { class: 'fr-me-txt' }, h('div', { class: 'fr-k', text: 'Your username' }),
+        h('div', { class: 'fr-v', text: f.handle ? '@' + f.handle : 'Not set: people can add you with a link only' })),
+        h('button', { type: 'button', class: 'btn quiet small', text: f.handle ? 'Change' : 'Choose', onclick: () => editHandle() })));
+    const editHandle = () => {
+      const inp = h('input', { type: 'text', class: 'fr-input', value: f.handle || '', maxlength: '21', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', placeholder: 'username', 'aria-label': 'Username' });
+      const err = h('p', { class: 'fr-err', hidden: true });
+      const save = async () => {
+        try { const r = await api('handle', { method: 'POST', body: { handle: inp.value } }); f.handle = r.handle; haptic('success'); drawMe(); }
+        catch (e) { err.textContent = e.message; err.hidden = false; }
+      };
+      V().fill(meCard, h('div', { class: 'fr-k', text: 'Your username' }),
+        h('form', { class: 'fr-form', onsubmit: (e) => { e.preventDefault(); save(); } }, h('span', { class: 'fr-at', text: '@' }), inp,
+          h('button', { type: 'submit', class: 'btn small', text: 'Save' })),
+        err, h('p', { class: 'foot', text: '3–20 letters, digits or _. Anyone who types it exactly can send you a request; leave it empty to be found by link only.' }));
+      inp.focus();
+    };
+    drawMe();
+    kids.push(h('h3', { class: 'fr-sec', text: 'You' }), meCard);
     // privacy
     const toggle = (label, key, help) => {
       const cb = h('input', { type: 'checkbox', checked: !!f.privacy[key] || null });
