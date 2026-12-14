@@ -4464,7 +4464,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 self._send(200, {"shares": [s | (self._links("sh", s["code"]) if s["code"] else {}) for s in social.shares_of(a["id"])]}); return True
             if path == "/app/api/friends":
                 me = social.person(a["id"]) or {}
-                self._send(200, {"friends": [f | {"avatar": self._photo(social.person(f["id"]) or {})} for f in social.friends_of(a["id"])],
+                self._send(200, {"friends": [self._friend_card(f) for f in social.friends_of(a["id"])],
                                  "links": social.links_of(a["id"]), "privacy": social.privacy(a["id"]),
                                  "requests": social.requests_of(a["id"]), "handle": me.get("handle"), "name": me.get("name")}); return True
             if path == "/app/api/privacy":
@@ -4488,6 +4488,19 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             """v1.60 a person's photo: the one the bot reads (served here), else the address Telegram gave their Mini App."""
             url = avatars.url_for(int(p["tg"]))[0] if p.get("tg") else None
             return url or p.get("photoUrl")
+
+        def _friend_card(self, f: dict) -> dict:
+            """v1.61 a friend in a list: the card and photo, plus "live" (what runs on their PC now) under exactly the rule of their
+            profile (statistics and "what I'm playing" both shared). A light card: title, shelf, catalog ids and a public cover the
+            launcher already sent (no catalog lookups for a list, never the owner's own cover thumbnails or device details)."""
+            out = f | {"avatar": self._photo(social.person(f["id"]) or {})}
+            pv = social.privacy(f["id"])
+            if pv["shareStatus"] and pv["shareStats"]:
+                show = bool(cfg.get("show_explicit_covers", False))
+                live = activity.live(f["id"])[:1]
+                out["live"] = [{"title": p["title"], "shelf": p["shelf"], "vnId": p.get("vnId"), "gameId": p.get("gameId"),
+                                "cover": p.get("cover") if p.get("cover") and (show or float(p.get("coverSexual") or 0) < 1.5) else None} for p in live]
+            return out
 
         def _profile_view(self, fid: int) -> dict:
             """v1.60 what friends see of account fid: name, username, photo; with statistics on: titles, finished and play time per
@@ -4629,7 +4642,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             if method == "GET" and path == "/v1/friends":
                 me = social.person(a["id"]) or {}
-                self._send(200, {"friends": [f | {"avatar": self._photo(social.person(f["id"]) or {})} for f in social.friends_of(a["id"])],
+                self._send(200, {"friends": [self._friend_card(f) for f in social.friends_of(a["id"])],
                                  "requests": social.requests_of(a["id"]), "handle": me.get("handle"), "name": me.get("name"), "privacy": social.privacy(a["id"]),
                                  "links": social.links_of(a["id"])}); return True
             if method == "GET" and (m := re.fullmatch(r"/v1/friends/(\d+)/profile", path)):
@@ -4656,7 +4669,13 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
                 except ValueError as e:
                     self._send(429, {"error": str(e)}); return True
                 self._send(200, fl | self._links("fr", fl["code"])); return True
+            if (lk := re.fullmatch(r"/v1/friends/links/(\d+)/cancel", path)):  # v1.61 the launcher cancels a pending friend link (as the Mini App)
+                if not social.cancel_link(a["id"], int(lk.group(1))):
+                    self._send(410, {"error": "This link was already used, cancelled or expired.", "state": "gone"}); return True
+                self._send(200, {"result": "cancelled"}); return True
             m = re.fullmatch(r"/v1/friends/requests/(\d+)/(accept|decline|cancel)", path)
+            if m is None:
+                self._send(404, {"error": "not found"}); return True
             st, other = social.answer_request(a["id"], int(m.group(1)), m.group(2))
             if st == "gone":
                 self._send(410, {"error": "This request was already answered or cancelled.", "state": "gone"}); return True
@@ -4676,7 +4695,7 @@ def make_handler(store: Store, tg: Telegram | None, cfg: dict, app: MiniApp | No
         def _social_launcher(self, method: str, path: str) -> bool:
             """The launcher's side: share a title or collection (a snapshot it builds from explicit fields), list / turn off its links,
             and the collections imported on the phone (each becomes a new collection on the PC once)."""
-            friends = path in ("/v1/friends", "/v1/friends/request", "/v1/friends/link", "/v1/users/lookup") or                 re.fullmatch(r"/v1/friends/\d+/profile|/v1/friends/requests/\d+/(accept|decline|cancel)", path)
+            friends = path in ("/v1/friends", "/v1/friends/request", "/v1/friends/link", "/v1/users/lookup") or                 re.fullmatch(r"/v1/friends/\d+/profile|/v1/friends/requests/\d+/(accept|decline|cancel)|/v1/friends/links/\d+/cancel", path)
             if not (friends or path in ("/v1/shares", "/v1/collections/imports") or re.fullmatch(r"/v1/shares/\d+/revoke|/v1/collections/imports/\d+/ack", path)):
                 return False
             c = self._launcher()
