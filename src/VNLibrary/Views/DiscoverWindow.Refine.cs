@@ -1,4 +1,4 @@
-using System.Windows.Controls;
+﻿using System.Windows.Controls;
 using VNLibrary.Core;
 using VNLibrary.Core.Vndb;
 
@@ -70,6 +70,12 @@ public partial class DiscoverWindow
 
     /// <summary>v1.31 titles saved to Want to read are left out of the suggestions (independent of games you own).</summary>
     public bool HideWanted { get => HideWantedCheck.IsChecked == true; set => HideWantedCheck.IsChecked = value; }
+    /// <summary>v1.69 Hide saved switched on the results page: the applied search says so too (the rail follows without a new search).</summary>
+    public void SetHideApplied(bool on)
+    {
+        HideWanted = on;
+        if (Applied is { } a) Applied = (a.State with { HideWanted = on }, a.Summary, a.Count, a.Key);
+    }
 
     // ---------- Source ----------
     public IReadOnlyList<string> ModeNames => ["A game in my library", "My favorites", DiscoverBasis.NoStartingGame];

@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -32,6 +32,7 @@ public partial class MainWindow
         var list = new List<CollectionTile> { new(null, "All games", _vm.Entries.ToList(), _vm.Entries.Count, !_vm.HasActiveCollection, BuiltIn: true) };
         CollectionTile Builtin(SmartCollections.Smart s)
         {
+            s = SmartCollections.For(s, GamesActive); // v1.65 Game Shelf: Playing, game descriptions
             var games = _vm.Entries.Where(e => _vm.InCollection(s.Id, e)).ToList();
             return new(s.Id, s.Name, games, games.Count, _vm.ActiveCollectionId == s.Id, s.Rule, s.Glyph, BuiltIn: true);
         }
@@ -59,7 +60,7 @@ public partial class MainWindow
     {
         double w = tv ? 250 : 260, h = tv ? 356 : 170; // v1.27 TV: poster-shaped tiles (a 2 × 2 mosaic of covers keeps their shape)
         var face = new Grid { ClipToBounds = true };
-        face.Children.Add(BuildMosaic(t.Games, tv));
+        face.Children.Add(ColTileArt(t, tv)); // v1.73 automatic collections: their icon; others: cover, mosaic (no repeats) or Empty
         face.Children.Add(new Border
         {
             VerticalAlignment = VerticalAlignment.Bottom, Padding = tv ? new Thickness(18, 34, 18, 14) : new Thickness(14, 28, 14, 10),
@@ -69,7 +70,7 @@ public partial class MainWindow
                 Children =
                 {
                     new TextBlock { Text = t.Name, FontSize = tv ? 25 : 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = t.Name },
-                    new TextBlock { Text = CollectionMosaic.CountText(t.Count) + (t.Rule is { } rule ? $" · {rule}" : "") + (t.Showing ? " · showing" : ""), FontSize = tv ? 18 : 13,
+                    new TextBlock { Text = CollectionMosaic.CountText(t.Count) + (t.Showing ? " · showing" : ""), FontSize = tv ? 18 : 13, // v1.73 no rule text (it was cut: "Local (non-Ste…)")
                         TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(Color.FromRgb(0xEA, 0xDF, 0xD9)), Margin = new Thickness(0, 2, 0, 0) },
                 },
             },
@@ -79,7 +80,7 @@ public partial class MainWindow
             Width = w, Height = h, Margin = tv ? new Thickness(0, 0, 34, 34) : new Thickness(0, 0, 22, 22), Content = face, Tag = "colcard", DataContext = t,
             Style = (Style)FindResource(tv ? "TvCover" : "CollectionTileButton"),
         };
-        if (t.Glyph is { } glyph) // smart: a small badge saying it's a rule, not a hand-made list
+        if (t.Glyph is { } glyph && !t.BuiltIn) // smart (v1.73 own rules only: the built-in ones show their icon as the picture): a small badge saying it's a rule, not a hand-made list
             face.Children.Add(new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10), Width = tv ? 40 : 28, Height = tv ? 40 : 28,
@@ -153,7 +154,7 @@ public partial class MainWindow
         TvCollectionHead.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show) return;
         TvCollectionHeadName.Text = _vm.CollectionLabel;
-        string? rule = SmartCollections.Get(_vm.ActiveCollectionId)?.Rule ?? _vm.SmartRules.Get(_vm.ActiveCollectionId)?.Filter.RuleText(_vm.TagName); // v1.26: user rules too
+        string? rule = SmartCollections.Get(_vm.ActiveCollectionId, GamesActive)?.Rule ?? _vm.SmartRules.Get(_vm.ActiveCollectionId)?.Filter.RuleText(_vm.TagName); // v1.26: user rules too
         TvCollectionHeadCount.Text = CollectionMosaic.CountText(_vm.ActiveCollectionId is Guid g ? _vm.CollectionCount(g) : _vm.Entries.Count) + (rule is not null ? $" · {rule}" : "");
     }
 

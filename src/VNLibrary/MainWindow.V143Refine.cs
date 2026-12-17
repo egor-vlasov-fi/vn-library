@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -171,6 +171,7 @@ public partial class MainWindow
         _rpPoster!.Source = placeholder ? null : cover;
         _rpPosterBlank!.Visibility = placeholder ? Visibility.Visible : Visibility.Collapsed;
         _rpPosterBlankText!.Text = placeholder ? "No poster" : "";
+        TintRefPreview(placeholder ? null : cover, g.Title); // v1.61.2 the card in the title's own colour
         var vndb = eds.Select(e => e.Model.Vndb).FirstOrDefault(x => x is not null);
         string year = (vndb?.Released ?? "") is { Length: >= 4 } r && char.IsDigit(r[0]) ? r[..4] : "";
         int full = eds.Count(e => !e.Model.IsDemo), demos = eds.Count - full;

@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using VNLibrary.Core.Models;
 using VNLibrary.Core.Inbox;
 using System.Windows.Threading;
@@ -57,7 +57,13 @@ public partial class MainWindow
             int n = games ?? 0;
             string label = n == 0 ? "Up to date" : n == 1 ? "1 change" : $"{n} changes";
             string text = n == 0 ? "Up to date: nothing new from your phone." : n == 1 ? "Want to play: 1 change from your phone." : $"Want to play: {n} changes from your phone.";
-            if (vnNew > 0) text += $" VN Library: {vnNew} added to Want to read.";
+            if (!GamesActive) // v1.69 the same header action on VN Library: say what reached Want to read first
+            {
+                label = vnNew == 0 && n == 0 ? "Up to date" : vnNew == 1 ? "1 added" : vnNew > 1 ? $"{vnNew} added" : label;
+                text = vnNew == 0 ? (n == 0 ? "Up to date: nothing new from your phone." : $"Want to read is up to date. Game Shelf: {n} change(s) from your phone.")
+                     : $"Want to read: {vnNew} added from your phone." + (n > 0 ? $" Game Shelf: {n} change(s)." : "");
+            }
+            else if (vnNew > 0) text += $" VN Library: {vnNew} added to Want to read.";
             ShowGsSyncResult(label, text, error: false);
             if (vn is not null) ReportPhoneSyncCue(vn);
             Log.Info($"Game Shelf: Sync from phone done in {sw.ElapsedMilliseconds} ms ({n} game change(s), {vnNew} VN)");

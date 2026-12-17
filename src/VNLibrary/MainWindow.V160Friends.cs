@@ -60,6 +60,7 @@ public partial class MainWindow
             done(s);
         }, cancelled: () => Dispatcher.BeginInvoke(() => { if (FriendsTabOpen) _profFriends!.FocusInitial("friends-handle"); }, DispatcherPriority.Loaded), maxLength: 32, freeText: true);
         v.Logged += _ => QueueTvHints();
+        v.OpenTitle += OpenFriendTitle; // v1.61 a friend's running title → its Details; Back returns to their profile
         _profFriends = v;
         card.Children.Add(v);
         v.Start();
@@ -78,6 +79,30 @@ public partial class MainWindow
         BuildProfile();
         Dispatcher.BeginInvoke(() => { FocusProfile("friends"); QueueTvHints(); Log.Info($"Friends: back to My Profile ({how}); focus {PadNavigator.DescribeFocus(this)}"); }, DispatcherPriority.Loaded);
     }
+
+    /// <summary>v1.61 Details of the title a friend is playing now: VN Library's Details (VNDB) or Game Shelf's (catalog id). The
+    /// existing Save to Want to read / Want to play works there. Back runs <paramref name="back"/> (the friend's profile again).</summary>
+    private void OpenFriendTitle(Core.Inbox.LiveTitle t, Action back)
+    {
+        if (t.GameId is { Length: > 0 } gid && t.VnId is null)
+        {
+            Log.Info($"Friends: Game Details of {gid} '{t.Title}' from a friend's profile");
+            OpenGsDetails(new GdSubject { Id = gid }, null, "a friend's profile", back);
+            return;
+        }
+        if (t.VnId is not { Length: > 0 } vid) return;
+        var vn = new Core.Vndb.DiscoverVn(vid, t.Title) { ImageUrl = t.Cover is { Length: > 0 } c && c.StartsWith("https://", StringComparison.Ordinal) ? c : null };
+        var row = new Views.DiscoverRow { Result = new Core.Vndb.DiscoverResult(vn, 0, "A friend is reading this now", LibraryEditionsOf(vid).Count > 0), IsSaved = Services.Wishlist.Contains(vid) };
+        _ddStandalone = true;
+        _ddReturn = back;
+        _ddTrail.Clear();
+        _ddList = [row]; _ddIndex = 0; _ddOrder = [0]; _ddWant = false;
+        Log.Info($"Friends: Details of {vid} '{t.Title}' from a friend's profile");
+        OpenDdPage();
+        Dispatcher.BeginInvoke(FocusDdActions, DispatcherPriority.Loaded);
+    }
+    /// <summary>v1.61 where B from a standalone Details goes (a friend's profile); null: the Series shelf as before.</summary>
+    private Action? _ddReturn;
 
     /// <summary>My Profile is closing or being rebuilt: the tab goes with it.</summary>
     private void DropFriendsTab()

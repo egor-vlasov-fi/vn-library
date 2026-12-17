@@ -1,9 +1,10 @@
-<!doctype html>
+﻿<!doctype html>
 <html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; connect-src https://*.steamstatic.com https://*.akamaihd.net http://127.0.0.1:*; img-src https://*.steamstatic.com data:">
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:default;user-select:none}
 body.idle,body.idle *{cursor:none!important}
+body.pad,body.pad *{cursor:none!important}
 video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
 #poster{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:.55}
 </style></head>
@@ -120,13 +121,23 @@ window.vnl = {
   idle: () => document.body.classList.contains('idle'),
 };
 // v1.60 the pointer hides after 2.5 s without mouse movement while the trailer plays, and comes back as soon as the mouse moves
-let idleTimer = 0;
-function pointerActive() {
+let idleTimer = 0, lastMove = null;
+function pointerActive(e) {
+  // v1.66 a move Windows makes up when a window changes under a still pointer has the same position: not activity
+  if (e && e.type === 'mousemove') { const at = [e.screenX, e.screenY]; const same = lastMove && lastMove[0] === at[0] && lastMove[1] === at[1]; lastMove = at; if (same) return; }
   if (document.body.classList.contains('idle')) { document.body.classList.remove('idle'); post({ t: 'pointer', hidden: false }); }
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => { if (!v.paused && !v.ended) { document.body.classList.add('idle'); post({ t: 'pointer', hidden: true }); } }, 2500);
 }
 document.addEventListener('mousemove', pointerActive);
+// v1.63 while the launcher's pointer is hidden (controller use) the page has the "pad" class; a real move (more than a few pixels from
+// where the pointer was first seen: the move Windows makes up when this window appears under a still pointer doesn't count) shows it
+let firstAt = null;
+document.addEventListener('mousemove', e => {
+  if (!document.body.classList.contains('pad')) { firstAt = null; return; }
+  if (!firstAt) { firstAt = [e.screenX, e.screenY]; return; }
+  if (Math.abs(e.screenX - firstAt[0]) > 3 || Math.abs(e.screenY - firstAt[1]) > 3) { post({ t: 'realmove', from: firstAt, to: [e.screenX, e.screenY] }); firstAt = null; }
+});
 v.addEventListener('play', pointerActive);
 v.addEventListener('pause', () => { clearTimeout(idleTimer); if (document.body.classList.contains('idle')) { document.body.classList.remove('idle'); post({ t: 'pointer', hidden: false }); } });
 // the launcher's controls are outside this page; a click on the picture plays / pauses, and keys go back to the launcher

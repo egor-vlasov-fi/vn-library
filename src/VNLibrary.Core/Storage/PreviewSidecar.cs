@@ -28,6 +28,7 @@ public sealed class PreviewSidecar
         "favorite", "pinned", "readingStatus", "readingNote", "lastSessionSeconds", "aliases", "importedTitle",
         "bannerOrigin", "captureWithVnLibrary", "playTimeSeconds", "vndbExtra",
         "demo", // v1.39
+        "autoBackgroundFraming", // v1.71
     ];
 
     /// <summary>Settings fields (JSON names) the stable build does not know. Keep in sync with <see cref="Models.AppSettings"/>.</summary>
@@ -55,6 +56,8 @@ public sealed class PreviewSidecar
         "tvPageViews", // v1.56
         "friendsOverlay", "friendsOverlayKey", "trailerVolume", "trailerMuted", // v1.60
         "friendsOverlayPad", "friendsOverlayPos", // v1.60.1 (missed in 1.60.1), v1.60.2
+        "tvTheme", // v1.61
+        "tvControlGuide", "tvWallNeighbors", "tvWallOnlyMode", "tvWallOnlyInterval", "tvWallOnlyIdle", "tvWallSingle", "whatsNewSeen", "profileAvatarUpdatedMs", "profileHandle", // v1.61.2
     ];
 
     /// <summary>The session length only belongs to the launch that started at this time; another build's launch invalidates it.</summary>

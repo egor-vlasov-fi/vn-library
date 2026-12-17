@@ -3,9 +3,12 @@ using System.Text.Json.Nodes;
 namespace VNLibrary.Core.Inbox;
 
 /// <summary>v1.60 a person as the service shows them to others: name, username and a photo address (or none: initials).</summary>
-public sealed record FriendPerson(long Id, string Name, string? Handle, string? Avatar)
+public sealed record FriendPerson(long Id, string Name, string? Handle, string? Avatar, LiveTitle? Live = null)
 {
-    public static FriendPerson From(JsonObject? o) => new((long?)o?["id"] ?? 0, (string?)o?["name"] ?? "Friend", (string?)o?["handle"], (string?)o?["avatar"]);
+    /// <summary>v1.61 <c>live</c> on a friend in the list: what is running on their PC now, only when they share it (the service applies
+    /// the same rule as their profile: statistics and "what I'm playing" both on). Older services send nothing: no activity line.</summary>
+    public static FriendPerson From(JsonObject? o) => new((long?)o?["id"] ?? 0, (string?)o?["name"] ?? "Friend", (string?)o?["handle"], (string?)o?["avatar"],
+        (o?["live"] as JsonArray)?.OfType<JsonObject>().Select(LiveTitle.From).FirstOrDefault(t => t.Title.Length > 0));
     public string Initials => string.Concat(Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(w => char.ToUpperInvariant(w[0]))) is { Length: > 0 } i ? i : "?";
     public string HandleText => Handle is { Length: > 0 } h ? "@" + h : "";
 }
@@ -30,15 +33,23 @@ public sealed record FriendProfile(FriendPerson Person, bool StatsShared, bool S
         ShelfStats.From(o["stats"]?["vn"]), ShelfStats.From(o["stats"]?["games"]), (o["live"] as JsonArray ?? []).OfType<JsonObject>().Select(LiveTitle.From).ToList());
 }
 
+/// <summary>v1.61 a friend link I sent that nobody has used yet (pending), with when it expires.</summary>
+public sealed record FriendLinkInfo(long Id, DateTime? ExpiresUtc);
+
 public sealed record FriendsState(string? Handle, IReadOnlyList<FriendPerson> Friends, IReadOnlyList<FriendRequest> Requests, bool ShareStats, bool ShareStatus)
 {
+    /// <summary>v1.61 my pending friend links (shown under Requests, each with Cancel).</summary>
+    public IReadOnlyList<FriendLinkInfo> Links { get; init; } = [];
+
     public static FriendsState From(JsonObject o)
     {
         var req = new List<FriendRequest>();
         foreach (var r in (o["requests"]?["incoming"] as JsonArray ?? []).OfType<JsonObject>()) req.Add(new((long?)r["id"] ?? 0, FriendPerson.From(r["person"] as JsonObject), true));
         foreach (var r in (o["requests"]?["outgoing"] as JsonArray ?? []).OfType<JsonObject>()) req.Add(new((long?)r["id"] ?? 0, FriendPerson.From(r["person"] as JsonObject), false));
+        var links = (o["links"] as JsonArray ?? []).OfType<JsonObject>().Where(l => (string?)l["state"] == "pending")
+            .Select(l => new FriendLinkInfo((long?)l["id"] ?? 0, DateTime.TryParse((string?)l["expiresUtc"], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var e) ? e : null)).ToList();
         return new((string?)o["handle"], (o["friends"] as JsonArray ?? []).OfType<JsonObject>().Select(FriendPerson.From).ToList(), req,
-            (bool?)o["privacy"]?["shareStats"] ?? false, (bool?)o["privacy"]?["shareStatus"] ?? false);
+            (bool?)o["privacy"]?["shareStats"] ?? false, (bool?)o["privacy"]?["shareStatus"] ?? false) { Links = links };
     }
 }
 
@@ -72,6 +83,9 @@ public sealed class FriendsClient(Func<InboxHttpApi?> api)
     /// <summary>"sent" | "already_sent" | "accepted".</summary>
     public async Task<string> RequestAsync(string handle, CancellationToken ct = default) =>
         (string?)(await Call(HttpMethod.Post, "v1/friends/request", new JsonObject { ["handle"] = handle.Trim().TrimStart('@') }, ct))["result"] ?? "sent";
+
+    /// <summary>v1.61 cancel a pending friend link (a 1.61 VN Inbox; an older one answers 404 with its own words).</summary>
+    public async Task CancelLinkAsync(long linkId, CancellationToken ct = default) => await Call(HttpMethod.Post, $"v1/friends/links/{linkId}/cancel", new JsonObject(), ct);
 
     public async Task<string> AnswerAsync(long requestId, string action, CancellationToken ct = default) =>
         (string?)(await Call(HttpMethod.Post, $"v1/friends/requests/{requestId}/{action}", new JsonObject(), ct))["result"] ?? action;
@@ -119,5 +133,48 @@ public readonly record struct HotKey(uint Modifiers, uint Key, string Text)
         if (key == 0 || (mods & (Ctrl | Alt | Win)) == 0 && !(key >= 0x70 && key <= 0x7B && mods != 0)) return null; // needs Ctrl, Alt or Win
         if (key == 0x09 && mods == Shift) return null; // Steam's overlay
         return new HotKey(mods, key, text.Trim());
+    }
+}
+
+/// <summary>v1.61.2 the account's avatar on the VN Inbox: its address (content-addressed), when it was chosen (Unix ms) and where.</summary>
+public sealed record AccountAvatar(string? Url, long UpdatedMs, string? Source)
+{
+    public static AccountAvatar From(JsonNode? n) => n is JsonObject o ? new((string?)o["url"], (long?)o["updatedMs"] ?? 0, (string?)o["source"]) : new(null, 0, null);
+}
+
+/// <summary>v1.61.2 the paired account as the launcher's My Profile shows it.</summary>
+public sealed record AccountProfile(string? Name, string? Handle, AccountAvatar Avatar);
+
+/// <summary>v1.61.2 GET /v1/profile and PUT /v1/profile/avatar (a 1.61.2 VN Inbox; older ones answer 404: <see cref="Unsupported"/>).</summary>
+public sealed class AccountProfileClient(Func<InboxHttpApi?> api)
+{
+    public bool Unsupported { get; private set; }
+
+    public async Task<AccountProfile?> GetAsync(CancellationToken ct = default)
+    {
+        using var a = api();
+        if (a is null) return null;
+        var (status, o) = await a.SendJsonAsync(HttpMethod.Get, "v1/profile", null, ct).ConfigureAwait(false);
+        if (status == 404) { Unsupported = true; return null; }
+        if (status is < 200 or > 299 || o is null) throw new FriendsException((string?)o?["error"] ?? $"The inbox answered {status}.");
+        return new((string?)o["name"], (string?)o["handle"], AccountAvatar.From(o["avatar"]));
+    }
+
+    /// <summary>("stored" | "older", the account's avatar now). <paramref name="jpeg"/> null removes it.</summary>
+    public async Task<(string Result, AccountAvatar Avatar)> PutAvatarAsync(byte[]? jpeg, long updatedMs, CancellationToken ct = default)
+    {
+        using var a = api() ?? throw new FriendsException("Not connected.");
+        var body = new JsonObject { ["updatedMs"] = updatedMs };
+        if (jpeg is null) body["remove"] = true; else body["data"] = Convert.ToBase64String(jpeg);
+        var (status, o) = await a.SendJsonAsync(HttpMethod.Put, "v1/profile/avatar", body, ct).ConfigureAwait(false);
+        if (status == 404) { Unsupported = true; throw new FriendsException("This VN Inbox is older and doesn't keep avatars."); }
+        if (status is < 200 or > 299) throw new FriendsException((string?)o?["error"] ?? $"The inbox answered {status}.");
+        return ((string?)o?["result"] ?? "stored", AccountAvatar.From(o?["avatar"]));
+    }
+
+    public async Task<byte[]?> DownloadAsync(string url, CancellationToken ct = default)
+    {
+        using var a = api();
+        return a is null ? null : await a.GetBytesAsync(url, 2_000_000, ct).ConfigureAwait(false);
     }
 }

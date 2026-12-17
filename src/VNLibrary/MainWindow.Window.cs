@@ -45,7 +45,7 @@ public partial class MainWindow
     {
         origin ??= PadNavigator.FocusOf(this) as FrameworkElement;
         anchor ??= WindowMenuAnchor;
-        if (!anchor.IsVisible) anchor = _tv ? TvDesktopButton : (FrameworkElement)TopBar;
+        if (!anchor.IsVisible) anchor = _tv ? (TvDesktopButton.IsVisible ? TvDesktopButton : TvWindowButton.IsVisible ? TvWindowButton : TvSettingsButton) : (FrameworkElement)TopBar;
         var menu = NewMenu(anchor);
         menu.Items.Add(new MenuItem { Style = (Style)FindResource("VnMenuTitle"), Header = "VN Library", Tag = _tv ? "TV Mode window" : "Window" });
         bool chose = false;
@@ -61,6 +61,8 @@ public partial class MainWindow
         }
         // v1.21: Settings from the controller anywhere (TV Mode stays fullscreen; focus comes back to where the menu was opened).
         menu.Items.Add(MenuEntry("", "Settings…", "Window: Settings", () => { chose = true; Dispatcher.BeginInvoke(() => OpenSettings(origin, $"Window menu ({how})"), DispatcherPriority.Loaded); }));
+        // v1.61.1 TV Mode: Desktop Mode here too (Muted Wallpaper's one-row header has no Desktop Mode button; F11 still works)
+        if (_tv) menu.Items.Add(MenuEntry("", "Desktop Mode", "Window: Desktop Mode", () => { chose = true; Dispatcher.BeginInvoke(() => ExitTvMode($"Window menu ({how})"), DispatcherPriority.Loaded); }));
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuEntry("", "Exit VN Library…", "Window: Exit VN Library", () => { chose = true; Dispatcher.BeginInvoke(() => ConfirmExit(anchor, origin, how), DispatcherPriority.Loaded); }));
         // WPF closes the menu before it raises the chosen item's Click: decide afterwards.

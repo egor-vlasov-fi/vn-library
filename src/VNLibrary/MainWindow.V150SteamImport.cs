@@ -336,7 +336,22 @@ public partial class MainWindow
         _steamPick = null;
         p.OwnedLoad?.Cancel();
         if (p.Games != GamesActive) { Log.Warn("Steam import picker: the shelf changed before Import; nothing imported"); return; }
-        var chosenIds = p.Selected.ToList();
+        var result = ImportSteamApps(p.Games, p.Selected.ToList(), p.ByApp, p.Root, p.Existing, id => p.SelectedNames.GetValueOrDefault(id) ?? p.Owned?.FirstOrDefault(g => g.AppId == id)?.Name, $"TV picker, {p.How}");
+        Log.Info($"Steam import picker: imported {result.Count} of {p.Selected.Count} chosen into {(p.Games ? "Game Shelf" : "VN Library")} ({p.How}); "
+            + $"not installed [{string.Join(", ", result.Where(r => string.IsNullOrEmpty(r.Model.SteamInstallDir)).Select(r => r.Model.SteamAppId))}], no install requested");
+        p.Done(result);
+        if (result.Count > 0) Dispatcher.BeginInvoke(() => { RefreshTvLists("Steam import"); FocusTvGame(result[0], "cover"); }, DispatcherPriority.Loaded);
+        else if (p.Anchor.IsVisible) PadNavigator.SetFocus(p.Anchor);
+    }
+
+    /// <summary>v1.62 the picker's import, shared with Add from Steam and Quick Search: the Steam games view's card kept (Game Shelf),
+    /// a no-executable card linked, installed editions built from the scan, owned ones saved with AppID and name (nothing downloaded or
+    /// installed). Never twice: <paramref name="existing"/> and the library's own Steam AppIDs are skipped. Returns the cards added or kept.</summary>
+    private List<EntryViewModel> ImportSteamApps(bool games, List<int> chosen, Dictionary<int, SteamApp> byApp, string? root, HashSet<int> existingIn, Func<int, string?> nameOf, string how)
+    {
+        var p = new { Games = games, ByApp = byApp, Root = root, Existing = existingIn };
+        EntryViewModel? LinkTarget(int appId) => games && GameEntryFor($"steam:{appId}") is { } lvm && HasNoLaunch(lvm.Model) && !_steamView.ContainsKey(lvm.Id) ? lvm : null;
+        var chosenIds = chosen.ToList();
         var result = new List<EntryViewModel>();
         // Game Shelf: a game the Steam view is already showing keeps its card (and id) and becomes saved
         if (p.Games)
@@ -349,7 +364,7 @@ public partial class MainWindow
                 }
         // a Game Shelf Library card with no executable for the same game (any of its ids) gets Steam's launch: one card, never two
         foreach (var id in chosenIds.ToList())
-            if (SteamPickLinkTarget(p, id) is { } card)
+            if (LinkTarget(id) is { } card)
             {
                 p.ByApp.TryGetValue(id, out var a);
                 card.Model.Source = EntrySource.Steam; card.Model.SteamAppId = id; card.Model.SteamInstallDir = a?.InstallPath; card.Model.SteamLibraryPath = a?.LibraryPath;
@@ -369,16 +384,14 @@ public partial class MainWindow
         // v1.52 owned, not installed: AppID and name only (no download, no install request)
         foreach (var id in chosenIds.Where(id => !p.ByApp.ContainsKey(id) && !existing.Contains(id)))
         {
-            string name = p.SelectedNames.GetValueOrDefault(id) ?? p.Owned?.FirstOrDefault(g => g.AppId == id)?.Name ?? $"Steam app {id}";
+            string name = nameOf(id) ?? $"Steam app {id}";
             entries.Add(SteamImportRules.OwnedEntry(id, name));
         }
-        if (entries.Count > 0) result.AddRange(CommitSteamImport(entries, $"TV picker, {p.How}"));
-        Log.Info($"Steam import picker: imported {result.Count} of {p.Selected.Count} chosen into {(p.Games ? "Game Shelf" : "VN Library")} ({p.How}); "
-            + $"not installed [{string.Join(", ", result.Where(r => string.IsNullOrEmpty(r.Model.SteamInstallDir)).Select(r => r.Model.SteamAppId))}], no install requested");
-        p.Done(result);
+        if (entries.Count > 0) result.AddRange(CommitSteamImport(entries, how));
         foreach (var vm in result.Where(r => r.Model.CoverFile is null && r.Model.SteamAppId is int)) _ = SavedSteamCoverAsync(vm);
-        if (result.Count > 0) Dispatcher.BeginInvoke(() => { RefreshTvLists("Steam import"); FocusTvGame(result[0], "cover"); }, DispatcherPriority.Loaded);
-        else if (p.Anchor.IsVisible) PadNavigator.SetFocus(p.Anchor);
+        if (games && result.Count > 0) GsSteamImported(result); // v1.62 every Steam add on Game Shelf is matched to its store page (was the picker's Done only)
+        if (!games) foreach (var vm in result) _ = AutoLinkVndbAsync(vm, "Steam import"); // v1.64 its VNDB work (Series, Details) by VNDB's Steam links
+        return result;
     }
 
     /// <summary>v1.52 a saved Steam card with no local Steam art (an owned game that isn't installed) gets Steam's library capsule,
@@ -402,12 +415,13 @@ public partial class MainWindow
                 Directory.CreateDirectory(dir);
                 return await DownloadSteamCapsuleAsync(catalog, appId, file).ConfigureAwait(false) ? file : null;
             });
-            if (got is null || vm.Model.CoverFile is not null || !_vm.Entries.Contains(vm)) return;
+            bool shown = _vm.Entries.Contains(vm), hidden = !shown && (_shelfVn.Contains(vm) || _shelfGames.Contains(vm)); // v1.64 an add into the shelf that isn't shown
+            if (got is null || vm.Model.CoverFile is not null || !(shown || hidden)) return;
             vm.Model.CoverFile = S.Store.ImportArt(vm.Id, got, ArtKind.Cover);
             MarkCoverAutomatic(vm); // v1.53 Refresh artwork may replace it later; a cover the user picks never carries this mark
             vm.RefreshArtwork();
-            SaveLibrary();
-            Log.Info($"Steam import: AppID {appId} cover saved with the card");
+            if (shown) SaveLibrary(); else SaveBothShelves("Steam cover");
+            Log.Info($"Steam import: AppID {appId} cover saved with the card{(hidden ? " (shelf not shown)" : "")}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Net.Http.HttpRequestException) { Log.Warn($"Steam import: AppID {appId} cover not saved ({ex.GetType().Name})"); }
     }

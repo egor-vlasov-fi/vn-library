@@ -49,9 +49,30 @@ public partial class MainWindow
         /// <summary>v1.44.1 an already decoded picture (a library cover in memory) instead of <see cref="Thumb"/>.</summary>
         public ImageSource? ThumbImage { get; init; }
         public SheetThumb ThumbShape { get; init; } = SheetThumb.Wide;
+        /// <summary>v1.61.2 a wallpaper's saved turn, crop and framing: the thumbnail is drawn as the wallpaper shows (16:9 box).</summary>
+        public ArtFraming? ThumbFraming { get; init; }
         /// <summary>v1.56 a second action on the row: Right on the controller / keyboard, or a click on its chevron (A keeps <see cref="Choose"/>).</summary>
         public Action? Side { get; init; }
         public string SideName { get; init; } = "Actions";
+        /// <summary>v1.61 a two-part switch drawn in place of the label (Browse's VN Library | Game Shelf); the current part is filled.</summary>
+        public (string A, string B, int Current)? Segments { get; init; }
+    }
+
+    /// <summary>v1.61 the two-part switch in a compact row: both names, the current one on an accent pill (the row's A switches).</summary>
+    private FrameworkElement SheetSegments((string A, string B, int Current) s, TextBlock label)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = label.Margin, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var (text, i) in new[] { (s.A, 0), (s.B, 1) })
+        {
+            bool on = i == s.Current;
+            var t = new TextBlock { Text = text, FontSize = 21, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center };
+            t.SetResourceReference(TextBlock.ForegroundProperty, on ? "OnAccentBrush" : "T_FFEADFD9");
+            var pill = new Border { CornerRadius = new CornerRadius(15), Padding = new Thickness(14, 3, 14, 5), Margin = new Thickness(0, 0, 6, 0), Child = t };
+            if (on) pill.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            sp.Children.Add(pill);
+        }
+        Grid.SetColumn(sp, 1);
+        return sp;
     }
 
     /// <summary>v1.56 the rows' side actions (Right / the chevron).</summary>
@@ -68,8 +89,16 @@ public partial class MainWindow
     private Action? _tvSheetOnCancel;
 
     private void OpenTvSheet(string title, string subtitle, IReadOnlyList<SheetRow> rows, FrameworkElement anchor, string name, Action? back = null, string? focusKey = null, Action? onCancel = null, double width = 660,
-        FrameworkElement? preview = null, bool previewPage = false, bool quiet = false, bool hintColumn = false)
+        FrameworkElement? preview = null, bool previewPage = false, bool quiet = false, bool hintColumn = false, bool compact = false)
     {
+        // v1.61 compact (Muted Browse): a small panel of icon + label rows; every open sets these back, so other sheets are unchanged
+        TvSheetCard.Padding = compact ? new Thickness(26, 22, 26, 14) : new Thickness(36, 32, 36, 24);
+        TvSheetCard.CornerRadius = new CornerRadius(compact ? 22 : 28);
+        TvSheetTitle.FontSize = compact ? 30 : 36;
+        // v1.61.3 compact: the title keeps its own line and a fixed gap above the rows (the rows scroll under it; 1.61.2's -12 overlap made
+        // the first row's focus glow reach into the title), on every TV UI size
+        TvSheetTitle.LineHeight = compact ? 38 : 44;
+        TvSheetScroll.Margin = compact ? new Thickness(-26, 4, -26, -16) : new Thickness(-26, -12, -26, -16);
         if (!quiet) Cue(UiCue.Confirm, $"sheet '{name}' opened"); // v1.28 (inside a B input this is dropped: B plays Back)
         int sheetVer = ++_tvSheetVersion;
         TvSheetCard.Width = width;
@@ -80,7 +109,7 @@ public partial class MainWindow
         _tvSheetPreviewPage = previewPage;
         TvSheetCard.VerticalAlignment = previewPage ? VerticalAlignment.Bottom : VerticalAlignment.Center;
         TvSheetCard.Margin = new Thickness(0, 0, 0, previewPage ? 190 : 94);
-        TvSheetScrim.Background = previewPage ? PreviewScrim : SheetScrim;
+        TvSheetScrim.Background = previewPage ? PreviewScrim : MutedOn ? MutedSheetScrim : SheetScrim; // v1.61
         TvSheetScroll.MaxHeight = Math.Clamp(TvOverlayRoom() - 170, 300, 760); // v1.24: the card stays on screen at every TV UI size (v1.25: FitTvSheet ends it on a whole row)
         TvSheetScrimGhost.BeginAnimation(OpacityProperty, null); TvSheetScrimGhost.Visibility = Visibility.Collapsed; // v1.24: back to a menu: no double dimming
         _pad.LeftStickCaptured = false; // v1.44.2 only a framing sheet takes the left stick (it sets it again after opening)
@@ -93,6 +122,7 @@ public partial class MainWindow
         TvSheetFullName.Visibility = Visibility.Collapsed;
         TvSheetSubtitle.Text = subtitle;
         TvSheetSubtitle.Visibility = subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TvSheetSubtitle.Margin = new Thickness(0, 6, 0, compact ? 14 : 28);
         TvSheetRows.Children.Clear();
         _tvSheetShortcuts.Clear();
         _sheetSide.Clear();
@@ -130,13 +160,14 @@ public partial class MainWindow
                 grid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
             }
             if (markColumn) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SheetMarkW) });
-            FrameworkElement icon = r.Thumb is not null || r.ThumbImage is not null ? SheetThumbBox(r.ThumbShape, r.Thumb, r.ThumbImage, sheetVer)
+            FrameworkElement icon = r.Thumb is not null || r.ThumbImage is not null ? SheetThumbBox(r.ThumbShape, r.Thumb, r.ThumbImage, sheetVer, r.ThumbFraming)
                 : r.Glyph is { } g
                 ? new TextBlock { Text = g, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 30, Width = 40, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
                     Foreground = (Brush)FindResource(r.Primary ? "AccentBrush" : "T_FFF8F1EC") }
                 : r.ShowIcon ? new StatusIcon { Status = r.Icon, Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center }
                 : new Border { Width = 40, Height = 40 };
             grid.Children.Add(icon);
+            if (compact && icon is TextBlock ct) { ct.FontSize = 24; ct.Width = 32; }
             // v1.46 a long name wraps to a second line (the row grows); past two lines it ends in … and the full name shows under the list
             var label = new TextBlock { Text = r.Label, FontSize = 28, FontWeight = r.Saved || r.Primary ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(22, 0, 12, 2),
                 VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC"), TextTrimming = TextTrimming.CharacterEllipsis,
@@ -161,7 +192,15 @@ public partial class MainWindow
                 Grid.SetColumn(label, 1);
                 grid.Children.Add(label);
             }
-            if (r.Thumb is not null || r.ThumbImage is not null) { row.Height = double.NaN; row.MinHeight = r.ThumbShape == SheetThumb.Wide ? 100 : 104; }
+            if (compact)
+            {
+                label.FontSize = 24; label.Margin = new Thickness(16, 0, 8, 1);
+                row.Height = double.NaN; row.MinHeight = 56; row.Padding = new Thickness(0, 2, 0, 2); row.Margin = new Thickness(0, 0, 0, 6);
+                // no box around every row: only the focused one is outlined (the row's ring), the saved one keeps its fill
+                row.Resources["T_66150F11"] = Brushes.Transparent; row.Resources["T_4DF4ECE7"] = Brushes.Transparent;
+                if (r.Segments is { } seg) { grid.Children.Remove(label); grid.Children.Add(SheetSegments(seg, label)); }
+            }
+            else if (r.Thumb is not null || r.ThumbImage is not null) { row.Height = double.NaN; row.MinHeight = r.ThumbShape == SheetThumb.Wide ? 100 : 104; }
             else if (sub is not { Length: > 0 }) { row.Height = double.NaN; row.MinHeight = 78; row.Padding = new Thickness(0, 8, 0, 8); } // v1.46 grows for a second line
             if (hintColumn && !cols.Stacked) { label.TextWrapping = TextWrapping.NoWrap; row.MinHeight = 86; }
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -346,6 +385,7 @@ public partial class MainWindow
             // this focus fell to the window and the next D-pad press had to find the poster again).
             bool anchorInSeries = SeriesOpen && anchor is not null && _seriesRoot!.IsAncestorOf(anchor);
             if (anchor is { IsVisible: true } && (!OverlayOpen || anchorInSeries)) { PadNavigator.SetFocus(anchor); if (TvDetails.IsAncestorOf(anchor)) TvDetailsReveal(anchor); }
+            else if (anchor is not null && MutedOn && TvHeadFilters.IsVisible && (TvFilterBar.IsAncestorOf(anchor) || TvCollectionsToolbar.IsAncestorOf(anchor) || TvWantToolbar.IsAncestorOf(anchor) || ReferenceEquals(anchor, TvQueueViewButton) || _gsBar?.IsAncestorOf(anchor) == true)) PadNavigator.SetFocus(TvHeadFilters); // v1.61.2 every page's Sort / View // v1.61.1 a toolbar control that lives in Filters now
             else EnsureTvFocus();
             QueueTvHints();
         }, DispatcherPriority.Loaded);
@@ -376,7 +416,7 @@ public partial class MainWindow
     private readonly Dictionary<string, BitmapSource> _sheetThumbs = new();
     private readonly LinkedList<string> _sheetThumbOrder = new();
 
-    private FrameworkElement SheetThumbBox(SheetThumb shape, Func<Task<string?>>? source, ImageSource? image, int sheetVer)
+    private FrameworkElement SheetThumbBox(SheetThumb shape, Func<Task<string?>>? source, ImageSource? image, int sheetVer, ArtFraming? framing = null)
     {
         (double w, double h) = shape switch { SheetThumb.Poster => (58.0, 82.0), SheetThumb.Round => (76.0, 76.0), _ => (132.0, 74.0) };
         var box = new Border
@@ -408,6 +448,12 @@ public partial class MainWindow
             {
                 if (!_sheetThumbs.ContainsKey(t.Result.Key!)) { _sheetThumbs[t.Result.Key!] = bmp; _sheetThumbOrder.AddFirst(t.Result.Key!); }
                 while (_sheetThumbOrder.Count > 120) { _sheetThumbs.Remove(_sheetThumbOrder.Last!.Value); _sheetThumbOrder.RemoveLast(); }
+            }
+            if (framing is not null) // v1.61.2 a wallpaper as it is framed (turn, crop, focus, zoom)
+            {
+                var fi = WallThumbImage(framing); fi.Source = bmp;
+                box.Child = fi; box.Clip = new RectangleGeometry(new Rect(0, 0, w, h), 8, 8);
+                return;
             }
             // a tall poster shows its upper part (faces), as the avatar crop does; everything else is centred
             var brush = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill, AlignmentY = shape == SheetThumb.Wide ? AlignmentY.Center : AlignmentY.Top };
@@ -507,10 +553,10 @@ public partial class MainWindow
         {
             var status = st;
             bool saved = status is not null && status == vm.Status;
-            string label = status is null ? "Clear status" : ReadingStatusText.Name(status);
+            string label = status is null ? "Clear status" : ReadingStatusText.Name(status, GamesActive); // v1.65 Game Shelf: Playing
             rows.Add(new SheetRow(status, true, label, saved, $"Status: {label}", () => SetReadingStatus(vm, status)));
         }
-        OpenTvSheet("Reading status", $"{vm.Title} · set by you; launching never changes it", rows, anchor, "reading status", back: back, onCancel: restore,
+        OpenTvSheet(GamesActive ? "Status" : "Reading status", $"{vm.Title} · set by you; launching never changes it", rows, anchor, "reading status", back: back, onCancel: restore,
             width: back is null ? 660 : TvMenuWidth); // v1.22: from the game menu, B goes back to it
         if (vm.Status is null && TvSheetRows.Children.OfType<Button>().LastOrDefault() is { } clear) clear.IsEnabled = false; // nothing to clear
     }

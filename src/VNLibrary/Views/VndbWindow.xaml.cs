@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -18,6 +18,8 @@ public sealed class VnItem
     public string Meta => $"{Vn.Id}{(string.IsNullOrEmpty(Vn.Released) ? "" : " · " + ReleaseInfo.FormatDate(Vn.Released))}" +
                           (Vn.Languages.Count > 0 ? " · " + string.Join(", ", LanguageOrder.Order(Vn.Languages).Take(5)) + (Vn.Languages.Count > 5 ? "…" : "") : "");
     public ImageSource? Thumb { get; init; }
+    /// <summary>v1.67 the work this edition is linked to now (shown first, badged, when changing a link).</summary>
+    public bool IsCurrent { get; init; }
 }
 
 public sealed class ReleaseItem
@@ -45,14 +47,25 @@ public partial class VndbWindow : Window
     private string? _preselectRelease;
 
     public VndbLinkResult? Result { get; private set; }
+    /// <summary>v1.67 the user pressed Unlink (Result stays null; the caller removes the link).</summary>
+    public bool UnlinkRequested { get; private set; }
+    /// <summary>v1.67 where the first search text came from ("the install folder's name"), for the banner; null = the title.</summary>
+    private readonly string? _querySource;
 
-    public VndbWindow(LibraryEntry entry)
+    /// <param name="query">v1.67 the first search (a local edition: its install folder's name); null = the title.</param>
+    public VndbWindow(LibraryEntry entry, string? query = null, string? querySource = null)
     {
         InitializeComponent();
         DarkWindow.Apply(this);
         _entry = entry;
         SubHeading.Text = string.IsNullOrWhiteSpace(entry.Edition) ? entry.Title : $"{entry.Title} · {entry.Edition}";
-        QueryBox.Text = entry.Title;
+        // v1.67 a local edition whose title only names an engine ("game", "SiglusEngine") searches by its install folder instead
+        if (query is null && entry.Source == EntrySource.Local && LocalTitleGuess.IsGeneric(entry.Title) && LocalTitleGuess.FolderQuery(entry.ExePath) is { } fq)
+        { query = fq; querySource = "the install folder's name"; }
+        QueryBox.Text = string.IsNullOrWhiteSpace(query) ? entry.Title : query;
+        _querySource = string.IsNullOrWhiteSpace(query) ? null : querySource;
+        bool relink = entry.VndbId is not null;
+        HeadingText.Text = Title = relink ? "Change VNDB link" : "Link to VNDB"; // v1.67
         bool hasCover = entry.CoverFile is not null;
         UseCoverCheck.IsChecked = !hasCover;
         KeepHint.Text = (hasCover ? "Your own cover is kept unless you tick “Use the VNDB cover”. " : "") +
@@ -107,7 +120,12 @@ public partial class VndbWindow : Window
                 var vn = await Api.GetVnAsync(_entry.VndbId!, ct);
                 if (vn is null) { SetBanner($"{_entry.VndbId} wasn't found on VNDB any more. Search below."); return; }
                 _full[vn.Id] = vn;
-                ShowVns([vn]);
+                // v1.67 the current match first (badged), then what the title search finds, so a wrong match is replaced here
+                var others = new List<VndbVn>();
+                try { others = (await Api.SearchVnsAsync(QueryBox.Text, ct)).Where(o => !string.Equals(o.Id, vn.Id, StringComparison.OrdinalIgnoreCase)).ToList(); }
+                catch (VndbException ex) { Log.Info($"VNDB link: alternatives for '{QueryBox.Text}' not loaded ({ex.Message})"); }
+                ShowVns([vn, .. others]);
+                Log.Info($"VNDB link: changing '{_entry.Title}': current {vn.Id} {vn.Title} listed first, {others.Count} other result(s) for “{QueryBox.Text.Trim()}”");
                 if (_entry.VndbReleaseId is not null)
                 {
                     // Keep the existing choice visible: the release picker opens with it selected.
@@ -118,7 +136,7 @@ public partial class VndbWindow : Window
                 }
                 ShowPreview();
                 SetBanner(_entry.VndbReleaseId is null
-                    ? "Linked to this visual novel. Search to pick a different one, or press Link to refresh its details."
+                    ? $"Linked to this visual novel (marked “Current link”).{(VnList.Items.Count > 1 ? $" {VnList.Items.Count - 1} other result{(VnList.Items.Count == 2 ? "" : "s")} for “{QueryBox.Text.Trim()}” below." : "")} Select a different one and press Link to change it, search by title, id (v88) or VNDB link, or press Link to refresh its details."
                     : "This edition is linked to one release. “Link the work itself instead” switches to the visual novel and keeps everything else.");
             }, "Loading the current VNDB link…");
             return;
@@ -152,18 +170,22 @@ public partial class VndbWindow : Window
     }
 
     private async Task SearchAsync() =>
-        await Guard(ct => SearchCoreAsync(QueryBox.Text, ct), $"Searching VNDB for “{QueryBox.Text.Trim()}”…");
+        await Guard(ct => SearchCoreAsync(QueryBox.Text, ct), $"Searching VNDB for “{QueryBox.Text.Trim()}”{(_querySource is not null && !_searched ? $" ({_querySource})" : "")}…");
+    private bool _searched;
 
     private async Task SearchCoreAsync(string query, CancellationToken ct, string prefix = "")
     {
         var vns = await Api.SearchVnsAsync(query, ct);
+        string from = _querySource is not null && !_searched ? $" ({_querySource})" : "";
+        _searched = true;
         _programmatic = true;
         try { VnList.SelectedIndex = -1; } finally { _programmatic = false; }
         ShowVns(vns);
         if (vns.Count > 0) await EnsureFullAsync(vns[0], ct);
         ShowPreview();
-        SetBanner(prefix + (vns.Count == 0 ? $"Nothing on VNDB matches “{query.Trim()}”. Try the original or romanized title, or a VNDB id (v1234)." :
-                  $"{vns.Count} result{(vns.Count == 1 ? "" : "s")}. Select the visual novel, then press “Link this visual novel”."));
+        Log.Info($"VNDB link: search “{query.Trim()}”{(from.Length > 0 ? from : " (typed or title)")} for '{_entry.Title}': {vns.Count} result(s){(vns.Count > 0 ? ": " + string.Join("; ", vns.Take(4).Select(v => $"{v.Id} {v.Title}{(v.Released is { Length: >= 4 } y && y != "tba" ? $" ({y[..4]})" : "")}")) : "")}");
+        SetBanner(prefix + (vns.Count == 0 ? $"Nothing on VNDB matches “{query.Trim()}”{from}. Try the original or romanized title, a VNDB id (v1234) or a VNDB link. Cancel keeps the game as it is; it still launches without VNDB." :
+                  $"{vns.Count} result{(vns.Count == 1 ? "" : "s")} for “{query.Trim()}”{from}. Check the year, original title and languages, select the right visual novel, then press “Link this visual novel”."));
     }
 
     private void ShowVns(IEnumerable<VndbVn> vns)
@@ -171,7 +193,7 @@ public partial class VndbWindow : Window
         _programmatic = true;
         try
         {
-            VnList.ItemsSource = vns.Select(v => new VnItem { Vn = v, Thumb = Thumb(v.Image) }).ToList();
+            VnList.ItemsSource = vns.Select(v => new VnItem { Vn = v, Thumb = Thumb(v.Image), IsCurrent = string.Equals(v.Id, _entry.VndbId, StringComparison.OrdinalIgnoreCase) }).ToList();
             if (VnList.Items.Count > 0 && VnList.SelectedIndex < 0) VnList.SelectedIndex = 0;
         }
         finally { _programmatic = false; }
@@ -308,6 +330,19 @@ public partial class VndbWindow : Window
 
     private async void Link_Click(object sender, RoutedEventArgs e) => await LinkAsync();
 
+    /// <summary>v1.67 Cancel (also Esc / B): nothing changes; the caller keeps the current link.</summary>
+    private void Cancel_Click(object sender, RoutedEventArgs e) { _cts.Cancel(); Log.Info($"VNDB link: cancelled for '{_entry.Title}'"); DialogResult = false; }
+
+    /// <summary>v1.67 Unlink: the caller removes the link only after this closes with OK (Cancel keeps it).</summary>
+    private void Unlink_Click(object sender, RoutedEventArgs e)
+    {
+        if (_entry.VndbId is null) return;
+        _cts.Cancel();
+        UnlinkRequested = true;
+        Log.Info($"VNDB link: Unlink chosen for '{_entry.Title}' (was {_entry.VndbId})");
+        DialogResult = true;
+    }
+
     private async Task LinkAsync()
     {
         var vn = SelectedVn;
@@ -328,8 +363,10 @@ public partial class VndbWindow : Window
                 if (vn.Image is { IsHidden: false } img && !cached)
                 {
                     var dl = Path.Combine(App.Services.Store.DownloadsDir, $"vndbcover-{Guid.NewGuid():N}{Path.GetExtension(new Uri(img.Url).AbsolutePath)}");
-                    await Api.DownloadAsync(img.Url, dl, ct);
-                    cover = dl;
+                    // v1.67 the cover is optional: an unreachable image server no longer blocks the link (it failed the whole Link before)
+                    try { await Api.DownloadAsync(img.Url, dl, ct); cover = dl; }
+                    catch (Exception ex) when (ex is VndbException or System.Net.Http.HttpRequestException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+                    { Log.Info($"VNDB link: cover of {vn.Id} not downloaded ({ex.GetBaseException().Message}); linked without it"); }
                 }
             }
             var details = VndbMatcher.BuildDetails(vn, rel, coverFile: null, DateTime.UtcNow);

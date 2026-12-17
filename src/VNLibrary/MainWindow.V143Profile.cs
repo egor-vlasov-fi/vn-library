@@ -88,6 +88,7 @@ public partial class MainWindow
         if (TvPageCovered) { Log.Info($"My Profile not opened ({how}): another page is open"); return; } // the header is under it
         var sw = System.Diagnostics.Stopwatch.StartNew();
         _profFrom = from ?? TvProfileButton;
+        _ = SyncAccountProfileAsync("My Profile opened", force: DateTime.UtcNow - _acctSyncAt > TimeSpan.FromSeconds(10)); // v1.61.2
         _profTrip = null; // v1.44.2 opened again (back from a page, or from the header): any earlier route is finished
         EnsureProfilePage();
         _profRoot!.Visibility = Visibility.Visible;
@@ -203,6 +204,7 @@ public partial class MainWindow
         S.Settings.ProfileAvatar = null;
         S.SaveSettings();
         DeleteOldAvatar(old, null);
+        NoteAvatarChanged("reset"); // v1.61.2 the account's avatar follows
         UpdateProfileAvatar();
         Log.Info($"My Profile: avatar reset ({how})");
         _vm.SetStatus("Avatar reset to your initial.");

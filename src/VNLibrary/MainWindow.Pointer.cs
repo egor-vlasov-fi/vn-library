@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -25,7 +25,8 @@ public partial class MainWindow
     private void InitTvPointer()
     {
         _pad.CommandReceived += (cmd, source) => { if (_tv) HideTvPointer($"controller {cmd} ({source})"); };
-        Deactivated += (_, _) => ShowTvPointer("VN Library is no longer in front");
+        Deactivated += (_, _) => { NoteDeactivatedPointer(); ShowTvPointer("VN Library is no longer in front"); };
+        Activated += (_, _) => TrailerPointerOnActivated(); // v1.66
         SourceInitialized += (_, _) => (PresentationSource.FromVisual(this) as HwndSource)?.AddHook(PointerHook);
     }
 
@@ -41,7 +42,11 @@ public partial class MainWindow
                     Dispatcher.BeginInvoke(() => ShowTvPointer("mouse moved"));
                 break;
             case WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN or WM_MOUSEWHEEL:
-                Dispatcher.BeginInvoke(() => { ShowTvPointer("mouse button"); SetTvPrompts(false, "mouse button"); });
+                // v1.65 at once, before WPF handles this message: the window stops hit-testing while the pointer is hidden, and this used
+                // to be queued (BeginInvoke), so WPF processed the press with nothing under it and the first click after controller use
+                // was lost (the release then landed on a button that never saw a press). Now the press reaches the poster or control.
+                ShowTvPointer("mouse button", sync: false);
+                Dispatcher.BeginInvoke(() => SetTvPrompts(false, "mouse button")); // (no Mouse.Synchronize: it would re-read the cursor mid-press)
                 break;
         }
         return 0;
@@ -50,22 +55,25 @@ public partial class MainWindow
     private void HideTvPointer(string why)
     {
         GetCursorPos(out _tvPointerAt); // re-anchored on every press, so a pointer moved just before still hides
+        if (_tv && _tvPointerHidden) { ReassertHiddenPointer(why); return; } // v1.63 an arrow left by the trailer's window goes on the next press
         if (!_tv || _tvPointerHidden) return;
         _tvPointerHidden = true;
         Mouse.OverrideCursor = Cursors.None;
         RootGrid.IsHitTestVisible = false; // hover and tooltips under the parked pointer end
         Mouse.Synchronize();
         foreach (var tip in OpenToolTips()) tip.IsOpen = false;
+        SetCursor(0); PlayerPointerClass(); // v1.63 also over the trailer's own window
         Log.Info($"TV Mode: pointer hidden ({why})");
     }
 
-    private void ShowTvPointer(string why)
+    private void ShowTvPointer(string why, bool sync = true)
     {
         if (!_tvPointerHidden) return;
         _tvPointerHidden = false;
         Mouse.OverrideCursor = null;
         RootGrid.IsHitTestVisible = true;
-        Mouse.Synchronize();
+        if (sync) Mouse.Synchronize(); // (not inside the window hook: the press being handled re-hit-tests anyway)
+        PlayerPointerClass(); // v1.63
         Log.Info($"TV Mode: pointer shown ({why})");
     }
 

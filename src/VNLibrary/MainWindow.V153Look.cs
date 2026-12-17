@@ -29,7 +29,7 @@ public partial class MainWindow
     /// <summary>Applies the single dimming layer to the TV background and the background preview. Called by every render path.</summary>
     private void ApplyTvDim()
     {
-        if (WallpaperDimOn) TvArtDim.SetResourceReference(Border.BackgroundProperty, "T_8C150F11");
+        if (WallpaperDimOn && !MutedWallpaperFirst) TvArtDim.SetResourceReference(Border.BackgroundProperty, "T_8C150F11"); // v1.61 Muted: local gradients instead
         else TvArtDim.Background = Brushes.Transparent;
         TvArtFootScrim.Visibility = Visibility.Collapsed;
         TvArtLeftShade.Visibility = Visibility.Collapsed;

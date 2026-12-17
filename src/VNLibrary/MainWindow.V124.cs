@@ -233,14 +233,12 @@ public partial class MainWindow
             TvCollectionsGrid.Children.Add(b);
             if (t.Id == focusId && (focusId is not null || focus is null)) focus = b;
         }
-        foreach (var t in main) AddTile(t);
-        TvCollectionsGrid.Children.Add(GridBreak());
-        var section = BuildSmartSectionHeader(smartTiles.Count);
-        TvCollectionsGrid.Children.Add(section);
-        TvCollectionsGrid.Children.Add(GridBreak());
-        if (_tvSmartOpen) foreach (var t in smartTiles) AddTile(t);
-        if (focusSection) focus = section;
-        if (focusSort) focus = TvColSortButton;
+        // v1.61.3 every card in one flow, the built-in smart collections as ordinary cards after yours (1.61.2 put them behind a wide
+        // "Smart collections" row between the cards, which broke the grid and left a gap); the same order as the Wallpaper strip
+        _ = main; _ = smartTiles;
+        foreach (var t in tiles) AddTile(t);
+        if (focusSection) focus = null;
+        if (focusSort) focus = MutedOn ? TvHeadFilters : TvColSortButton; // v1.61.2 Muted: Sort is in Filters
         UpdateTvColSortText();
         var manage = new Button { Style = (Style)FindResource("TvButton"), Tag = "colmanage", Height = 60, Padding = new Thickness(26, 0, 26, 0), Margin = new Thickness(0, 88, 40, 40), VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed,
             Content = new StackPanel { Orientation = Orientation.Horizontal, Children =
@@ -254,7 +252,7 @@ public partial class MainWindow
         int n = _vm.Collections.Items.Count, smartN = _vm.SmartRules.Items.Count;
         string yours = $"{n} collection{(n == 1 ? "" : "s")}" + (smartN > 0 ? $" and {smartN} smart one{(smartN == 1 ? "" : "s")} of yours" : ""); // v1.26
         TvCollectionsSub.Text = n + smartN == 0
-            ? "No collections yet. Choose New to make one, then add games from a game's menu (X → Collections)."
+            ? "No custom collections. Choose New collection to make one; the built-in ones are below." // v1.61.3 short
             : $"{yours}. A opens one, Y shows its menu; B inside a collection comes back to its tile.";
         bool wasOpen = TvCollectionsOpen;
         TvCollectionsPage.Visibility = Visibility.Visible;
@@ -568,7 +566,7 @@ public partial class MainWindow
         WantShotTiles.Children.Clear();
         if (n == 0) return;
         WantShotsButton.Content = n == 1 ? "View screenshot" : $"View {n} screenshots";
-        TvWantShotsText.Text = n == 1 ? "View screenshot" : $"View {n} screenshots";
+        TvWantShotsText.Text = n == 1 ? "Screenshot" : $"Screenshots · {n}"; // v1.72 compact
         var cached = new List<(int Index, string Path)>();
         for (int k = 0; k < n && cached.Count < 3; k++)
         {

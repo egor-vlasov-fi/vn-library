@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -20,6 +20,7 @@
     <Resource Include="Assets\app.ico" />
     <!-- v1.59 the in-app trailer player page (loaded into WebView2 with NavigateToString) -->
     <EmbeddedResource Include="Assets\trailer-player.html" LogicalName="VNLibrary.trailer-player.html" />
+    <EmbeddedResource Include="Assets\WhatsNew.md" LogicalName="VNLibrary.WhatsNew.md" />
     <!-- v1.51 the embedded web image search (Find a background: Google Images / Pinterest) -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
     <!-- v1.59 the built-in update feed (Directory.Build.props) -->

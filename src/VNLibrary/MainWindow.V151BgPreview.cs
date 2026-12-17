@@ -65,7 +65,7 @@ public partial class MainWindow
             b.Click += (_, _) => run();
             return b;
         }
-        _bgPvApply = Btn("Apply background", "bgpvapply", MenuGlyphs.Save, () => { if (_bgFind is { } f) ApplyBg(f); }, accent: true);
+        _bgPvApply = Btn("Apply as background", "bgpvapply", MenuGlyphs.Save, () => { if (_bgFind is { } f) ApplyBg(f); }, accent: true);
         _bgPvRetry = Btn("Retry", "bgpvretry", "", () => { if (_bgFind is { Previewing: { } h } f) LoadBgPreview(f, h); });
         _bgPvUi = Btn("Show with interface", "bgpvui", "", () => { if (_bgFind is { } f) SetBgPreviewUi(f, !f.WithUi); });
         _bgPvBack = Btn("Back to results", "bgpvback", MenuGlyphs.Back, () => { if (_bgFind is { } f) EndBgPreview(f, "Back", resume: true); });
@@ -76,9 +76,10 @@ public partial class MainWindow
         BuildBgFramingBar((t, tg, g, r, a) => Btn(t, tg, g, r, a)); // v1.52
         BuildBgRotationButton((t, tg, g, r, a) => Btn(t, tg, g, r, a)); // v1.52
         BuildBgKeepButton((t, tg, g, r, a) => Btn(t, tg, g, r, a)); // v1.53 Save to My Artwork
+        BuildBgTurnButtons((t, tg, g, r, a) => Btn(t, tg, g, r, a)); // v1.61.1 quarter turns and Reset
         _bgPvAddCur = Btn("Add to current rotation", "bgpvaddcur", "", () => { if (_bgFind is { } f) AddPreviewToCurrentRotation(f); }, accent: true); // v1.54
         // v1.54 the buttons wrap onto a second line when they don't fit the screen (Add to current rotation made the row too wide at 1080p)
-        var buttons = _bgPvButtons = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { _bgPvAddCur, _bgPvApply, _bgPvRetry, _bgPvUi, _bgPvFrame!, _bgPvRotate!, _bgPvKeep!, _bgPvBack, _bgPvSource } };
+        var buttons = _bgPvButtons = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { _bgPvAddCur, _bgPvApply, _bgPvRetry, _bgPvTurnL!, _bgPvTurnR!, _bgPvFrame!, _bgPvReset!, _bgPvUi, _bgPvRotate!, _bgPvKeep!, _bgPvBack, _bgPvSource } };
         _bgPvBar = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } } };
         Grid.SetColumn(buttons, 1);
         Grid.SetColumn(_bgPvFrameButtons!, 1);
@@ -235,16 +236,17 @@ public partial class MainWindow
         _bgPvRotate!.IsEnabled = ready;
         bool rotationPicture = f.RotationEntry is not null;
         _bgPvRotate.Visibility = rotationPicture ? Visibility.Collapsed : Visibility.Visible;
-        SetBgButtonText(_bgPvApply!, rotationPicture ? "Save framing" : "Apply background");
+        SetBgButtonText(_bgPvApply!, rotationPicture ? "Save framing" : "Apply as background"); // v1.61.1 "Apply as background"
         UpdateBgAddCurButton(f, ready, err, rotationPicture); // v1.54
         _bgPvImg!.AllowPan = framing; _bgPvImg.IsHitTestVisible = framing;
         UpdateBgKeepButton(f, ready); // v1.53
         UpdateBgFramingButtons(f);
-        string size = f.PvSize is { } px ? $"{px.W}×{px.H}" : h.Width > 0 ? $"{h.Dimensions} (source)" : "size after download";
+        // v1.61.1 the size as shown: a quarter turn swaps width and height (size checks use the turned picture too)
+        string size = BgShownSize(f) is { } px ? $"{px.W}×{px.H}{(f.Framing.Rotate != 0 ? $" (turned {f.Framing.Rotate}°)" : "")}" : h.Width > 0 ? $"{h.Dimensions} (source)" : "size after download";
         string? warn = f.PvSize is { } p2 ? BackgroundSearchRules.ThumbnailWarning(p2.W, p2.H, h.Width, h.Height) : null;
         // v1.52 the decoded original decides whether it meets the chosen size (a source's claim never does)
-        bool below = f.PvSize is { } p3 && f.Size != BgSize.Any && !(h.Source == BgSource.SteamGridDb ? BackgroundSearchRules.FitsHero(p3.W, p3.H, f.Size) : BackgroundSearchRules.Fits(p3.W, p3.H, f.Size)); // v1.58 a wide hero by its width
-        if (below && warn is null && f.PvSize is { } p4)
+        bool below = BgShownSize(f) is { } p3 && f.Size != BgSize.Any && !(h.Source == BgSource.SteamGridDb ? BackgroundSearchRules.FitsHero(p3.W, p3.H, f.Size) : BackgroundSearchRules.Fits(p3.W, p3.H, f.Size)); // v1.58 a wide hero by its width
+        if (below && warn is null && BgShownSize(f) is { } p4)
         {
             var (mw, mh) = BackgroundSearchRules.Min(f.Size);
             warn = $"This original is {p4.W}×{p4.H}, below {BackgroundSearchRules.SizeName(f.Size)} ({mw}×{mh}). It can still be applied.";
@@ -266,6 +268,7 @@ public partial class MainWindow
         _bgPvShade!.Visibility = showPicture ? Visibility.Visible : Visibility.Collapsed;
         _bgPvImg!.Visibility = showPicture ? Visibility.Visible : Visibility.Collapsed;
         _bgPvDim!.Visibility = showPicture && !f.CropMode ? Visibility.Visible : Visibility.Collapsed;
+        SyncBgTurnChrome(f, ready); // v1.61.1
     }
 
     /// <summary>Show with interface: the real Library page (the title selected) with this wallpaper as the scene, same Fill framing.</summary>
@@ -337,6 +340,7 @@ public partial class MainWindow
     private void EndBgPreview(BgFind f, string how, bool resume)
     {
         if (_bgFind != f || _bgPv is null) return;
+        bool fromFile = f.Previewing?.Source == BgSource.File; // v1.61.1 Back returns to the row the picture came from
         f.PvVersion++;
         f.PvCts?.Cancel();
         ClearBgPreviewFile(f);
@@ -352,7 +356,7 @@ public partial class MainWindow
         {
             case "rotation": CloseBgFind(f); f.Back(); break; // v1.52 back to the set picture's menu
             case "web": ShowBgWebAgain(f); break;
-            case "sheet": RenderBgImport(f, "paste"); break;
+            case "sheet": RenderBgImport(f, fromFile ? "file" : "paste"); break;
             default: ResumeBgResults(f); break;
         }
     }
@@ -435,6 +439,8 @@ public partial class MainWindow
         {
             case NavCommand.Back: EndBgPreview(f, "B", resume: true); break;
             case NavCommand.Details: if (f.PvState == "ready") SetBgPreviewUi(f, !f.WithUi); break;
+            case NavCommand.PrevTab: if (!f.Poster) TurnBg(f, -90, "LB"); break; // v1.61.1
+            case NavCommand.NextTab: if (!f.Poster) TurnBg(f, 90, "RB"); break;
             case NavCommand.Accept: if (PadNavigator.FocusOf(this) is Button b && _bgPvBar!.IsAncestorOf(b)) PadNavigator.Activate(b); else PadNavigator.SetFocus(_bgPvBack!); break;
             case NavCommand.Left or NavCommand.Right:
                 if (PadNavigator.FocusOf(this) is not FrameworkElement cur || !_bgPvBar!.IsAncestorOf(cur)) PadNavigator.SetFocus(_bgPvBack!);
@@ -571,7 +577,7 @@ public partial class MainWindow
 
     private static string DescribeBgFraming(ArtFraming fr) =>
         (fr.Fit == ArtFit.Fit ? "Fit whole image" : FormattableString.Invariant($"{(fr.Fit == ArtFit.Extend ? "Soft extend" : "Fill")} {fr.Zoom * 100:0}% at {fr.FocusX:0.###},{fr.FocusY:0.###}"))
-        + (fr.HasCrop ? " · cropped" : ""); // v1.58
+        + (fr.HasCrop ? " · cropped" : "") + (ArtFraming.CleanRotate(fr.Rotate) is var rt and not 0 ? $" · turned {rt}°" : ""); // v1.58 // v1.61.2 the turn
 
     /// <summary>The pending framing goes to the picture and, for Show with interface, to the scene (nothing is saved before Apply).</summary>
     private void PublishBgFraming(BgFind f, string why)

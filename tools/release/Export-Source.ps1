@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Copies the publishable source (no local work, backups, builds, profiles, shortcuts or agent notes) into a clean folder for a new
   public repository, then scans it with scan_secrets.py. Default: _release\source-<version>.
@@ -19,7 +19,9 @@ foreach ($d in $dirs) {
 }
 New-Item -ItemType Directory -Force (Join-Path $Out 'tools\release'), (Join-Path $Out 'docs') | Out-Null
 Copy-Item (Join-Path $root 'tools\release\Package-VNLibrary.ps1'), (Join-Path $root 'tools\release\Export-Source.ps1'), (Join-Path $root 'tools\release\scan_secrets.py'), (Join-Path $root 'tools\release\START-HERE.ru.txt') (Join-Path $Out 'tools\release')
-Copy-Item (Join-Path $root 'docs\FEATURES.md'), (Join-Path $root 'docs\RELEASING.md') (Join-Path $Out 'docs')
+Copy-Item (Join-Path $root 'docs\FEATURES.md'), (Join-Path $root 'docs\RELEASING.md'), (Join-Path $root 'docs\GUIDE.md') (Join-Path $Out 'docs')
+# v1.73 the README's screenshots (only this folder: the other screenshot folders are local test captures)
+if (Test-Path (Join-Path $root 'docs\screenshots\readme')) { New-Item -ItemType Directory -Force (Join-Path $Out 'docs\screenshots\readme') | Out-Null; Copy-Item (Join-Path $root 'docs\screenshots\readme\*.png') (Join-Path $Out 'docs\screenshots\readme') }
 Get-ChildItem (Join-Path $root 'docs') -Filter 'release-notes-*.md' | Copy-Item -Destination (Join-Path $Out 'docs')
 $n = (Get-ChildItem $Out -Recurse -File).Count
 "exported $n files to $Out"

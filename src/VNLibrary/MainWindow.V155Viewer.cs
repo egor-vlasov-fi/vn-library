@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -79,7 +79,7 @@ public partial class MainWindow
     {
         EnsureWallpaperViewer();
         RefreshRotationShown(vm.Id);
-        var choice = ResolveHeroArt(vm.Model, S.Paths, S.Screenshots, allowDownload: false);
+        var choice = ResolveHeroArt(vm.Model, S.Paths, S.Screenshots, allowDownload: false, screenshotFallback: true); // v1.71 the scene's own choice
         if (choice.Path is null || choice.Display != HeroDisplay.Wide || !System.IO.File.Exists(choice.Path))
         {
             ShowTvToast("No wallpaper to show", ok: false, sub: $"{vm.Title} has no background picture yet");
@@ -88,7 +88,7 @@ public partial class MainWindow
             return;
         }
         _wvFor = vm;
-        bool custom = choice.Kind == HeroArtKind.Background;
+        bool custom = choice.Kind == HeroArtKind.Background || IsAutoFramed(vm.Model, choice); // v1.71
         _wvImg!.ForceFit = custom && choice.Framing?.Fit is ArtFit.Fit or ArtFit.Extend ? null : ArtFit.Fill; // the scene's rule (UpdateTvArt)
         _wvImg.SoftEdges = custom;
         _wvImg.Framing = choice.Framing;

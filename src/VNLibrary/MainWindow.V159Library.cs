@@ -153,7 +153,7 @@ public partial class MainWindow
         _attachTarget = vm;
         if (_tv)
         {
-            OpenTvSteamImport(anchor, app, "Link a copy", _ =>
+            OpenAddFromSteam(anchor, "Link a copy", app, _ => // v1.62 Add from Steam (was the Import from Steam sheet)
             {
                 _attachTarget = null;
                 Dispatcher.BeginInvoke(() => AfterLinked(vm, "Steam import"), DispatcherPriority.Loaded);

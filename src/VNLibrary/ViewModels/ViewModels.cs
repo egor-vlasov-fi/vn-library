@@ -288,7 +288,9 @@ public sealed class EntryViewModel : ObservableObject
     public bool IsPinned => Model.Pinned;
     public ReadingStatus? Status => Model.ReadingStatus;
     public bool HasStatus => Model.ReadingStatus is not null;
-    public string StatusText => ReadingStatusText.Name(Model.ReadingStatus);
+    /// <summary>v1.65 Game Shelf is the shown shelf (its entries are the ones on screen): status names in game wording.</summary>
+    public static Func<bool> GamesShown { get; set; } = () => false;
+    public string StatusText => ReadingStatusText.Name(Model.ReadingStatus, GamesShown());
     /// <summary>v1.15 Continue row: the status with its label, or a prompt to set one.</summary>
     public string StatusLabel => HasStatus ? StatusText : "Set status";
 
@@ -731,7 +733,9 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public bool HasActiveCollection => _activeCollection is not null;
-    public string CollectionLabel => _activeCollection is Guid g ? (SmartCollections.Get(g)?.Name ?? SmartRules.Get(g)?.Name ?? Collections.Get(g)?.Name ?? "All games") : "All games";
+    /// <summary>v1.65 Game Shelf is shown: built-in smart collections use game wording (Playing).</summary>
+    public Func<bool> GamesWording { get; set; } = () => false;
+    public string CollectionLabel => _activeCollection is Guid g ? (SmartCollections.Get(g, GamesWording())?.Name ?? SmartRules.Get(g)?.Name ?? Collections.Get(g)?.Name ?? "All games") : "All games";
     /// <summary>v1.22: the toolbar button says what it is ("Collections: All games") and which collection is shown.</summary>
     public string CollectionButtonLabel => HasActiveCollection ? $"My Collections · {CollectionLabel}" : "My Collections"; // v1.24
 

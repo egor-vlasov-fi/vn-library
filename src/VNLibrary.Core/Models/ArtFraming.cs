@@ -23,11 +23,29 @@ public enum ArtFit
 public sealed record ArtFraming(double FocusX = 0.5, double FocusY = 0.5, ArtFit Fit = ArtFit.Fill, double Zoom = 1)
 {
     public static readonly ArtFraming Default = new();
+    /// <summary>v1.70 one line for logs (verification compares the Library scene with the Series backdrop): fit, zoom, focus, turn, crop.</summary>
+    public string Describe() => System.FormattableString.Invariant($"{Fit} zoom {Zoom:0.##} at {FocusX:0.##},{FocusY:0.##} turn {Rotate} crop {CropLeft:0.##}/{CropTop:0.##}/{CropRight:0.##}/{CropBottom:0.##}");
     /// <summary>v1.31 the most a Fill picture can be enlarged beyond covering its frame.</summary>
     public const double MaxZoom = 3;
+    /// <summary>v1.71 Soft extend may be zoomed out below covering the frame (Edit current wallpaper): down to this share of the cover size;
+    /// the uncovered space is the picture's own soft extension. Fill and Fit keep 1.</summary>
+    public const double MinExtendZoom = 0.4;
 
     [System.Text.Json.Serialization.JsonIgnore] public bool IsCentered => Math.Abs(FocusX - 0.5) < 1e-4 && Math.Abs(FocusY - 0.5) < 1e-4;
-    [System.Text.Json.Serialization.JsonIgnore] public bool IsDefault => IsCentered && Fit == ArtFit.Fill && Math.Abs(Zoom - 1) < 1e-4 && !HasCrop;
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsDefault => IsCentered && Fit == ArtFit.Fill && Math.Abs(Zoom - 1) < 1e-4 && !HasCrop && Rotate == 0;
+
+    /// <summary>v1.61.1 quarter turns, clockwise, in degrees (0, 90, 180 or 270). Like Crop, the stored file is never changed: the picture
+    /// is turned when it is drawn, before the crop; Crop, Fill / Fit / Soft extend and the focus point then apply to the turned picture.</summary>
+    public int Rotate { get; init; }
+    /// <summary>The picture is drawn on its side (90° or 270°): its width and height swap.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Sideways => Rotate is 90 or 270;
+    /// <summary>A valid turn (any multiple of 90° folded into 0..270; anything else is 0).</summary>
+    public static int CleanRotate(int deg) => deg % 90 != 0 ? 0 : ((deg % 360) + 360) % 360;
+    /// <summary>v1.61.1 a quarter turn (+90 right, −90 left). The turned picture starts afresh: centred, its fit kept, zoom 1, no crop
+    /// (a focus point or crop insets of the old orientation would land on a different part of the picture).</summary>
+    public ArtFraming Turned(int deltaDeg) => new(0.5, 0.5, Fit == ArtFit.Extend ? ArtFit.Fill : Fit) { Rotate = CleanRotate(Rotate + deltaDeg) };
+    /// <summary>The size a w×h picture has once turned.</summary>
+    public (double W, double H) TurnedSize(double w, double h) => Sideways ? (h, w) : (w, h);
 
     /// <summary>v1.58 Crop: shares of the original image trimmed from each edge (0 = none). The stored file is never changed: the
     /// picture is cropped when it is drawn, and Fill / Fit / Soft extend then apply to the cropped picture.</summary>
@@ -60,7 +78,7 @@ public sealed record ArtFraming(double FocusX = 0.5, double FocusY = 0.5, ArtFit
 
     /// <summary>Finite values in range (hand-edited or corrupt JSON can't break rendering).</summary>
     public ArtFraming Normalize() => new ArtFraming(Clean(FocusX, Fit), Clean(FocusY, Fit), Enum.IsDefined(Fit) ? Fit : ArtFit.Fill,
-        double.IsFinite(Zoom) && Zoom > 0 ? Math.Clamp(Zoom, 1, MaxZoom) : 1).WithCrop(CropLeft, CropTop, CropRight, CropBottom); // files saved before v1.31 have no zoom (0 → 1); v1.58 crop kept
+        double.IsFinite(Zoom) && Zoom > 0 ? Math.Clamp(Zoom, Fit == ArtFit.Extend ? MinExtendZoom : 1, MaxZoom) : 1).WithCrop(CropLeft, CropTop, CropRight, CropBottom) with { Rotate = CleanRotate(Rotate) }; // files saved before v1.31 have no zoom (0 → 1); v1.58 crop kept; v1.61.1 turn kept
 
     // v1.53 Extend may put a point of the picture outside [0, 1] at the frame's centre (the picture moved past its edge)
     private static double Clean(double v, ArtFit fit) => double.IsFinite(v) ? Math.Clamp(v, fit == ArtFit.Extend ? -1.0 : 0, fit == ArtFit.Extend ? 2.0 : 1) : 0.5;

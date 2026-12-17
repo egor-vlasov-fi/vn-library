@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
@@ -523,6 +523,7 @@ public partial class MainWindow
             DeleteOldAvatar(oldAvatar, rel);
             if (oldSource != srcRel) DeleteOldAvatar(oldSource, srcRel);
             UpdateProfileAvatar();
+            NoteAvatarChanged(adjust ? "re-framed" : "set"); // v1.61.2 the account's avatar follows
             Log.Info($"My Profile: avatar {(adjust ? "re-framed" : "set")} from {how} ({fr.Pic.PixelWidth}x{fr.Pic.PixelHeight}, framing {ProfileFraming.Serialize(fr.Framing)} → {rel}; original {srcRel}) in {sw.ElapsedMilliseconds} ms");
             _vm.SetStatus("Avatar saved.");
         }

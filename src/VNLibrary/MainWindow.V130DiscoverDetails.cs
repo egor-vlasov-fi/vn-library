@@ -91,6 +91,15 @@ public partial class MainWindow
         {
             _ddHooked = true;
             TvDdPage.SizeChanged += (_, _) => { if (TvDdOpen) { FitDdSynopsis(); PlaceDdRail(); } };
+            // v1.65 the synopsis room changes after the first fit (the title wraps, the links row or a late action appears): fit again at a
+            // whole line, and offer Read more when the text is now cut (or drop it when everything fits)
+            TvDdSynHost.SizeChanged += (_, e) =>
+            {
+                if (!TvDdOpen || _ddReadMore || _ddSynFull.Length == 0 || !e.HeightChanged || Math.Abs(e.NewSize.Height - e.PreviousSize.Height) < 1) return;
+                bool wasCut = _ddSynCut;
+                FitDdSynopsis();
+                if (wasCut != _ddSynCut && DdRow is { } row) BuildDdActions(row, _ddSynFull);
+            };
             TvDdPreviewHost.SizeChanged += (_, _) => SizeDdGallery();
             TvDdShotsCol.SizeChanged += (_, _) => SizeDdGallery();
         }
@@ -124,6 +133,7 @@ public partial class MainWindow
             // v1.38 Details of a series part opened over the library's Details: back to the Series shelf on that part
             _ddStandalone = false;
             _ddArtVer++; TvDdSingleImg.Source = TvDdSingleSoft.Source = null;
+            if (_ddReturn is { } ret) { _ddReturn = null; ret(); return; } // v1.61 opened from a friend's profile: back there
             if (!ReturnToSeries(how)) Dispatcher.BeginInvoke(EnsureTvFocus, DispatcherPriority.Loaded);
             return;
         }
@@ -206,7 +216,7 @@ public partial class MainWindow
 
     private void FocusDdRail()
     {
-        if (DdSingle) { FocusDdActions(); return; } // v1.35 Single title has no rail: its first action is home
+        if (DdBar) { FocusDdActions(); return; } // v1.69 also muted TEST's suggestion bar; v1.35 Single title has no rail: its first action is home
         if (DdRailButton(_ddIndex) is { } b) PadNavigator.SetFocus(b);
         QueueTvHints();
     }
@@ -234,10 +244,12 @@ public partial class MainWindow
     {
         if (DdRow is not { } r) return;
         int version = ++_ddVersion;
+        _ddKeepPending = null; // v1.65 another title: no refocus left over from the previous one's actions
         string id = r.Result.Vn.Id;
         ResetDdSynopsisView(); // v1.32 every title starts in its normal state: gallery, labels, scroll, focus hints and actions agree
         PerfMarks.Mark("show:reset");
         ApplyDdLayout();       // v1.35 With title rail / Single title
+        MtFillDdMeta(r);       // v1.69 muted TEST: facts and tags from what is known now
         PerfMarks.Mark("show:layout");
         UpdateDdSingleBar();
         PerfMarks.Mark("show:bar");
@@ -263,6 +275,7 @@ public partial class MainWindow
         PerfMarks.Mark("show:actions");
         PlaceDdRail();
         PerfMarks.Mark("show:placerail");
+        if (DdSteamApp is int sapp) { ShowDdSteam(r, sapp, version); QueueTvHints(); return; } // v1.64 a Steam game previewed (no VNDB id)
         if (_ddWant && Wishlist.Get(id) is { DetailsUtc: not null } saved) { ShowDdSaved(r, saved, version); QueueTvHints(); return; } // v1.31 offline first
         if (!_ddVn.TryGetValue(id, out var task) || task.IsFaulted) _ddVn[id] = task = FetchDdVn(id);
         task.ContinueWith(t =>
@@ -289,6 +302,7 @@ public partial class MainWindow
             BuildDdActions(r, syn);
             // The preview is measured once the title, tags and actions have their real size at this width and UI size.
             ShowDdLinks(vn); // v1.32 verified Previous work / Sequel only
+            MtFillDdMeta(r, vn); // v1.69
             Dispatcher.BeginInvoke(() => { if (version != _ddVersion) return; FitDdSynopsis(); BuildDdActions(r, syn); }, DispatcherPriority.Loaded);
             ShowDdShots(vn.Id, vn.Screenshots, version);
         }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -430,7 +444,7 @@ public partial class MainWindow
         bool both = DdBothSources;
         if (!both)
         {
-            string label = _ddMine.Count > 0 && _ddShots.Count == 0 ? "My screenshots" : "VNDB screenshots";
+            string label = _ddMine.Count > 0 && _ddShots.Count == 0 ? "My screenshots" : DdSteamApp is not null ? "Steam screenshots" : "VNDB screenshots";
             TvDdSrcTabs.Children.Add(new TextBlock { Text = label, FontSize = 26, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("T_FFF8F1EC") });
         }
         else
@@ -487,6 +501,7 @@ public partial class MainWindow
             AutomationProperties.SetName(b, $"{(_ddSrc == DdSource.Mine ? "My screenshot" : "VNDB screenshot")} {i + 1} of {n}");
             int at = i;
             b.Click += (_, _) => { if (at != _ddShot) { SelectDdShot(at, focus: true); return; } OpenDdViewer(at, b); };
+            b.MouseEnter += (_, _) => DdExpThumbHover(at); // v1.67 the experiment previews on hover (no click)
             TvDdShots.Children.Add(b);
         }
         TvDdShotsClip.Visibility = n > 0 ? Visibility.Visible : Visibility.Hidden; // v1.36 the row keeps its height (the viewport above never moves)
@@ -502,7 +517,7 @@ public partial class MainWindow
         double col = TvDdShotsCol.ActualWidth > 100 ? TvDdShotsCol.ActualWidth : 860;
         double room = col - 2 * 34; // the chevron columns
         double cap = TvDdShotsCol.ActualHeight > 200 ? Math.Max(150, Math.Floor((TvDdShotsCol.ActualHeight - 60) * 0.27 * 16 / 9)) : 300;
-        var (k, w) = GalleryStrip.Fit(room, DdThumbGap, minUseful: 160, maxWidth: Math.Min(300, cap));
+        var (k, w) = GalleryStrip.Fit(room, DdThumbGap, minUseful: 160, maxWidth: Math.Min(DdExpActive ? 232 : 300, cap)); // v1.67 compact in the experiment
         _ddThumbs = k;
         return (w, Math.Round(w * 9 / 16));
     }
@@ -522,6 +537,7 @@ public partial class MainWindow
             TvDdPreviewFrame.Width = vw; TvDdPreviewFrame.Height = vh;
             TvDdPreview.MaxWidth = Math.Max(1, vw - 2); TvDdPreview.MaxHeight = Math.Max(1, vh - 2);
         }
+        SizeDdExpPreview(); // v1.67 the experiment's medium preview box
         if (Math.Abs(vw - _ddViewW) > 0.5 || Math.Abs(vh - _ddViewH) > 0.5)
         {
             _ddViewW = vw; _ddViewH = vh;
@@ -575,10 +591,30 @@ public partial class MainWindow
 
     private void UpdateDdStripChevrons(int before, int after)
     {
-        TvDdShotsMoreLeft.Visibility = before > 0 ? Visibility.Visible : Visibility.Hidden;
-        TvDdShotsMoreRight.Visibility = after > 0 ? Visibility.Visible : Visibility.Hidden;
-        AutomationProperties.SetName(TvDdShotsMoreLeft, before > 0 ? $"{before} more screenshot(s) before" : "No more screenshots before");
-        AutomationProperties.SetName(TvDdShotsMoreRight, after > 0 ? $"{after} more screenshot(s) after" : "No more screenshots after");
+        // v1.69 the arrows step the selected screenshot (a click shows the previous / next one), so they show whenever there is one that way
+        // (before: only while more cells were off the strip, and they could not be clicked at all)
+        int n = DdShotCount;
+        bool prev = n > 1 && _ddShot > 0, next = n > 1 && _ddShot >= 0 && _ddShot < n - 1;
+        TvDdShotsMoreLeft.Visibility = prev ? Visibility.Visible : Visibility.Hidden;
+        TvDdShotsMoreRight.Visibility = next ? Visibility.Visible : Visibility.Hidden;
+        AutomationProperties.SetName(TvDdShotsMoreLeft, prev ? $"Previous screenshot ({_ddShot} of {n}){(before > 0 ? $", {before} more before the strip" : "")}" : "No previous screenshot");
+        AutomationProperties.SetName(TvDdShotsMoreRight, next ? $"Next screenshot ({_ddShot + 2} of {n}){(after > 0 ? $", {after} more after the strip" : "")}" : "No next screenshot");
+    }
+
+    /// <summary>v1.69 a click on an arrow beside the strip: the previous / next screenshot is selected and shown (preview, count, backdrop in the
+    /// Experimental Series layout). Focus stays on the thumbnail strip when it was there, else where it was.</summary>
+    private void TvDdShotArrow_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TvDdOpen || DdShotCount < 2) return;
+        int d = ReferenceEquals(sender, TvDdShotsMoreLeft) ? -1 : 1;
+        int to = Math.Clamp(_ddShot + d, 0, DdShotCount - 1);
+        if (to == _ddShot) return;
+        bool inStrip = PadNavigator.FocusOf(this) is FrameworkElement { Tag: "ddshot" };
+        if (DdExpActive) { _ddExpHover = true; _ddExpLeave?.Stop(); }
+        SelectDdShot(to, focus: inStrip);
+        if (DdExpActive) UpdateDdExpPreview("arrow click");
+        Cue(UiCue.Navigate, "screenshot arrow");
+        Log.Info($"TV Discover details: {(d < 0 ? "previous" : "next")} screenshot arrow → {_ddShot + 1} / {DdShotCount}");
     }
 
     /// <summary>
@@ -609,6 +645,11 @@ public partial class MainWindow
         var tiles = TvDdShots.Children.OfType<Button>().ToList();
         PlaceDdStrip(index); // v1.36 as many as fit, the selected one in view
         if (focus && index < tiles.Count) PadNavigator.SetFocus(tiles[index]);
+        TvDdExpCount.Text = $"{index + 1} / {n}";
+        if (DdExpActive) DdExpBackdropFollow(index); // v1.69 a screenshot backdrop follows the selected screenshot
+        // v1.67 the experiment's preview is hidden: no full-size picture until it shows (the strip's own cells load as before)
+        if (DdExpActive && !_ddExpShown) { _ddExpPendingLoad = true; TvDdPreview.Source = null; Log.Info($"Series layout (experimental): picture {index + 1} / {n} selected; full size loads when the preview shows"); return; }
+        _ddExpPendingLoad = false;
         // v1.35 the large picture is only ever the full-size file. v1.34 put the strip's thumbnail (VNDB's 136-pixel-wide copy) in
         // first, so a cold entry opened on a picture enlarged about 13× until the full one arrived (and kept it if that failed).
         // Until it has loaded: the previous picture of this title stays, or (none yet) the quiet loading note.
@@ -619,7 +660,7 @@ public partial class MainWindow
         string? url = src == DdSource.Vndb ? _ddShots[index].Url : null;
         var cache = S.Screenshots;
         double scale = VisualTreeHelperDpi() * (_tv ? TvScale.ScaleX : 1); // the TV layout is scaled: its pixels are bigger
-        double shownW = TvDdPreviewHost.ActualWidth * scale;
+        double shownW = (DdExpActive && double.IsFinite(TvDdPreview.MaxWidth) ? TvDdPreview.MaxWidth : TvDdPreviewHost.ActualWidth) * scale; // v1.67 the experiment's preview is medium-sized
         int decode = (int)Math.Min(3840, Math.Max(1280, shownW));
         string who = DdRow?.Result.Vn.Id ?? "?";
         int delay = int.TryParse(DebugEnv("VNLIBRARY_DEBUG_SHOT_DELAY"), out int dl) ? dl : 0;
@@ -718,7 +759,7 @@ public partial class MainWindow
         if (_ddReadMore) { LayoutDdSynopsisView(); return; } // v1.32 the full Synopsis has its own room
         const double lh = 35;
         double room = TvDdSynHost.ActualHeight - 4;
-        int lines = Math.Clamp((int)Math.Floor(room / lh), 2, 40);
+        int lines = DdExpActive ? 4 : Math.Clamp((int)Math.Floor(room / lh), 2, 40); // v1.67 the experiment: a short excerpt
         TvDdSynScroll.OpacityMask = null;
         double width = TvDdSynHost.ActualWidth > 50 ? TvDdSynHost.ActualWidth - 6 : 600;
         var (preview, cut) = Controls.SynopsisFit.Fit(_ddSynFull, TvDdSynopsis, width, lines);
@@ -753,9 +794,16 @@ public partial class MainWindow
 
     private void BuildDdActions(Views.DiscoverRow r, string? synopsis)
     {
-        var keep = PadNavigator.FocusOf(this) is FrameworkElement { Tag: string k } f && TvDdActions.IsAncestorOf(f) ? k : null;
+        // v1.65 a rebuild that comes before the previous one's refocus ran keeps that pending target (focus is on a removed button then)
+        var keep = (PadNavigator.FocusOf(this) is FrameworkElement { Tag: string k } f && TvDdActions.IsAncestorOf(f) ? k : null) ?? _ddKeepPending;
         TvDdActions.Children.Clear();
+        // v1.65 Want to read: the action area always has room for two rows and its first row starts at the same place, so stepping
+        // Previous / Next never moves the buttons (a title with Trailer / Add to Library wraps into the second row; before, that row
+        // grew upward over the synopsis, which was already fitted to the taller room and showed a half-cut line)
+        TvDdActions.MinHeight = _ddWant ? 2 * (58 + 12) : 0;
+        TvDdActions.VerticalAlignment = VerticalAlignment.Top;
         string id = r.Result.Vn.Id;
+        if (DdSteamApp is int sapp && id == $"steam:{sapp}") { BuildDdSteamActions(r, sapp, synopsis, keep); return; } // v1.64
         bool saved = Wishlist.Contains(id);
         var mine = LibraryEditionsOf(id);
         void Add(string key, object text, string name, bool primary, Action run)
@@ -801,9 +849,50 @@ public partial class MainWindow
                 Add("manage", "Manage saved title", "Manage saved title", false, () => { if (TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "ddmanage") is { } mb) OpenDdWantMenu(mb); });
                 // Open on VNDB / View on Steam stay one press away in Manage saved title (four buttons would wrap at Large UI)
             }
+            SyncDdSteamMedia(r); // v1.62
             if (keep == "ddaddlib") keep = "ddwprimary"; // v1.59 added: focus the main action, now Open in Library
-            if (keep is not null && TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == keep) is { } wagain)
-                Dispatcher.BeginInvoke(() => PadNavigator.SetFocus(wagain), DispatcherPriority.Loaded);
+            RefocusDdAction(keep);
+            return;
+        }
+        if (MtDdOn)
+        {
+            // v1.69 muted TEST: one primary in one place: Want to read → (saved) Add to Library → In Library. The tag stays "ddsave", so focus
+            // stays on it when its label changes; removing a saved title is in ⋯.
+            var p = MtPrimaryOf(id);
+            var (pl, pg) = MtPrimaryLabel(p);
+            var lay = new Grid();
+            foreach (var (t, g) in new[] { ("Want to read", ""), ("Add to Library", ""), ("In Library", "") })
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Visibility = t == pl ? Visibility.Visible : Visibility.Hidden };
+                var ic = new TextBlock { Text = g, FontSize = 19, Margin = new Thickness(0, 1, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+                ic.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+                row.Children.Add(ic); row.Children.Add(new TextBlock { Text = t, VerticalAlignment = VerticalAlignment.Center });
+                lay.Children.Add(row);
+            }
+            Add("save", lay, p switch { MtPrimary.Save => $"Save {r.Title} to Want to read", MtPrimary.AddToLibrary => $"Add {r.Title} to Library", _ => $"{r.Title} is in your Library" }, p != MtPrimary.InLibrary, () =>
+            {
+                var before = MtPrimaryOf(id);
+                string what = MtRunPrimary(r, "Details");
+                RefreshTvDiscoverBadges(); UpdateWishlistCount(); _ddHiddenDirty = true;
+                Log.Info($"muted TEST Details: primary {before} → {MtPrimaryOf(id)}: {what}");
+                BuildDdActions(r, synopsis);
+                RefocusDdAction("ddsave");
+            });
+            if (TvDdActions.Children.OfType<Button>().LastOrDefault() is { } pb) { pb.Width = double.NaN; pb.MinWidth = 300; System.Windows.Automation.AutomationProperties.SetHelpText(pb, pl); }
+            if (synopsis is { Length: > 0 } && _ddSynCut)
+                Add("more", "Read more", "Read more of the synopsis", false, () => SetDdSynopsis(true, "Read more"));
+            var mfull = mine.Where(e => !e.Model.IsDemo).ToList();
+            if ((mfull.FirstOrDefault() ?? mine.FirstOrDefault()) is { } mplay)
+                Add("play", mplay.Model.IsDemo ? "Play demo" : "Play", $"{(mplay.Model.IsDemo ? "Play demo" : "Play")} {mplay.Title}", false, () => Launch(mplay, "Discover details (TV)"));
+            var mdots = new TextBlock { Text = "", FontSize = 22, VerticalAlignment = VerticalAlignment.Center };
+            mdots.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+            Add("mtmore", mdots, Wishlist.Contains(id) ? "More: Remove from Want to read, Open on VNDB" : "More: Open on VNDB", false, () => { if (TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "ddmtmore") is { } xb) MtOpenDdMore(xb); });
+            System.Windows.Automation.AutomationProperties.SetHelpText(TvDdActions.Children.OfType<Button>().Last(), "More");
+            Add("vndb", "Open on VNDB", "Open on VNDB in the browser", false, () => _discover?.OpenOnVndb(r));
+            if (_ddFailed) Add("retry", "Retry", "Retry loading from VNDB", false, () => { Log.Info("TV Discover details: Retry"); ShowDd(); Dispatcher.BeginInvoke(FocusDdActions, DispatcherPriority.Loaded); });
+            SyncDdSteamMedia(r);
+            Log.Info($"muted TEST Details: {id} primary '{pl}'; actions {string.Join(" | ", TvDdActions.Children.OfType<Button>().Select(x => x.Tag))}");
+            RefocusDdAction(keep);
             return;
         }
         // v1.31 both labels are laid out (one hidden), so the button keeps one width and the actions never move when it toggles
@@ -830,8 +919,16 @@ public partial class MainWindow
             var e = mine.FirstOrDefault(x => _queue.Contains(x.Id)) ?? mine[0];
             if (!_queue.Contains(e.Id)) Add("queue", "Add to Play Next", "Add to Play Next", false, () => { AddToPlayNext(e, "Discover details (TV)"); BuildDdActions(r, synopsis); });
         }
+        if (DdIsSeriesPart) // v1.67 a Series part: ⋯ before Open on VNDB so it keeps its place on the row. v1.68 the layout switch moved to
+        {                   // Settings › Appearance; ⋯ keeps Open on VNDB, which has no room on this row at 4K Compact and no rail (X Actions) here
+            var dots = new TextBlock { Text = "", FontSize = 22, VerticalAlignment = VerticalAlignment.Center };
+            dots.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+            Add("xmore", dots, "More: Open on VNDB", false, () => { if (TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "ddxmore") is { } xb) OpenDdSeriesMore(xb); });
+            System.Windows.Automation.AutomationProperties.SetHelpText(TvDdActions.Children.OfType<Button>().Last(), "More");
+        }
         Add("vndb", "Open on VNDB", "Open on VNDB in the browser", false, () => _discover?.OpenOnVndb(r));
         // v1.31 last, so it never moves the other actions
+        SyncDdSteamMedia(r); // v1.62
         if (_ddFailed) Add("retry", "Retry", "Retry loading from VNDB", false, () => { Log.Info("TV Discover details: Retry"); ShowDd(); Dispatcher.BeginInvoke(FocusDdActions, DispatcherPriority.Loaded); });
 
         if (fullMine.FirstOrDefault(e => e.Model.SteamAppId is int) is { Model.SteamAppId: int app }) // v1.39 never a demo's page
@@ -852,8 +949,29 @@ public partial class MainWindow
             }
             catch (InvalidOperationException) { }
         }, DispatcherPriority.Loaded);
-        if (keep is not null && TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == keep) is { } again)
-            Dispatcher.BeginInvoke(() => PadNavigator.SetFocus(again), DispatcherPriority.Loaded);
+        RefocusDdAction(keep);
+    }
+
+    private string? _ddKeepPending;
+
+    /// <summary>
+    /// v1.65 focus back on the rebuilt action with this tag, looked up when the refocus runs (not when it was queued): the Steam preview
+    /// rebuilds its row two or three times in a few hundred ms (store page, its fitted synopsis, VNDB's answer), and a button captured
+    /// by reference was already removed by then, leaving focus on nothing usable. A tag that is gone (Read more appeared or left)
+    /// falls back to the first usable action.
+    /// </summary>
+    private void RefocusDdAction(string? keep)
+    {
+        if (keep is null) return;
+        _ddKeepPending = keep;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_ddKeepPending is not { } k) return;
+            _ddKeepPending = null;
+            if (!TvDdOpen) return;
+            var all = TvDdActions.Children.OfType<Button>().Where(b => b.IsEnabled && b.Visibility == Visibility.Visible).ToList();
+            if ((all.FirstOrDefault(b => b.Tag as string == k) ?? all.FirstOrDefault()) is { } b) PadNavigator.SetFocus(b);
+        }, DispatcherPriority.Loaded);
     }
 
     /// <summary>
@@ -890,7 +1008,8 @@ public partial class MainWindow
 
     private void FocusDdActions()
     {
-        if (TvDdActions.Children.OfType<Button>().FirstOrDefault() is { } b) PadNavigator.SetFocus(b);
+        // v1.65 the first action that can take focus (a disabled or hidden one can't: focus stayed where it was)
+        if (TvDdActions.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled && b.Visibility == Visibility.Visible) is { } b) PadNavigator.SetFocus(b);
         QueueTvHints();
     }
 
@@ -902,6 +1021,9 @@ public partial class MainWindow
         string tag = f?.Tag as string ?? "";
         var actions = TvDdActions.Children.OfType<Button>().Where(b => b.Visibility == Visibility.Visible).ToList(); // v1.31 hidden (no room) skipped
         var shots = TvDdShots.Children.OfType<Button>().ToList();
+        NoteDdExpPadInput(); // v1.67 the experiment's preview follows controller focus
+        if (!_ddReadMore && DdRowStep(f, cmd)) return; // v1.70 Up / Down between the link rows and the actions as they are laid out (a wrapped Sequel too)
+        if (DdExpActive && !_ddReadMore && HandleDdExpPad(cmd, f, tag, actions, shots)) { QueueTvHints(); return; }
         if (_ddReadMore)
         {
             // v1.32 the full Synopsis: B or Y back to Details as it was; Up / Down (and the right stick, Page Up / Down) scroll
@@ -927,6 +1049,7 @@ public partial class MainWindow
         if (cmd is NavCommand.PrevTab or NavCommand.NextTab) { SetDdSource(cmd == NavCommand.PrevTab ? DdSource.Mine : DdSource.Vndb, cmd == NavCommand.PrevTab ? "LB" : "RB"); return; }
         if (HandleDdSinglePad(f, cmd)) return; // v1.35 Single title: Previous / Next and Down to them
         var current = shots.ElementAtOrDefault(_ddShot);
+        if (MtDdPad(f, cmd, actions, current)) return; // v1.69 muted TEST: "+N tags"
         var tabs = TvDdSrcTabs.Children.OfType<Button>().ToList();
         if (tag == "ddrail")
         {

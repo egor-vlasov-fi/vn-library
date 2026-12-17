@@ -6,7 +6,13 @@ namespace VNLibrary.Core.Input;
 /// v1.35: FramePrev / FrameNext (the left stick's horizontal tilt where it browses screenshots) and the raw left-stick marks below,
 /// which <see cref="PadNavInput"/> emits only with <see cref="PadNavInput.MarkHorizontalStick"/> and the navigator always turns into
 /// Left / Right or a frame step before anything else sees them.</summary>
-public enum NavCommand { Up, Down, Left, Right, Accept, Back, Menu, PrevTab, NextTab, Details, Window, FramePrev, FrameNext, StickLeft, StickRight, StickLeftRepeat, StickRightRepeat }
+public enum NavCommand { Up, Down, Left, Right, Accept, Back, Menu, PrevTab, NextTab, Details, Window, FramePrev, FrameNext, StickLeft, StickRight, StickLeftRepeat, StickRightRepeat,
+    /// <summary>v1.61.2 View held alone for <see cref="PadNavInput.ViewHoldSeconds"/> (Wallpaper Only).</summary>
+    ViewHold,
+    /// <summary>v1.61.2 a fresh press of a button with no command of its own (View, a stick click, a trigger): wakes Wallpaper Only.</summary>
+    AnyPress,
+    /// <summary>v1.61.3 View pressed and released alone before the hold time (Quick actions in the Wallpaper view).</summary>
+    ViewTap }
 
 /// <summary>v1.35 the raw left-stick marks.</summary>
 public static class NavCommands
@@ -54,6 +60,12 @@ public sealed class PadNavInput
     private NavCommand? _dir;
     private double _repeatIn;
     private bool _dirFromStick;
+    private bool _viewDown, _viewFired, _viewSpoiled, _trig;
+    private double _viewFor;
+    /// <summary>v1.61.2 how long View must be held alone for <see cref="NavCommand.ViewHold"/>.</summary>
+    public const double ViewHoldSeconds = 0.7;
+    private static readonly ulong Mapped = GamepadSnapshot.Bit(PadButton.South) | GamepadSnapshot.Bit(PadButton.East) | GamepadSnapshot.Bit(PadButton.West)
+        | GamepadSnapshot.Bit(PadButton.North) | GamepadSnapshot.Bit(PadButton.LeftShoulder) | GamepadSnapshot.Bit(PadButton.RightShoulder) | GamepadSnapshot.Bit(PadButton.Start);
 
     public bool Armed => _armed;
 
@@ -69,6 +81,7 @@ public sealed class PadNavInput
         _armed = false;
         _dir = null;
         _stick = null;
+        _viewDown = false; // v1.61.3 a release seen after re-arming is never a tap
     }
 
     /// <summary>v1.53 the last <see cref="Update"/> produced a hold-to-repeat move (not a fresh press): the UI may drop it when a
@@ -107,6 +120,30 @@ public sealed class PadNavInput
             if ((pressed & GamepadSnapshot.Bit(PadButton.LeftShoulder)) != 0) output.Add(NavCommand.PrevTab);
             if ((pressed & GamepadSnapshot.Bit(PadButton.RightShoulder)) != 0) output.Add(NavCommand.NextTab);
             if ((pressed & GamepadSnapshot.Bit(PadButton.Start)) != 0) output.Add(NavCommand.Window); // v1.20: free in the launcher
+            if ((pressed & ~Mapped & ~DpadMask) != 0) output.Add(NavCommand.AnyPress); // v1.61.2
+        }
+        // v1.61.2 a trigger pulled is a deliberate press too (it has no command of its own)
+        bool trig = s.LeftTrigger > 0.6f || s.RightTrigger > 0.6f;
+        if (trig && !_trig) output.Add(NavCommand.AnyPress);
+        _trig = trig;
+        // v1.61.2 View held alone (no other button or direction while it is down) for ViewHoldSeconds: ViewHold, once per hold.
+        // View + Menu and LB + RB + View stay the overlay's chords (another button spoils the hold).
+        ulong view = GamepadSnapshot.Bit(PadButton.Back);
+        if ((buttons & view) != 0)
+        {
+            if ((pressed & view) != 0) { _viewDown = true; _viewFor = 0; _viewFired = false; _viewSpoiled = (buttons & ~view) != 0 || dir is not null; }
+            else if (_viewDown)
+            {
+                if ((buttons & ~view) != 0 || dir is not null) _viewSpoiled = true;
+                _viewFor += dt;
+                if (!_viewFired && !_viewSpoiled && _viewFor >= ViewHoldSeconds) { _viewFired = true; output.Add(NavCommand.ViewHold); }
+            }
+        }
+        else
+        {
+            // v1.61.3 a short press of View alone (released before the hold time, nothing else pressed meanwhile): ViewTap
+            if (_viewDown && !_viewFired && !_viewSpoiled && _viewFor < ViewHoldSeconds) output.Add(NavCommand.ViewTap);
+            _viewDown = false;
         }
 
         if (dir != _dir || (dir is not null && fromStick != _dirFromStick))

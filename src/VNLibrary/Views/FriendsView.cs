@@ -49,6 +49,12 @@ public sealed class FriendsView : Grid
     private FriendPerson? _profileOf;
     private (long Id, double Offset)? _listMark;
     private string _query = "";
+    private Button? _addButton;
+    /// <summary>v1.61 the Add friend panel (lookup + link) is open at the top of the list.</summary>
+    private bool _adding;
+    private readonly string _crumbText;
+    /// <summary>v1.61 a friend's running title was chosen: the host opens its Details; the callback brings this profile back.</summary>
+    public event Action<LiveTitle, Action>? OpenTitle;
     private int _renderVer;
     private static readonly Dictionary<string, ImageSource?> PhotoCache = new();
 
@@ -68,7 +74,10 @@ public sealed class FriendsView : Grid
         _client = new FriendsClient(api);
         _k = large ? 1.6 : 1;
         _compact = compact;
-        if (compact) PadNavigator.SetDrawsOwnFocusRing(this, true); // its rings are inset; no outer halo to be cut by the list viewport
+        // v1.61.1 every layout draws its rings inset (the overlay since v1.60.2; the embedded My Profile › Friends page too): an outer ring
+        // or the window's focus halo reached 4 px past a row, and the list's scroll viewport cut the left edge (and the top / bottom edge of
+        // a row at the viewport's edge)
+        PadNavigator.SetDrawsOwnFocusRing(this, true);
         _closeLabel = closeLabel;
         UseLayoutRounding = true;
         SetResourceReference(TextElement.ForegroundProperty, TextKey);
@@ -100,11 +109,33 @@ public sealed class FriendsView : Grid
             head.Children.Add(_headButton);
         }
         var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = !compact };
+        _crumbText = crumb;
         _crumb = Line(crumb, 13, MutedKey); _crumb.Visibility = crumb.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         titles.Children.Add(_crumb);
         _title = Line("Friends", compact ? 20 : 24, TextKey, FontWeights.SemiBold);
         _title.SetResourceReference(TextBlock.FontFamilyProperty, "DisplayFont");
-        titles.Children.Add(_title);
+        if (compact) titles.Children.Add(_title);
+        else
+        {
+            // v1.61 Add friend beside the heading (the mockup); it opens the username lookup and the friend link
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(_title);
+            var icon = new TextBlock { Text = "\uE8FA", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 15 * _k, Margin = new Thickness(0, 1, 10 * _k, 0), VerticalAlignment = VerticalAlignment.Center };
+            icon.SetResourceReference(TextBlock.ForegroundProperty, AccentKey);
+            var text = Line("Add friend", 14.5, TextKey, FontWeights.SemiBold);
+            _addButton = new Button { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, text } }, Style = QuietStyle, Tag = "friends-add",
+                Padding = new Thickness(14 * _k, 6 * _k, 16 * _k, 7 * _k), Margin = new Thickness(28 * _k, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetName(_addButton, "Add friend");
+            AutomationProperties.SetHelpText(_addButton, "Find someone by their exact username, or send a friend link");
+            _addButton.Click += (_, _) =>
+            {
+                _adding = !_adding;
+                Note(_adding ? "add friend opened" : "add friend closed");
+                RenderList(_adding ? "friends-handle" : "friends-add");
+            };
+            row.Children.Add(_addButton);
+            titles.Children.Add(row);
+        }
         if (subtitle is { Length: > 0 }) { var sub = Line(subtitle, compact ? 12.5 : 13, compact ? MutedKey : OkKey); sub.Tag = "friends-subtitle"; titles.Children.Add(sub); }
         head.Children.Add(titles);
         Children.Add(head);
@@ -210,6 +241,18 @@ public sealed class FriendsView : Grid
         Reveal(target);
     }
 
+    /// <summary>v1.61 verification: the header, every focusable control's tag in order, the focus and the scroll, and the visible text.</summary>
+    public string DescribeAll()
+    {
+        var tags = string.Join(",", PadNavigator.Collect(this, null).Select(c => c.Tag as string ?? c.GetType().Name));
+        static IEnumerable<string> Texts(DependencyObject d)
+        {
+            if (d is TextBlock t && t.IsVisible && t.Text.Length > 0) yield return t.Text;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) foreach (var s in Texts(VisualTreeHelper.GetChild(d, i))) yield return s;
+        }
+        return $"crumb '{_crumb.Text}' title '{_title.Text}'; controls [{tags}]; focus {DescribeFocus()} tag {(PadNavigator.FocusOf(this) as FrameworkElement)?.Tag}; scroll {_scroll.VerticalOffset:0}/{_scroll.ScrollableHeight:0}; text |{string.Join(" | ", Texts(_body).Take(60))}|";
+    }
+
     public string DescribeFocus() => PadNavigator.FocusOf(this) is FrameworkElement f && IsAncestorOf(f) ? $"{f.GetType().Name} '{AutomationProperties.GetName(f)}'" : "outside";
 
     // ------------------------------------------------------------------ content
@@ -238,46 +281,72 @@ public sealed class FriendsView : Grid
     {
         var s = _state!;
         _title.Text = "Friends";
+        _crumb.Text = _crumbText;
         if (_compact) { RenderCompactList(s, focusTag); return; }
         _headButton.Content = Label(_closeLabel);
         AutomationProperties.SetName(_headButton, _closeLabel);
+        if (_addButton is not null) _addButton.Visibility = Visibility.Visible;
         var kids = new List<UIElement>();
-        kids.Add(Card(new StackPanel
+        // v1.61 Add friend sits by the heading; the lookup and the friend link open from it (no empty search form on the page)
+        if (_adding)
         {
-            Children =
-            {
-                Line("Your username", 12.5, MutedKey),
-                Line(s.Handle is { Length: > 0 } h ? "@" + h : "Not set yet: choose one in the Mini App (Account › Friends)", 15, TextKey, FontWeights.SemiBold, wrap: true),
-            },
-        }));
-        // add a friend
-        kids.Add(Section("Add a friend"));
-        kids.Add(SearchForm());
-        _found = new StackPanel();
-        kids.Add(_found);
-        var link = LinkButton();
-        link.HorizontalAlignment = HorizontalAlignment.Left; link.Tag = "friends-link";
-        kids.Add(link);
-        _status = Line(_status.Text, 13, OkKey, wrap: true); _status.Margin = new Thickness(0, 6 * _k, 0, 0);
+            var add = new StackPanel();
+            var top = new DockPanel { LastChildFill = true };
+            var done = Btn("Done", (_, _) => { _adding = false; Note("add friend closed"); RenderList("friends-add"); }, quiet: true, small: true);
+            done.Tag = "friends-add-done"; DockPanel.SetDock(done, Dock.Right); top.Children.Add(done);
+            var lead = Line("Add a friend by their exact username", 14, MutedKey); lead.VerticalAlignment = VerticalAlignment.Center;
+            top.Children.Add(lead);
+            add.Children.Add(top);
+            add.Children.Add(SearchForm());
+            _found = new StackPanel();
+            add.Children.Add(_found);
+            var link = LinkButton();
+            link.HorizontalAlignment = HorizontalAlignment.Left;
+            add.Children.Add(link);
+            kids.Add(Card(add));
+        }
+        _status = Line(_status.Text, 13, OkKey, wrap: true); _status.Margin = new Thickness(0, 4 * _k, 0, 0);
+        _status.Visibility = _status.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         kids.Add(_status);
-        // requests
-        if (s.Requests.Count > 0)
+        // requests first: the ones to answer (Accept / Decline on the row), then the ones I sent and my links (each with Cancel)
+        var incoming = s.Requests.Where(r => r.Incoming).ToList();
+        var outgoing = s.Requests.Where(r => !r.Incoming).ToList();
+        if (incoming.Count + outgoing.Count + s.Links.Count > 0)
         {
             kids.Add(Section("Requests"));
-            foreach (var r in s.Requests)
-            {
-                var acts = RequestActions(r);
-                kids.Add(Card(PersonRow(r.Person, acts, r.Incoming ? "Wants to be friends" : "Request sent · waiting")));
-            }
+            foreach (var r in incoming) kids.Add(Card(PersonRow(r.Person, RequestActions(r), "Wants to be friends")));
+            foreach (var r in outgoing) kids.Add(Card(PersonRow(r.Person, RequestActions(r), "Request sent · waiting")));
+            foreach (var l in s.Links) kids.Add(Card(LinkRow(l)));
         }
-        // friends
         kids.Add(Section(s.Friends.Count > 0 ? $"Friends · {s.Friends.Count}" : "Friends"));
-        if (s.Friends.Count == 0) kids.Add(Para("No friends yet. Add someone by username, or send a friend link."));
-        foreach (var f in s.Friends)
-        {
-            kids.Add(FriendRow(f));
-        }
+        if (s.Friends.Count == 0) kids.Add(Para("No friends yet. Use Add friend to find someone by username or send a link."));
+        foreach (var f in s.Friends) kids.Add(FriendRow(f));
+        var me = Line(s.Handle is { Length: > 0 } h ? $"You · @{h}" : "You have no username yet: choose one in the Mini App (Account › Friends)", 13, FaintKey, wrap: true);
+        me.Margin = new Thickness(2, 14 * _k, 0, 0);
+        kids.Add(me);
         Fill(focusTag, kids.ToArray());
+    }
+
+    /// <summary>v1.61 a pending friend link: what it is, when it expires, and Cancel.</summary>
+    private UIElement LinkRow(FriendLinkInfo l)
+    {
+        var g = new Grid { Margin = new Thickness(0, 6 * _k, 0, 6 * _k) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var icon = new Border { Width = 42 * _k, Height = 42 * _k, CornerRadius = new CornerRadius(21 * _k), VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = "\uE71B", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 16 * _k, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+        icon.SetResourceReference(Border.BackgroundProperty, ButtonKey);
+        g.Children.Add(icon);
+        var who = new StackPanel { Margin = new Thickness(12 * _k, 0, 8 * _k, 0), VerticalAlignment = VerticalAlignment.Center };
+        who.Children.Add(Line("Friend link", 15, TextKey, FontWeights.SemiBold));
+        who.Children.Add(Line(l.ExpiresUtc is { } e ? $"Waiting · expires {e.ToLocalTime():d MMM}" : "Waiting", 12.5, MutedKey));
+        SetColumn(who, 1); g.Children.Add(who);
+        var c = Btn("Cancel", async (_, _) => await Act(async () => { await _client.CancelLinkAsync(l.Id, _cts.Token); return "cancelled"; }, _ => "Friend link cancelled."), small: true, quiet: true);
+        c.Tag = $"link-cancel:{l.Id}"; AutomationProperties.SetName(c, "Cancel the friend link");
+        c.VerticalAlignment = VerticalAlignment.Center;
+        SetColumn(c, 2); g.Children.Add(c);
+        return g;
     }
 
     private StackPanel _found = new();
@@ -285,11 +354,58 @@ public sealed class FriendsView : Grid
     private Button FriendRow(FriendPerson f)
     {
         var chevron = Line("›", _compact ? 18 : 20, MutedKey);
-        var b = new Button { Content = PersonRow(f, chevron), Style = RowStyle, Tag = $"friend:{f.Id}", Margin = _compact ? new Thickness(0, 3, 0, 3) : new Thickness(0, 4 * _k, 0, 4 * _k), Padding = _compact ? new Thickness(10, 2, 10, 2) : new Thickness(12 * _k, 4 * _k, 12 * _k, 4 * _k) };
+        UIElement right = chevron;
+        if (!_compact && f.Live is { } live)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (CoverBox(live, 34 * _k, 48 * _k) is { } cover) { cover.Margin = new Thickness(0, 0, 14 * _k, 0); sp.Children.Add(cover); }
+            sp.Children.Add(chevron);
+            right = sp;
+        }
+        var b = new Button { Content = PersonRow(f, right, sub: _compact ? null : FriendLine(f)), Style = RowStyle, Tag = $"friend:{f.Id}", Margin = _compact ? new Thickness(0, 3, 0, 3) : new Thickness(0, 4 * _k, 0, 4 * _k), Padding = _compact ? new Thickness(10, 2, 10, 2) : new Thickness(12 * _k, 4 * _k, 12 * _k, 4 * _k) };
         AutomationProperties.SetName(b, $"Friend: {f.Name}");
-        AutomationProperties.SetHelpText(b, $"Open {f.Name}'s profile");
+        AutomationProperties.SetHelpText(b, f.Live is { } l2 ? $"{(l2.Shelf == "games" ? "Playing" : "Reading")} {l2.Title}. Open {f.Name}'s profile" : $"Open {f.Name}'s profile");
         b.Click += (_, _) => OpenProfile(f);
         return b;
+    }
+
+    /// <summary>v1.61 the line under a friend's name: their username; with a shared, running title: "Playing …" (the service's live
+    /// session only, never a saved status).</summary>
+    private string? FriendLine(FriendPerson f) => f.Live is { } t ? $"{f.HandleText}{(f.HandleText.Length > 0 ? "  ·  " : "")}{(t.Shelf == "games" ? "Playing" : "Reading")} {t.Title}" : null;
+
+    /// <summary>v1.61 a small cover (public https catalog covers only); null when there is none.</summary>
+    private FrameworkElement? CoverBox(LiveTitle t, double w, double h)
+    {
+        if (t.Cover is not { Length: > 0 } url || !url.StartsWith("https://", StringComparison.Ordinal)) return null;
+        var img = new Border { Width = w, Height = h, CornerRadius = new CornerRadius(4 * _k), VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
+        img.SetResourceReference(Border.BackgroundProperty, ButtonKey);
+        _ = LoadCover(url, img);
+        return img;
+    }
+
+    private async Task LoadCover(string url, Border into)
+    {
+        ImageSource? img;
+        bool cached;
+        lock (PhotoCache) cached = PhotoCache.TryGetValue(url, out img);
+        if (!cached)
+        {
+            img = null;
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+                var data = await http.GetByteArrayAsync(url, _cts.Token);
+                if (data.Length <= 2_000_000)
+                {
+                    var bi = new BitmapImage();
+                    bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.DecodePixelWidth = 160; bi.StreamSource = new MemoryStream(data); bi.EndInit(); bi.Freeze();
+                    img = bi;
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException or NotSupportedException or IOException or ArgumentException) { img = null; }
+            lock (PhotoCache) { if (PhotoCache.Count > 200) PhotoCache.Clear(); PhotoCache[url] = img; }
+        }
+        if (img is not null) into.Background = new ImageBrush(img) { Stretch = Stretch.UniformToFill };
     }
 
 
@@ -429,20 +545,19 @@ public sealed class FriendsView : Grid
         _headButton.Content = Label(_compact ? "‹" : "Back to Friends");
         AutomationProperties.SetName(_headButton, "Back to Friends");
         if (_compact) _headButton.Visibility = Visibility.Visible;
+        if (_addButton is not null) _addButton.Visibility = Visibility.Collapsed;
         _title.Text = _compact ? "Friends" : f.Name; // compact: the name is right below, once
+        if (!_compact && _crumbText.Length > 0) _crumb.Text = $"{_crumbText} › Friends";
         var head = new Grid { Margin = new Thickness(0, 4 * _k, 0, 12 * _k) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.Children.Add(Face(f, (_compact ? 56 : 72) * _k));
+        head.Children.Add(Face(f, (_compact ? 56 : 64) * _k));
         var who = new StackPanel { Margin = new Thickness(16 * _k, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        who.Children.Add(Line(f.Name, 20, TextKey, FontWeights.SemiBold));
-        if (f.HandleText is { Length: > 0 } ht) who.Children.Add(Line(ht, 13.5, MutedKey));
+        if (_compact) who.Children.Add(Line(f.Name, 20, TextKey, FontWeights.SemiBold));
+        who.Children.Add(Line(f.HandleText is { Length: > 0 } ht ? ht : "No username", 14.5, MutedKey));
         SetColumn(who, 1); head.Children.Add(who);
         var info = new StackPanel();
-        // a focusable, readable block so the controller has somewhere to rest and the page can scroll
-        var infoTarget = new Button { Content = info, Style = RowStyle, Tag = "profile-info", HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(14 * _k, 10 * _k, 14 * _k, 10 * _k), Cursor = Cursors.Arrow };
-        AutomationProperties.SetName(infoTarget, $"{f.Name}'s profile");
-        Fill("friends-head", head, infoTarget);
+        Fill("friends-head", head, info);
         _scroll.ScrollToVerticalOffset(0);
         _ = LoadProfile(f, info);
         Note($"profile opened for friend {f.Id}");
@@ -471,18 +586,50 @@ public sealed class FriendsView : Grid
             var p = await _client.ProfileAsync(f.Id, _cts.Token);
             if (!ReferenceEquals(_profileOf, f)) return;
             into.Children.Clear();
-            into.Children.Add(Line("Now", 12.5, FaintKey, FontWeights.SemiBold));
-            if (!p.StatusShared) into.Children.Add(Line($"{p.Person.Name} doesn't share what they're playing.", 14, MutedKey, wrap: true));
-            else if (p.Live.Count == 0) into.Children.Add(Line("Not playing anything right now.", 14, MutedKey, wrap: true));
-            foreach (var t in p.Live) into.Children.Add(Line($"{(t.Shelf == "games" ? "Playing" : "Reading")} now · {t.Title}", 14.5, OkKey, wrap: true));
-            var stats = Line("Statistics", 12.5, FaintKey, FontWeights.SemiBold); stats.Margin = new Thickness(0, 12 * _k, 0, 2);
-            into.Children.Add(stats);
-            if (!p.StatsShared) into.Children.Add(Line($"{p.Person.Name} keeps their statistics private.", 14, MutedKey, wrap: true));
-            else if (!p.Synced) into.Children.Add(Line("No statistics yet.", 14, MutedKey));
+            // what is running now: only when they share it and a game actually runs (no line otherwise)
+            if (p.StatusShared)
+                foreach (var t in p.Live.Take(2))
+                {
+                    var row = new Grid();
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var cover = CoverBox(t, 54 * _k, 76 * _k) ?? new Border { Width = 0 };
+                    row.Children.Add(cover);
+                    var txt = new StackPanel { Margin = new Thickness(16 * _k, 0, 8 * _k, 0), VerticalAlignment = VerticalAlignment.Center };
+                    txt.Children.Add(Line(t.Shelf == "games" ? "Playing now" : "Reading now", 12.5, OkKey, FontWeights.SemiBold));
+                    txt.Children.Add(Line(t.Title, 17, TextKey, FontWeights.SemiBold));
+                    txt.Children.Add(Line(t.VnId is not null || t.GameId is not null ? "Details" : "No catalog page", 12.5, MutedKey));
+                    SetColumn(txt, 1); row.Children.Add(txt);
+                    var chev = Line("›", 20, MutedKey); chev.VerticalAlignment = VerticalAlignment.Center;
+                    SetColumn(chev, 2); row.Children.Add(chev);
+                    var card = new Button { Content = row, Style = RowStyle, Tag = $"friend-live:{t.VnId ?? t.GameId ?? t.Title}", Padding = new Thickness(12 * _k, 10 * _k, 14 * _k, 10 * _k), Margin = new Thickness(0, 0, 0, 12 * _k) };
+                    AutomationProperties.SetName(card, $"{(t.Shelf == "games" ? "Playing" : "Reading")} now: {t.Title}. Details");
+                    var title = t; var tag = (string)card.Tag;
+                    card.IsEnabled = t.VnId is not null || t.GameId is not null;
+                    card.Click += (_, _) =>
+                    {
+                        Note($"profile: Details of '{title.Title}' ({title.VnId ?? title.GameId})");
+                        OpenTitle?.Invoke(title, () => Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_profileOf, f)) { FocusInitial(tag); Note($"back on {f.Id}'s profile from Details"); } }, DispatcherPriority.Loaded));
+                    };
+                    into.Children.Add(card);
+                }
+            // statistics: two compact groups, or one short private line
+            UIElement stats;
+            if (!p.StatsShared) stats = Line($"{p.Person.Name} keeps their statistics private.", 14, MutedKey, wrap: true);
+            else if (!p.Synced) stats = Line("No statistics yet.", 14, MutedKey);
             else
-                foreach (var (label, st) in new[] { ("VN Library", p.Vn), ("Game Shelf", p.Games) })
-                    into.Children.Add(Line(st is { Titles: > 0 } x ? $"{label}: {x.Titles} titles · {x.Finished} finished · {x.PlayText} played" : $"{label}: nothing yet", 14, TextKey, wrap: true));
+            {
+                var groups = new UniformGrid { Columns = _compact ? 1 : 2 };
+                foreach (var (label, st) in new[] { ("VN Library", p.Vn), ("Game Shelf", p.Games) }) groups.Children.Add(StatGroup(label, st));
+                stats = groups;
+            }
+            var statsTarget = new Button { Content = stats, Style = RowStyle, Tag = "profile-info", HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(14 * _k, 10 * _k, 14 * _k, 10 * _k), Cursor = Cursors.Arrow };
+            AutomationProperties.SetName(statsTarget, p.StatsShared ? $"{p.Person.Name}'s statistics" : $"{p.Person.Name} keeps their statistics private");
+            into.Children.Add(statsTarget);
             Note($"profile shown ({(p.StatsShared ? "stats" : "private")}, {p.Live.Count} live)");
+            if (PadNavigator.FocusOf(this) is FrameworkElement ff && IsAncestorOf(ff) && ff.Tag is "friends-head" && into.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled) is { } first)
+                Dispatcher.BeginInvoke(() => PadNavigator.SetFocus(first), DispatcherPriority.Loaded);
         }
         catch (Exception ex) when (ex is FriendsException or HttpRequestException or TaskCanceledException)
         {
@@ -491,12 +638,41 @@ public sealed class FriendsView : Grid
         }
     }
 
+    /// <summary>v1.61 one shelf's numbers: titles, finished, played (or "Nothing yet").</summary>
+    private UIElement StatGroup(string label, ShelfStats? st)
+    {
+        var sp = new StackPanel { Margin = new Thickness(0, 2 * _k, 18 * _k, 2 * _k) };
+        sp.Children.Add(Line(label.ToUpperInvariant(), 11.5, FaintKey, FontWeights.SemiBold));
+        if (st is not { Titles: > 0 } x) { sp.Children.Add(Line("Nothing yet", 14, MutedKey)); return sp; }
+        var nums = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4 * _k, 0, 0) };
+        foreach (var (n, k) in new[] { (x.Titles.ToString("N0"), "titles"), (x.Finished.ToString("N0"), "finished"), (x.PlayText, "played") })
+        {
+            var cell = new StackPanel { Margin = new Thickness(0, 0, 22 * _k, 0) };
+            cell.Children.Add(Line(n, 19, TextKey, FontWeights.SemiBold));
+            cell.Children.Add(Line(k, 12, MutedKey));
+            nums.Children.Add(cell);
+        }
+        sp.Children.Add(nums);
+        return sp;
+    }
+
     private async Task Act(Func<Task<string>> call, Func<string, string> done)
     {
         string? keep = PadNavigator.FocusOf(this) is FrameworkElement fe && IsAncestorOf(fe) ? fe.Tag as string : null;
+        // v1.61 the row being answered goes away: the next request (or the one before), else the first friend, else Add friend
+        if (keep is { } k && (k.StartsWith("req-", StringComparison.Ordinal) || k.StartsWith("link-cancel:", StringComparison.Ordinal)))
+        {
+            var rows = PadNavigator.Collect(this, null).Select(c => c.Tag as string).Where(t => t is not null && (t.StartsWith("req-accept:", StringComparison.Ordinal) || t.StartsWith("req-cancel:", StringComparison.Ordinal) || t.StartsWith("link-cancel:", StringComparison.Ordinal))).ToList();
+            string mine = k.StartsWith("req-decline:", StringComparison.Ordinal) ? "req-accept:" + k["req-decline:".Length..] : k;
+            int at = rows.IndexOf(mine);
+            keep = at >= 0 && at + 1 < rows.Count ? rows[at + 1] : at > 0 ? rows[at - 1] : null;
+            _fallbackFocus = true;
+        }
         try { var r = await call(); _found.Children.Clear(); await LoadAsync(done(r), keep); }
         catch (Exception ex) when (ex is FriendsException or HttpRequestException or TaskCanceledException) { Say(ex.Message, bad: true); }
+        finally { _fallbackFocus = false; }
     }
+    private bool _fallbackFocus;
 
     private void Say(string text, bool bad = false) { _status.Text = text; _status.Visibility = Visibility.Visible; _status.SetResourceReference(TextBlock.ForegroundProperty, bad ? WarnKey : OkKey); }
 
@@ -622,10 +798,10 @@ public sealed class FriendsView : Grid
         bd.AppendChild(cp);
         root.AppendChild(bd);
         var ring = new FrameworkElementFactory(typeof(Border), "ring");
-        ring.SetValue(Border.CornerRadiusProperty, new CornerRadius(_compact ? r : r + 4));
+        ring.SetValue(Border.CornerRadiusProperty, new CornerRadius(r)); // v1.61.1 inset in both layouts
         ring.SetValue(Border.BorderThicknessProperty, new Thickness(_compact ? 2.5 : 3));
         ring.SetValue(Border.BorderBrushProperty, Brushes.White);
-        ring.SetValue(MarginProperty, new Thickness(_compact ? 0 : -4));
+        ring.SetValue(MarginProperty, new Thickness(0));
         ring.SetValue(OpacityProperty, 0.0);
         ring.SetValue(IsHitTestVisibleProperty, false);
         root.AppendChild(ring);

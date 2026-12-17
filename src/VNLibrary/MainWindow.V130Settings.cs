@@ -91,6 +91,7 @@ public partial class MainWindow
         _setSection = Math.Max(0, _setSections.FindIndex(s => s.Key == _setLastSection));
         ShowSetSection(_setSection);
         TvSettingsPage.Visibility = Visibility.Visible;
+        if (MutedOn) TvSettingsBack.Background = MutedPage(); // v1.61 tinted by the artwork shown now
         if (!_vm.StatusIsError) _vm.SetStatus(""); // v1.53 a library notice ("Loaded 6 editions.") has nothing to do with Settings
         Cue(UiCue.Confirm, "Settings opened");
         if (Animate) PanelEntrance(TvSettingsCard, 180, 16);
@@ -160,6 +161,7 @@ public partial class MainWindow
         try { dlg.Close(); } catch (InvalidOperationException) { }
         Cue(UiCue.Back, "Settings closed");
         ApplySettingsAfterClose();
+        if (from is { } fr && ApplyPendingDdExperiment(fr.Focus) is var ef && !ReferenceEquals(ef, fr.Focus)) from = fr with { Focus = ef }; // v1.68 Series layout changed in Settings
         if (dlg.ImportRequested is { } importFile) { Dispatcher.BeginInvoke(() => OpenImportPreview(importFile, from?.Focus), DispatcherPriority.Loaded); return; }
         if (after is not null) { Dispatcher.BeginInvoke(() => { if (_tv) after(); }, DispatcherPriority.Loaded); return; }
         Dispatcher.BeginInvoke(() =>
@@ -225,6 +227,22 @@ public partial class MainWindow
                 new SetRow { Key = "wallpaperdim", Label = "Dim wallpapers", Kind = SetKind.Toggle, Get = () => S.Settings.TvWallpaperDim,
                     Set = v => SetWallpaperDim(v, "Settings"),
                     Help = () => "On: one even dimming layer over the whole wallpaper, the same on every page and in the background preview. Off: wallpapers keep their own brightness; tabs, the clock and captions keep their own small backings so they stay readable." },
+                // v1.61.2 the hints bar and the ≡ glyph are off unless asked for; Wallpaper Only (v1.61.3 Carousel / Single poster is per page, in Quick actions)
+                new SetRow { Key = "controlguide", Label = "Controller hints", Kind = SetKind.Toggle, Get = () => S.Settings.TvControlGuide,
+                    Set = v => SetControlGuide(v, "Settings"),
+                    Help = () => "Show the control guide: the A / X / B hints along the bottom and the ≡ Menu glyph beside the power button. Off: the same buttons and keys work, with a cleaner screen. Modes that need instructions (framing) always show theirs." },
+                new SetRow { Key = "wallonly", Label = "Wallpaper Only", Kind = SetKind.Choice, Options = () => ["Current picture", "Slideshow"],
+                    Index = () => WallOnlySlideshow ? 1 : 0,
+                    Choose = i => { S.Settings.TvWallOnlyMode = i == 1 ? "Slideshow" : "Still"; S.SaveSettings(); Log.Info($"TV Settings: Wallpaper Only → {S.Settings.TvWallOnlyMode}"); },
+                    Help = () => $"Hides everything but the wallpaper ({WallOnlyBindings}). Any button, key or mouse input brings the screen back as it was. Slideshow: the current title's wallpaper set, one picture after another (a set with one picture stays on it)." },
+                new SetRow { Key = "wallonlyinterval", Label = "Slideshow interval", Kind = SetKind.Choice, Visible = () => WallOnlySlideshow,
+                    Options = () => WallOnlyIntervals.Select(WallOnlyIntervalLabel).ToArray(),
+                    Index = () => Math.Max(0, Array.IndexOf(WallOnlyIntervals, WallOnlyInterval)),
+                    Choose = i => { S.Settings.TvWallOnlyInterval = WallOnlyIntervals[i]; S.SaveSettings(); Log.Info($"TV Settings: slideshow every {WallOnlyIntervalLabel(WallOnlyIntervals[i])}"); },
+                    Help = () => "How long each picture stays. Changing pictures never keeps the display awake." },
+                new SetRow { Key = "wallonlyidle", Label = "Wallpaper Only when idle", Kind = SetKind.Toggle, Get = () => S.Settings.TvWallOnlyIdle,
+                    Set = v => { S.Settings.TvWallOnlyIdle = v; S.SaveSettings(); RestartWallOnlyIdle("setting"); Log.Info($"TV Settings: Wallpaper Only when idle → {(v ? "on" : "off")}"); },
+                    Help = () => "After one minute without input while browsing the Wallpaper view. Not while typing, editing, in a menu or while a game runs. Display and system sleep work as usual." },
                 // v1.38.1 OLED Black and Cinematic Lighting moved to Appearance (Theme + Cinematic Lighting); same saved settings
                 // v1.38 idle screen
                 new SetRow { Key = "idle", Label = "Idle screen", Kind = SetKind.Toggle, Get = () => S.Settings.TvIdleScreen,
@@ -265,13 +283,24 @@ public partial class MainWindow
             [
                 // v1.38.1 one Theme choice (Default / OLED Black) with Cinematic Lighting beside it, first in Appearance (moved from
                 // TV Mode; the saved values tvOledBlack / tvCinematicLighting are unchanged, so the active theme and lighting carry over)
-                new SetRow { Key = "oled", Label = "Theme", Kind = SetKind.Choice, Options = () => ["Default", "OLED Black"],
-                    Index = () => S.Settings.TvOledBlack ? 1 : 0,
-                    Choose = i => { bool v = i == 1; if (S.Settings.TvOledBlack == v) return; S.Settings.TvOledBlack = v; S.SaveSettings(); ApplyTvLook(); Log.Info($"TV Settings: Theme → {(v ? "OLED Black" : "Default")}"); },
-                    Help = () => "TV Mode. Default: the Background and Accent chosen in TV Mode. OLED Black: a true black screen, no wallpaper or gradient, white titles and focus, grey details; posters and screenshots keep their colours." },
+                // v1.61 a third choice, Muted (tvTheme). v1.63 Muted is the default and the old Default entry is gone: Muted (default) · OLED Black (tvOledBlack kept)
+                new SetRow { Key = "oled", Label = "Theme", Kind = SetKind.Choice, Options = () => [.. TvThemeNames],
+                    Index = () => TvThemeIndex,
+                    Choose = i => ChooseTvTheme(i, "TV Settings"),
+                    Help = () => "TV Mode. Muted (default): calm dusk-blue surfaces, underlined tabs and soft local shading behind text; wallpapers keep their own colours. " +
+                                 "OLED Black: a true black screen, no wallpaper or gradient, white titles and focus, grey details; posters and screenshots keep their colours. " +
+                                 "muted TEST: a dark plum palette with dusty rose, the redesigned Library home, Details and Discover; pictures keep their colours." },
                 new SetRow { Key = "lighting", Label = "Cinematic Lighting", Kind = SetKind.Toggle, Get = () => S.Settings.TvCinematicLighting,
                     Set = v => { S.Settings.TvCinematicLighting = v; S.SaveSettings(); ApplyTvLook(); Log.Info($"TV Settings: Cinematic Lighting → {(v ? "on" : "off")}"); },
                     Help = () => "TV Mode, with either theme. A soft glow in the colours of the focused poster, and of the large screenshot in Details. It stays close to the picture and fades into the background." },
+                // v1.68 moved here from the Series part's ⋯ menu (same saved value, tvSeriesPartExperiment; off unless turned on)
+                new SetRow { Key = "seriesexp", Label = "Experimental Series layout", Kind = SetKind.Toggle, Get = () => S.Settings.TvSeriesPartExperiment,
+                    Set = v => SetSeriesExperiment(v, "TV Settings"),
+                    Help = () => "Show screenshot previews when browsing thumbnails on Series Part pages. Only Details opened from a Series shelf change; Library, Want to read, Discover and Game Shelf Details keep their layout." },
+                // v1.73 the secondary original-language title line, everywhere it is drawn (showOriginalTitles; on unless turned off)
+                new SetRow { Key = "origtitles", Label = "Show original titles", Kind = SetKind.Toggle, Get = () => S.Settings.ShowOriginalTitles,
+                    Set = v => SetShowOriginalTitles(v, "TV Settings"),
+                    Help = () => "The original-language title above the main title, such as 終ノ空 remake above Tsui no Sora Remake, on Library, Details, Discover, Want to read and Series. Off: only the main title shows; search still finds original names." },
                 new SetRow { Key = "textsize", Label = "Text size", Kind = SetKind.Slider, Range = d.TextSizeSlider,
                     Help = () => "Applies at once to every VN Library window. TV Mode keeps its own size (TV Mode › UI size)." },
                 Radio("theme", "Colours", theme, ["Warm sunset", "Follow artwork"], () => "A restrained palette from the selected novel's artwork for windows, menus and buttons. Text contrast and warning colours stay the same."),
@@ -521,7 +550,14 @@ public partial class MainWindow
             RebuildSetRows();
             if (keep is not null) Dispatcher.BeginInvoke(() => FocusSetRow(keep), DispatcherPriority.Loaded);
         }
-        else foreach (var r in _setRows) UpdateSetRow(r);
+        else
+        {
+            var before = SetRowOf(PadNavigator.FocusOf(this) as DependencyObject);
+            foreach (var r in _setRows) UpdateSetRow(r);
+            // v1.61 a row that turned disabled under the controller (an action that is busy) drops WPF focus to the window: put it
+            // on the nearest usable row, so the side panel and the next press still belong to this section
+            if (before?.Ui is { IsEnabled: false }) Dispatcher.BeginInvoke(() => FocusSetRow(before.Key), DispatcherPriority.Loaded);
+        }
         UpdateTvSetHelp();
     }
 
@@ -710,6 +746,11 @@ public partial class MainWindow
         _ => ("", ""),
     };
 
+    /// <summary>v1.61 the row the controller was last on in the open section (shown in the side panel when focus is nowhere).</summary>
+    private SetRow? LastSetRow() =>
+        _setSection >= 0 && _setSection < _setSections.Count && _setLastRow.GetValueOrDefault(_setSections[_setSection].Key) is { } k
+            ? _setRows.FirstOrDefault(r => r.Key == k && r.Ui is not null) : null;
+
     private void UpdateTvSetHelp()
     {
         if (!TvSettingsOpen && _tvSettings is null) return;
@@ -729,8 +770,9 @@ public partial class MainWindow
             TvSetHelpKeys.Text = "A"; TvSetHelpAction.Text = "Open section";
             TvSetHelpHint.Visibility = Visibility.Visible;
         }
-        else if (SetRowOf(f) is { } r)
+        else if ((SetRowOf(f) ?? (f is null || ReferenceEquals(f, this) ? LastSetRow() : null)) is { } r)
         {
+            // v1.61 also when focus has dropped to the window (a row that went busy): the section's last row keeps its panel current
             TvSetHelpTitle.Text = r.Label;
             TvSetHelpText.Text = r.Help();
             var (k, a) = SetControlHint(r);

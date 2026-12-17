@@ -63,7 +63,7 @@ public partial class MainWindow
     private void OpenTvArtViewer(EntryViewModel vm, int index, IInputElement? from)
     {
         var frames = _tvFrames.Where(f => f.ArtPath is not null).ToList();
-        var items = frames.Select(f => new ViewerItem(null, null, f.ArtPath, f.Label)).ToList();
+        var items = frames.Select(f => new ViewerItem(null, null, f.ArtPath, f.Label, f.ArtTurn)).ToList();
         _galPos[ShotSource.Art] = index;
         OpenArtViewer(vm.Id, vm.Title, items, index,
             i => { if (FocusTvFrame(i) && _tvFrames.ElementAtOrDefault(i) is { ArtPath: not null } shot) OpenTvArtFrame(vm, shot); },
@@ -81,7 +81,7 @@ public partial class MainWindow
     private void OpenGdArtViewer(int index)
     {
         if (GdEntry() is not { } ge || index < 0 || index >= _gdArtItems.Count) return;
-        var items = _gdArtItems.Select(a => S.Paths.ResolveArt(a.File)).Select((p, i) => new ViewerItem(null, null, p, _gdArtItems[i].Source ?? "Kept")).Where(x => x.File is not null).ToList();
+        var items = _gdArtItems.Select(a => S.Paths.ResolveArt(a.File)).Select((p, i) => new ViewerItem(null, null, p, _gdArtItems[i].Source ?? "Kept", MyArtTurn(ge.Id, _gdArtItems[i].File))).Where(x => x.File is not null).ToList();
         OpenArtViewer(ge.Id, ge.Title, items, index,
             i => { if (GsDetailsOpen) { SelectGdShot(i, focus: true); OpenGdArtItem(i); } },
             i =>

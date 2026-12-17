@@ -58,10 +58,63 @@ public static class Art
     }
 
     /// <summary>
+    /// v1.67 only <paramref name="band"/> (in the coordinates of the picture decoded at <paramref name="decodeWidth"/>) of a picture: the
+    /// decoder scales and clips in one pipeline (<see cref="BitmapImage.SourceRect"/>), so only the band's pixels are ever held. Used for a
+    /// wallpaper much taller or wider than the screen it fills: v1.66 held a 3506×6000 portrait wallpaper (84 MB decoded, the same
+    /// again in WPF's render copy) to show a 3506×1972 band of it.
+    /// </summary>
+    public static BitmapSource? LoadBand(string? path, int decodeWidth, Int32Rect band)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path) || band.Width < 1 || band.Height < 1) return null;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var bi = new BitmapImage();
+            bi.BeginInit();
+            bi.CacheOption = BitmapCacheOption.OnLoad;
+            bi.DecodePixelWidth = decodeWidth;
+            bi.SourceRect = band;
+            bi.StreamSource = fs;
+            bi.EndInit();
+            bi.Freeze();
+            return bi;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not load a band of image {path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
     /// v1.35 a large picture at no more than <paramref name="maxWidth"/> pixels and never wider than the file itself. <see cref="Load"/>
     /// with a decode width above the original makes the decoder enlarge it (v1.34 decoded Virtue's Last Reward's 960×544 screenshot
     /// at 3840×2304): one smoothing pass there and another when it is drawn. Here the display does the only enlargement.
     /// </summary>
+    /// <summary>v1.62 a My Artwork picture in its saved orientation (a quarter turn from the background's or rotation picture's framing):
+    /// decoded so the TURNED picture is about <paramref name="maxWidth"/> wide (never wider than the file), then turned in memory. The
+    /// file is never changed and nothing is cached by a turned key, so a later turn can't be applied twice.</summary>
+    public static BitmapSource? LoadTurned(string? path, int maxWidth, int turn)
+    {
+        turn = ((turn % 360) + 360) % 360;
+        if (turn == 0) return LoadUpTo(path, maxWidth);
+        BitmapSource? b;
+        if (turn is 90 or 270 && PixelSize(path) is { } px)
+            b = Load(path, (int)Math.Max(1, Math.Min(px.Width, Math.Round(maxWidth * (double)px.Width / Math.Max(1, px.Height)))));
+        else b = LoadUpTo(path, maxWidth);
+        return Turned(b, turn);
+    }
+
+    /// <summary>v1.62 <paramref name="b"/> turned clockwise by a multiple of 90° (frozen).</summary>
+    public static BitmapSource? Turned(BitmapSource? b, int turn)
+    {
+        turn = ((turn % 360) + 360) % 360;
+        if (b is null || turn == 0) return b;
+        var t = new TransformedBitmap(b, new System.Windows.Media.RotateTransform(turn));
+        t.Freeze();
+        return t;
+    }
+
     public static BitmapSource? LoadUpTo(string? path, int maxWidth)
     {
         if (PixelSize(path) is not { } size) return Load(path, maxWidth);

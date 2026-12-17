@@ -46,19 +46,16 @@ public partial class MainWindow
         }
     }
 
-    private bool OskKeepsOnBack => _oskTarget is { } t && (ReferenceEquals(t, TvWantSearchBox) || ReferenceEquals(t, TvVsBox));
+    private bool OskKeepsOnBack => _oskTarget is { } t && (ReferenceEquals(t, TvWantSearchBox) || ReferenceEquals(t, TvVsBox)
+        || ReferenceEquals(t, _qsPanel?.Box) || ReferenceEquals(t, _addSteamPanel?.Box)); // v1.62 live searches: B closes the keyboard, the query and its results stay
 
     /// <summary>The saved-title count beside the toolbar's buttons only when it fits on the line (it never pushes a button out).</summary>
     private void FitWantToolbar()
     {
         if (!TvWantToolbar.IsLoaded) return;
-        TvWantSortCount.Visibility = Visibility.Visible;
-        TvWantToolbar.UpdateLayout();
-        // v1.58 the toolbar's own room: the whole page in the Wallpaper view (it spans the hidden panel's column), else the poster column
-        double avail = Grid.GetColumnSpan(TvWantToolbar) > 1 && TvWantPage.ActualWidth > 0 ? TvWantPage.ActualWidth - TvWantToolbar.Margin.Left
-            : TvWantScroll.ActualWidth > 0 ? TvWantScroll.ActualWidth - TvWantToolbar.Margin.Left : TvWantToolbar.ActualWidth;
-        double used = TvWantToolbar.Children.OfType<FrameworkElement>().Where(c => c.IsVisible).Sum(c => c.ActualWidth + c.Margin.Left + c.Margin.Right);
-        if (used > avail) TvWantSortCount.Visibility = Visibility.Collapsed;
+        // v1.72 the count is in the page's heading (TvWantCount); the toolbar sits beside the heading when it fits, else under it
+        TvWantSortCount.Visibility = Visibility.Collapsed;
+        PlaceWantToolbar();
     }
 
     private void TvWantSearch_TextChanged(object sender, TextChangedEventArgs e)
@@ -310,7 +307,7 @@ public partial class MainWindow
             Child = new Grid { Children = { new TextBlock { Text = row.CoverNote.Length > 0 ? row.CoverNote : "", FontSize = 12, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(6), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("MutedBrush") }, img } },
         };
         var title = new TextBlock { Text = vn.Title, FontFamily = (FontFamily)FindResource("SerifSubheadingFont"), FontSize = 28, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (Brush)FindResource("T_FFF8F1EC") };
-        var alt = new TextBlock { Text = vn.AltTitle is { Length: > 0 } a && a != vn.Title ? a : "", FontSize = 20, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (Brush)FindResource("T_FFEADFD9") };
+        var alt = new TextBlock { Text = AltLine(vn.AltTitle, vn.Title), /* v1.73 */ FontSize = 20, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (Brush)FindResource("T_FFEADFD9") };
         if (alt.Text.Length == 0) alt.Visibility = Visibility.Collapsed;
         var facts = new TextBlock { Text = VndbTitleSearch.Describe(vn), FontSize = 19, Margin = new Thickness(0, 6, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (Brush)FindResource("T_FFEADFD9") };
         var state = new TextBlock { FontSize = 19, Margin = new Thickness(0, 6, 0, 0), Foreground = (Brush)FindResource("AccentHoverBrush"), TextTrimming = TextTrimming.CharacterEllipsis };

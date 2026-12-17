@@ -40,7 +40,8 @@ public partial class MainWindow
         TvDetailsNoShots.Text = "No artwork kept for this title yet. Save a background or a picture you found to My Artwork (Game menu › Artwork, or Save to My Artwork in a background preview) and it appears here.";
         TvDetailsStripClip.Visibility = total > 0 ? Visibility.Visible : Visibility.Collapsed;
         _tvFrames = items.Select((it, i) => new TvShot(null, $"My Artwork {i + 1} of {total}, {it.SizeText}", i, false, it.Source ?? "Kept")
-            { ArtPath = S.Paths.ResolveArt(it.File), ArtItem = it.Id }).ToList();
+            { ArtPath = S.Paths.ResolveArt(it.File), ArtItem = it.Id, ArtTurn = MyArtTurn(vm.Id, it.File) }).ToList();
+        if (_tvFrames.Any(f => f.ArtTurn != 0)) Log.Info($"TV Mode: My Artwork orientation for '{vm}': {string.Join(", ", _tvFrames.Select(f => $"{f.Index + 1}:{f.ArtTurn}°"))}");
         TvDetailsShots.ItemsSource = _tvFrames;
         int startAt = total > 0 && _galPos.TryGetValue(ShotSource.Art, out var kept) ? Math.Clamp(kept, 0, total - 1) : 0;
         _tvStripStart = 0;

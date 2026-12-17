@@ -155,11 +155,14 @@ public partial class MainWindow
                 : $"{_gdoc.Want.Count} saved · {linked} installed. A opens Details, where a saved game can be linked to its executable.";
             _gsBar.Children.Add(GsBarButton("Search the catalog", MenuGlyphs.Search, "gsfind", () => { GoTvTab(TvTab.Discover, "Want to play › Search"); FocusGsSearch(); }, primary: _gdoc.Want.Count == 0));
             _gsBar.Children.Add(GsBarButton("Add by hand…", MenuGlyphs.Edit, "gsmanual", () => AddManualWantGame("Want to play")));
+            if (!MutedOn) // v1.61.2 Muted: Sync from phone is the header's phone icon, View is in Filters
+            {
             _gsBar.Children.Add(GsBarButton(_gsSyncRunning ? "Syncing…" : "Sync from phone", MenuGlyphs.Phone, "gssync", () => _ = GameShelfSyncNowAsync("Want to play › Sync from phone"))); // v1.46
             Button? viewB = null; // v1.56 View: Grid / Wallpaper (Want to play, kept per shelf)
             viewB = GsBarButton($"View: {PageView("Want")}", "\uEB9F", "gsview", () => OpenPageViewSheet("Want", viewB!));
             AutomationProperties.SetName(viewB, $"Want to play view: {PageView("Want")}");
             _gsBar.Children.Add(viewB);
+            } // v1.61.2
             foreach (var w in _gdoc.Want)
             {
                 var entry = GameShelfRules.EntryFor(w, GameVms.Select(v => v.Model), AllGameMeta);
@@ -213,6 +216,12 @@ public partial class MainWindow
                 _gsGrid.Children.Add(BuildGsCard(card));
             }
         }
+        if (MutedOn) // v1.61.2 a short status line on light shading instead of the heading card
+        {
+            int lk = _gsTab == TvTab.Want ? _gdoc.Want.Count(w => GameShelfRules.EntryFor(w, GameVms.Select(v => v.Model), AllGameMeta) is not null) : 0;
+            _gsNote!.Text = GsMutedNote(lk);
+        }
+        StyleGsHead(MutedOn);
         if (barFocus is not null)
         {
             var again = _gsBar.Children.OfType<FrameworkElement>().FirstOrDefault(b => b.Tag as string == barFocus && b.Focusable);

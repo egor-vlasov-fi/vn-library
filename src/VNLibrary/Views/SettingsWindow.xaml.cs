@@ -65,6 +65,8 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         (App.Services.Settings.Theme == Core.Models.AppThemeMode.FollowArtwork ? ThemeArtwork : ThemeWarm).IsChecked = true;
         BackgroundCheck.IsChecked = App.Services.Settings.BackgroundEnabled;
         ContinueBannerCheck.IsChecked = App.Services.Settings.ShowContinueBanner;
+        SeriesExpCheck.IsChecked = App.Services.Settings.TvSeriesPartExperiment; // v1.68
+        OriginalTitlesCheck.IsChecked = App.Services.Settings.ShowOriginalTitles; // v1.73
         AcrylicCheck.IsChecked = App.Services.Settings.AcrylicEnabled;
         TransparencySlider.Value = App.Services.Settings.EffectiveTransparency;
         foreach (var (vk, name) in Services.CaptureHotkey.Choices)
@@ -249,6 +251,24 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         App.Services.Settings.ShowContinueBanner = ContinueBannerCheck.IsChecked == true;
         App.Services.SaveSettings();
         if (Owner?.DataContext is ViewModels.MainViewModel vm) vm.ShowContinueBanner = App.Services.Settings.ShowContinueBanner;
+    }
+
+    /// <summary>v1.68 Experimental Series layout (was the Series part's ⋯ menu): saved at once; the main window applies it.</summary>
+    private void SeriesExp_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        bool on = SeriesExpCheck.IsChecked == true;
+        if (Application.Current?.MainWindow is MainWindow mw) mw.SetSeriesExperiment(on, "Settings window");
+        else { App.Services.Settings.TvSeriesPartExperiment = on; App.Services.SaveSettings(); }
+    }
+
+    /// <summary>v1.73 Show original titles: saved at once; the main window redraws the shown pages.</summary>
+    private void OriginalTitles_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        bool on = OriginalTitlesCheck.IsChecked == true;
+        if (Application.Current?.MainWindow is MainWindow mw) mw.SetShowOriginalTitles(on, "Settings window");
+        else { App.Services.Settings.ShowOriginalTitles = on; App.Services.SaveSettings(); }
     }
 
     private void Visual_Changed(object sender, RoutedEventArgs e)
@@ -595,6 +615,7 @@ public partial class SettingsWindow : Window, IPadDialog, IPadScrollDialog
         var st = App.Services.Settings;
         st.TvAccent = Core.Models.TvAppearance.ThemeAccent; st.TvBackground = Core.Models.TvAppearance.BackgroundArtwork; st.TvBackgroundImage = null;
         st.TvWelcome = false; st.TvWelcomeImage = null; st.TvWelcomeStart = Core.Models.TvAppearance.StartLast;
+        if (!st.TvOledBlack) st.TvTheme = Core.Models.TvAppearance.ThemeMuted; // v1.63 the default appearance is Muted (an OLED Black choice is kept)
         _ready = false;
         InitTvLook();
         _ready = true;

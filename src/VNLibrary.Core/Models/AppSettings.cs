@@ -87,6 +87,31 @@ public sealed class AppSettings
     /// </summary>
     public bool TvOledBlack { get; set; }
     /// <summary>
+    /// v1.61 TV Mode's theme beside <see cref="TvOledBlack"/>: "" = the Default look (or OLED Black when that is on), "Muted" = the
+    /// dusk look (cool slate surfaces, underline tabs, local gradients behind text instead of a full-screen dim; wallpapers keep
+    /// their colours). OLED Black wins when both are set. Preview sidecar only.
+    /// </summary>
+    /// <remarks>v1.63 Muted is the default: "" (fresh profiles, the old Default) shows Muted too, see <see cref="TvAppearance.EffectiveTheme"/>.</remarks>
+    public string TvTheme { get; set; } = TvAppearance.ThemeMuted;
+    /// <summary>
+    /// v1.61.2 TV Mode › Controller hints ("Show control guide"): the bottom A / X / B hint bar and the ≡ glyph beside the power button.
+    /// Off by default (the bindings work the same either way); modes that need instructions (framing) keep their own. Preview sidecar only.
+    /// </summary>
+    public bool TvControlGuide { get; set; }
+    /// <summary>v1.61.2 Wallpaper view: the neighbouring posters beside the selected one (off = the selected poster alone; Left / Right still move).</summary>
+    public bool TvWallNeighbors { get; set; } = true;
+    /// <summary>v1.61.3 the Wallpaper view pages shown as a single poster ("vn:Library", "games:Collections"…): each tab of each library keeps
+    /// its own Carousel / Single poster choice (1.61.2's <see cref="TvWallNeighbors"/> was one switch for every tab). Preview sidecar only.</summary>
+    public List<string> TvWallSingle { get; set; } = new();
+    /// <summary>v1.61.2 Wallpaper Only: "Still" (the current picture, default) or "Slideshow" (the current title's wallpaper set).</summary>
+    public string TvWallOnlyMode { get; set; } = "Still";
+    /// <summary>v1.61.2 Wallpaper Only slideshow interval in seconds.</summary>
+    public int TvWallOnlyInterval { get; set; } = 30;
+    /// <summary>v1.61.2 Wallpaper Only after one minute without input while browsing the Wallpaper view (off by default).</summary>
+    public bool TvWallOnlyIdle { get; set; }
+    /// <summary>v1.61.2 What's New: the last app version whose notes were acknowledged on this profile ("" = none yet).</summary>
+    public string WhatsNewSeen { get; set; } = "";
+    /// <summary>
     /// v1.38 TV Mode "Cinematic Lighting": a soft glow in the colours of the focused poster (carousels, Series) or of the large
     /// screenshot (Details, gallery), close to the picture and fading into the background. Preview sidecar only.
     /// </summary>
@@ -132,6 +157,14 @@ public sealed class AppSettings
     /// <summary>v1.35 Want to read Details: "Rail" (default: the title rail along the bottom) or "Single" (one title, Previous / Next);
     /// independent of <see cref="TvDetailsLayout"/> (preview sidecar only).</summary>
     public string TvWantDetailsLayout { get; set; } = "Rail";
+    /// <summary>v1.67 A/B experiment: a Series part's Details (opened from the Series shelf) in the artwork-first layout — wallpaper across
+    /// the right, a compact screenshot strip, a medium preview only while the strip is hovered or has controller focus. Off by default;
+    /// toggled in that page's ⋯ menu. Other Details pages never change.</summary>
+    public bool TvSeriesPartExperiment { get; set; }
+    /// <summary>v1.73 Settings › Appearance › Show original titles: the secondary original-language line ("終ノ空 remake" above
+    /// "Tsui no Sora Remake") on Library home, Details, Discover, Want to read and Series. On by default (existing profiles keep the
+    /// line); the primary title always shows and original names stay searchable either way.</summary>
+    public bool ShowOriginalTitles { get; set; } = true;
     /// <summary>v1.43 what A / a left click on a Want to read poster does in TV Mode: "Details" (default: the title's Details page)
     /// or "Actions" (focus the actions panel beside the posters, as before v1.43). Preview sidecar only.</summary>
     public string TvWantPosterAction { get; set; } = WantPosterAction.Details;
@@ -140,6 +173,11 @@ public sealed class AppSettings
     /// <summary>v1.43 My Profile: the avatar picture, a copy kept in the profile folder (relative path, e.g. "profile\avatar-1a2b.png");
     /// null = the initial on a coloured circle. Preview sidecar only.</summary>
     public string? ProfileAvatar { get; set; }
+    /// <summary>v1.61.2 when the avatar (or its removal) was last chosen, Unix ms; synced with the account's avatar (newest wins).
+    /// 0 = never recorded (an avatar from before 1.61.2 counts from its file's time).</summary>
+    public long ProfileAvatarUpdatedMs { get; set; }
+    /// <summary>v1.61.2 the account's @username as the VN Inbox last said (shown under the name in My Profile; null = none set).</summary>
+    public string? ProfileHandle { get; set; }
     /// <summary>v1.44 My Profile's Favorite VN: a work key (VNDB id, or "entry:&lt;id&gt;" for an unlinked edition); null = none.</summary>
     public string? ProfileFavorite { get; set; }
     /// <summary>v1.44 My Profile's background: a picture copied into the profile folder (relative path); null = automatic (the

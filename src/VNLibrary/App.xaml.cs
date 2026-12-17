@@ -14,6 +14,13 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // v1.69 no Windows-style tooltips anywhere (mouse hover, keyboard focus or controller focus): every ToolTip opening is cancelled
+        // before it shows. ToolTip values stay on the controls (UI Automation help text); the app's own labels (HoverLabel chips,
+        // controller hints) are adorners and panels, not ToolTips, so they are unaffected.
+        System.Windows.EventManager.RegisterClassHandler(typeof(System.Windows.FrameworkElement), System.Windows.FrameworkElement.ToolTipOpeningEvent,
+            new System.Windows.Controls.ToolTipEventHandler((_, te) => te.Handled = true));
+        System.Windows.EventManager.RegisterClassHandler(typeof(System.Windows.FrameworkContentElement), System.Windows.FrameworkContentElement.ToolTipOpeningEvent,
+            new System.Windows.Controls.ToolTipEventHandler((_, te) => te.Handled = true));
         if (e.Args.Length > 0 && e.Args[0] == "--apply-update") { ApplyUpdateMode(e.Args); return; } // v1.57 the updater's second half
         AppPaths paths;
         try { paths = AppPaths.Resolve(e.Args); }

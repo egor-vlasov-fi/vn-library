@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -47,6 +47,7 @@ public partial class MainWindow
     {
         if (!_tv) { target.Focus(); return; }
         BuildOsk();
+        SyncOskTheme(); // v1.69 the keyboard wears the active TV theme (it lives outside TvRoot, so it never saw Muted's colours)
         _oskTarget = target;
         _oskOriginal = target.Text ?? "";
         _oskShift = false;
@@ -98,10 +99,29 @@ public partial class MainWindow
         Log.Info($"On-screen keyboard closed ({how}; {(keep ? "kept" : "cancelled")}): {shown}");
     }
 
+    private Border? _oskScrim;
+
+    /// <summary>
+    /// v1.69 the keyboard is a child of the window root, not of TvRoot, so it resolved the app's warm (burgundy) brushes while the page
+    /// behind it used the TV theme's (Muted's blue-grey, muted TEST's plum). Copy the TV theme's colour overrides (surfaces, text,
+    /// accent, focus fill) into the keyboard's own resources each time it opens; its card, keys, field outline and Done follow them.
+    /// </summary>
+    private void SyncOskTheme()
+    {
+        if (_osk is null) return;
+        _osk.Resources.Clear();
+        int n = 0;
+        foreach (System.Collections.DictionaryEntry e in TvRoot.Resources)
+            if (e.Value is System.Windows.Media.Brush || e.Value is System.Windows.Media.Color) { _osk.Resources[e.Key] = e.Value; n++; }
+        if (_oskScrim is not null) _oskScrim.Background = MutedOn ? MutedSheetScrim : new SolidColorBrush(Color.FromArgb(0x80, 0x08, 0x05, 0x06));
+        Log.Info($"On-screen keyboard: {n} TV theme colours ({(MtOn ? "muted TEST" : MutedOn ? "Muted" : S.Settings.TvOledBlack ? "OLED Black" : "default")}); card {(_osk.Resources["T_F51D1518"] as SolidColorBrush)?.Color}, accent {(_osk.Resources["AccentBrush"] as SolidColorBrush)?.Color}");
+    }
+
     private void BuildOsk()
     {
         if (_osk is not null) return;
-        _oskText = new TextBlock { FontSize = 30, Foreground = (Brush)FindResource("T_FFF8F1EC"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        _oskText = new TextBlock { FontSize = 30, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        _oskText.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC"); // v1.69 dynamic: follows the TV theme (SyncOskTheme)
         var keys = new StackPanel { Margin = new Thickness(0, 18, 0, 0) };
         foreach (var row in OskRows)
         {
@@ -119,26 +139,32 @@ public partial class MainWindow
         keys.Children.Add(bottom);
         var field = new Border
         {
-            CornerRadius = new CornerRadius(14), Padding = new Thickness(20, 10, 20, 10), Background = (Brush)FindResource("T_B30E0A0B"),
-            BorderBrush = (Brush)FindResource("AccentBrush"), BorderThickness = new Thickness(2), Child = _oskText,
+            CornerRadius = new CornerRadius(14), Padding = new Thickness(20, 10, 20, 10), BorderThickness = new Thickness(2), Child = _oskText,
         };
+        field.SetResourceReference(Border.BackgroundProperty, "T_B30E0A0B");
+        field.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
         var hint = _oskLegend = new TextBlock
         {
             Text = "A type   ·   X delete   ·   Y space   ·   B cancel   ·   ≡ done   ·   a keyboard works too",
-            FontSize = 18, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Foreground = (Brush)FindResource("T_FFEADFD9"),
+            FontSize = 18, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center,
         };
+        hint.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
         _oskCard = new Border
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 40), Padding = new Thickness(30, 24, 30, 20),
-            CornerRadius = new CornerRadius(26), Background = (Brush)FindResource("T_F51D1518"), BorderBrush = (Brush)FindResource("T_40F2A488"), BorderThickness = new Thickness(1.5),
-            Child = new StackPanel { Children = { (_oskHeading = new TextBlock { FontSize = 26, FontWeight = FontWeights.SemiBold, Margin = new Thickness(4, 0, 0, 12), Foreground = (Brush)FindResource("T_FFF8F1EC") }),
-                (_oskNoteText = new TextBlock { FontSize = 19, Margin = new Thickness(4, -6, 0, 12), TextWrapping = TextWrapping.Wrap, MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left, Foreground = (Brush)FindResource("T_FFEADFD9"), Visibility = Visibility.Collapsed }),
+            CornerRadius = new CornerRadius(26), BorderThickness = new Thickness(1.5),
+            Child = new StackPanel { Children = { (_oskHeading = new TextBlock { FontSize = 26, FontWeight = FontWeights.SemiBold, Margin = new Thickness(4, 0, 0, 12) }),
+                (_oskNoteText = new TextBlock { FontSize = 19, Margin = new Thickness(4, -6, 0, 12), TextWrapping = TextWrapping.Wrap, MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed }),
                 field, keys, hint } },
             Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 40, ShadowDepth = 8, Direction = 270, Opacity = 0.55, Color = Colors.Black },
         };
+        _oskCard.SetResourceReference(Border.BackgroundProperty, "T_F51D1518");
+        _oskCard.SetResourceReference(Border.BorderBrushProperty, "T_40F2A488");
+        _oskHeading!.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
+        _oskNoteText!.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
         System.Windows.Automation.AutomationProperties.SetName(_oskCard, "On-screen keyboard");
         _osk = new Grid { Visibility = Visibility.Collapsed };
-        _osk.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(0x80, 0x08, 0x05, 0x06)) });
+        _osk.Children.Add(_oskScrim = new Border { Background = new SolidColorBrush(Color.FromArgb(0x80, 0x08, 0x05, 0x06)) });
         _osk.Children.Add(_oskCard);
         Panel.SetZIndex(_osk, 200);
         if (Content is Grid root) { Grid.SetRowSpan(_osk, Math.Max(1, root.RowDefinitions.Count)); root.Children.Add(_osk); }

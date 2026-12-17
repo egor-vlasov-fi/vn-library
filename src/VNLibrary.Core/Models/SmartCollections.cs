@@ -26,6 +26,26 @@ public static class SmartCollections
 
     public static Smart? Get(Guid? id) => id is Guid g ? All.FirstOrDefault(s => s.Id == g) : null;
 
+    /// <summary>
+    /// v1.65 the built-in's name and rule as the shelf shows them. Game Shelf uses game wording: the in-progress status (stored as
+    /// <see cref="ReadingStatus.Reading"/>, the same value either shelf saves) is "Playing" there; On hold keeps its name with a game
+    /// description; the edition rules say games. Ids and matches never change, so saved statuses and the shown collection are kept.
+    /// </summary>
+    public static Smart For(Smart s, bool games)
+    {
+        if (!games) return s;
+        string? name = null, rule = null;
+        if (s.Id == Reading.Id) { name = "Playing"; rule = "Games with the status Playing (in progress)"; }
+        else if (s.Id == OnHold.Id) rule = "Games with the status On hold (paused for now)";
+        else if (s.Id == Unfinished.Id) rule = "Played at least once, not Finished";
+        else if (s.Id == Steam.Id) rule = "Games on Steam";
+        else if (s.Id == Local.Id) rule = "Games on this PC outside Steam";
+        return name is null && rule is null ? s : s with { Name = name ?? s.Name, Rule = rule ?? s.Rule };
+    }
+
+    /// <summary>v1.65 <see cref="Get"/> with the shelf's wording (<see cref="For"/>).</summary>
+    public static Smart? Get(Guid? id, bool games) => Get(id) is { } s ? For(s, games) : null;
+
     public static bool IsSmart(Guid? id) => Get(id) is not null;
 
     public static bool Matches(Guid id, LibraryEntry e, DateTime nowUtc) => Get(id) is { } s && s.Match(e, nowUtc);
