@@ -67,7 +67,7 @@ public partial class MainWindow
         bool slim = page is not null;
         Vis(TvHeadSearch, !covered && page is "Library" or "Want");
         Vis(TvHeadSteam, !covered && page == "Library"); // v1.62 Add from Steam (both shelves)
-        Vis(TvHeadNew, !covered && page == "Collections");
+        Vis(TvHeadNew, !covered && page == "Collections" && WallPage != "Collections"); // v1.74 the Wallpaper view's + New tile is the create action
         Vis(TvHeadFilters, !covered && page is "Library" or "Collections" or "Continue" or "Want" or "GsWant");
         if (page != "Library" && TvHeadFiltersDot.Visibility != Visibility.Collapsed) TvHeadFiltersDot.Visibility = Visibility.Collapsed;
         // focus on a header action that just went away: the open page's tab
@@ -164,7 +164,7 @@ public partial class MainWindow
     }
 
     /// <summary>Filters on My Collections, Continue, Want to read and Want to play: the page's Sort and View (each returns to Filters).</summary>
-    private void OpenMutedPageFilters(string page, string how)
+    private void OpenMutedPageFilters(string page, string how, string? focusKey = null)
     {
         var a = (FrameworkElement)TvHeadFilters;
         var rows = new List<SheetRow>();
@@ -182,13 +182,14 @@ public partial class MainWindow
             case "Want":
                 string wsort = TvSort.Label(TvSort.WantMode(S.Settings.TvWantSort));
                 rows.Add(new(null, false, "Sort", false, $"Sort saved titles: {wsort}", () => OpenTvSortSheet(library: false, anchor: a)) { Glyph = "\uE8CB", Note = wsort, Opens = true, Key = "sort" });
+                rows.Add(WantCardMetaRow(() => OpenMutedPageFilters("Want", "card metadata toggled", "cardmeta"))); // v1.74
                 sub = "Want to read"; break; // v1.72 no View row: one layout (grid and title panel on a flat page)
             case "GsWant":
                 rows.Add(new(null, false, "View", false, $"Want to play view: {PageView("Want")}", () => OpenPageViewSheet("Want", a)) { Glyph = "\uEB9F", Note = PageView("Want"), Opens = true, Key = "view" });
                 sub = "Want to play"; break;
             default: return;
         }
-        OpenTvSheet(title, sub, rows, a, "muted filters", focusKey: rows[0].Key, width: TvMenuWidth);
+        OpenTvSheet(title, sub, rows, a, "muted filters", focusKey: focusKey ?? rows[0].Key, width: TvMenuWidth);
         Log.Info($"Muted: Filters opened on {page} ({how}): {string.Join(", ", rows.Select(r => $"{r.Label} {r.Note}"))}");
     }
 

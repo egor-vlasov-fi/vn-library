@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 
 namespace VNLibrary.Core.Vndb;
 
@@ -43,14 +43,16 @@ public static class WantFacts
     /// <summary>"28 Jun 2013" (or "Jun 2013" / "2013"); null for TBA or no date.</summary>
     public static string? Released(string? released) => FactChips.ReleaseText(released);
 
-    /// <summary>The line under a cover: "In library", "Steam" and a compact length, joined with " · "; "" when none applies (the row's
-    /// height is reserved either way, so every card is the same size).</summary>
-    public static string CardMeta(bool inLibrary, bool onSteam, int? minutes)
+    /// <summary>The line under a cover: "In library", "Steam" and the length, always in that order, joined with " · "; "" when none applies
+    /// (the row's height is reserved either way, so every card is the same size). v1.74 the length is resolved exactly as the title panel's
+    /// (<see cref="Length"/>: VNDB's vote-based estimate, else its length category), so the card and the panel never disagree; 1.72–1.73
+    /// used the minutes only, so a title with just a category showed a length in the panel and none on its card.</summary>
+    public static string CardMeta(bool inLibrary, bool onSteam, int? minutes, int? category = null)
     {
         var parts = new List<string>(3);
         if (inLibrary) parts.Add("In library");
         if (onSteam) parts.Add("Steam");
-        if (minutes is int m && m > 0 && Length(m, null) is { } len) parts.Add(len);
+        if (Length(minutes, category) is { } len) parts.Add(len);
         return string.Join(" · ", parts);
     }
 

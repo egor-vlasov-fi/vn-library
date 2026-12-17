@@ -1007,18 +1007,47 @@
                             <ContentPresenter Grid.RowSpan="2" />
                             <Border x:Name="Dim" CornerRadius="9" Background="#000000" Opacity="0" IsHitTestVisible="False" />
                             <Border x:Name="Edge" CornerRadius="9" BorderBrush="#30FFFFFF" BorderThickness="1" IsHitTestVisible="False" />
-                            <Border x:Name="Sel" Margin="-3.5" CornerRadius="12" BorderThickness="3.5" BorderBrush="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False" />
-                            <Border x:Name="Ring" Margin="-8" CornerRadius="16" BorderThickness="4" BorderBrush="White" Opacity="0" IsHitTestVisible="False" />
+                            <!-- v1.74 selected while focus is in the titles row below: a quieter accent line; focused: the full accent outline 8 units out -->
+                            <Border x:Name="Sel" Margin="-5" CornerRadius="13" BorderThickness="2.5" BorderBrush="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False" />
+                            <Border x:Name="Ring" Margin="-8" CornerRadius="16" BorderThickness="4" BorderBrush="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource T_8CF4ECE7}" /></Trigger>
                             <Trigger Property="AutomationProperties.ItemStatus" Value="selected">
-                                <Setter TargetName="Sel" Property="Opacity" Value="1" />
+                                <Setter TargetName="Sel" Property="Opacity" Value="0.6" />
                                 <Setter TargetName="Edge" Property="Opacity" Value="0" />
                             </Trigger>
                             <Trigger Property="IsFocused" Value="True">
                                 <Setter TargetName="Ring" Property="Opacity" Value="1" />
                                 <Setter TargetName="Edge" Property="Opacity" Value="0" />
+                                <Setter TargetName="Sel" Property="Opacity" Value="0" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- v1.74 My Collections' "+ New" tile: a dashed outline on a light glass fill (the face draws both), the same size and focus outline as
+             a collection tile; no solid edge -->
+        <Style x:Key="TvColNewCard" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition />
+                                <RowDefinition Height="70" />
+                            </Grid.RowDefinitions>
+                            <ContentPresenter Grid.RowSpan="2" />
+                            <Border x:Name="Sel" Margin="-5" CornerRadius="13" BorderThickness="2.5" BorderBrush="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False" />
+                            <Border x:Name="Ring" Margin="-8" CornerRadius="16" BorderThickness="4" BorderBrush="{DynamicResource AccentBrush}" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="AutomationProperties.ItemStatus" Value="selected"><Setter TargetName="Sel" Property="Opacity" Value="0.6" /></Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Ring" Property="Opacity" Value="1" />
                                 <Setter TargetName="Sel" Property="Opacity" Value="0" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -3067,7 +3096,9 @@
                                             <TextBlock x:Name="CapTitle" Text="{Binding Title}" FontFamily="{StaticResource SerifSubheadingFont}" FontSize="22" FontWeight="SemiBold" Margin="2,12,2,0"
                                                        Height="30" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource T_FFF8F1EC}"
                                                        AutomationProperties.Name="Caption title" />
+                                            <!-- v1.74 only with Filters › Show card metadata (off: title-only captions, the line takes no height) -->
                                             <TextBlock Text="{Binding MetaText}" FontSize="18" Margin="2,2,2,0" Height="24" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                                       Visibility="{Binding ShowMeta, Converter={StaticResource BoolVis}}"
                                                        Foreground="{DynamicResource T_FFEADFD9}" AutomationProperties.Name="Caption meta" />
                                         </StackPanel>
                                         <DataTemplate.Triggers>

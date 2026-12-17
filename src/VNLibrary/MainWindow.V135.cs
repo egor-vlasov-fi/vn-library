@@ -338,6 +338,7 @@ public partial class MainWindow
     /// <summary>A short eased scroll of the synopsis (instant without motion).</summary>
     private void GlideDdSynopsis(double to)
     {
+        if (!_synOff.Contains("clock")) { SynGlide(to, 380); return; } // v1.74 the frame clock (1.35–1.73: a 15 ms DispatcherTimer, ticks 15–31 ms apart)
         _ddGlide?.Stop();
         var sv = TvDdSynScroll;
         if (!Animate || to <= 0) { sv.ScrollToVerticalOffset(to); return; }

@@ -46,6 +46,9 @@ public sealed class WantCard : ObservableObject
     private string _metaText = "";
     /// <summary>v1.72 the TV caption's second line: "Steam · ~15 h", "In library" (never "Saved"; "" when nothing applies).</summary>
     public string MetaText { get => _metaText; set => Set(ref _metaText, value); }
+    private bool _showMeta;
+    /// <summary>v1.74 the second caption line is shown (Want to read › Filters › Show card metadata); hidden, it takes no height.</summary>
+    public bool ShowMeta { get => _showMeta; set => Set(ref _showMeta, value); }
     public string AccessibleName => $"{Title}. {StateText}";
     public override string ToString() => Title;
 }
@@ -284,7 +287,8 @@ public partial class MainWindow
             : demos > 0 ? "Demo in library"
             : WantStoreApp(c.Item, matches) is not null ? "On Steam"
             : c.Item.DetailsUtc is null ? "Details not fetched yet" : "Saved";
-        c.MetaText = WantFacts.CardMeta(full.Count > 0, WantStoreApp(c.Item, matches) is not null || c.Item.FullSteamAppIds.Count > 0, c.Item.LengthMinutes); // v1.72
+        c.MetaText = WantFacts.CardMeta(full.Count > 0, WantStoreApp(c.Item, matches) is not null || c.Item.FullSteamAppIds.Count > 0, c.Item.LengthMinutes, c.Item.LengthCategory); // v1.72; v1.74 the panel's length
+        c.ShowMeta = S.Settings.TvWantCardMeta; // v1.74
     }
 
     /// <summary>v1.39 the page's main action for a saved work (demos don't count as the work; the store page is the full game's).</summary>

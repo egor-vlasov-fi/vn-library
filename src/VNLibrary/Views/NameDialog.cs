@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using VNLibrary.Core.Models;
@@ -29,6 +29,7 @@ public sealed class NameDialog : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), Style = (Style)FindResource("SecondaryButton") };
         var accept = new Button { Content = ok, IsDefault = true, MinWidth = 110, Style = (Style)FindResource("AccentButton") };
+        System.Windows.Automation.AutomationProperties.SetName(accept, ok); System.Windows.Automation.AutomationProperties.SetName(cancel, "Cancel"); // v1.74
         accept.Click += (_, _) => { if (CollectionSet.CleanName(_box.Text).Length > 0) DialogResult = true; };
         _box.TextChanged += (_, _) => accept.IsEnabled = CollectionSet.CleanName(_box.Text).Length > 0;
         buttons.Children.Add(cancel);
@@ -57,6 +58,7 @@ public sealed class NameDialog : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), Style = (Style)w.FindResource("SecondaryButton") };
         var accept = new Button { Content = ok, IsDefault = true, MinWidth = 110, IsEnabled = false, Style = (Style)w.FindResource("AccentButton") };
+        System.Windows.Automation.AutomationProperties.SetName(accept, ok); System.Windows.Automation.AutomationProperties.SetName(cancel, "Cancel"); // v1.74
         accept.Click += (_, _) => w.DialogResult = true;
         box.PasswordChanged += (_, _) => accept.IsEnabled = box.Password.Trim().Length > 0;
         buttons.Children.Add(cancel); buttons.Children.Add(accept);

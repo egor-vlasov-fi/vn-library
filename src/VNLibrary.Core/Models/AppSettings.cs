@@ -165,6 +165,9 @@ public sealed class AppSettings
     /// "Tsui no Sora Remake") on Library home, Details, Discover, Want to read and Series. On by default (existing profiles keep the
     /// line); the primary title always shows and original names stay searchable either way.</summary>
     public bool ShowOriginalTitles { get; set; } = true;
+    /// <summary>v1.74 Want to read (TV) › Filters › Show card metadata: a second caption line under each cover ("In library · Steam · ~55 h").
+    /// Off by default: the grid shows only the titles; the selected title's panel keeps every fact either way.</summary>
+    public bool TvWantCardMeta { get; set; }
     /// <summary>v1.43 what A / a left click on a Want to read poster does in TV Mode: "Details" (default: the title's Details page)
     /// or "Actions" (focus the actions panel beside the posters, as before v1.43). Preview sidecar only.</summary>
     public string TvWantPosterAction { get; set; } = WantPosterAction.Details;

@@ -228,6 +228,7 @@ public partial class MainWindow : IPadHost
         int colon = text.IndexOf(':');
         if (colon < 0) return;
         string verb = text[..colon], name = text[(colon + 1)..];
+        if (DebugV174(verb, name)) return; // v1.74
         if (verb == "refbounds") { LogRefBounds(); return; } // v1.38
         if (verb == "padhold") { _pad.SimulateHold(name); return; }
         if (verb == "carlag") { CarouselLag.Report(name); return; } // v1.53

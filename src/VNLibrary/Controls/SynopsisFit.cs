@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -29,6 +29,12 @@ public static class SynopsisFit
             return ft.Height;
         }
         if (Height(full) <= limit) return (full, false);
+        // v1.74 the source credit ("[From Steam]") is attribution, not story text: when the story text fits, the preview is complete (no
+        // "…", no Read more) and ends with the story's own punctuation; a cut never counts the credit either
+        var (body, _) = Core.Vndb.SynopsisCredit.Split(full);
+        if (body.Length == 0) body = full;
+        if (Height(body) <= limit) return (body, false);
+        full = body;
         // Candidate cut points: the ends of words (before spaces and line breaks), searched for the longest that fits with "…".
         var cuts = new List<int>();
         for (int i = 1; i < full.Length; i++)

@@ -114,10 +114,22 @@ public partial class MainWindow
         bool more = sv.ScrollableHeight - sv.VerticalOffset > 1, above = sv.VerticalOffset > 1;
         double h = Math.Max(1, sv.ViewportHeight);
         double ft = above ? Math.Min(0.2, 34 / h) : 0, fb = more ? Math.Min(0.25, 52 / h) : 0;
-        sv.OpacityMask = ft == 0 && fb == 0 ? null : new LinearGradientBrush(new GradientStopCollection
+        // v1.74 one frozen mask per state (top edge, bottom edge, height): 1.32–1.73 made a new brush on every scroll change, so each frame of
+        // a scroll rebuilt the mask's layer
+        if (_synOff.Contains("mask")) sv.OpacityMask = null;
+        else
         {
-            new(above ? Colors.Transparent : Colors.Black, 0), new(Colors.Black, ft), new(Colors.Black, 1 - fb), new(more ? Colors.Transparent : Colors.Black, 1),
-        }, new Point(0, 0), new Point(0, 1));
+            var key = (above, more, Math.Round(h));
+            if (_synMaskKey != key)
+            {
+                _synMaskKey = key;
+                _synMask = ft == 0 && fb == 0 ? null : Frozen(new LinearGradientBrush(new GradientStopCollection
+                {
+                    new(above ? Colors.Transparent : Colors.Black, 0), new(Colors.Black, ft), new(Colors.Black, 1 - fb), new(more ? Colors.Transparent : Colors.Black, 1),
+                }, new Point(0, 0), new Point(0, 1)));
+            }
+            if (!ReferenceEquals(sv.OpacityMask, _synMask)) sv.OpacityMask = _synMask;
+        }
         bool bar = sv.ScrollableHeight > 1;
         TvDdSynBar.Visibility = bar ? Visibility.Visible : Visibility.Collapsed;
         if (!bar) return;
@@ -129,6 +141,7 @@ public partial class MainWindow
 
     private void ScrollDdSynopsis(double delta)
     {
+        if (!_synOff.Contains("clock")) { SynNudge(delta); return; } // v1.74 a continuous glide (1.32–1.73: an instant 120-unit jump per repeat)
         var sv = TvDdSynScroll;
         sv.ScrollToVerticalOffset(Math.Clamp(sv.VerticalOffset + delta, 0, sv.ScrollableHeight));
     }
