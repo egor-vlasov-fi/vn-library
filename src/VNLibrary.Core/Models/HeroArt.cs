@@ -1,4 +1,4 @@
-using VNLibrary.Core.Vndb;
+﻿using VNLibrary.Core.Vndb;
 
 namespace VNLibrary.Core.Models;
 
@@ -153,6 +153,40 @@ public static class ArtPalette
         if (width < 1 || height < 1 || bgra.Length < width * height * 4) return (default, default, default);
         int edge = Math.Max(1, width / 5);
         return (Avg(bgra, width, height, 0, edge, darken), Avg(bgra, width, height, width - edge, width, darken), Avg(bgra, width, height, 0, width, darken));
+    }
+
+    /// <summary>
+    /// v1.61.2 a picture's own colour for a quiet card behind text: the mean of its pixels weighted by saturation (so a pink sky or a
+    /// green garden wins over grey and white), returned as hue / saturation (0..1). Null for a picture with almost no colour.
+    /// </summary>
+    public static (double Hue, double Sat)? Accent(byte[] bgra, int width, int height)
+    {
+        if (width < 1 || height < 1 || bgra.Length < width * height * 4) return null;
+        double r = 0, g = 0, b = 0, wsum = 0;
+        for (int i = 0; i < width * height; i++)
+        {
+            double B = bgra[i * 4] / 255.0, G = bgra[i * 4 + 1] / 255.0, R = bgra[i * 4 + 2] / 255.0;
+            double mx = Math.Max(R, Math.Max(G, B)), mn = Math.Min(R, Math.Min(G, B));
+            double sat = mx <= 0 ? 0 : (mx - mn) / mx;
+            double wgt = sat * sat * (0.25 + mx); // vivid, not too dark
+            r += R * wgt; g += G * wgt; b += B * wgt; wsum += wgt;
+        }
+        if (wsum < width * height * 0.004) return null; // greyscale art: the neutral surface
+        r /= wsum; g /= wsum; b /= wsum;
+        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), d = max - min;
+        if (d < 1e-6) return null;
+        double h = max == r ? ((g - b) / d % 6) : max == g ? (b - r) / d + 2 : (r - g) / d + 4;
+        h = (h * 60 + 360) % 360;
+        return (h, Math.Clamp(d / Math.Max(1e-6, 1 - Math.Abs(max + min - 1)), 0, 1));
+    }
+
+    /// <summary>v1.61.2 hue / saturation / lightness (0..1) to RGB.</summary>
+    public static Rgb FromHsl(double h, double s, double l)
+    {
+        double c = (1 - Math.Abs(2 * l - 1)) * s, x = c * (1 - Math.Abs(h / 60 % 2 - 1)), m = l - c / 2;
+        (double r, double g, double b) = h < 60 ? (c, x, 0.0) : h < 120 ? (x, c, 0.0) : h < 180 ? (0.0, c, x) : h < 240 ? (0.0, x, c) : h < 300 ? (x, 0.0, c) : (c, 0.0, x);
+        static byte B(double v) => (byte)Math.Clamp(Math.Round(v * 255), 0, 255);
+        return new Rgb(B(r + m), B(g + m), B(b + m));
     }
 
     private static Rgb Avg(byte[] px, int w, int h, int x0, int x1, double keep)

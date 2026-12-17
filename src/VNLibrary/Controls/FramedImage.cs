@@ -15,7 +15,16 @@ namespace VNLibrary.Controls;
 public sealed class FramedImage : FrameworkElement
 {
     public static readonly DependencyProperty SourceProperty = DependencyProperty.Register(nameof(Source), typeof(ImageSource), typeof(FramedImage),
-        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, (d, _) => ((FramedImage)d).UpdateCursor()));
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, (d, _) => { var fi = (FramedImage)d; fi.DropDerived(); fi.UpdateCursor(); }));
+
+    /// <summary>v1.61.1 a new picture (or none): the turned / cropped copies, edge strips and blur of the old one are let go at once, so a
+    /// closed preview doesn't keep its last full-size bitmap (and its turned copy) alive until the next picture.</summary>
+    private void DropDerived()
+    {
+        if (_turnKey is { } tk && ReferenceEquals(tk.Src, Source)) return;
+        _cropped = null; _cropKey = null; _turned = null; _turnKey = null;
+        _edgeFor = null; _edges = default; _blur = null;
+    }
     public static readonly DependencyProperty FramingProperty = DependencyProperty.Register(nameof(Framing), typeof(ArtFraming), typeof(FramedImage),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender | FrameworkPropertyMetadataOptions.BindsTwoWayByDefault,
             (d, _) => ((FramedImage)d).UpdateCursor()));
@@ -59,26 +68,51 @@ public sealed class FramedImage : FrameworkElement
 
     public ImageSource? Source { get => (ImageSource?)GetValue(SourceProperty); set => SetValue(SourceProperty, value); }
 
-    /// <summary>v1.58 what is drawn: the source, or the part of it the framing's Crop keeps (the file itself is never changed).</summary>
+    /// <summary>v1.58 what is drawn: the source, or the part of it the framing's Crop keeps (the file itself is never changed).
+    /// v1.61.1 a quarter turn (<see cref="ArtFraming.Rotate"/>) comes first; the crop applies to the turned picture.</summary>
     public ImageSource? Drawn
     {
         get
         {
             var src = Source;
-            if (src is not BitmapSource bs || Framing is not { HasCrop: true } f || bs.PixelWidth < 2 || bs.PixelHeight < 2) return src;
-            var key = (bs, f.CropLeft, f.CropTop, f.CropRight, f.CropBottom);
+            if (src is not BitmapSource bs || Framing is not { } f || (!f.HasCrop && f.Rotate == 0) || bs.PixelWidth < 2 || bs.PixelHeight < 2) return src;
+            int rot = ArtFraming.CleanRotate(f.Rotate);
+            var key = (bs, rot, f.CropLeft, f.CropTop, f.CropRight, f.CropBottom);
             if (_cropKey == key && _cropped is not null) return _cropped;
-            var (x, y, w, h) = f.CropPixels(bs.PixelWidth, bs.PixelHeight);
-            try { var c = new CroppedBitmap(bs, new System.Windows.Int32Rect(x, y, w, h)); if (c.CanFreeze) c.Freeze(); _cropped = c; _cropKey = key; }
+            try
+            {
+                BitmapSource turned = bs;
+                if (rot != 0)
+                {
+                    // the turned copy is kept for the same source and turn (a crop change reuses it); frozen so render threads can share it
+                    if (_turnKey is { } tk && ReferenceEquals(tk.Src, bs) && tk.Rot == rot && _turned is not null) turned = _turned;
+                    else { var t = new TransformedBitmap(bs, new RotateTransform(rot)); if (t.CanFreeze) t.Freeze(); _turned = t; _turnKey = (bs, rot); turned = t; }
+                }
+                if (f.HasCrop)
+                {
+                    var (x, y, w, h) = f.CropPixels(turned.PixelWidth, turned.PixelHeight);
+                    var c = new CroppedBitmap(turned, new System.Windows.Int32Rect(x, y, w, h)); if (c.CanFreeze) c.Freeze();
+                    _cropped = c;
+                }
+                else _cropped = turned;
+                _cropKey = key;
+            }
             catch (ArgumentException) { return src; }
             return _cropped;
         }
     }
     private ImageSource? _cropped;
-    private (BitmapSource, double, double, double, double)? _cropKey;
+    private (BitmapSource, int, double, double, double, double)? _cropKey;
+    private BitmapSource? _turned;
+    private (BitmapSource Src, int Rot)? _turnKey;
     public ArtFraming? Framing { get => (ArtFraming?)GetValue(FramingProperty); set => SetValue(FramingProperty, value); }
     public ArtFit? ForceFit { get => (ArtFit?)GetValue(ForceFitProperty); set => SetValue(ForceFitProperty, value); }
     public bool AllowPan { get => (bool)GetValue(AllowPanProperty); set => SetValue(AllowPanProperty, value); }
+
+    /// <summary>v1.61.1 draw the picture past the frame's edges too (the background preview's framing mode: the frame is the TV screen,
+    /// the rest of the picture shows dimmed around it). Layout is unchanged: framing still works on the frame's own size.</summary>
+    public bool ShowOverflow { get => _showOverflow; set { if (_showOverflow == value) return; _showOverflow = value; InvalidateVisual(); } }
+    private bool _showOverflow;
 
     /// <summary>True when the image is cropped here and can be dragged.</summary>
     public bool CanPan => AllowPan && Drawn is { Width: > 0, Height: > 0 } s
@@ -121,7 +155,10 @@ public sealed class FramedImage : FrameworkElement
         double w = ActualWidth, h = ActualHeight;
         if (AllowPan) dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // whole frame is draggable
         if (Drawn is not { Width: > 0, Height: > 0 } src || w <= 0 || h <= 0) return;
-        dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h)));
+        // v1.61.1 framing: the picture past the frame stays visible (the host dims it), but never past the host itself (the margin around
+        // the frame): drawing beyond the window moved the content bounds, and with them a capture's origin
+        if (ShowOverflow) dc.PushClip(new RectangleGeometry(new Rect(-Margin.Left, -Margin.Top, w + Margin.Left + Margin.Right, h + Margin.Top + Margin.Bottom)));
+        else dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h)));
         if (BannerTarget is double t)
         {
             var (r, pillar) = ArtFramingMath.BannerLayout(src.Width, src.Height, w, h, EffectiveFraming, AutoSubjectX, t);
@@ -167,24 +204,33 @@ public sealed class FramedImage : FrameworkElement
     {
         if (!ReferenceEquals(_edgeFor, src)) { _edges = EdgeStrips(src); _edgeFor = src; _blur = null; }
         double seam = Math.Clamp(Math.Min(w, h) * 0.035, 12, 64);
-        // v1.53 Soft extension with much of the frame open: a blurred copy of the whole picture covers the frame behind (no
-        // stretched edge smear); the strips below still continue the nearest edge and the sharp picture fades in over a short seam
         double open = Math.Max(Math.Max(r.X, w - r.X - r.Width) / w, Math.Max(r.Y, h - r.Y - r.Height) / h);
-        if ((Framing?.Fit == ArtFit.Extend) && open > 0.12)
+        int masks = 0;
+        // v1.71 much of the frame open (a 4:3 picture in Fit, Soft extend zoomed out or moved past an edge): a blurred copy of the whole
+        // picture covers the frame and the sharp picture melts into it over a wide feather. 1.53–1.70 also stretched its edge rows across
+        // the open space (streaks) and blended over a short seam, which read as a hard vertical boundary.
+        if (open > 0.06)
         {
             _blur ??= Blurred(src);
             if (_blur is { } bl)
             {
-                double k = Math.Max(w / bl.Width, h / bl.Height) * 1.06;
+                double k = Math.Max(w / bl.Width, h / bl.Height) * 1.08;
                 dc.DrawImage(bl, new Rect((w - bl.Width * k) / 2, (h - bl.Height * k) / 2, bl.Width * k, bl.Height * k));
+                dc.DrawRectangle(SoftVeil, null, new Rect(0, 0, w, h)); // a touch deeper, so the sharp picture stays the subject
+                const double wide = 0.12;
+                if (fl || fr) { dc.PushOpacityMask(Feather(new Point(r.X, 0), new Point(r.X + r.Width, 0), fl, fr, wide)); masks++; }
+                if (ft || fb) { dc.PushOpacityMask(Feather(new Point(0, r.Y), new Point(0, r.Y + r.Height), ft, fb, wide)); masks++; }
+                dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
+                for (int i = 0; i < masks; i++) dc.Pop();
+                return;
             }
         }
+        // a thin uncovered band: the picture's own neighbouring edge continues softly into it
         // the bands reach a little under the picture so the fade has colour behind it
         if (ft && _edges.Top is { } t) dc.DrawImage(t, new Rect(Math.Min(0, r.X), 0, Math.Max(w, r.Width), r.Y + seam));
         if (fb && _edges.Bottom is { } b) dc.DrawImage(b, new Rect(Math.Min(0, r.X), r.Y + r.Height - seam, Math.Max(w, r.Width), h - r.Y - r.Height + seam));
         if (fl && _edges.Left is { } l) dc.DrawImage(l, new Rect(0, Math.Min(0, r.Y), r.X + seam, Math.Max(h, r.Height)));
         if (fr && _edges.Right is { } rt) dc.DrawImage(rt, new Rect(r.X + r.Width - seam, Math.Min(0, r.Y), w - r.X - r.Width + seam, Math.Max(h, r.Height)));
-        int masks = 0;
         if (fl || fr) { dc.PushOpacityMask(Feather(new Point(r.X, 0), new Point(r.X + r.Width, 0), fl, fr, Math.Min(0.2, seam / Math.Max(1, r.Width)))); masks++; }
         if (ft || fb) { dc.PushOpacityMask(Feather(new Point(0, r.Y), new Point(0, r.Y + r.Height), ft, fb, Math.Min(0.2, seam / Math.Max(1, r.Height)))); masks++; }
         dc.DrawImage(src, new Rect(r.X, r.Y, r.Width, r.Height));
@@ -192,13 +238,15 @@ public sealed class FramedImage : FrameworkElement
     }
 
     private ImageSource? _blur;
+    private static readonly Brush SoftVeil = MakeVeil();
+    private static Brush MakeVeil() { var b = new SolidColorBrush(Color.FromArgb(0x38, 0, 0, 0)); b.Freeze(); return b; }
 
     /// <summary>v1.53 the whole picture reduced to ~40 px wide: drawn large with smooth scaling it is a soft, blurred copy.</summary>
     private static ImageSource? Blurred(BitmapSource src)
     {
         try
         {
-            double k = 40.0 / Math.Max(1, src.PixelWidth);
+            double k = 20.0 / Math.Max(1, src.PixelWidth); // v1.71 softer (20 px wide): a colour field, not a second picture
             var small = new TransformedBitmap(src, new ScaleTransform(k, k));
             var bmp = new WriteableBitmap(small); bmp.Freeze();
             return bmp;

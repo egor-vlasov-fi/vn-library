@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -83,7 +83,7 @@ public sealed class UpdateService
         App.Services.Settings.UpdateChannel = preview ? "Preview" : "Stable";
         App.Services.SaveSettings();
         Log.Info($"Updates: channel {App.Services.Settings.UpdateChannel}");
-        if (State is not (Phase.Downloading or Phase.Ready)) { Available = null; State = Phase.Idle; Message = null; LastWasError = false; }
+        if (State is not (Phase.Downloading or Phase.Ready)) { Available = null; State = Phase.Idle; Message = null; LastWasError = false; _checkGen++; } // v1.61 a running check's result is for the old channel
         Raise();
     }
 
@@ -109,14 +109,33 @@ public sealed class UpdateService
             Log.Info($"Updates: check ({how}) without an update source ({source})");
             return;
         }
+        int gen = ++_checkGen;
         State = Phase.Checking; Message = "Checking…"; LastWasError = false; Raise();
-        var r = await Updater.CheckAsync(repo, Installed, Preview, ApiBase, null, CancellationToken.None);
-        Log.Info($"Updates: checked {repo} ({how}, {(Preview ? "Preview" : "Stable")}, feed {source}): {r.Message}");
-        Available = r.Available;
-        State = r.Available is not null ? Phase.Available : r.Current ? Phase.Current : Phase.Failed;
-        Say(r.Message, r.Error is not null || State == Phase.Failed);
-        Raise();
+        Updater.CheckResult? r = null;
+        string? crash = null;
+        try { r = await Updater.CheckAsync(repo, Installed, Preview, ApiBase, null, CancellationToken.None); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { crash = ex.GetType().Name; } // v1.61 never left in "Checking…"
+        finally
+        {
+            // v1.61 one terminal state per check; a result that is no longer the newest check (the channel changed meanwhile) is dropped
+            if (gen != _checkGen) Log.Info($"Updates: an older check ({how}) finished after a newer one; its result is ignored");
+            else if (r is null)
+            {
+                Log.Warn($"Updates: check ({how}) failed unexpectedly ({crash})");
+                Available = null; State = Phase.Failed; Say("Couldn't check for updates. Press Check to try again.", true);
+            }
+            else
+            {
+                Log.Info($"Updates: checked {repo} ({how}, {(Preview ? "Preview" : "Stable")}, feed {source}): {r.Message}");
+                Available = r.Available;
+                State = r.Available is not null ? Phase.Available : r.Current ? Phase.Current : Phase.Failed;
+                Say(State == Phase.Failed && !r.Message.Contains("try again", StringComparison.OrdinalIgnoreCase) ? $"{r.Message} Press Check to try again." : r.Message,
+                    r.Error is not null || State == Phase.Failed);
+            }
+            Raise();
+        }
     }
+    private int _checkGen;
 
     /// <summary>Update: download and verify the available version (the installation is untouched); then Restart now installs it.</summary>
     public async Task DownloadAsync(string how)

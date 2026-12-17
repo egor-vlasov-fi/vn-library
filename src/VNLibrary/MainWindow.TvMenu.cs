@@ -23,8 +23,12 @@ public partial class MainWindow
     /// <summary>Puts focus back on the game the menu was opened from (its cover, Continue row, queue row or Details button).</summary>
     private Action TvGameRestore(EntryViewModel vm, string part, Guid? rowId) => () =>
     {
-        if (!_tv || OverlayOpen || PadNavigator.FocusOf(this) is System.Windows.Controls.TextBox) return;
-        if (part is "dplay" or "dclose" or "dnote" or "dstatus" && TvDetailsOpen)
+        // v1.73 a cover in My Collections' member row: the page itself counts as an overlay (TvCollectionsOpen), so it is restored here
+        if (_tv && part == "colmember" && !GameMenuOpen && !TvSheetOpen && !TvSettingsOpen && ColMemberRestore(_vm.Entries.FirstOrDefault(x => x.Id == vm.Id) ?? vm))
+        { Log.Info($"TV game menu: focus back on '{vm}' ({part}) → {PadNavigator.DescribeFocus(this)}"); return; }
+        if (!_tv || OverlayOpen || PadNavigator.FocusOf(this) is System.Windows.Controls.TextBox) { Log.Info($"TV game menu: focus not restored (tv {_tv}, overlay {OverlayOpen}, focus {PadNavigator.DescribeFocus(this)})"); return; }
+        if (part == "dmtmenu" && TvDetailsOpen && _mtDetMenu is { IsVisible: true } mtm) PadNavigator.SetFocus(mtm); // v1.69 muted TEST Details ⋯
+        else if (part is "dplay" or "dclose" or "dnote" or "dstatus" && TvDetailsOpen)
             PadNavigator.SetFocus(part switch { "dclose" => TvDetailsClose, "dnote" => TvDetailsNote, "dstatus" => TvDetailsStatusButton, _ => TvDetailsPlay });
         else if (rowId is Guid q) FocusQueue(_queue.Contains(q) ? q : _queue.Items.FirstOrDefault()?.Id, part);
         else FocusTvGame(_vm.Entries.FirstOrDefault(x => x.Id == vm.Id), part);
@@ -65,7 +69,7 @@ public partial class MainWindow
                 FocusTvSaveSection();
             }) { Glyph = "", Note = note, Key = "save" });
         }
-        rows.Add(new(vm.Status, true, "Reading status", false, hasStatus ? $"Reading status: {vm.StatusText}" : "Reading status: not set",
+        rows.Add(new(vm.Status, true, GamesActive ? "Status" : "Reading status", false, hasStatus ? $"{(GamesActive ? "Status" : "Reading status")}: {vm.StatusText}" : $"{(GamesActive ? "Status" : "Reading status")}: not set",
             () => OpenTvStatusSheet(vm, anchor, back: () => OpenTvGameSheet(vm, anchor, part, rowId, "status"), restore: restore))
             { Note = hasStatus ? vm.StatusText : "Not set", Opens = true, Key = "status" });
         rows.Add(new(null, false, vm.HasNote ? "Edit note: where I left off" : "Add note: where I left off", false, vm.HasNote ? "Edit note" : "Add note",
@@ -129,7 +133,8 @@ public partial class MainWindow
             new(null, false, "VNDB", false, "", () => { }) { Heading = true },
             new(null, false, "More like this on VNDB…", false, "More like this on VNDB", () => OpenDiscover(vm.Model.VndbId, "More like this (TV)"))
                 { Glyph = "", Enabled = linked, Note = linked ? "" : "Link to VNDB first", Key = "morelike" },
-            new(null, false, "Find on VNDB…", false, "Find on VNDB", () => LinkVndb(vm)) { Glyph = "", Key = "vndb" },
+            new(null, false, VndbMenuText(vm).Label + "…", false, VndbMenuText(vm).Label, () => LinkVndb(vm, () => ReturnToTvMenu(() => OpenTvGameMore(vm, anchor, part, rowId, "vndb"), VndbMenuText(vm).Label)))
+                { Glyph = "", Key = "vndb", Note = VndbMenuText(vm).Note }, // v1.67 was Find on VNDB
             new(null, false, "Files and technical", false, "", () => { }) { Heading = true },
             new(null, false, "Open screenshot folder", false, "Open screenshot folder", () => OpenShotsFolder(vm)) { Glyph = "", Key = "shots" },
             new(null, false, "Technical details", false, "Technical details", () => { ShowDetails(vm); _tvOverlayReturn = () => OpenTvGameMore(vm, anchor, part, rowId, "tech"); }) { Glyph = "", Key = "tech" },

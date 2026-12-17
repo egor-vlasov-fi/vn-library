@@ -36,7 +36,7 @@ public partial class MainWindow
             if (entry is not null)
             {
                 var ch = ResolveHeroArt(entry, paths, shots, allowDownload: false);
-                if (ch.Display == HeroDisplay.Wide && ch.Path is not null) return new FocusArt(ch.Path, null);
+                if (ch.Display == HeroDisplay.Wide && ch.Path is not null) return new FocusArt(ch.Path, null, WideFraming: ch.Framing); // v1.69 saved framing
             }
             var info = games.ReadInfo(id);
             var shot = info?.Shots.Select(s => paths.ResolveArt(s.File)).FirstOrDefault(p => p is not null && File.Exists(p));
@@ -78,11 +78,11 @@ public partial class MainWindow
             }
             if (bmp is null && art is not null) soft = Art.LoadSoft(art.CoverPath, 96, 6) ?? Art.SoftenImage(art.CoverImage, 96, 6);
             var colors = art?.WidePath is { } p1 ? Palette(p1) : art?.CoverPath is { } p2 ? Palette(p2) : soft is not null ? EdgePalette(soft) : Palette(null);
-            return (Bmp: bmp, Soft: soft, Colors: colors, What: bmp is not null ? $"wide {bmp.PixelWidth}x{bmp.PixelHeight}" : soft is not null ? "blurred cover" : "neutral");
+            return (Bmp: bmp, Soft: soft, Colors: colors, What: bmp is not null ? $"wide {bmp.PixelWidth}x{bmp.PixelHeight}" : soft is not null ? "blurred cover" : "neutral", Fr: art?.WideFraming);
         }).ContinueWith(t =>
         {
             if (t.IsFaulted || v != _tvArtVersion || !_tv || !GsPageShown) return;
-            var (bmp, soft, (l, m, r), what) = t.Result;
+            var (bmp, soft, (l, m, r), what, wfr) = t.Result;
             ApplyTvDim(); // v1.53
             SetTvContrastTint(bmp is null && soft is null ? null : m);
             TvArtGradient.Background = new LinearGradientBrush(new GradientStopCollection
@@ -92,8 +92,10 @@ public partial class MainWindow
             SetTvArtSoft(soft);
             var front = _tvArtFrontA ? TvArtA : TvArtB;
             var back = _tvArtFrontA ? TvArtB : TvArtA;
-            back.ForceFit = ArtFit.Fill; back.BlendExposedEdges = false;
-            back.Source = bmp; back.Framing = null;
+            var gfr = bmp is not null ? wfr : null; // v1.69 the wallpaper's saved framing (same as the Library scene)
+            back.ForceFit = gfr?.Fit is ArtFit.Fit or ArtFit.Extend ? null : ArtFit.Fill; back.BlendExposedEdges = false; back.SoftEdges = gfr is not null;
+            back.Source = bmp; back.Framing = gfr;
+            MtSceneFit(back, null, null, false); // v1.69 full screen (the Library scene's narrow-art placement is not for Game Shelf pages)
             TvFade(back, bmp is null ? 0 : 1); TvFade(front, 0);
             _tvArtFrontA = !_tvArtFrontA;
             Log.Info($"TV Mode: Game Shelf background follows '{gf.Key}' → {what}");
@@ -169,12 +171,12 @@ public partial class MainWindow
             foreach (var e in editions)
             {
                 var ch = ResolveHeroArt(e, paths, shots, allowDownload: false);
-                if (ch.Display == HeroDisplay.Wide && ch.Path is not null) return new FocusArt(ch.Path, null);
+                if (ch.Display == HeroDisplay.Wide && ch.Path is not null) return new FocusArt(ch.Path, null, WideFraming: ch.Framing); // v1.69 the saved framing too
             }
             if (want is not null)
             {
                 var ch = ResolveWantArt(want, editions, paths, shots);
-                if (ch.Display == HeroDisplay.Wide && ch.Path is not null) return new FocusArt(ch.Path, null);
+                if (ch.Display == HeroDisplay.Wide && ch.Path is not null) return new FocusArt(ch.Path, null, WideFraming: ch.Framing);
             }
             if (wide is not null) return new FocusArt(null, null, wide);
             var cp = editions.Select(e => paths.ResolveArt(e.EffectiveCoverFile)).FirstOrDefault(p => p is not null && File.Exists(p));

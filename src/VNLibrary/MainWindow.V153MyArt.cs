@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Automation;
@@ -135,7 +135,7 @@ public partial class MainWindow
         var rows = new List<SheetRow>
         {
             // v1.58 the whole picture at its own brightness in the full-screen viewer (no dim, no crop); Apply / Show with interface stay previews
-            new(null, false, "Open original", false, "Open original", () => OpenArtViewer(vm.Id, vm.Title, [new ViewerItem(null, null, path!, item.Source ?? "My Artwork")], 0,
+            new(null, false, "Open original", false, "Open original", () => OpenArtViewer(vm.Id, vm.Title, [new ViewerItem(null, null, path!, item.Source ?? "My Artwork", MyArtTurn(vm.Id, item.File))], 0,
                 _ => OpenMyArtworkItem(vm, item, anchor, back), _ => { Log.Info($"My Artwork: original of {item.File} closed"); OpenMyArtworkItem(vm, item, anchor, back); }))
                 { Glyph = MenuGlyphs.Open, Key = "open", Enabled = ok, Note = "The whole picture, full screen" },
             new(null, false, "Apply as background…", false, "Apply as background", () => PreviewMyArtwork(vm, item, path!, back, then: null)) { Glyph = MenuGlyphs.Picture, Key = "apply", Enabled = ok, Primary = true, Note = "Preview and frame it, then Apply" },
@@ -153,7 +153,7 @@ public partial class MainWindow
         }) { Glyph = MenuGlyphs.Remove, Key = "remove", Note = "Backgrounds, posters and sets using it keep it" });
         OpenTvSheet(item.SizeText, $"{vm.Title} · {item.Source ?? "kept"}", rows, anchor, "my artwork item", back: back, onCancel: back,
             width: Math.Clamp(TvLayoutWidth() - 300, 600, 900), hintColumn: true,
-            preview: ok ? new Image { Height = 170, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 0, 14), Source = Art.Load(path, 600), HorizontalAlignment = HorizontalAlignment.Center } : null);
+            preview: ok ? new Image { Height = 170, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 0, 14), Source = Art.LoadTurned(path, 600, MyArtTurn(vm.Id, item.File)), HorizontalAlignment = HorizontalAlignment.Center } : null);
     }
 
     /// <summary>The shared pool keeps only files something uses: wallpaper sets, backgrounds, covers and My Artwork.</summary>
@@ -165,7 +165,7 @@ public partial class MainWindow
     {
         var anchor = PadNavigator.FocusOf(this) as FrameworkElement ?? TvRoot;
         if (TvSheetOpen) CloseTvSheet("my artwork preview", null);
-        var f = new BgFind { Vm = vm, Anchor = anchor, Back = () => Dispatcher.BeginInvoke(back, DispatcherPriority.Loaded), Vn = !GamesActive, Query = vm.Title, DefaultQuery = vm.Title, Sources = [BgSource.Wallhaven], FromMyArt = item };
+        var f = new BgFind { Vm = vm, Anchor = anchor, Back = () => Dispatcher.BeginInvoke(back, DispatcherPriority.Loaded), Vn = !GamesActive, Query = vm.Title, DefaultQuery = vm.Title, Sources = [BgSource.Wallhaven], FromMyArt = item, StartFraming = MyArtSavedFraming(vm.Id, item.File) }; // v1.62 starts as saved (turn included)
         _bgFind = f;
         if (then is not null) _bgAfterReady = () => then(f);
         StartBgPreview(f, new BgHit(BgSource.File, item.Id.ToString("N")[..12], path, path, item.Page ?? "", item.Width, item.Height, null), "rotation");

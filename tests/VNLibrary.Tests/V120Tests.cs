@@ -1,4 +1,4 @@
-using VNLibrary.Core.Input;
+﻿using VNLibrary.Core.Input;
 using VNLibrary.Core.Models;
 
 namespace VNLibrary.Tests;
@@ -39,7 +39,53 @@ public class V120Tests
         Assert.Equal([NavCommand.Back], Run(nav, Pad(PadButton.East))); Run(nav, Pad());
         Assert.Equal([NavCommand.Menu], Run(nav, Pad(PadButton.West))); Run(nav, Pad());
         Assert.Equal([NavCommand.Details], Run(nav, Pad(PadButton.North))); Run(nav, Pad());
-        Assert.Empty(Run(nav, Pad(PadButton.Back))); // View stays free (screenshot button in games)
+        // View has no action of its own (screenshot button in games); v1.61.2 a press is only "any press" (wakes Wallpaper Only)
+        Assert.Equal([NavCommand.AnyPress], Run(nav, Pad(PadButton.Back)));
+    }
+
+    [Fact]
+    public void View_held_alone_gives_ViewHold_once_and_chords_spoil_it() // v1.61.2 Wallpaper Only
+    {
+        var nav = new PadNavInput();
+        Run(nav, Pad());
+        var outp = new List<NavCommand>();
+        nav.Update(Pad(PadButton.Back), 0.01, outp);
+        for (int i = 0; i < 100; i++) nav.Update(Pad(PadButton.Back), 0.01, outp); // 1 s held
+        Assert.Equal(1, outp.Count(c => c == NavCommand.ViewHold));
+        outp.Clear(); nav.Update(Pad(), 0.01, outp); Assert.Empty(outp); // the release does nothing
+        // View + Menu (the overlay's chord) never becomes a hold
+        nav.Update(Pad(PadButton.Back), 0.01, outp);
+        for (int i = 0; i < 100; i++) nav.Update(Pad(PadButton.Back, PadButton.Start), 0.01, outp);
+        Assert.DoesNotContain(NavCommand.ViewHold, outp);
+        // a short press: AnyPress, then ViewTap on its release (v1.61.3 Quick actions)
+        Run(nav, Pad()); outp.Clear();
+        nav.Update(Pad(PadButton.Back), 0.01, outp); nav.Update(Pad(PadButton.Back), 0.2, outp); nav.Update(Pad(), 0.01, outp);
+        Assert.Equal([NavCommand.AnyPress, NavCommand.ViewTap], outp);
+    }
+
+    [Fact]
+    public void View_tap_only_for_a_short_press_of_View_alone() // v1.61.3
+    {
+        var nav = new PadNavInput();
+        Run(nav, Pad());
+        var outp = new List<NavCommand>();
+        // a hold (Wallpaper Only) is never also a tap
+        nav.Update(Pad(PadButton.Back), 0.01, outp);
+        for (int i = 0; i < 100; i++) nav.Update(Pad(PadButton.Back), 0.01, outp);
+        nav.Update(Pad(), 0.01, outp);
+        Assert.DoesNotContain(NavCommand.ViewTap, outp);
+        // View + Menu (the overlay's chord) is never a tap
+        outp.Clear();
+        nav.Update(Pad(PadButton.Back), 0.01, outp); nav.Update(Pad(PadButton.Back, PadButton.Start), 0.01, outp); nav.Update(Pad(), 0.01, outp);
+        Assert.DoesNotContain(NavCommand.ViewTap, outp);
+        // View with a direction is never a tap
+        outp.Clear();
+        nav.Update(Pad(PadButton.Back), 0.01, outp); nav.Update(Pad(PadButton.Back, PadButton.DpadUp), 0.01, outp); nav.Update(Pad(), 0.01, outp);
+        Assert.DoesNotContain(NavCommand.ViewTap, outp);
+        // released while disarmed (e.g. the press that woke Wallpaper Only): no tap after re-arming
+        outp.Clear();
+        nav.Update(Pad(PadButton.Back), 0.01, outp); nav.Disarm(); nav.Update(Pad(), 0.01, outp); nav.Update(Pad(), 0.01, outp);
+        Assert.DoesNotContain(NavCommand.ViewTap, outp);
     }
 
     [Fact]
@@ -47,6 +93,9 @@ public class V120Tests
     {
         Assert.Equal(9, (int)NavCommand.Details);
         Assert.Equal(10, (int)NavCommand.Window);
+        Assert.Equal(17, (int)NavCommand.ViewHold); // v1.61.3 the verification hooks post these numbers
+        Assert.Equal(18, (int)NavCommand.AnyPress);
+        Assert.Equal(19, (int)NavCommand.ViewTap);
     }
 
     [Fact]

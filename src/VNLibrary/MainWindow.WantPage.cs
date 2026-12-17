@@ -43,6 +43,9 @@ public sealed class WantCard : ObservableObject
     public string StateText { get => _stateText; set { if (Set(ref _stateText, value)) Raise(nameof(AccessibleName)); } }
     private bool _inLibrary;
     public bool InLibrary { get => _inLibrary; set => Set(ref _inLibrary, value); }
+    private string _metaText = "";
+    /// <summary>v1.72 the TV caption's second line: "Steam · ~15 h", "In library" (never "Saved"; "" when nothing applies).</summary>
+    public string MetaText { get => _metaText; set => Set(ref _metaText, value); }
     public string AccessibleName => $"{Title}. {StateText}";
     public override string ToString() => Title;
 }
@@ -281,6 +284,7 @@ public partial class MainWindow
             : demos > 0 ? "Demo in library"
             : WantStoreApp(c.Item, matches) is not null ? "On Steam"
             : c.Item.DetailsUtc is null ? "Details not fetched yet" : "Saved";
+        c.MetaText = WantFacts.CardMeta(full.Count > 0, WantStoreApp(c.Item, matches) is not null || c.Item.FullSteamAppIds.Count > 0, c.Item.LengthMinutes); // v1.72
     }
 
     /// <summary>v1.39 the page's main action for a saved work (demos don't count as the work; the store page is the full game's).</summary>
@@ -321,7 +325,7 @@ public partial class MainWindow
             WantPrimary.ViewOnSteam => ("View on Steam", ""),
             _ => ("Open on VNDB", ""),
         };
-        string alt = i.AltTitle is { Length: > 0 } a && a != i.Title ? a : "";
+        string alt = AltLine(i.AltTitle, i.Title); // v1.73 Show original titles
         string synopsis = WantPage.ShortSynopsis(i.Description);
         if (synopsis.Length == 0) synopsis = i.DetailsUtc is null ? "The synopsis hasn't been fetched yet. Update from VNDB when you're online." : "VNDB has no synopsis for this work.";
 
@@ -363,8 +367,11 @@ public partial class MainWindow
         TvWantTitle.Text = i.Title;
         TvWantAlt.Text = alt;
         TvWantAlt.Visibility = alt.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TvWantState.Text = c.StateText;
+        // v1.72 a state that isn't a button, as quiet text; "Saved" says nothing on this page (everything here is saved)
+        TvWantState.Text = c.StateText == "Saved" ? "" : c.StateText;
+        TvWantState.Visibility = TvWantState.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvWantSynopsis.Text = synopsis;
+        FillWantFacts(i); // v1.72 Length · Released · Languages · Platforms (real values only)
         TvWantFacts.Text = WantToRead.ReleaseSummary(i); // v1.24: kept for accessibility tools; shown as chips (TvWantChips)
         TvWantPrimaryText.Text = ptext;
         TvWantPrimaryIcon.Text = pglyph;
@@ -651,7 +658,10 @@ public partial class MainWindow
             // work. View on Steam, Open on VNDB and Update are buttons in the same panel, so the sheet doesn't repeat them.
             // v1.31 from Details (which has no Open on VNDB / View on Steam / Update buttons) the sheet lists them too
             bool fromDetails = how == "Details";
-            var rows = actions.Where(a => fromDetails || (!WantPanelActions.Contains(a.Label) && a.Label != WantRefresh.ButtonText(WantRefreshState(i.VnId))))
+            // v1.72 Update from VNDB is in this sheet now (no panel button); Open on VNDB is always a panel button (main or secondary), View on
+            // Steam only when it is the main action
+            bool steamMain = WantPrimaryFor(i, matches, importable) == WantPrimary.ViewOnSteam;
+            var rows = actions.Where(a => fromDetails || !(a.Label == "Open on VNDB" || a.Label == "View on Steam" && steamMain))
                 .Select(a => new SheetRow(null, false, a.Label, false, a.Label, a.Run) { Glyph = a.Glyph, Primary = a.Primary, Key = a.Label }).ToList();
             // v1.54 Artwork: the poster can be framed (Edit poster) or replaced (Find a poster) with the library's poster tools, for a
             // saved-only work too; it stays a Want to read poster (never a library entry) and Update from VNDB keeps it
@@ -669,6 +679,7 @@ public partial class MainWindow
             ]);
             int rm = rows.FindIndex(r => r.Label == "Remove from Want to read");
             if (rm > 0) rows.Insert(rm, new(null, false, "Saved title", false, "", () => { }) { Heading = true });
+            Log.Info($"TV Want to read: ⋯ for {i.VnId}: {string.Join(", ", rows.Where(r => !r.Heading).Select(r => r.Label))}"); // v1.72 verification
             OpenTvSheet(i.Title, "Manage saved title", rows, sheetAnchor, "want-actions", focusKey: focusKey);
             return;
         }
@@ -728,7 +739,7 @@ public partial class MainWindow
         {
             // v1.50 TV: the in-app picker with the AppID chosen (the user confirms with Import); the editions are linked as before
             var anchor = PadNavigator.FocusOf(this) as FrameworkElement ?? TvRoot;
-            OpenTvSteamImport(anchor, appId, "Want to read", added =>
+            OpenAddFromSteam(anchor, "Want to read", appId, added => // v1.62 Add from Steam (was the Import from Steam sheet)
             {
                 var tvIds = _vm.Entries.Where(x => x.Model.Source == EntrySource.Steam && x.Model.SteamAppId == appId).Select(x => x.Id).ToList();
                 foreach (var id in tvIds) Wishlist.Link(vnId, id);

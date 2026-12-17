@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using VNLibrary.Core;
 using VNLibrary.Core.Models;
 using VNLibrary.Core.Vndb;
+using VNLibrary.Core.Input;
 using VNLibrary.Services;
 
 namespace VNLibrary;
@@ -57,6 +58,7 @@ public partial class MainWindow
             if (_ddSynFull.Length == 0) return;
             var opener = PadNavigator.FocusOf(this) as FrameworkElement;
             _ddReadMore = true;
+            ApplyDdExperiment(); // v1.67 the full Synopsis uses the stock arrangement
             _ddSynOpener = opener is not null && TvDdPage.IsAncestorOf(opener) ? opener : null;
             TvDdShotsCol.Visibility = Visibility.Collapsed;      // the gallery keeps its tiles and position (shown again on close)
             TvDdRailBlock.Visibility = Visibility.Collapsed;
@@ -218,15 +220,70 @@ public partial class MainWindow
     private void CloseDdLink(string how)
     {
         if (_ddTrail.Count == 0) return;
-        var (list, index, order, want, title, linkId, _) = _ddTrail.Pop();
+        var (list, index, order, want, title, linkId, label) = _ddTrail.Pop();
         _ddList = list; _ddIndex = index; _ddOrder = order; _ddWant = want;
         _ddFocusLink = linkId;
         BuildDdRail();
         ShowDd();
         Cue(UiCue.Back, "linked work closed");
         Log.Info($"TV Discover details: back to '{title}' ({how})");
-        if (ReturnToSeries(how)) { _ddFocusLink = null; return; } // v1.38 the part was opened from the Series shelf
+        // v1.38 the part was opened from the Series shelf. v1.70 only for that step: B from a Sequel / Previous work opened on a Series
+        // part (e.g. FLOWERS été → automne) returned to the shelf instead of été, so focus never came back to Sequel
+        if (label == "Series part" && ReturnToSeries(how)) { _ddFocusLink = null; return; }
         Dispatcher.BeginInvoke(() => { if (_ddFocusLink is not null) FocusDdRail(); }, DispatcherPriority.Loaded);
+        RestoreDdLinkFocus(linkId, 8);
+    }
+
+    /// <summary>
+    /// v1.70 B from a linked work puts focus back on the link it was opened with (Sequel / Previous work), also when the links were rebuilt
+    /// after the page settled (the earlier restore could land on a button that was replaced, and focus fell to the rail). Only moves focus
+    /// from the rail or nowhere, so input given meanwhile wins; retries briefly while the links arrive.
+    /// </summary>
+    private void RestoreDdLinkFocus(string linkId, int tries)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!TvDdOpen || _ddReadMore) return;
+            var b = TvDdLinks.Children.OfType<Button>().FirstOrDefault(x => (x.DataContext as VndbRelations.Link)?.Id == linkId && x.IsVisible);
+            var f = PadNavigator.FocusOf(this) as FrameworkElement;
+            if (b is null)
+            {
+                if (tries > 0) { var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) }; t.Tick += (_, _) => { t.Stop(); RestoreDdLinkFocus(linkId, tries - 1); }; t.Start(); }
+                return;
+            }
+            if (ReferenceEquals(f, b)) return;
+            if (f is not null && f.IsVisible && f.Tag as string is not ("ddrail" or null) && !TvDdLinks.IsAncestorOf(f)) return; // the user moved on
+            PadNavigator.SetFocus(b); QueueTvHints();
+            Log.Info($"TV Discover details: focus back on the link {linkId} ({PadNavigator.DescribeFocus(this)})");
+        }, DispatcherPriority.ContextIdle);
+    }
+
+    /// <summary>
+    /// v1.70 Up / Down from a link (Series, Previous work, Sequel) or an action: the nearest button in the next row in that direction, by
+    /// where the buttons are on screen. A wrapped row (Sequel under Series · Previous work) is a row of its own, so it is reachable with
+    /// Down from the row above and Up from the actions. False when there is no such row (the page's own rules continue: tags, rail, strip).
+    /// </summary>
+    private bool DdRowStep(FrameworkElement? f, NavCommand cmd)
+    {
+        if (cmd is not (NavCommand.Up or NavCommand.Down) || f is not Button fb || !(TvDdLinks.IsAncestorOf(fb) || TvDdActions.IsAncestorOf(fb))) return false;
+        Rect R(FrameworkElement e) => e.TransformToVisual(TvDdPage).TransformBounds(new Rect(0, 0, e.ActualWidth, e.ActualHeight));
+        var me = R(fb);
+        var cands = TvDdLinks.Children.OfType<Button>().Concat(TvDdActions.Children.OfType<Button>())
+            .Where(b => !ReferenceEquals(b, fb) && b.IsVisible && b.IsEnabled && TvDdPage.IsAncestorOf(b))
+            .Select(b => (B: b, Rc: R(b))).ToList();
+        bool down = cmd == NavCommand.Down;
+        double cy = (me.Top + me.Bottom) / 2;
+        var dir = cands.Where(c => down ? c.Rc.Top >= me.Bottom - 4 : c.Rc.Bottom <= me.Top + 4).ToList();
+        if (dir.Count == 0) return false;
+        double rowY = down ? dir.Min(c => c.Rc.Top) : dir.Max(c => c.Rc.Bottom);
+        var row = dir.Where(c => down ? c.Rc.Top <= rowY + 12 : c.Rc.Bottom >= rowY - 12).ToList();
+        double cx = (me.Left + me.Right) / 2;
+        var to = row.OrderBy(c => c.Rc.Left > cx ? c.Rc.Left - cx : c.Rc.Right < cx ? cx - c.Rc.Right : 0).ThenBy(c => c.Rc.Left).First().B;
+        PadNavigator.SetFocus(to);
+        Cue(UiCue.Navigate, "details row");
+        Log.Info($"TV Discover details: {cmd} from '{System.Windows.Automation.AutomationProperties.GetName(fb)}' → '{System.Windows.Automation.AutomationProperties.GetName(to)}' (row {row.Count} button(s))");
+        QueueTvHints();
+        return true;
     }
 
     // ---------- Hide titles in Want to read (applied) ----------

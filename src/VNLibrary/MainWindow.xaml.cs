@@ -44,6 +44,8 @@ public partial class MainWindow : Window
             }), true);
 #endif
         InitializeComponent();
+        _vm.GamesWording = () => GamesActive; // v1.65 Game Shelf: built-in collections say Playing
+        EntryViewModel.GamesShown = () => GamesActive; // v1.65 and a game's status caption
         PlayedText.SizeChanged += (_, _) => UpdatePlayLineSeparator(_vm?.Selected, _playLineW); // v1.28
         LastPlayedText.SizeChanged += (_, _) => UpdatePlayLineSeparator(_vm?.Selected, _playLineW);
         DarkWindow.Apply(this);
@@ -132,7 +134,9 @@ public partial class MainWindow : Window
                     WatchSelectedGallery();
                     UpdateHero();
                     UpdateHeroText();
-                    _vm.Selected?.EnsureShotsLoaded();
+                    // v1.67 the Desktop gallery's two tiles only when the Desktop view is shown: in TV Mode every poster selected decoded
+                    // (and fetched) two screenshots for that hidden strip; TV Details has its own pictures. Loaded on leaving TV Mode.
+                    if (!_tv) _vm.Selected?.EnsureShotsLoaded();
                     _vm.Selected?.RefreshPersonal();
                     UpdateGallery(selectionChanged: true);
                     HiddenNotice.Visibility = Visibility.Collapsed;
@@ -175,6 +179,7 @@ public partial class MainWindow : Window
         _vm.Selected?.RefreshPersonal();
         Loaded += (_, _) => UpdateGallery(selectionChanged: true);
         Loaded += (_, _) => Dispatcher.BeginInvoke(ShowImportOutcome, DispatcherPriority.ApplicationIdle); // v1.26
+        Loaded += (_, _) => Dispatcher.BeginInvoke(QueueWhatsNew, DispatcherPriority.ApplicationIdle); // v1.61.2 once per installed version
         // Steam (or another tool) may have added screenshots while VN Library was in the background.
         Activated += (_, _) => _vm.Selected?.RefreshPersonal();
         InitCapture();
@@ -182,6 +187,7 @@ public partial class MainWindow : Window
         WatchSlowOperations(); // v1.44 verification only (VNLIBRARY_DEBUG_SLOWOPS=1 with the debug window)
         InitFocus(); // v1.38
         InitIdle();  // v1.38
+        HookWallOnly(); // v1.61.2
         InitTv();
         InitStick(); // v1.21 right-stick scrolling
         InitV121();  // v1.21 TV status sheet, TV Settings, Want to read
@@ -190,6 +196,7 @@ public partial class MainWindow : Window
         InitWantPage(); // v1.23 Want to read as a page of this window
         InitPhoneInbox(); // v1.40 Add from phone (sync at start-up once connected)
         InitV127();     // v1.27 TV tabs, poster strips
+        InitV172();     // v1.72 Want to read: flat page, cover grid, title panel
         InitSaves();    // v1.23 Phase 5A read-only save detection
         InitPlayNext();
         InitPicker();
@@ -334,7 +341,13 @@ public partial class MainWindow : Window
             else if (item.Tag is "more" && item.Items.OfType<MenuItem>().FirstOrDefault(m => m.Tag is "morelike") is { } ml)
             {
                 ml.IsEnabled = !string.IsNullOrWhiteSpace(vm.Model.VndbId);
-                ml.ToolTip = ml.IsEnabled ? null : "Link this edition to VNDB first (Find on VNDB)";
+                ml.ToolTip = ml.IsEnabled ? null : "Link this edition to VNDB first (Link to VNDB)";
+                if (item.Items.OfType<MenuItem>().FirstOrDefault(m => m.Tag is "vndblink") is { } vl) // v1.67 Link to VNDB / Change VNDB link
+                {
+                    var (vlabel, vnote) = VndbMenuText(vm);
+                    vl.Header = vlabel + "…"; vl.ToolTip = vnote;
+                    System.Windows.Automation.AutomationProperties.SetName(vl, vlabel);
+                }
                 if (item.Items.OfType<MenuItem>().FirstOrDefault(m => m.Tag is "demo") is { } dm) // v1.39
                 {
                     var (label, note) = DemoMenuText(vm);
@@ -437,8 +450,8 @@ public partial class MainWindow : Window
         vm.Model.ReadingStatus = status;
         vm.Refresh();
         _vm.OnEntryChanged();
-        Log.Info($"Reading status for '{vm}': {ReadingStatusText.Name(status)}");
-        if (SaveLibrary()) _vm.SetStatus(status is null ? $"Cleared the reading status of \"{vm.Title}\"." : $"\"{vm.Title}\": {ReadingStatusText.Name(status)}.");
+        Log.Info($"{(GamesActive ? "Game" : "Reading")} status for '{vm}': {ReadingStatusText.Name(status, GamesActive)}"); // v1.69 Game Shelf labels
+        if (SaveLibrary()) _vm.SetStatus(status is null ? $"Cleared the {(GamesActive ? "game" : "reading")} status of \"{vm.Title}\"." : $"\"{vm.Title}\": {ReadingStatusText.Name(status, GamesActive)}.");
     }
 
     private void MenuFavorite_Click(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } target) ToggleFavorite(target); }
@@ -1136,12 +1149,20 @@ public partial class MainWindow : Window
         var c0 = ResolveHeroArtCore(entry, paths, screenshots, allowDownload);
         // v1.58 TV scene: no wallpaper and no wide screenshot → a smaller landscape screenshot of the same title (cached only here),
         // never the portrait cover stretched across the screen (the cover's colours remain the gradient when there is none)
-        if (!screenshotFallback || c0.Display == HeroDisplay.Wide) return c0;
+        if (!screenshotFallback || c0.Display == HeroDisplay.Wide) return WithAutoFraming(entry, c0);
         foreach (var shot in ScreenshotPicker.FallbackCandidates(entry.Vndb?.Screenshots).Take(4))
             if (screenshots.TryGet(shot.Url) is { } p)
-                return new HeroArtChoice(HeroArtKind.Screenshot, HeroDisplay.Wide, p, shot.Url, new ImageSize(shot.Width, shot.Height), Art.GameUi(p) is { HasUi: true } ui ? GameUiDetector.CropAway(ui) : null);
-        return c0;
+                return WithAutoFraming(entry, new HeroArtChoice(HeroArtKind.Screenshot, HeroDisplay.Wide, p, shot.Url, new ImageSize(shot.Width, shot.Height), Art.GameUi(p) is { HasUi: true } ui ? GameUiDetector.CropAway(ui) : null));
+        return WithAutoFraming(entry, c0);
     }
+
+    /// <summary>v1.71 the identity of an automatic background picture: its VNDB screenshot URL, else its file name.</summary>
+    internal static string? AutoArtKey(HeroArtChoice c) => c.Kind is HeroArtKind.Banner or HeroArtKind.Screenshot && c.Path is not null ? c.ScreenshotUrl ?? Path.GetFileName(c.Path) : null;
+
+    /// <summary>v1.71 Edit current wallpaper's saved framing of the automatic background, while that picture is still the automatic choice.</summary>
+    internal static bool IsAutoFramed(LibraryEntry? entry, HeroArtChoice? c) => entry?.AutoBackgroundFraming is { } a && c is not null && AutoArtKey(c) == a.Key;
+
+    private static HeroArtChoice WithAutoFraming(LibraryEntry entry, HeroArtChoice c) => IsAutoFramed(entry, c) ? c with { Framing = entry.AutoBackgroundFraming!.Framing } : c;
 
     private static HeroArtChoice ResolveHeroArtCore(LibraryEntry entry, Core.Storage.AppPaths paths, ScreenshotCache screenshots, bool allowDownload)
     {
@@ -1155,7 +1176,9 @@ public partial class MainWindow : Window
         bool explicitBanner = entry.BannerIsExplicit;
         var shots = entry.Vndb?.Screenshots?.ToList();
         var bgFraming = preview ? BgPreviewFraming.GetValueOrDefault(entry.Id) : rotation ? rot.Framing : entry.BackgroundFraming; // v1.52 the framing being tried / the set picture's
-        var choice = HeroArt.Pick(background, Size(background), bgFraming, banner, Size(banner), entry.BannerFraming, shots, cover, Size(cover), explicitBanner);
+        // v1.61.1 a background turned a quarter turn is used at its turned size (Details sizes its art frame by the aspect)
+        static ImageSize? Turned(ImageSize? sz, ArtFraming? fr) => sz is { } z && fr is { Sideways: true } ? new ImageSize(z.Height, z.Width) : sz;
+        var choice = HeroArt.Pick(background, Turned(Size(background), bgFraming), bgFraming, banner, Size(banner), entry.BannerFraming, shots, cover, Size(cover), explicitBanner);
         // v1.53 a Game Shelf card with no background, set or banner: its automatic background (a clean Steam screenshot first, then
         // Steam's hero, then the catalog's screenshots), instead of only its poster's colours
         if (choice.Display != HeroDisplay.Wide && GameAutoShots.TryGetValue(entry.Id, out var auto) && auto.Length > 0)
@@ -1189,7 +1212,7 @@ public partial class MainWindow : Window
                 return choice with { Path = firstPath, ScreenshotUrl = firstShot!.Url, Size = new ImageSize(firstShot.Width, firstShot.Height), Framing = GameUiDetector.CropAway(firstUi) };
             }
             // offline: fall back to the next choice
-            return HeroArt.Pick(background, Size(background), entry.BackgroundFraming, banner, Size(banner), entry.BannerFraming, null, cover, Size(cover), explicitBanner);
+            return HeroArt.Pick(background, Turned(Size(background), bgFraming), bgFraming, banner, Size(banner), entry.BannerFraming, null, cover, Size(cover), explicitBanner);
         }
         return choice;
     }
@@ -1383,6 +1406,37 @@ public partial class MainWindow : Window
             if (_bgCache.TryGetValue(key, out var hit)) { _bgOrder.Remove(key); _bgOrder.AddFirst(key); return hit; }
         var bmp = width == 0 ? Art.LoadSoft(path) : Art.Load(path, width);
         if (bmp is null) return null;
+        lock (_bgCache)
+        {
+            _bgCache[key] = bmp; _bgOrder.AddFirst(key);
+            while (_bgOrder.Count > 8) { _bgCache.Remove(_bgOrder.Last!.Value); _bgOrder.RemoveLast(); }
+        }
+        return bmp;
+    }
+
+    /// <summary>
+    /// v1.67 the part of a wallpaper that a Fill-framed screen of <paramref name="frameW"/>×<paramref name="frameH"/> pixels shows (plus two
+    /// pixels around it), decoded alone and kept in the same cache under its own key; null when that part is most of the picture
+    /// (nothing to save) or the sizes are unknown. Drawn with neutral Fill framing it covers the screen exactly as the whole picture did.
+    /// </summary>
+    private BitmapSource? LoadBandCached(string path, int decodeWidth, ImageSize native, ArtFraming framing, double frameW, double frameH)
+    {
+        if (frameW < 16 || frameH < 16 || native.Width < 2 || native.Height < 2 || decodeWidth < 2) return null;
+        double dw = decodeWidth, dh = Math.Max(1, Math.Round(native.Height * (double)decodeWidth / native.Width));
+        var r = ArtFramingMath.Layout(dw, dh, frameW, frameH, framing);
+        if (r.Width <= 0 || r.Height <= 0) return null;
+        double s = r.Width / dw;
+        int x0 = (int)Math.Max(0, Math.Floor(-r.X / s) - 2), y0 = (int)Math.Max(0, Math.Floor(-r.Y / s) - 2);
+        int x1 = (int)Math.Min(dw, Math.Ceiling((frameW - r.X) / s) + 2), y1 = (int)Math.Min(dh, Math.Ceiling((frameH - r.Y) / s) + 2);
+        if (x1 - x0 < 2 || y1 - y0 < 2 || (double)(x1 - x0) * (y1 - y0) > 0.8 * dw * dh) return null; // most of it is shown anyway
+        var band = new Int32Rect(x0, y0, x1 - x0, y1 - y0);
+        string key = $"{path}|{decodeWidth}|band {band}";
+        lock (_bgCache)
+            if (_bgCache.TryGetValue(key, out var hit)) { _bgOrder.Remove(key); _bgOrder.AddFirst(key); return hit; }
+        var bmp = Art.LoadBand(path, decodeWidth, band);
+        if (bmp is null) return null;
+        Log.Info($"TV scene: {System.IO.Path.GetFileName(path)} {native.Width}x{native.Height} decoded as its shown band {bmp.PixelWidth}x{bmp.PixelHeight} at {band.X},{band.Y} " +
+                 $"(whole picture at this width {dw:0}x{dh:0}: {dw * dh * 4 / 1048576:0} MB, band {bmp.PixelWidth * (double)bmp.PixelHeight * 4 / 1048576:0} MB)");
         lock (_bgCache)
         {
             _bgCache[key] = bmp; _bgOrder.AddFirst(key);
@@ -1706,7 +1760,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>One picture in the viewer: a VNDB screenshot (via the screenshot cache) or a personal file.</summary>
-    private sealed record ViewerItem(VndbImage? Vndb, PersonalShot? Personal, string? File = null, string? Label = null); // v1.56 File: a My Artwork picture
+    private sealed record ViewerItem(VndbImage? Vndb, PersonalShot? Personal, string? File = null, string? Label = null, int Turn = 0); // v1.56 File: a My Artwork picture (v1.62 Turn: its saved orientation)
     private List<ViewerItem> _viewerItems = new();
     private int _viewerIndex, _viewerVersion;
     private IInputElement? _focusBeforeOverlay;
@@ -1778,6 +1832,7 @@ public partial class MainWindow : Window
                 return path is null ? null : Art.Load(path, Math.Min(decode, sh.Width));
             }
             string local = item.File ?? item.Personal!.Path; // v1.56 My Artwork: the kept file itself
+            if (item.File is not null && item.Turn % 360 != 0) return Art.LoadTurned(local, decode, item.Turn); // v1.62 as the wallpaper shows it
             var full = Art.Load(local, 0); // native size: the capture's own resolution
             return full is { PixelWidth: > 0 } && full.PixelWidth > decode ? Art.Load(local, decode) : full;
         }).ContinueWith(t =>
@@ -1790,7 +1845,7 @@ public partial class MainWindow : Window
             }
             ViewerImage.Source = t.Result;
             ViewerLoading.Visibility = Visibility.Collapsed;
-            if (item.File is { } af && Art.PixelSize(af) is { } apx) ViewerCaption.Text = $"{counter}   ·   {apx.Width}×{apx.Height}   ·   My Artwork   ·   {item.Label}";
+            if (item.File is { } af && Art.PixelSize(af) is { } apx) ViewerCaption.Text = item.Turn is 90 or 270 ? $"{counter}   ·   {apx.Height}×{apx.Width} (turned {item.Turn}°)   ·   My Artwork   ·   {item.Label}" : $"{counter}   ·   {apx.Width}×{apx.Height}   ·   My Artwork   ·   {item.Label}";
             if (item.Personal is { } pp)
             {
                 var (w, h) = Art.PixelSize(pp.Path) ?? (t.Result.PixelWidth, t.Result.PixelHeight);
@@ -1891,31 +1946,7 @@ public partial class MainWindow : Window
             try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true })?.Dispose(); } catch (Exception ex) { Log.Warn(ex.Message); }
     }
 
-    /// <summary>
-    /// One-step VNDB link for one edition: search, pick the work, Link. Saved immediately; only VNDB fields change
-    /// (custom artwork, description, launch and controller settings are kept). See <see cref="VndbLink"/>.
-    /// </summary>
-    private void LinkVndb(EntryViewModel target)
-    {
-        var vm = _vm.Entries.FirstOrDefault(x => x.Id == target.Id);
-        if (vm is null) return;
-        Log.Info($"VNDB link for {vm.Id} ('{vm}'), currently {VndbLink.Describe(vm.Model)}");
-        var dlg = new VndbWindow(vm.Model.Clone()) { Owner = this };
-        if (dlg.ShowDialog() != true || dlg.Result is not { } r) return;
-        var updated = vm.Model.Clone();
-        try { VndbLink.Apply(updated, vm.Model, r, S.Store); }
-        catch (Exception ex)
-        {
-            Log.Error("Applying the VNDB link failed", ex);
-            _vm.SetStatus($"Couldn't apply the VNDB link: {ex.Message}", error: true);
-            return;
-        }
-        vm.Update(updated);
-        _vm.OnEntryChanged();
-        if (ReferenceEquals(vm, _vm.Selected)) { _heroKey = null; UpdateHero(); UpdateHeroText(); vm.EnsureShotsLoaded(); }
-        if (SaveLibrary()) _vm.SetStatus($"Linked \"{vm.Title}\" to VNDB: {VndbLink.Describe(updated)}.");
-        _ = ClassifyDemosAsync("VNDB link changed", [vm]); // v1.39 the linked release may be a trial
-    }
+    // v1.67 LinkVndb (Link to VNDB / Change VNDB link) moved to MainWindow.V167Vndb.cs
 
     // ---------- Persistence ----------
 
@@ -1978,6 +2009,10 @@ public partial class MainWindow : Window
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (IdleActivity($"key {e.Key}")) { e.Handled = true; return; } // v1.38 the key that wakes the idle screen does nothing else
+        if (WhatsNewKey(e)) return; // v1.61.2 modal
+        if (WallOnlyKey(e)) return; // v1.61.2
+        if (FavPickerKey(e)) return; // v1.61.2 Wallpaper Only: F8; any key while it shows only wakes
+        if (PanelKey(e)) return; // v1.62 Add from Steam / Quick Search: arrows, Enter, Esc, Space; letters go to its field
         // v1.38: keys get the same hold as the controller while a launched game is opening, closing or drawn over the launcher
         // (a second Enter while the game starts, the Esc/Enter that just closed the game). System keys (Alt+Tab, Alt+F4) pass.
         if (_arbiter is not null && e.Key != Key.System && !IsModifierOnly(e) && PadHeld() is { } held) { NotePadHeld($"Key {e.Key}", held); e.Handled = true; return; }
@@ -2107,7 +2142,7 @@ public partial class MainWindow : Window
 
     private void ImportSteam_Click(object sender, RoutedEventArgs e)
     {
-        if (_tv && !GamesActive) { OpenTvSteamImport(TvAddButton.IsVisible ? TvAddButton : PadNavigator.FocusOf(this) as FrameworkElement ?? TvRoot, null, "VN Library Add", _ => { }); return; } // v1.50 TV: the in-app picker
+        if (_tv && !GamesActive) { OpenAddFromSteam(TvAddButton.IsVisible ? TvAddButton : PadNavigator.FocusOf(this) as FrameworkElement ?? TvRoot, "VN Library Add"); return; } // v1.62 Add from Steam (v1.50 TV: the in-app picker)
         var existing = SteamImportRules.SteamAppIds(_vm.Entries.Select(x => x.Model));
         var dlg = new SteamImportWindow(existing) { Owner = this };
         if (dlg.ShowDialog() != true || dlg.Imported.Count == 0) return;
@@ -2184,7 +2219,9 @@ public partial class MainWindow : Window
         dlg.Result.LastPlayedUtc = vm.Model.LastPlayedUtc;
         dlg.Result.PlayTimeSeconds = vm.Model.PlayTimeSeconds;
         dlg.Result.LastSessionSeconds = vm.Model.LastSessionSeconds;
+        string? vndbBefore = vm.Model.VndbId;
         vm.Update(dlg.Result);
+        if (!string.Equals(vndbBefore, dlg.Result.VndbId, StringComparison.OrdinalIgnoreCase)) NoteManualVndb(vm, dlg.Result.VndbId); // v1.67 auto-link leaves it alone
         if (ReferenceEquals(vm, _vm.Selected))
         {
             _heroKey = null; // artwork or framing may have changed

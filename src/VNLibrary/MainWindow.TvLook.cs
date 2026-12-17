@@ -34,7 +34,7 @@ public partial class MainWindow
         foreach (var k in keys) res.Remove(k);
         _osk?.Resources.Clear();
         // v1.38 OLED Black: while the accent follows the theme it is near-white (white focus and primary actions)
-        string? hex = accent.Hex ?? (S.Settings.TvOledBlack && _tv ? TvAppearance.OledAccentHex : null);
+        string? hex = accent.Hex ?? (S.Settings.TvOledBlack && _tv ? TvAppearance.OledAccentHex : MtChosen && _tv ? TvAppearance.Plum.Accent : MutedChosen && _tv ? TvAppearance.MutedAccentHex : null); // v1.61 Muted: dusk blue; v1.69 muted TEST: dusty rose
         if (hex is null) { Log.Info("TV accent: follows the theme"); return; }
         var c = TvAppearance.Parse(hex);
         Color C((byte R, byte G, byte B) x, byte a = 0xFF) => Color.FromArgb(a, x.R, x.G, x.B);
@@ -121,6 +121,7 @@ public partial class MainWindow
             SetTvContrastTint(m);
             static Color D(Color c) => Color.FromRgb((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55));
             TvArtGradient.Background = new LinearGradientBrush(new GradientStopCollection { new(D(l), 0), new(D(m), 0.55), new(D(r), 1) }, 0);
+            MtSceneFit(TvArtA, null, null, false); // v1.69
             TvArtA.Source = _tvFixedBmp; TvArtA.Framing = null; TvArtA.Opacity = 1;
             TvArtB.Source = null; TvArtB.Opacity = 0;
             _tvArtFrontA = true;
@@ -147,6 +148,7 @@ public partial class MainWindow
     {
         ApplyTvAccent();
         ApplyTvOled(); // v1.38
+        ApplyTvMuted(); // v1.61
         _tvFixedPath = null; _tvFixedBmp = null;
         if (_tv) UpdateTvArt();
     }

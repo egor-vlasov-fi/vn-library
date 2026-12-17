@@ -115,6 +115,7 @@ public partial class MainWindow
         _refFrom = from ?? PadNavigator.FocusOf(this) as FrameworkElement;
         _refPicker = null;
         TvRefinePage.Visibility = Visibility.Visible;
+        StyleRefineSurface(); // v1.61 Muted: a calm gradient from the current artwork's colour
         ShowRefSection(section ?? _refSection, focus: true);
         Cue(UiCue.Confirm, "Refine opened");
         if (Animate) PanelEntrance(TvRefineCard, 170, 14);
@@ -125,7 +126,11 @@ public partial class MainWindow
     private void CloseTvRefine(string how)
     {
         if (!TvRefineOpen) return;
-        if (_refSnapshot is { } snap) _discover?.SetState(snap);
+        // v1.61 before any suggestions, what was chosen stays as the draft (the start panel's Find suggestions uses it); with suggestions
+        // on screen, B keeps them and the filters they were found with, as before
+        bool keepDraft = _discover is { } dk && dk.CurrentRows.Count == 0 && !dk.GetState().SameAs(_refSnapshot ?? dk.GetState());
+        if (_refSnapshot is { } snap && !keepDraft) _discover?.SetState(snap);
+        if (keepDraft) Log.Info($"TV Discover: Refine closed before any suggestions; the chosen filters stay for Find suggestions: {_discover?.FilterSummary}");
         HideTvRefine();
         Cue(UiCue.Back, "Refine closed");
         Log.Info($"TV Discover: Refine closed ({how}); filters unchanged: {_discover?.FilterSummary}");
@@ -314,19 +319,27 @@ public partial class MainWindow
         for (int i = 0; i < tags.Count; i++)
         {
             var tag = tags[i];
+            // v1.61 one compact line: the mood's own colour (a soft wash on the left and its icon), the name, and a check when selected
+            var (hue, glyph) = RefTagLook(tag.Name);
             var face = new Grid { ClipToBounds = true };
-            var name = new TextBlock { Text = tag.Name, FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 36, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
-                MaxHeight = 92, LineHeight = 44, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, TextTrimming = TextTrimming.WordEllipsis,
-                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(26, 24, 74, 0) };
+            face.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            face.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            face.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var wash = new Border { Background = new LinearGradientBrush(Color.FromArgb(0x3D, hue.R, hue.G, hue.B), Color.FromArgb(0x00, hue.R, hue.G, hue.B), 0), IsHitTestVisible = false };
+            Grid.SetColumnSpan(wash, 3);
+            face.Children.Add(wash);
+            var icon = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 24, Width = 30, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(20, 0, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(hue.R, hue.G, hue.B)), Tag = "icon" };
+            face.Children.Add(icon);
+            var name = new TextBlock { Text = tag.Name, FontSize = 25, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 8, 1) };
+            Grid.SetColumn(name, 1);
             face.Children.Add(name);
-            var selLine = new TextBlock { Text = "✓  Selected", FontSize = 21, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(26, 0, 0, 20), Opacity = 0, Tag = "selline" };
-            selLine.SetResourceReference(TextBlock.ForegroundProperty, "AccentHoverBrush");
-            face.Children.Add(selLine);
-            var check = new Border { Width = 46, Height = 46, CornerRadius = new CornerRadius(23), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 18, 18, 0), BorderThickness = new Thickness(2.5), BorderBrush = Brushes.White, Tag = "check",
-                Child = new TextBlock { Text = "✔", FontSize = 21, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("OnAccentBrush") } };
+            var check = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(15), VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 16, 0), Tag = "check", Opacity = 0,
+                Child = new TextBlock { Text = "\uE73E", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("OnAccentBrush") } };
             check.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            Grid.SetColumn(check, 2);
             face.Children.Add(check);
             var b = new Button { Style = (Style)FindResource("TvRefCard"), Content = face, DataContext = tag };
             b.Click += (_, _) => ToggleRefTag(tag);
@@ -345,8 +358,8 @@ public partial class MainWindow
         bool on = d.Tags.Any(x => x.Id == t.Id);
         b.Tag = on ? "selected" : null;
         // only colours and opacities change: the card's bounds, the art's framing and the gaps stay exactly as they were
-        var name = g.Children.OfType<TextBlock>().First();
-        if (on) name.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush"); else name.Foreground = (Brush)FindResource("T_FFF8F1EC");
+        var name = g.Children.OfType<TextBlock>().First(x => x.Tag is not "icon");
+        name.Foreground = (Brush)FindResource(on ? "T_FFF8F1EC" : "T_FFEADFD9"); // v1.61 the fill, edge and check say "selected"; the name stays readable
         foreach (var e in g.Children.OfType<FrameworkElement>()) if (e.Tag is "check" or "selline") e.Opacity = on ? 1 : 0;
         System.Windows.Automation.AutomationProperties.SetName(b, $"Tag {t.Name}{(on ? ", selected" : "")}");
         System.Windows.Automation.AutomationProperties.SetItemStatus(b, on ? "selected" : "");
@@ -396,15 +409,33 @@ public partial class MainWindow
     /// planned but only three fitted, which added a row to scroll past. Height 168 → 160 (two-line names still fit).</remarks>
     private void SizeRefCards()
     {
+        // v1.61 denser: one line per card, up to six across (five at a narrower page, four at Large UI); 76 high
         double avail = TvRefCardsScroll.ActualWidth - TvRefCards.Margin.Left - 4;
-        int across = avail >= 4 * (290 + 30) ? 4 : 3;
-        double w = Math.Max(280, Math.Floor(avail / across) - 30);
-        double h = 160;
+        int across = avail >= 6 * (250 + 18) ? 6 : avail >= 5 * (240 + 18) ? 5 : 4;
+        double w = Math.Max(220, Math.Floor(avail / across) - 18);
+        double h = 76;
         h = Math.Round(h); w = Math.Round(w);
         if (_refCards.Count > 0 && Math.Abs(_refCards[0].Height - h) < 1 && Math.Abs(_refCards[0].Width - w) < 1) return;
         foreach (var c in _refCards) { c.Height = h; c.Width = w; }
         Log.Info($"TV Refine: cards sized {w}×{h}");
     }
+
+    /// <summary>v1.61 a modest colour and a simple icon per featured mood (other tags: the neutral tag icon in a soft grey-blue).</summary>
+    private static ((byte R, byte G, byte B) Hue, string Glyph) RefTagLook(string name) => name switch
+    {
+        "Mystery" => ((0x6F, 0xA6, 0xDC), "\uE721"),         // cool blue, magnifier
+        "Romance" => ((0xD8, 0x8C, 0xA3), "\uEB51"),         // muted rose, heart
+        "Comedy" => ((0xE2, 0xB8, 0x62), "\uE76E"),          // warm amber, smile
+        "Drama" => ((0xA9, 0x8F, 0xD8), "\uE708"),           // soft violet, moon
+        "Horror" => ((0xB0, 0x48, 0x5C), "\uE7BA"),          // burgundy, warning
+        "Slice of Life" => ((0x8E, 0xC4, 0x8A), "\uE706"),   // sage, sun
+        "Science Fiction" => ((0x5F, 0xC4, 0xC4), "\uE909"), // teal, globe
+        "Fantasy" => ((0xB7, 0x93, 0xE4), "\uE734"),         // lilac, star
+        "School" => ((0x86, 0xB6, 0xE6), "\uE7BE"),          // sky, cap
+        "Nakige" => ((0x8F, 0xAE, 0xCF), "\uE8BD"),          // blue-grey, message
+        "Utsuge" => ((0x8A, 0x92, 0xB0), "\uE7C3"),          // slate, page
+        _ => ((0x9A, 0xA8, 0xBE), "\uE8EC"),                 // tag
+    };
 
     /// <summary>v1.32 the card in the row above / below that is nearest horizontally (null: no such row).</summary>
     private int? RefCardInRow(int from, int dir)
@@ -752,14 +783,7 @@ public partial class MainWindow
         TvDiscoverStatusText.Text = text ?? "";
         TvDiscoverRetry.Visibility = !d.Busy && d.LastError is not null ? Visibility.Visible : Visibility.Collapsed;
         TvDiscoverStatus.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
-        if (!rows)
-        {
-            TvDiscoverStripEmptyTitle.Text = d.Busy ? "Looking for suggestions…" : d.LastError is not null ? "Couldn't search VNDB" : d.LastWasEmpty ? "No matches" : "No suggestions yet";
-            TvDiscoverStripEmptyText.Text = d.Busy ? "This takes a few seconds."
-                : d.LastWasEmpty ? "VNDB has nothing that fits every filter, and none were loosened. Open Refine to try Match any, fewer tags, or another language or length."
-                : "Choose a mood, a game to start from and a few options, then Find suggestions.";
-            TvDiscoverFind.Visibility = d.Busy ? Visibility.Collapsed : Visibility.Visible;
-        }
+        if (!rows) UpdateDiscoverStart(d); // v1.61 the start panel: one state at a time, buttons never move
         UpdateTvDiscoverCount();
         // A retry that failed leaves focus on Retry; a search that was started from Retry keeps it there until posters arrive.
         if (!TvDiscoverRetry.IsVisible && PadNavigator.FocusOf(this) is FrameworkElement { IsVisible: false } gone && ReferenceEquals(gone, TvDiscoverRetry)) FocusTvDiscoverStrip();

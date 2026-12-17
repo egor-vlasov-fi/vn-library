@@ -68,6 +68,7 @@ public partial class MainWindow
         if (_idle is null || !_idle.Input(NowSeconds)) return false;
         _idleSwallowed++;
         HideIdle($"woken by {what}; that input was not passed on");
+        if (_wallOnly) ExitWallOnly($"{what} (woke the idle screen)"); // v1.61.2 one press brings everything back
         return true;
     }
 

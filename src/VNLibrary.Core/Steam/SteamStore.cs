@@ -20,6 +20,9 @@ public static class ImageHosts
 /// <summary>v1.58.1 one store picture (Steam gives no size; the full picture's file name usually says it).</summary>
 public sealed record SteamStoreShot(string Url, string? Thumb, int Width, int Height);
 
+/// <summary>v1.62 one Steam store search result (Quick Search).</summary>
+public sealed record SteamSearchHit(int AppId, string Name, string? Tiny);
+
 /// <summary>v1.58.1 the store trailer. Steam serves trailers as DASH / HLS streams only (no MP4 any more). v1.59: played in the launcher
 /// from its HLS stream (fMP4 segments, CORS open); <paramref name="FromFullGame"/> = taken from the full game's page (a demo's Details).</summary>
 public sealed record SteamStoreTrailer(string Name, string? Thumb, string? Hls, string StoreUrl, bool FromFullGame = false)
@@ -67,9 +70,25 @@ public sealed class SteamStoreInfo
     public DateTime FetchedUtc { get; set; } = DateTime.UtcNow;
     /// <summary>v1.59 the cache format: 2 = news with their contents (older caches are asked again once when online).</summary>
     public int Version { get; set; }
-    public const int CurrentVersion = 2;
+    /// <summary>v1.62: 3 = a demo's own news first (the full game's only when it has none, marked <see cref="NewsFromBase"/>) and the
+    /// news request's failure kept apart from "no news" (<see cref="NewsFailed"/>).</summary>
+    public const int CurrentVersion = 3;
+    /// <summary>v1.62 the app whose news these are (this app, or the full game when <see cref="NewsFromBase"/>).</summary>
+    public int? NewsAppId { get; set; }
+    public bool NewsFromBase { get; set; }
+    /// <summary>v1.62 the news request failed (offline, an error): "no news" is not known, so the entry point stays and the cache is
+    /// asked again.</summary>
+    public bool NewsFailed { get; set; }
 
     public string StoreUrl => $"https://store.steampowered.com/app/{BaseAppId ?? AppId}/";
+    /// <summary>v1.62 this edition's own store page (Trailer &amp; news' Open in Steam: the page of the app the user is looking at).</summary>
+    public string OwnStoreUrl => $"https://store.steampowered.com/app/{AppId}/";
+    /// <summary>v1.62 Steam's news hub of the app the news came from.</summary>
+    public string NewsHubUrl => $"https://store.steampowered.com/news/app/{NewsAppId ?? AppId}";
+    /// <summary>v1.62 a trailer or news to show (either is enough for Trailer &amp; news).</summary>
+    public bool HasMedia => Trailer is not null || News.Count > 0;
+    /// <summary>v1.62 Steam answered and has neither (the entry point is left out); a failed news request is never "empty".</summary>
+    public bool MediaConfirmedEmpty => !HasMedia && !NewsFailed;
     public bool HasAnything => !string.IsNullOrWhiteSpace(Description) || Shots.Count > 0 || Trailer is not null || News.Count > 0 || Released is not null;
 
     /// <summary>"Demo out 14 Oct 2026 · full game coming 16 Dec 2026" / "Released 3 Mar 2021" / "Coming 16 Dec 2026".</summary>
@@ -117,7 +136,12 @@ public sealed class SteamStoreInfo
     public static int? FullGameOf(JsonObject? data) =>
         data?["fullgame"]?["appid"]?.ToString() is { } s && int.TryParse(s, out var id) && id > 0 ? id : null;
 
-    public static SteamStoreInfo Merge(int appId, JsonObject? own, int? baseId, JsonObject? baseData, JsonNode? news)
+    /// <summary>v1.58.1 shape: <paramref name="news"/> belongs to the full game when there is one (else to the app).</summary>
+    public static SteamStoreInfo Merge(int appId, JsonObject? own, int? baseId, JsonObject? baseData, JsonNode? news) =>
+        baseId is int b && b != appId ? Merge(appId, own, baseId, baseData, null, news) : Merge(appId, own, baseId, baseData, news, null);
+
+    /// <summary>v1.62 the app's own news first; the full game's (<paramref name="baseNews"/>) only when the app has none, marked.</summary>
+    public static SteamStoreInfo Merge(int appId, JsonObject? own, int? baseId, JsonObject? baseData, JsonNode? ownNews, JsonNode? baseNews)
     {
         var info = new SteamStoreInfo { AppId = appId, Type = own?["type"]?.ToString(), Name = own?["name"]?.ToString() };
         if (own is not null) Fill(info, own, fromBase: false);
@@ -133,9 +157,14 @@ public sealed class SteamStoreInfo
             if (info.Released is null && br is not null) { info.Released = br; info.ComingSoon = bc; info.BaseReleased = null; }
             if (used) { info.BaseAppId = b; info.BaseName = baseData["name"]?.ToString(); }
         }
-        info.News = ParseNews(news);
+        info.News = ParseNews(ownNews);
+        info.NewsAppId = appId;
+        if (info.News.Count == 0 && baseId is int nb && nb != appId && ParseNews(baseNews) is { Count: > 0 } bn)
+        {
+            info.News = bn; info.NewsFromBase = true; info.NewsAppId = nb;
+            if (info.BaseAppId is null) { info.BaseAppId = nb; info.BaseName = baseData?["name"]?.ToString(); }
+        }
         info.Version = SteamStoreInfo.CurrentVersion;
-        if (info.News.Count > 0 && baseId is int nb && info.BaseAppId is null) { info.BaseAppId = nb; info.BaseName = baseData?["name"]?.ToString(); }
         return info;
     }
 
@@ -241,23 +270,32 @@ public sealed class SteamStoreReader : IDisposable
     }
 
     public static bool Fresh(SteamStoreInfo i, DateTime now) =>
-        now - i.FetchedUtc < ((i.ComingSoon || i.BaseComingSoon) ? TimeSpan.FromDays(1) : TimeSpan.FromDays(7));
+        !i.NewsFailed && now - i.FetchedUtc < ((i.ComingSoon || i.BaseComingSoon) ? TimeSpan.FromDays(1) : TimeSpan.FromDays(7));
 
     /// <summary>The store's answer for <paramref name="appId"/> (with <paramref name="baseAppId"/>, the parent Steam's appinfo
     /// names, when the store itself doesn't). Cached when fresh unless <paramref name="force"/>; null when the store can't be reached.</summary>
-    public async Task<SteamStoreInfo?> GetAsync(int appId, int? baseAppId, bool force = false, CancellationToken ct = default)
+    public async Task<SteamStoreInfo?> GetAsync(int appId, int? baseAppId, bool force = false, CancellationToken ct = default) =>
+        (await GetWithStateAsync(appId, baseAppId, force, ct).ConfigureAwait(false)).Info;
+
+    /// <summary>v1.62 the answer and whether this request failed (<c>Failed</c>: the store couldn't be reached or refused; <c>Info</c> is
+    /// then the older cached answer, or null). A failure is never reported as an empty result.</summary>
+    public async Task<(SteamStoreInfo? Info, bool Failed)> GetWithStateAsync(int appId, int? baseAppId, bool force = false, CancellationToken ct = default)
     {
         var have = Cached(appId);
-        if (!force && have is not null && have.Version >= SteamStoreInfo.CurrentVersion && Fresh(have, DateTime.UtcNow) && (baseAppId is null || have.BaseAppId is not null || have.HasAnything)) return have;
+        if (!force && have is not null && have.Version >= SteamStoreInfo.CurrentVersion && Fresh(have, DateTime.UtcNow) && (baseAppId is null || have.BaseAppId is not null || have.HasAnything)) return (have, false);
         try
         {
             var own = StoreData(await GetJson($"{StoreApi}/api/appdetails?appids={appId}&l=english", ct).ConfigureAwait(false), appId);
-            if (own.Failed) return have;
+            if (own.Failed) return (have, true);
             int? parent = SteamStoreInfo.FullGameOf(own.Data) ?? (baseAppId is int b && b != appId ? b : null);
             JsonObject? baseData = null;
             if (parent is int p) baseData = StoreData(await GetJson($"{StoreApi}/api/appdetails?appids={p}&l=english", ct).ConfigureAwait(false), p).Data;
-            var news = await GetJson($"{WebApi}/ISteamNews/GetNewsForApp/v2/?appid={parent ?? appId}&count=8&maxlength=0&format=json", ct).ConfigureAwait(false);
-            var info = SteamStoreInfo.Merge(appId, own.Data, parent, baseData, news);
+            // v1.62 the app's own news first (a demo has its own announcements sometimes); the full game's only when it has none
+            var (ownNews, ownNewsFailed) = await NewsOf(appId, ct).ConfigureAwait(false);
+            JsonNode? baseNews = null; bool baseNewsFailed = false;
+            if (parent is int pn && NewsCount(ownNews) == 0) (baseNews, baseNewsFailed) = await NewsOf(pn, ct).ConfigureAwait(false);
+            var info = SteamStoreInfo.Merge(appId, own.Data, parent, baseData, ownNews, baseNews);
+            info.NewsFailed = info.News.Count == 0 && (ownNewsFailed || baseNewsFailed);
             try
             {
                 Directory.CreateDirectory(_dir);
@@ -266,14 +304,152 @@ public sealed class SteamStoreReader : IDisposable
                 File.Move(tmp, FileOf(appId), overwrite: true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Warn($"Steam store: cache for {appId} not written ({ex.Message})"); }
-            Log.Info($"Steam store: {appId} ({info.Type ?? "?"}) description {(info.Description is null ? "none" : info.DescriptionFromBase ? "from the full game" : "own")}, {info.Shots.Count} screenshot(s){(info.ShotsFromBase ? " from the full game" : "")}, trailer {(info.Trailer is null ? "none" : "yes")}, {info.News.Count} news{(info.BaseAppId is int ba ? $", full game {ba}" : "")}; {info.ReleaseLine() ?? "no date"}");
-            return info;
+            Log.Info($"Steam store: {appId} ({info.Type ?? "?"}) description {(info.Description is null ? "none" : info.DescriptionFromBase ? "from the full game" : "own")}, {info.Shots.Count} screenshot(s){(info.ShotsFromBase ? " from the full game" : "")}, trailer {(info.Trailer is null ? "none" : info.Trailer.FromFullGame ? "from the full game" : "own")}, {info.News.Count} news{(info.NewsFromBase ? " from the full game" : "")}{(info.NewsFailed ? " (news request failed)" : "")}{(info.BaseAppId is int ba ? $", full game {ba}" : "")}; {info.ReleaseLine() ?? "no date"}");
+            return (info, false);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException)
         {
             Log.Warn($"Steam store: {appId} unavailable ({ex.GetType().Name}: {ex.Message})");
-            return have;
+            return (have, true);
         }
+    }
+
+    /// <summary>v1.62 Quick Search: Steam's store search by title (apps only, in the store's order), or null when the store couldn't be
+    /// reached (never "no results"). <c>Tiny</c> is the store's small capsule when it is on a Steam image host.</summary>
+    public async Task<List<SteamSearchHit>?> SearchAsync(string term, CancellationToken ct = default)
+    {
+        try
+        {
+            var d = await GetJson($"{StoreApi}/api/storesearch/?term={Uri.EscapeDataString(term)}&l=english&cc=US", ct).ConfigureAwait(false);
+            if (d is null) return null;
+            var list = new List<SteamSearchHit>();
+            foreach (var i in d["items"]?.AsArray() ?? [])
+            {
+                if (i?["id"] is not JsonValue iv || !iv.TryGetValue<int>(out int id) || id <= 0 || i["name"]?.ToString() is not { Length: > 0 } name) continue;
+                if (i["type"]?.ToString() is { } t && t != "app") continue;
+                var tiny = i["tiny_image"]?.ToString();
+                list.Add(new SteamSearchHit(id, name.Trim(), ImageHosts.Allowed(tiny) ? tiny : null));
+            }
+            return list;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            Log.Warn($"Steam store: search '{term}' unavailable ({ex.GetType().Name})");
+            return null;
+        }
+    }
+
+    private static int NewsCount(JsonNode? n) => n?["appnews"]?["newsitems"]?.AsArray().Count ?? 0;
+
+    private async Task<(JsonNode? News, bool Failed)> NewsOf(int app, CancellationToken ct)
+    {
+        try
+        {
+            var n = await GetJson($"{WebApi}/ISteamNews/GetNewsForApp/v2/?appid={app}&count=8&maxlength=0&format=json", ct).ConfigureAwait(false);
+            return (n, n is null);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            Log.Warn($"Steam store: news of {app} unavailable ({ex.GetType().Name})");
+            return (null, true);
+        }
+    }
+
+    // ---------- v1.64 Steam's user tags (Add from Steam's Visual Novels filter) ----------
+
+    /// <summary>Steam's "Visual Novel" tag id (IStoreService/GetTagList).</summary>
+    public const int VisualNovelTag = 3799;
+    private const int TagBatch = 100, TagCount = 20;
+    private static readonly TimeSpan TagMaxAge = TimeSpan.FromDays(30), TagMissRetry = TimeSpan.FromDays(7);
+    private readonly object _tagGate = new();
+    private Dictionary<int, (int[]? Tags, DateTime At)>? _tags;
+    private string TagFile => Path.Combine(_dir, "tags.json");
+
+    private Dictionary<int, (int[]? Tags, DateTime At)> TagCache()
+    {
+        lock (_tagGate)
+        {
+            if (_tags is not null) return _tags;
+            _tags = new();
+            try
+            {
+                if (File.Exists(TagFile) && JsonNode.Parse(File.ReadAllText(TagFile))?["apps"] is JsonObject apps)
+                    foreach (var (k, v) in apps)
+                        if (int.TryParse(k, out int id) && v is JsonObject o && DateTime.TryParse(o["f"]?.ToString(), null, System.Globalization.DateTimeStyles.RoundtripKind, out var at))
+                            _tags[id] = (o["t"] is JsonArray t ? t.Select(x => (int)x!).ToArray() : null, at);
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or FormatException) { Log.Warn($"Steam tags: cache unreadable ({ex.GetType().Name}); starting empty"); }
+            return _tags;
+        }
+    }
+
+    /// <summary>From the cache only: true / false when the app's tags are known (it has / lacks Visual Novel), null when unknown
+    /// (never asked, not on the store, or Steam couldn't be reached).</summary>
+    public bool? IsVisualNovel(int appId)
+    {
+        var c = TagCache();
+        lock (_tagGate) return c.TryGetValue(appId, out var r) && r.Tags is { } t ? t.Contains(VisualNovelTag) : null;
+    }
+
+    /// <summary>The apps whose tags are unknown or stale (a miss is asked again after a week).</summary>
+    public List<int> TagsWanted(IEnumerable<int> appIds)
+    {
+        var c = TagCache(); var now = DateTime.UtcNow;
+        lock (_tagGate) return appIds.Where(id => id > 0).Distinct().Where(id => !c.TryGetValue(id, out var r) || now - r.At > (r.Tags is null ? TagMissRetry : TagMaxAge)).ToList();
+    }
+
+    /// <summary>Asks Steam (IStoreBrowseService/GetItems, no key) for the apps' top tags, <see cref="TagBatch"/> per request, and caches
+    /// the answers (cache\steam-store	ags.json). <paramref name="progress"/> after each batch. Returns how many apps got tags.</summary>
+    public async Task<int> FetchTagsAsync(IReadOnlyList<int> appIds, CancellationToken ct, Action<int>? progress = null)
+    {
+        int got = 0;
+        for (int i = 0; i < appIds.Count; i += TagBatch)
+        {
+            var batch = appIds.Skip(i).Take(TagBatch).ToList();
+            var input = "{\"ids\":[" + string.Join(",", batch.Select(a => "{\"appid\":" + a + "}")) + "],\"context\":{\"language\":\"english\",\"country_code\":\"US\"},\"data_request\":{\"include_tag_count\":" + TagCount + "}}";
+            JsonNode? d;
+            try { d = await GetJson($"{WebApi}/IStoreBrowseService/GetItems/v1?input_json={Uri.EscapeDataString(input)}", ct).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !ct.IsCancellationRequested) { Log.Warn($"Steam tags: batch of {batch.Count} failed ({ex.GetType().Name})"); break; }
+            if (d is null) break;
+            var parsed = ParseTags(d);
+            var c = TagCache(); var now = DateTime.UtcNow;
+            lock (_tagGate)
+                foreach (var a in batch) c[a] = (parsed.TryGetValue(a, out var t) ? t : null, now); // not in the answer: not on the store (unknown)
+            got += batch.Count(parsed.ContainsKey);
+            progress?.Invoke(got);
+        }
+        SaveTags();
+        return got;
+    }
+
+    /// <summary>Each store item's tag ids from one GetItems answer (tested with the live answer for 1144300 / 108600 / 668360).</summary>
+    public static Dictionary<int, int[]> ParseTags(JsonNode answer)
+    {
+        var r = new Dictionary<int, int[]>();
+        foreach (var it in answer["response"]?["store_items"]?.AsArray() ?? [])
+        {
+            if (it?["appid"] is not JsonNode an || !int.TryParse(an.ToString(), out int app) || it["success"] is JsonNode sn && sn.ToString() != "1") continue;
+            var ids = it["tagids"]?.AsArray().Select(x => int.TryParse(x?.ToString(), out int v) ? v : 0).Where(v => v > 0).ToArray()
+                ?? it["tags"]?.AsArray().Select(x => int.TryParse(x?["tagid"]?.ToString(), out int v) ? v : 0).Where(v => v > 0).ToArray();
+            if (ids is not null) r[app] = ids;
+        }
+        return r;
+    }
+
+    private void SaveTags()
+    {
+        try
+        {
+            var apps = new JsonObject();
+            lock (_tagGate)
+                foreach (var (id, (tags, at)) in TagCache())
+                    apps[id.ToString()] = new JsonObject { ["t"] = tags is null ? null : new JsonArray(tags.Select(x => (JsonNode)x).ToArray()), ["f"] = at.ToString("o") };
+            Directory.CreateDirectory(_dir);
+            var tmp = TagFile + ".tmp";
+            File.WriteAllText(tmp, new JsonObject { ["v"] = 1, ["apps"] = apps }.ToJsonString());
+            File.Move(tmp, TagFile, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Warn($"Steam tags: cache not saved ({ex.GetType().Name})"); }
     }
 
     private static (JsonObject? Data, bool Failed) StoreData(JsonNode? d, int appId) => d is null ? (null, true) : (SteamStoreInfo.Data(d, appId), false);

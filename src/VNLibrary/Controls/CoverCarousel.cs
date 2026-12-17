@@ -89,6 +89,39 @@ public sealed class CoverCarousel(Func<MotionLevel> motion, IEasingFunction ease
         }
     }
 
+    /// <summary>
+    /// v1.65 the covers at a position between two selections while a pointer drags the carousel (2.4 = 40 % of the way from cover 2
+    /// to cover 3): each cover's place, scale and opacity are blended from its two resting places, so the drag hands over to the
+    /// normal glide (<see cref="Place"/> has no From) without a jump. Running glides stop: the pointer owns the covers.
+    /// </summary>
+    public void PlaceAt(double pos)
+    {
+        int n = Items.Count;
+        if (n == 0) return;
+        pos = Math.Clamp(pos, 0, n - 1);
+        int k = (int)Math.Floor(pos), k2 = Math.Min(n - 1, k + 1);
+        double t = pos - k;
+        int near = (int)Math.Round(pos);
+        for (int i = 0; i < n; i++)
+        {
+            var p = Items[i];
+            bool keep = i >= near - KeepBefore - 1 && i <= near + KeepAfter + 1;
+            p.Visibility = keep ? Visibility.Visible : Visibility.Collapsed;
+            if (!keep) continue;
+            var (x1, s1, o1) = Geometry.Place(i, k);
+            var (x2, s2, o2) = Geometry.Place(i, k2);
+            if (p.RenderTransform is not ScaleTransform st) { p.RenderTransform = st = new ScaleTransform(1, 1); }
+            p.RenderTransformOrigin = Origin;
+            p.BeginAnimation(Canvas.LeftProperty, null); Canvas.SetLeft(p, x1 + (x2 - x1) * t);
+            st.BeginAnimation(ScaleTransform.ScaleXProperty, null); st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            st.ScaleX = st.ScaleY = s1 + (s2 - s1) * t;
+            p.BeginAnimation(UIElement.OpacityProperty, null); p.Opacity = o1 + (o2 - o1) * t;
+        }
+    }
+
+    /// <summary>v1.65 how far the pointer moves for one cover while dragging: the selected cover's distance to its neighbour's place.</summary>
+    public double DragPitch => Geometry.Centered ? Geometry.Width / 2 + Geometry.Gap + Geometry.Width * Geometry.Small / 2 : Geometry.SmallPitch;
+
     /// <summary>Once the glide's time is up, every cover is put exactly at rest (whatever interrupted an animation meanwhile).</summary>
     public void SettleLater(Action settle)
     {

@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -33,7 +33,7 @@ public partial class MainWindow
     /// </summary>
     private void ShowDdSinglePoster(Views.DiscoverRow? r)
     {
-        bool on = r is not null && DdSingle;
+        bool on = r is not null && (DdSingle || MtDdOn); // v1.69 muted TEST: the cover beside the title
         TvDdPosterHost.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (!on) { TvDdPosterImg.Source = TvDdPosterSoft.Source = null; return; }
         double layoutH = 1080 / Math.Max(0.5, S.Settings.TvUiScale);
@@ -147,6 +147,7 @@ public partial class MainWindow
         TvWantSortText.Text = $"Sort: {want}";
         AutomationProperties.SetName(TvWantSortButton, $"Sort saved titles: {want}");
         AutomationProperties.SetHelpText(TvWantSortButton, "Choose sort");
+        UpdateWantCount(); // v1.72 the heading's count
         TvWantSortCount.Text = WantFiltering ? $"{_wantCards.Count} of {Wishlist.Items().Count} saved" // v1.40 Search saved
             : _wantCards.Count == 1 ? "1 saved title" : $"{_wantCards.Count} saved titles";
         Dispatcher.BeginInvoke(FitWantToolbar, System.Windows.Threading.DispatcherPriority.Loaded); // v1.40
@@ -156,7 +157,7 @@ public partial class MainWindow
     private void TvWantSort_Click(object sender, RoutedEventArgs e) => OpenTvSortSheet(library: false);
 
     /// <summary>The choices as a sheet (the current one marked and focused); A chooses, B leaves it as it was. Focus returns to the button.</summary>
-    private void OpenTvSortSheet(bool library)
+    private void OpenTvSortSheet(bool library, FrameworkElement? anchor = null)
     {
         string current = library ? TvLibSortMode : TvSort.WantMode(S.Settings.TvWantSort);
         var modes = library ? TvSort.LibraryModes : TvSort.WantModes;
@@ -167,7 +168,7 @@ public partial class MainWindow
         };
         var rows = modes.Select(m => new SheetRow(null, false, TvSort.Label(m), m == current, $"Sort by {TvSort.Label(m)}",
             () => { if (library) SetTvLibSort(m, "sheet"); else SetTvWantSort(m, "sheet"); }) { Glyph = Glyph(m), SavedText = "Current", Key = m }).ToList();
-        var anchor = library ? (FrameworkElement)TvLibSortButton : TvWantSortButton;
+        anchor ??= library ? (FrameworkElement)TvLibSortButton : TvWantSortButton; // v1.61.1 Muted Wallpaper: the Filters button
         string sub = library ? "Grid and Carousel. Pinned games stay first." : "Details' title rail and Previous / Next follow this order.";
         OpenTvSheet(library ? "Sort Library" : "Sort Want to read", sub, rows, anchor, library ? "library sort" : "want sort", focusKey: current, width: TvMenuWidth);
     }

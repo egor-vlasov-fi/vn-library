@@ -27,6 +27,9 @@ namespace VNLibrary;
 public partial class MainWindow
 {
     private const double WallPW = 176, WallPH = 264, WallGap = 22;
+    /// <summary>v1.61.3 My Collections' cards in the Wallpaper view: a step larger than the posters (1.61.2 scaled them to the poster
+    /// height, which made the mosaics and names small); the row still sits low over the wallpaper.</summary>
+    private const double WallColH = 304;
     private const double WallCapH = 124, WallCapW = 560; // v1.58 124 (was 132): two title lines + the status line, less air below // v1.57 the caption lane under the strip: two title lines + one metadata line
 
     // ---------- the setting ----------
@@ -46,7 +49,7 @@ public partial class MainWindow
         if (GsPageShown) return _gsTab == TvTab.Want ? "Want" : null;
         if (DiscoverOpen) return null;
         if (TvCollectionsOpen) return "Collections";
-        return _tvPage switch { LibraryPage.Continue => "Continue", LibraryPage.WantToRead => "Want", _ => "Library" };
+        return _tvPage switch { LibraryPage.Continue => "Continue", LibraryPage.WantToRead => null, _ => "Library" }; // v1.72 Want to read: one layout (grid + title panel on a flat page)
     }
 
     /// <summary>The page shown in the Wallpaper view now (null when the page uses another view).</summary>
@@ -98,6 +101,7 @@ public partial class MainWindow
         else if (page == "Want" && GsPageShown) { BuildGsPage(); UpdateTvEmptyStates(); }
         else UpdateTvEmptyStates();
         UpdatePageViewButtons();
+        ApplyTvDim(); // v1.61 Muted: the wallpaper-first views have no full-screen dim
         Cue(UiCue.Confirm, "page view");
         // focus: the selected title in the new view (switching never loses the selection)
         Dispatcher.BeginInvoke(() =>
@@ -194,8 +198,11 @@ public partial class MainWindow
         _wallScroll.Content = _wallRow;
         _wallClip.Children.Add(_wallScroll);
         _wallBody.Children.Add(_wallClip);
-        EnableMouseDragScroll(_wallScroll, "Wallpaper strip"); // sideways, like the other strips
-        _wallScroll.PreviewMouseWheel += (_, e) => { StopWallGlide(); _wallScroll.ScrollToHorizontalOffset(_wallScroll.HorizontalOffset - e.Delta); e.Handled = true; };
+        // v1.61.2 the ring strip: follows the pointer both ways, coasts on release, wraps (1.61.1 stopped at an end and sprang back)
+        _wallRing = new Controls.RingStrip(_wallScroll, _wallRow, () => _wallItems, () => WallStep, "Wallpaper strip") { HeldOverride = () => DebugHooks && DebugMouseHeld, Animate = () => Animate && !DebugNoFx("wallglide") };
+        _wallRing.Moved += () => { WallRealize(); WallPlaceCaption(); };
+        _wallRing.Clicked += b => { if (b is Button wb) { PadNavigator.SetFocus(wb); wb.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, wb)); } }; // a click (no drag): selects, a second one opens
+        _wallScroll.PreviewMouseWheel += (_, e) => { StopWallGlide(); _wallRing.Wheel(e.Delta); e.Handled = true; };
 
         // v1.57 the selected title directly under its poster: two title lines and one metadata line are always reserved (the lane has
         // a fixed height), so the strip never moves when focus changes. The caption slides along the lane with the poster and is kept
@@ -241,7 +248,7 @@ public partial class MainWindow
         AutomationProperties.SetName(_wallEmptyBox, "Wallpaper view empty");
         _wallHost.Children.Add(_wallEmptyBox);
         TvPages.Children.Add(_wallHost);
-        _wallHost.SizeChanged += (_, _) => { FitWallStrip(); WallPlaceCaption(); };
+        _wallHost.SizeChanged += (_, _) => { if (_mutedWallApplied) FitMutedCaptionWidth(); FitWallStrip(); WallPlaceCaption(); MtFitWallCap(); };
         _wallRow.SizeChanged += (_, _) => FitWallStrip();
     }
 
@@ -251,6 +258,7 @@ public partial class MainWindow
         if (_wallScroll is null || _wallItems.Count == 0) return;
         double off = _wallScroll.HorizontalOffset, view = _wallScroll.ViewportWidth > 0 ? _wallScroll.ViewportWidth : (_wallHost?.ActualWidth ?? 0);
         if (view <= 0) view = 3000;
+        if (_wallRing is { Ring: true } ring) { WallRealizeRing(ring, view); return; } // v1.61.2
         double x = _wallRow!.Margin.Left;
         int first = -1, last = -1;
         for (int i = 0; i < _wallItems.Count; i++)
@@ -267,10 +275,10 @@ public partial class MainWindow
         for (int i = lo; i <= hi; i++)
         {
             var b = _wallItems[i];
-            if (_wallRealized.Add(b) && _wallFaces.TryGetValue(b, out var f)) b.Content = f();
+            if (_wallRealized.Add(b) && _wallFaces.TryGetValue(b, out var f)) { b.Content = f(); StyleWallFace(b, WallSingle || MinOn, false); } // v1.61.3 carousel face
         }
         // the selected poster always has its face (focus restore before a scroll)
-        if (_wallItems.ElementAtOrDefault(_wallIndex) is { } sel && _wallRealized.Add(sel) && _wallFaces.TryGetValue(sel, out var sf)) sel.Content = sf();
+        if (_wallItems.ElementAtOrDefault(_wallIndex) is { } sel && _wallRealized.Add(sel) && _wallFaces.TryGetValue(sel, out var sf)) { sel.Content = sf(); StyleWallFace(sel, WallSingle || MinOn, false); }
         int keepLo = first - WallKeepAhead, keepHi = last + WallKeepAhead;
         foreach (var b in _wallRealized.ToList())
         {
@@ -289,6 +297,14 @@ public partial class MainWindow
         if (b is null || hostW <= 0 || !b.IsLoaded) return;
         Point p;
         try { p = b.TranslatePoint(new Point(0, 0), _wallCapLane); } catch (InvalidOperationException) { return; }
+        if (_mutedWallApplied)
+        {
+            // v1.61.1 Muted: the caption stays at the strip's left edge (under the first poster), the actions beside it
+            if (_wallTitle!.TextAlignment != TextAlignment.Left) { _wallTitle.TextAlignment = TextAlignment.Left; _wallLine!.TextAlignment = TextAlignment.Left; }
+            Canvas.SetLeft(_wallCaption, Math.Round(_wallRow!.Margin.Left * MutedWallK));
+            WallFooterLift();
+            return;
+        }
         double capW = _wallCaption.ActualWidth > 0 ? _wallCaption.ActualWidth : WallCapW;
         double left = p.X, right = p.X + b.ActualWidth;
         bool fitsLeft = left + capW <= hostW;
@@ -306,6 +322,7 @@ public partial class MainWindow
     private void WallFooterLift()
     {
         if (!_wallFooterCompact || _wallCaption is null || _minChromeApplied) return;
+        if (ControlGuide) { var own = new Thickness(72, 6, 72, 30); if (TvFooter.Margin != own) TvFooter.Margin = own; return; } // v1.61.2 shown: its own row, never over the caption
         double used = _wallCaption.Visibility == Visibility.Visible ? _wallCaption.ActualHeight : 0;
         double spare = Math.Max(0, WallCapH - used - 8);
         spare = Math.Round(spare);
@@ -342,14 +359,70 @@ public partial class MainWindow
         return b;
     }
 
+    /// <summary>v1.72 room for the focus outline on each side of Single poster's lone card (strip units): the ring is drawn 6 units outside the
+    /// card plus its soft edge; the strip.s clip already has room above and below; this gives the sides the same.</summary>
+    private const double WallSingleRingRoom = 12;
+
+    /// <summary>v1.71 one poster's width in strip units (Single poster's strip in the Muted layouts).</summary>
+    private double WallSingleCardW() => _wallItems.FirstOrDefault() is { Width: > 0 } c ? c.Width : WallPW;
+
     /// <summary>The strip's visible width: the whole page width (v1.57: the caption is under the poster now, not beside the strip).</summary>
     private void FitWallStrip()
     {
         if (_wallHost is null || _wallClip is null || _wallRow is null) return;
         double avail = _wallHost.ActualWidth;
         if (avail <= 0) return;
+        if (_mutedWallApplied) avail = avail * 0.5 / MutedWallK; // v1.61.1 Muted: a compact strip at the lower left (its own units are scaled)
         double want = _wallRow.ActualWidth + _wallRow.Margin.Left + _wallRow.Margin.Right;
-        _wallClip.Width = Math.Min(Math.Max(WallPW * 2, avail), Math.Max(WallPW, want));
+        double width = Math.Min(Math.Max(WallPW * 2, avail), Math.Max(WallPW, want));
+        // v1.63 a carousel (ring) is a whole number of cards wide: n steps less one gap, flush with the first and last card, so the row
+        // never ends in a cut-off poster (1.62 at 4K Large: 897 units = 4.5 posters). At least three cards (one each side of the selected).
+        int count = _wallItems.Count(b => b.Visibility == Visibility.Visible);
+        _wallCards = 0;
+        if (count >= 2 && !WallSingle && _wallItems.FirstOrDefault() is { } f0)
+        {
+            double step = WallStep, gap = Math.Max(0, step - (f0.Width > 0 ? f0.Width : WallPW));
+            int n = Math.Clamp((int)Math.Floor((Math.Max(WallPW * 2, avail) + gap) / step + 1e-6), Math.Min(3, count), count);
+            // the ScrollViewer's own chrome (the theme's ScrollViewer padding, 8 units) sits between the clip and the view
+            width = n * step - gap + WallScrollChrome();
+            _wallCards = n * step - gap;
+        }
+        // v1.71 Muted layouts (the strip is right-aligned): Single poster is one card wide, so the poster sits in the lower-right corner with
+        // the same right and bottom margins as the carousel's rightmost poster (1.70 kept the carousel's width: the poster sat at its left end)
+        bool singleRight = WallSingle && _mtWallApplied && _wallItems.FirstOrDefault() is not null;
+        // v1.72 plus the focus outline's room on both sides (1.71 made the view exactly one card wide, so the ring was cut left and right)
+        if (singleRight) width = WallSingleCardW() + 2 * WallSingleRingRoom + WallScrollChrome();
+        // the lone poster is flush with its one-card view (the row's side margins would make it scroll by a margin's width)
+        // the carousel draws its neighbours at WallSideScale around their centres, so the rightmost visible poster ends inside its slot:
+        // the lone poster takes the same right and bottom margins as that visible poster
+        var inset = singleRight && _wallItems.FirstOrDefault() is { } c0
+            ? new Thickness(0, 0, (1 - WallSideScale) / 2 * WallSingleCardW() - WallSingleRingRoom, (1 - WallSideScale) / 2 * (c0.Height > 0 ? c0.Height : c0.ActualHeight))
+            : new Thickness(0);
+        if (_wallClip.Margin != inset) _wallClip.Margin = inset;
+        double side = singleRight ? WallSingleRingRoom : 14; // v1.72 the ring's room is the row's margin, so the poster stays where 1.71 put it
+        if (Math.Abs(_wallRow.Margin.Left - side) > 0.1) _wallRow.Margin = new Thickness(side, _wallRow.Margin.Top, side, _wallRow.Margin.Bottom);
+        if (Math.Abs(_wallClip.Width - width) > 0.5 || double.IsNaN(_wallClip.Width))
+        {
+            _wallClip.Width = width;
+            Log.Info($"TV Wallpaper view: strip width {width:0} (avail {avail:0}, {(_wallCards > 0 ? $"{_wallCards:0} = whole cards" : "plain")}, view {_wallScroll?.ViewportWidth:0})");
+        }
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_wallRing is null) return;
+            // v1.63 the chrome is known only after layout: correct the clip so the view itself is the whole number of cards
+            if (_wallCards > 0 && !WallSingle && _wallClip is { } wc && Math.Abs(wc.Width - (_wallCards + WallScrollChrome())) > 0.5) { wc.Width = _wallCards + WallScrollChrome(); wc.UpdateLayout(); }
+            if (WallSingle && _mtWallApplied && _wallClip is { } sc && Math.Abs(sc.Width - (WallSingleCardW() + 2 * WallSingleRingRoom + WallScrollChrome())) > 0.5)
+            {
+                sc.Width = WallSingleCardW() + 2 * WallSingleRingRoom + WallScrollChrome(); sc.UpdateLayout();
+                Log.Info($"TV Wallpaper view: Single poster at the lower right (strip {sc.Width:0} = one card)");
+            }
+            if (WallSingle && _mtWallApplied && _wallScroll is { HorizontalOffset: > 0.5 } ss) ss.ScrollToHorizontalOffset(0);
+            if (_mtWallApplied) MtFitWallCap();
+            _wallRing.Refresh(); // v1.61.2 ring or plain for the new width
+            // v1.63 a new width (first layout, Muted's compact strip, the one-row header, UI size) re-anchors the selected poster on the
+            // card grid: 1.62 kept the old position, so after a resize the selection could sit outside the row or a poster be cut off
+            if (!_wallRing.Moving && _wallIndex >= 0 && Math.Abs(_wallRing.ViewWidth - _wallRingView) > 0.5) { _wallRingView = _wallRing.ViewWidth; WallScrollTo(_wallIndex, animate: false); }
+        }, DispatcherPriority.Loaded);
     }
 
     /// <summary>Called whenever the TV pages change (UpdateTvEmptyStates): shows the strip for the page in the Wallpaper view and hides that page's own grid.</summary>
@@ -361,10 +434,12 @@ public partial class MainWindow
         {
             if (_wallHost is { Visibility: not Visibility.Collapsed }) { _wallHost.Visibility = Visibility.Collapsed; Log.Info("TV Wallpaper view: off"); }
             if (_wallShade is not null) _wallShade.Visibility = Visibility.Collapsed;
+            if (_colMembersHost is not null) _colMembersHost.Visibility = Visibility.Collapsed; // v1.73
             WallFooter(false);
             _wallBuilt = null;
             _wallArtEntry = null;
             if (_tv) RestorePageChrome();
+            SyncMutedWall(); // v1.61.1
             SyncMinimalChrome(); // v1.58
             return;
         }
@@ -392,11 +467,11 @@ public partial class MainWindow
                 TvCollectionsScroll.Visibility = TvCollectionsSub.Visibility = TvCollectionsTitle.Visibility = Visibility.Collapsed;
                 break;
         }
-        _wallBar!.Visibility = page == "Continue" ? Visibility.Visible : Visibility.Collapsed;
+        _wallBar!.Visibility = page == "Continue" && !MutedOn ? Visibility.Visible : Visibility.Collapsed; // v1.61.3 Muted: Pick… are header actions
         // nothing to show: the page's own empty state where it has one (Library, Want to read), else a short message here
         string? empty = count > 0 ? null : page switch
         {
-            "Continue" => "Play Next is empty. Choose Pick from my library, or add a game from its menu (X › Play Next).",
+            "Continue" => "Nothing played yet, and Play Next is empty. Choose Pick from my library, or add a game from its menu (X › Play Next).",
             "Want" when GsPageShown => "Nothing saved yet. Find games on Discover and save them here.",
             "Collections" => "No collections yet.",
             _ => null,
@@ -412,6 +487,8 @@ public partial class MainWindow
         if (_wallHost!.Visibility == Visibility.Collapsed) { _wallHost.Visibility = Visibility.Visible; Log.Info($"TV Wallpaper view: {WallShelfKey} {page} ({count} item(s))"); }
         string key = $"{WallShelfKey}:{page}:{WallSignature(page)}";
         if (key != _wallBuilt) BuildWall(page, key);
+        SyncMutedWall(); // v1.61.1 Muted: compact strip, one-row header
+        SyncColMembers(); // v1.73 My Collections' member row (hidden on the other pages)
         SyncMinimalChrome(); // v1.58 Minimal: header, toolbar and footer hidden, the strip above the title block
     }
 
@@ -430,7 +507,7 @@ public partial class MainWindow
     private int WallItemCount(string page) => page switch
     {
         "Library" => _tvLibrary.Count,
-        "Continue" => _vm.PlayNext.Count,
+        "Continue" => ContinueWallData().Count, // v1.73 recently played + Play Next
         "Want" when GsPageShown => _gdoc.Want.Count,
         "Want" => _wantCards.Count,
         "Collections" => CollectionTiles().Count,
@@ -443,7 +520,7 @@ public partial class MainWindow
         IEnumerable<string> ids = page switch
         {
             "Library" => _tvLibrary.Select(v => v.Id.ToString("N")[..8]),
-            "Continue" => _vm.PlayNext.Select(r => r.Id.ToString("N")[..8] + (r.Entry is null ? "x" : "")),
+            "Continue" => ContinueWallData().Select(o => o is EntryViewModel v ? "e" + v.Id.ToString("N")[..8] : o is PlayNextRowViewModel r ? r.Id.ToString("N")[..8] + (r.Entry is null ? "x" : "") : ""),
             "Want" when GsPageShown => _gdoc.Want.Select(w => w.Id + (w.CoverFile ?? "")),
             "Want" => _wantCards.Select(c => c.VnId + (c.Cover is null ? "" : "c")),
             "Collections" => CollectionTiles().Select(t => $"{t.Id}:{t.Name}:{t.Count}:{t.Pinned}"),
@@ -469,7 +546,13 @@ public partial class MainWindow
                 foreach (var vm in _tvLibrary) AddWallItem(vm, "cover", () => WallCoverFace(nameof(EntryViewModel.Cover), nameof(EntryViewModel.Title), entryBadges: true), vm.Title);
                 break;
             case "Continue":
-                foreach (var row in _vm.PlayNext) AddWallItem(row, "qposter", () => WallCoverFace(nameof(PlayNextRowViewModel.Cover), nameof(PlayNextRowViewModel.Title)), $"Play Next {row.Position}: {row.Title}");
+                // v1.73 recently played first (newest first, any status), then the Play Next rows not already shown (1.56–1.72: Play Next only,
+                // so a title played today never appeared here unless it was queued)
+                foreach (var o in ContinueWallData())
+                {
+                    if (o is EntryViewModel rv) AddWallItem(rv, "cover", () => WallCoverFace(nameof(EntryViewModel.Cover), nameof(EntryViewModel.Title), entryBadges: true), $"Recently played: {rv.Title}");
+                    else if (o is PlayNextRowViewModel row) AddWallItem(row, "qposter", () => WallCoverFace(nameof(PlayNextRowViewModel.Cover), nameof(PlayNextRowViewModel.Title)), $"Play Next {row.Position}: {row.Title}");
+                }
                 break;
             case "Want" when GsPageShown:
                 foreach (var w in _gdoc.Want)
@@ -482,14 +565,18 @@ public partial class MainWindow
                 foreach (var c in _wantCards) AddWallItem(c, "wcover", () => WallCoverFace(nameof(WantCard.Cover), nameof(WantCard.Title)), c.Title);
                 break;
             case "Collections":
+                // v1.73 a tile with its name and count below it (TvColWallCard), poster-wide, so the strip keeps the posters' rhythm
                 foreach (var t in CollectionTiles())
                 {
-                    var tile = BuildCollectionTile(t, tv: true);
-                    var face = (UIElement)tile.Content; tile.Content = null;
-                    AddWallItem(t, "colcard", () => face, AutomationProperties.GetName(tile), scale: WallPH / tile.Height, nativeW: tile.Width, nativeH: tile.Height);
+                    var ct = t;
+                    AddWallItem(ct, "colcard", () => ColWallFace(ct), $"{ct.Name}, {CollectionMosaic.CountText(ct.Count)}{(ct.Pinned ? ", pinned" : "")}{(ct.Showing ? ", showing" : "")}",
+                        nativeW: ColTileW, nativeH: ColTileH + ColCapRowH, style: "TvColWallCard");
                 }
                 break;
         }
+        // v1.61.3 the strip's height follows its cards (My Collections' cards are a step taller than posters)
+        double clipH = (_wallItems.FirstOrDefault()?.Height ?? WallPH) + 44;
+        if (Math.Abs(_wallClip!.Height - clipH) > 0.5) _wallClip.Height = clipH;
         _wallRow.UpdateLayout();
         FitWallStrip();
         WallRealize(); // the faces in view (more follow the scroll position)
@@ -500,6 +587,9 @@ public partial class MainWindow
         MarkWallSelected();
         UpdateWallCaption();
         WallScrollTo(_wallIndex, animate: false);
+        _wallSingleKey = null; ApplyWallPresentation(); // v1.61.3 this page's own presentation (a new strip starts as a carousel)
+        WarmWallFaces(key); // v1.61.3
+        SyncColMembers(force: true); // v1.73 My Collections: the selected collection's titles
         Log.Info($"TV Wallpaper view: {WallShelfKey} {page} strip built, {_wallItems.Count} poster(s), selected {_wallIndex + 1} ({sw.ElapsedMilliseconds} ms)");
     }
 
@@ -519,7 +609,7 @@ public partial class MainWindow
         Func<object?, bool> match = page switch
         {
             "Library" => o => o is EntryViewModel v && v.Id == _vm.Selected?.Id,
-            "Continue" => o => o is PlayNextRowViewModel r && (r.Id == _tvQueueLast || r.Entry is { } e && e.Id == _vm.Selected?.Id),
+            "Continue" => o => o is PlayNextRowViewModel r && (r.Id == _tvQueueLast || r.Entry is { } e && e.Id == _vm.Selected?.Id) || o is EntryViewModel v && v.Id == _vm.Selected?.Id,
             "Want" when GsPageShown => o => o is GsCard c && c.Id == _gsFocusId.GetValueOrDefault(TvTab.Want),
             "Want" => o => o is WantCard c && ReferenceEquals(c, _want),
             "Collections" => o => o is CollectionTile t && t.Id == _tvColLast,
@@ -550,7 +640,7 @@ public partial class MainWindow
     private readonly HashSet<Button> _wallRealized = new();
     private const int WallRealizeAhead = 6, WallKeepAhead = 18;
 
-    private void AddWallItem(object data, string tag, Func<UIElement> makeFace, string name, double scale = 1, double nativeW = WallPW, double nativeH = WallPH)
+    private void AddWallItem(object data, string tag, Func<UIElement> makeFace, string name, double scale = 1, double nativeW = WallPW, double nativeH = WallPH, string style = "TvRailCard")
     {
         Func<UIElement> factory = () =>
         {
@@ -559,7 +649,7 @@ public partial class MainWindow
             if (Math.Abs(scale - 1) > 0.001 && face is FrameworkElement fe) { fe.Width = nativeW; fe.Height = nativeH; face = new Viewbox { Stretch = Stretch.Uniform, Child = fe }; }
             return face;
         };
-        var b = new Button { Style = (Style)FindResource("TvRailCard"), Tag = tag, DataContext = data, Width = nativeW * scale, Height = nativeH * scale, Margin = new Thickness(0, 0, WallGap, 0) };
+        var b = new Button { Style = (Style)FindResource(style), Tag = tag, DataContext = data, Width = nativeW * scale, Height = nativeH * scale, Margin = new Thickness(0, 0, WallGap, 0) };
         _wallFaces[b] = factory;
         AutomationProperties.SetName(b, name);
         b.Click += (_, e) => WallClicked(b);
@@ -583,6 +673,7 @@ public partial class MainWindow
         _wallIndex = i;
         if (!_wallRealized.Contains(f as Button ?? new Button())) WallRealize(); // v1.57 a focus restore far from the view
         if (moved) MarkWallSelected();
+        ApplyWallPresentation(animate: moved); // v1.61.3 Carousel faces / Single poster in the first slot (per page)
         UpdateWallCaption();
         WallScrollTo(i, animate: moved);
         long now = Environment.TickCount64;
@@ -592,6 +683,7 @@ public partial class MainWindow
         {
             case EntryViewModel vm:
                 _tvFocus = (vm.Id, "cover");
+                if (WallPage == "Library") _libWallSel[WallShelfKey] = vm.Id; // v1.61.3 the Library tab's own selection
                 foreach (var nearby in _wallItems.Skip(Math.Max(0, i - 4)).Take(10).Select(b => b.DataContext).OfType<EntryViewModel>()) RequestSteamCover(nearby);
                 if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm; // the scene, Details and the game menu follow (rapid moves wait to rest)
                 QueueDetailsPrefetch(vm);
@@ -610,6 +702,7 @@ public partial class MainWindow
                 break;
             case CollectionTile t:
                 _tvColLast = t.Id;
+                SyncColMembers(); // v1.73
                 var art = t.Games.OrderByDescending(g => g.EffectiveLastPlayedUtc ?? DateTime.MinValue).FirstOrDefault();
                 if (!ReferenceEquals(art, _wallArtEntry))
                 {
@@ -647,10 +740,11 @@ public partial class MainWindow
         string line = "";
         switch (o)
         {
+            case EntryViewModel v when WallPage == "Continue": line = RecentPlays.Meta(v.Model, DateTime.UtcNow) ?? WallEntryLine(v); break; // v1.73 "Today · 2 min session"
             case EntryViewModel v: line = WallEntryLine(v); break;
             case PlayNextRowViewModel r:
                 line = r.Entry is { } e ? WallEntryLine(e) : r.StateLabel;
-                if (_wallItems.Count > 1) line = $"Play Next {_wallIndex + 1} of {_wallItems.Count}" + (line.Length > 0 ? " · " + line : "");
+                if (_vm.PlayNext.Count > 1 || _wallItems.Count > 1) line = $"Play Next {r.Position} of {_vm.PlayNext.Count}" + (line.Length > 0 ? " · " + line : ""); // v1.73 the queue's own numbering (the strip also holds recent plays)
                 break;
             case WantCard c:
                 line = string.Join(" · ", new[] { c.Item.Released?.Length >= 4 ? c.Item.Released[..4] : null, c.StateText.Length > 0 ? c.StateText : "Saved" }.Where(x => !string.IsNullOrEmpty(x)));
@@ -661,12 +755,15 @@ public partial class MainWindow
         _wallTitle.Text = WallTitleOf(o);
         _wallLine!.Text = line;
         _wallLine.Visibility = line.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        bool cont = o is PlayNextRowViewModel;
-        _wallActions!.Visibility = cont ? Visibility.Visible : Visibility.Collapsed;
-        if (cont) _wallPlay!.IsEnabled = o is PlayNextRowViewModel { CanPlay: true };
+        bool cont = o is PlayNextRowViewModel || o is EntryViewModel && WallPage == "Continue";
+        bool entry = _mutedWallApplied && o is EntryViewModel; // v1.61.1 Muted: Details and Play beside a library title too
+        _wallActions!.Visibility = cont || entry ? Visibility.Visible : Visibility.Collapsed;
+        if (cont) _wallPlay!.IsEnabled = o is PlayNextRowViewModel { CanPlay: true } || o is EntryViewModel;
+        else if (entry) _wallPlay!.IsEnabled = true;
         _wallCaption!.Visibility = o is null ? Visibility.Collapsed : Visibility.Visible;
         WallPlaceCaption();
         UpdateMinCaption(); // v1.58
+        MtUpdateWallCap(); // v1.69 muted TEST
     }
 
     /// <summary>"Reading · 7 h 36 min" (VN Library) or "12 h 40 min played" (Game Shelf), as the mockups show.</summary>
@@ -684,10 +781,24 @@ public partial class MainWindow
     // ---------- scrolling ----------
 
     /// <summary>Keeps the selected poster in view with one poster of context on each side (a short glide; Motion Off jumps).</summary>
+    private Controls.RingStrip? _wallRing;
+    private double _wallRingView = -1, _wallCards;
+    private double WallScrollChrome() => _wallScroll is { ActualWidth: > 0, ViewportWidth: > 0 } sv ? Math.Max(0, sv.ActualWidth - sv.ViewportWidth) : 0;
+    private double WallStep => _wallItems.FirstOrDefault() is { } f0 ? (f0.Width > 0 ? f0.Width : WallPW) + f0.Margin.Right : WallPW + WallGap;
+
     private void WallScrollTo(int i, bool animate)
     {
         if (_wallScroll is null || i < 0 || i >= _wallItems.Count) return;
         _wallScroll.UpdateLayout();
+        if (WallSingle && _mtWallApplied) { StopWallGlide(); _wallRing?.Stop(); if (_wallScroll.HorizontalOffset != 0) _wallScroll.ScrollToHorizontalOffset(0); return; } // v1.71 the lone poster fills its one-card view
+        if (_wallRing is not null) // v1.61.2 one engine for every move (keyboard, controller, click, drag): the short way round a ring
+        {
+            double st = WallStep, vw = _wallScroll.ViewportWidth;
+            if (vw <= 0) return;
+            StopWallGlide();
+            _wallRing.EnsureVisible(i, Math.Min(st, Math.Max(0, (vw - st) / 2)), animate && Animate && !DebugNoFx("wallglide"));
+            return;
+        }
         var b = _wallItems[i];
         double step = (b.ActualWidth > 0 ? b.ActualWidth : WallPW) + WallGap;
         double left = _wallRow!.Margin.Left + i * step, right = left + step - WallGap;
@@ -715,6 +826,33 @@ public partial class MainWindow
 
     private void StopWallGlide() => _wallGlide?.Stop();
 
+    /// <summary>v1.63 verification: the posters drawn in the strip's view (left..right in view units, render transforms included):
+    /// "complete N, partial M, view W, selected #i complete|partial|hidden; lefts a,b,c; partial: title@x..x2".</summary>
+    private string DescribeWallRow()
+    {
+        if (_wallScroll is null || _wallItems.Count == 0) return "no strip";
+        double view = _wallScroll.ViewportWidth;
+        var full = new List<(double L, double R, int I)>(); var part = new List<string>();
+        string selState = "hidden";
+        for (int i = 0; i < _wallItems.Count; i++)
+        {
+            var b = _wallItems[i];
+            if (!b.IsVisible || b.ActualWidth <= 0) continue;
+            Rect r;
+            try { r = b.TransformToAncestor(_wallScroll).TransformBounds(new Rect(0, 0, b.ActualWidth, b.ActualHeight)); } catch (InvalidOperationException) { continue; }
+            if (r.Right <= 0.5 || r.Left >= view - 0.5) continue;
+            bool complete = r.Left >= -0.5 && r.Right <= view + 0.5;
+            if (complete) full.Add((r.Left, r.Right, i)); else part.Add($"'{WallTitleOf(b.DataContext)}'@{r.Left:0}..{r.Right:0}");
+            if (i == _wallIndex) selState = complete ? "complete" : "partial";
+        }
+        full.Sort((a, c) => a.L.CompareTo(c.L));
+        var centres = full.Select(f => (f.L + f.R) / 2).ToList();
+        var steps = centres.Zip(centres.Skip(1), (a, c) => c - a).ToList();
+        string even = steps.Count == 0 ? "n/a" : steps.Max() - steps.Min() < 1 ? $"even {steps[0]:0}" : $"UNEVEN {string.Join("/", steps.Select(x => x.ToString("0")))}";
+        return $"complete {full.Count}, partial {part.Count}, view {view:0}, selected #{_wallIndex + 1} '{WallTitleOf(WallSelectedData)}' {selState}; spacing {even}; order {string.Join(",", full.Select(f => f.I + 1))}; first left {(full.Count > 0 ? full[0].L : 0):0}, last right {(full.Count > 0 ? full[^1].R : 0):0}" +
+               (part.Count > 0 ? $"; partial: {string.Join(", ", part)}" : "") + $"; caption '{_wallTitle?.Text}'";
+    }
+
     // ---------- focus ----------
 
     /// <summary>Focus the strip's selected poster (or <paramref name="data"/>'s); false when the Wallpaper view isn't showing posters.</summary>
@@ -726,6 +864,7 @@ public partial class MainWindow
         int i = data is null ? _wallIndex : _wallItems.FindIndex(b => ReferenceEquals(b.DataContext, data) || SameWallItem(b.DataContext, data));
         if (i < 0) i = Math.Clamp(_wallIndex, 0, _wallItems.Count - 1);
         var b = _wallItems[i];
+        WallReveal(b); // v1.61.3
         TvRoot.UpdateLayout();
         PadNavigator.SetFocus(b);
         WallFocused(b, how);
@@ -736,17 +875,27 @@ public partial class MainWindow
     private bool WallFocusFor(EntryViewModel? vm, string part, Guid? rowId = null)
     {
         var page = WallPage;
+        if (part == "colmember" && page == "Collections") return ColMemberRestore(vm); // v1.73 back to the collection's title
         if (page is not ("Library" or "Continue")) return false;
+        if (part is "walldetails" or "wallplay")
+        {
+            // v1.61.1 back from Details / the launch menu opened from the caption: that button, on the same title
+            object? sel = page == "Library" ? vm : ContinueWallFind(vm, rowId);
+            if (!FocusWall(sel, "restore")) return false;
+            var btn = part == "walldetails" ? _wallDetails : _wallPlay;
+            if (btn is { IsVisible: true, IsEnabled: true }) { TvRoot.UpdateLayout(); PadNavigator.SetFocus(btn); OnTvFocus(btn); }
+            return true;
+        }
         if (page == "Continue" && part == "pick")
         {
             EnsureWallHost(); RefreshWall();
             var pick = _wallBar!.Children.OfType<Button>().First(b => b.Tag is "pick");
             PadNavigator.SetFocus(pick); OnTvFocus(pick); return true;
         }
-        object? data = page == "Library" ? vm
-            : (object?)_vm.PlayNext.FirstOrDefault(r => rowId is Guid g ? r.Id == g : vm is not null && r.Entry?.Id == vm.Id);
+        object? data = page == "Library" ? vm : ContinueWallFind(vm, rowId);
         if (FocusWall(data)) return true;
-        if (page == "Continue" && _vm.PlayNext.Count == 0 && _wallBar is { IsVisible: true })
+        if (page == "Continue" && ContinueWallData().Count == 0 && TvHeadPick.IsVisible) { PadNavigator.SetFocus(TvHeadPick); OnTvFocus(TvHeadPick); return true; } // v1.61.3 Muted
+        if (page == "Continue" && ContinueWallData().Count == 0 && _wallBar is { IsVisible: true })
         {
             var pick = _wallBar.Children.OfType<Button>().First(b => b.Tag is "pick");
             PadNavigator.SetFocus(pick); OnTvFocus(pick); return true;
@@ -788,9 +937,13 @@ public partial class MainWindow
     private bool WallPad(FrameworkElement? f, NavCommand cmd)
     {
         var page = WallPage;
+        if (DebugHooks && cmd is NavCommand.Left or NavCommand.Right && f is not null && _wallRow?.IsAncestorOf(f) == true)
+            Log.Info($"Debug wallpad: {cmd} page {page ?? "none"}, host {_wallHost?.Visibility}, in strip {InWall(f)}, item {_wallItems.IndexOf(f as Button) + 1} of {_wallItems.Count}, ring {_wallRing?.Ring}");
         if (page is null || _wallHost is not { Visibility: Visibility.Visible }) return false;
         if (MinimalPad(f, cmd)) return true; // v1.58 Minimal
         if (f is null) return false;
+        if (InColMembers(f)) return ColMembersPad(f, cmd); // v1.73 My Collections: the selected collection's titles
+        if (InWall(f) && cmd == NavCommand.Down && page == "Collections") return ColMembersDown(); // v1.73
         if (InWall(f))
         {
             int i = _wallItems.IndexOf((Button)f);
@@ -798,9 +951,20 @@ public partial class MainWindow
             {
                 case NavCommand.Left or NavCommand.Right:
                     int to = i + (cmd == NavCommand.Right ? 1 : -1);
+                    // v1.62 across the ring's seam: the last and first posters are drawn side by side (ring), and Single poster wraps the
+                    // same way, so Right on the last selects the first and Left on the first the last (1.61.2–1.61.3 stopped there:
+                    // the visible neighbour couldn't be reached in that direction; going all the way round the other way could)
+                    int n = _wallItems.Count;
+                    if ((to < 0 || to >= n) && n > 1 && _wallRing is { } wr && (wr.Ring || wr.Suspended))
+                    {
+                        to = (to + n) % n;
+                        Log.Info($"TV Wallpaper view: {cmd} wraps {i + 1} → {to + 1} of {n} ({(wr.Suspended ? "single poster" : "ring")})");
+                    }
+                    if (to == i) return true; // one poster: nothing to move to
                     if (to >= 0 && to < _wallItems.Count)
                     {
                         var b = _wallItems[to];
+                        WallReveal(b); // v1.61.3 Single poster: the next title takes the one slot
                         PadNavigator.SetFocus(b);
                         WallFocused(b, cmd.ToString());
                         Cue(UiCue.Navigate, "wallpaper strip");
@@ -809,9 +973,15 @@ public partial class MainWindow
                     else if (cmd == NavCommand.Right && _wallActions!.IsVisible) { PadNavigator.SetFocus(_wallDetails!); QueueTvHints(); }
                     return true;
                 case NavCommand.Up:
+                    // v1.61.3 the header (1.61.2 Muted opened Browse): Muted goes to the open page's tab unless a search row is open under the
+                    // header (then that row, and Up again the header); the other themes keep their page toolbar between header and strip
+                    if (MutedOn && !(page is "Library" or "Want" && WallToolbar(page) is { IsVisible: true } sb && PadNavigator.Collect(sb, null).Any(x => x.IsVisible && x is TextBox)))
+                    { WallUpToHeader(page); return true; }
                     FocusWallToolbar(page);
                     return true;
                 case NavCommand.Down:
+                    // v1.61.1 Muted: the caption's Details / Play are below the strip
+                    if (_mutedWallApplied && _wallActions!.IsVisible && WallActs().FirstOrDefault() is { } first) { PadNavigator.SetFocus(first); Cue(UiCue.Navigate, "wallpaper actions"); QueueTvHints(); }
                     return true; // the strip is the bottom row
                 case NavCommand.Accept:
                     WallActivate((Button)f, "A");
@@ -830,13 +1000,16 @@ public partial class MainWindow
         }
         if (InWallActions(f))
         {
-            var acts = new[] { _wallPlay!, _wallDetails! }.Where(x => x.IsVisible && x.IsEnabled).ToList();
+            var acts = WallActs();
             int at = acts.IndexOf((Button)f);
             switch (cmd)
             {
                 case NavCommand.Left: if (at > 0) PadNavigator.SetFocus(acts[at - 1]); else FocusWall(); return true;
-                case NavCommand.Right: if (at >= 0 && at < acts.Count - 1) PadNavigator.SetFocus(acts[at + 1]); return true;
-                case NavCommand.Up: FocusWallToolbar(page); return true;
+                case NavCommand.Right:
+                    if (at >= 0 && at < acts.Count - 1) PadNavigator.SetFocus(acts[at + 1]);
+                    else if (_mtWallApplied) FocusWall(null, "Right from the actions"); // v1.73 the poster row is to their right
+                    return true;
+                case NavCommand.Up: if (_mutedWallApplied) FocusWall(null, "Up from the actions"); else FocusWallToolbar(page); return true; // v1.61.1 Muted: the strip is above them
                 case NavCommand.Down: return true;
                 case NavCommand.Back: FocusWall(); return true;
                 case NavCommand.Details: WallDetailsSelected(f, "Y"); return true;
@@ -889,8 +1062,13 @@ public partial class MainWindow
         Log.Info($"TV Wallpaper view: {how} on '{WallTitleOf(b.DataContext)}'");
     }
 
+    /// <summary>The caption's actions in their on-screen order (v1.73: Play, Details).</summary>
+    private List<Button> WallActs() => _wallActions!.Children.OfType<Button>().Where(x => x.IsVisible && x.IsEnabled).ToList();
+
     private void WallPlaySelected(string how)
     {
+        // v1.61.1 Muted: Play beside a library title is the cover action (Launch, or the launch menu when that setting is on)
+        if (WallSelectedData is EntryViewModel vm) { TvCoverAccept(vm, _wallPlay!); Log.Info($"TV Wallpaper view: Play '{vm.Title}' ({how})"); return; }
         if (WallSelectedData is PlayNextRowViewModel { Entry: { } e, CanPlay: true }) { Launch(e, $"TV Mode Play Next (Wallpaper view, {how})"); Log.Info($"TV Wallpaper view: Play '{e.Title}' ({how})"); }
     }
 
@@ -901,7 +1079,8 @@ public partial class MainWindow
         switch (sel.DataContext)
         {
             case EntryViewModel or PlayNextRowViewModel:
-                if (TvGameOf(sel) is { } vm) OpenTvDetails(vm, sel.Tag as string ?? "cover", how);
+                // v1.61.1 from the caption's Details button: Back returns to that button (the same title stays selected)
+                if (TvGameOf(sel) is { } vm) OpenTvDetails(vm, ReferenceEquals(from, _wallDetails) ? "walldetails" : sel.Tag as string ?? "cover", how);
                 break;
             case WantCard c: if (!ReferenceEquals(_want, c)) ShowWant(c, keepScroll: true); OpenWantDetails(c, how); break;
             case GsCard g: OpenGsDetailsForCard(g, sel, how); break;

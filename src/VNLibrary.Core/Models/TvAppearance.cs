@@ -63,6 +63,100 @@ public static class TvAppearance
         return (a, k, k, k);
     }
 
+    // ---- v1.61 Muted ----
+
+    public const string ThemeMuted = "Muted";
+    public const string ThemeOledBlack = "OLED Black";
+
+    /// <summary>
+    /// v1.63 the TV theme actually shown: OLED Black when it is chosen, otherwise Muted. Muted replaced the old Default look, so a fresh
+    /// profile (tvTheme ""), one that used the old Default (""), one saved with "Muted" and any unknown value all get Muted.
+    /// </summary>
+    public static string EffectiveTheme(string? tvTheme, bool oledBlack) =>
+        oledBlack ? ThemeOledBlack : string.Equals(tvTheme, ThemeMutedTest, StringComparison.OrdinalIgnoreCase) ? ThemeMutedTest : ThemeMuted;
+    /// <summary>The accent Muted uses while the TV accent follows the theme: a soft dusk blue (focus glow, underline, primary actions).</summary>
+    public const string MutedAccentHex = "#9CC8EC";
+
+    /// <summary>
+    /// A theme colour as Muted shows it: the warm near-black surfaces become a cool dusk slate (hue ~222°, low saturation) and, when
+    /// they were translucent, a little more see-through, so less of every control is a heavy box; outlines and secondary text become
+    /// a cool grey; titles a soft white. The lightness order is kept, so contrast between text and its surface stays what it was
+    /// (surfaces only get darker or stay, text only lighter or stays). Pictures are never passed through this.
+    /// </summary>
+    public static (byte A, byte R, byte G, byte B) MutedMap(byte a, byte r, byte g, byte b)
+    {
+        double y = 0.299 * r + 0.587 * g + 0.114 * b;
+        static byte B8(double v) => (byte)Math.Round(Math.Clamp(v, 0, 255));
+        if (y < 90)
+        {
+            // surfaces: #150F11 (y≈17) → #121827; keep the darkest darker than the raised ones
+            double k = Math.Max(0, y) / 17.0;
+            byte na = a == 0xFF ? a : B8(a * 0.82);
+            return (na, B8(18 * k), B8(24 * k), B8(37 * k));
+        }
+        if (y < 200) return (a, B8(y * 0.93), B8(y * 0.99), B8(y * 1.09)); // outlines, muted text: cool grey
+        return (a, B8(Math.Min(255, y * 0.985)), B8(Math.Min(255, y * 0.995)), B8(Math.Min(255, y * 1.02))); // text: soft white
+    }
+
+    // ---- v1.69 muted TEST (the plum redesign) ----
+
+    /// <summary>v1.69 the plum redesign preset, chosen in TV Settings › Appearance › Theme. Older builds read it as Muted.</summary>
+    public const string ThemeMutedTest = "muted TEST";
+
+    /// <summary>The palette of muted TEST (dark). Shared by the colour map, the code-built surfaces and the on-screen keyboard.</summary>
+    public static class Plum
+    {
+        public const string Background = "#18151D", Surface = "#24202B", Text = "#F0E8E5", Secondary = "#BFB3C1", Accent = "#DCA0B3", Border = "#493D4B";
+        /// <summary>Controller focus: a bright warm white outline, easy to see from the couch over any picture.</summary>
+        public const string Focus = "#FFF6F2";
+        public const string Deep = "#110E14";
+    }
+
+    /// <summary>
+    /// A theme colour as muted TEST shows it: warm near-black surfaces become the plum background (#18151D) and, a step up, the plum
+    /// surface (#24202B); outlines and muted text a plum grey; secondary text #BFB3C1; titles the warm off-white #F0E8E5. The lightness
+    /// order is kept (surfaces only darker or equal, text only lighter or equal), translucent surfaces stay a little see-through.
+    /// Pictures are never passed through this.
+    /// </summary>
+    public static (byte A, byte R, byte G, byte B) MutedTestMap(byte a, byte r, byte g, byte b)
+    {
+        double y = 0.299 * r + 0.587 * g + 0.114 * b;
+        static byte B8(double v) => (byte)Math.Round(Math.Clamp(v, 0, 255));
+        static (double, double, double) L((byte R, byte G, byte B) x, (byte R, byte G, byte B) z, double t) =>
+            (x.R + (z.R - x.R) * t, x.G + (z.G - x.G) * t, x.B + (z.B - x.B) * t);
+        (double R, double G, double B) c;
+        byte na = a;
+        if (y < 90)
+        {
+            // #0B0809 / #150F11 (y≈9..17) → deep … background; #1A1416..#2A1D21 (y≈21..32) → background … surface; lighter → a raised plum
+            var deep = Parse(Plum.Deep); var bg = Parse(Plum.Background); var sf = Parse(Plum.Surface); var hi = Parse(Plum.Border);
+            c = y <= 17 ? L(deep, bg, Math.Max(0, y) / 17.0) : y <= 32 ? L(bg, sf, (y - 17) / 15.0) : L(sf, hi, Math.Min(1, (y - 32) / 58.0));
+            na = a == 0xFF ? a : B8(a * 0.9);
+        }
+        else if (y < 200)
+        {
+            // outlines and muted text: plum grey, from the border colour up to the secondary text colour
+            var lo = Parse(Plum.Border); var hi = Parse(Plum.Secondary);
+            c = L(lo, hi, (y - 90) / 110.0);
+        }
+        else if (y < 236) c = L(Parse(Plum.Secondary), (0xE2, 0xD8, 0xD8), (y - 200) / 36.0); // secondary text
+        else c = L((0xE2, 0xD8, 0xD8), Parse(Plum.Text), Math.Min(1, (y - 236) / 19.0)); // titles
+        return (na, B8(c.R), B8(c.G), B8(c.B));
+    }
+
+    /// <summary>The muted TEST equivalent of one of Muted's code-set dusk-blue colours (same alpha, same lightness role).</summary>
+    public static (byte A, byte R, byte G, byte B) DuskToPlum(byte a, byte r, byte g, byte b)
+    {
+        double y = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (y > 120) return (a, r, g, b); // light colours (text, outlines) are not dusk surfaces
+        // Muted's surfaces run from #0A0E18 (y≈13) to #2A334A (y≈50): plum deep → background → surface → border
+        var deep = Parse(Plum.Deep); var bg = Parse(Plum.Background); var sf = Parse(Plum.Surface); var hi = Parse(Plum.Border);
+        double t; (byte R, byte G, byte B) x, z;
+        if (y <= 16) { x = deep; z = bg; t = y / 16.0; } else if (y <= 30) { x = bg; z = sf; t = (y - 16) / 14.0; } else { x = sf; z = hi; t = Math.Min(1, (y - 30) / 40.0); }
+        static byte B8(double v) => (byte)Math.Round(Math.Clamp(v, 0, 255));
+        return (a, B8(x.R + (z.R - x.R) * t), B8(x.G + (z.G - x.G) * t), B8(x.B + (z.B - x.B) * t));
+    }
+
     // ---- Welcome screen ----
 
     public const string StartLibrary = "Library", StartContinue = "Continue", StartCollections = "Collections", StartLast = "Last";

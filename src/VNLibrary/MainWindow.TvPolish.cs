@@ -92,7 +92,7 @@ public partial class MainWindow
         UpdateTvTabGlyphs(); // v1.27 five tabs: LB / RB on the neighbouring tabs
         UpdateTvShotTabGlyphs(); // v1.33 Gallery View: LB / RB on the screenshot sources
         TvEscGlyph.Content = _tvPadPrompts ? null : KeyGlyph("F11", 0.85); // v1.43 Esc is Back now; F11 still leaves TV Mode
-        TvWindowGlyph.Content = _tvPadPrompts ? PadGlyph("≡", 0.8) : null;
+        UpdateWindowGlyph(); // v1.61.2 only with Controller hints on
         TvWantMoreGlyph.Content = _tvPadPrompts ? PadGlyph("X", 0.8) : null;
         _ = (onLibrary, onContinue, onWant);
     }
@@ -241,6 +241,14 @@ public partial class MainWindow
             // v1.55 A presses the toolbar button that has focus (a click put it there), else Done
             Add("A", "Enter", f is Button fb && _bgPvFrameButtons?.IsAncestorOf(fb) == true ? System.Windows.Automation.AutomationProperties.GetName(fb) : "Done", () => HandleBgPreviewPad(NavCommand.Accept));
             Add("B", "Esc", "Cancel", () => HandleBgPreviewPad(NavCommand.Back));
+        }
+        else if (PanelOpen && !TvSheetOpen && !OskOpen && _panel is { } pnl) // v1.62 Add from Steam / Quick Search
+        {
+            Add("A", "Enter", PanelHintAccept(), () => PanelPad(NavCommand.Accept));
+            if (pnl.OnToggle is not null) Add("Y", "Space", "Check", () => PanelPad(NavCommand.Details));
+            if (pnl.ChipsCycle) Add("LB / RB", "", "Filter", () => { });
+            if (pnl.OnMenu is not null) Add("≡", "Ctrl+Enter", "Add", () => PanelPad(NavCommand.Window)); // v1.63 Start (was X)
+            Add("B", "Esc", "Close", () => PanelPad(NavCommand.Back));
         }
         else if (MediaOpen && !TvSheetOpen) // v1.59 trailer player / news reader
         {
@@ -451,6 +459,8 @@ public partial class MainWindow
                 "wvsearch" => "Search VNDB",
                 "wphone" => "Added from phone",
                 _ when ReferenceEquals(f, TvDesktopButton) => "Desktop Mode",
+                "headsearch" => "Search", // v1.61.1 Muted Wallpaper
+                "headfilters" => "Filters",
                 "window" => "Window menu",
                 "profile" => "My Profile", // v1.43
                 "phonesync" or "gssync" => _gsSyncRunning ? null : "Sync from phone", // v1.46
@@ -496,11 +506,13 @@ public partial class MainWindow
         var host = TvSettingsOpen && !TvControllerOpen && !TvSheetOpen ? TvSetHints : BgResultsOpen && !TvSheetOpen && !BgPreviewOpen && _bgHints is not null ? _bgHints : TvHints; // v1.55 the results page's own footer
         // v1.53 the footer (90 % opaque, above the pages) covered Settings' own hint row, so A / B there were barely visible; and in the
         // background preview it added a second A / Y / B strip under the preview's toolbar. It steps aside in both cases.
-        TvFooter.Visibility = ReferenceEquals(host, TvSetHints) || BgPreviewOpen || PosterEditOpen || GameMenuOpen || BgResultsOpen || WallpaperViewerOpen ? Visibility.Hidden : Visibility.Visible;
+        TvFooter.Visibility = ReferenceEquals(host, TvSetHints) || BgPreviewOpen || PosterEditOpen || GameMenuOpen || BgResultsOpen || WallpaperViewerOpen || WallEditOpen ? Visibility.Hidden : Visibility.Visible;
         WallFooter(WallOn && _wallHost is { Visibility: Visibility.Visible } && !TvDetailsOpen && !TvSheetOpen && !TvSettingsOpen); // v1.57 compact over the Wallpaper view
+        SyncMutedWall(); // v1.61.1 Muted Wallpaper (idempotent)
         SyncMinimalChrome(); // v1.58 Minimal: no hints bar (a contextual hint by the title instead)
         if (_minChromeApplied || _minLeaving) TvFooter.Visibility = Visibility.Collapsed;
-        else if (_wallFooterCompact && TvFooter.Visibility == Visibility.Visible) TvFooter.Visibility = Visibility.Hidden; // v1.58.1 Wallpaper view: no hints bar (shortcuts unchanged; strip and caption sit lower)
+        else if (_wallFooterCompact && TvFooter.Visibility == Visibility.Visible && !ControlGuide) TvFooter.Visibility = Visibility.Hidden; // v1.58.1 Wallpaper view: no hints bar (shortcuts unchanged; strip and caption sit lower) // v1.61.2 unless the control guide is on
+        ApplyControlGuide(); // v1.61.2 off by default
         SyncWallStatus(); // v1.58.1 the latest status as a compact pill while the hints bar is hidden
         TvHints.Children.Clear(); TvSetHints.Children.Clear(); _bgHints?.Children.Clear();
         foreach (var h in hints)
@@ -988,6 +1000,7 @@ public partial class MainWindow
         string noun = GamesActive ? (all == 1 ? "game" : "games") : (all == 1 ? "edition" : "editions"); // v1.52 Game Shelf counts games
         TvFilterCount.Text = shown == all && criteria.Length == 0 ? (inCollection ? "" : $"{all} {noun}") : $"{shown} of {all}{criteria}";
         TvFilterCountPill.Visibility = TvFilterCount.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (_mutedLibApplied) SyncMutedWall(); // v1.61.1 the search row stays while there is a query; the Filters dot follows the filters
         TvNoResultsText.Text = searching && _vm.HasStatusFilter ? $"Nothing titled \"{_vm.SearchText.Trim()}\" with status {_vm.StatusFilterLabel}."
             : searching ? $"Nothing matches \"{_vm.SearchText.Trim()}\"."
             : _vm.HasStatusFilter ? $"No editions with status {_vm.StatusFilterLabel}." : "No editions match the current filter.";
@@ -996,7 +1009,7 @@ public partial class MainWindow
         if (_vm.HasActiveCollection && (searching || _vm.HasActiveFilter)) TvNoResultsText.Text += $" (in the collection “{_vm.CollectionLabel}”)";
         TvNoResultsTitle.Text = emptyCollection ? $"“{_vm.CollectionLabel}” is empty" : "No games match";
         // v1.26: a smart collection fills itself; say which rule nothing matches instead of how to add games.
-        string? smartRule = SmartCollections.Get(_vm.ActiveCollectionId)?.Rule ?? _vm.SmartRules.Get(_vm.ActiveCollectionId)?.Filter.RuleText(_vm.TagName);
+        string? smartRule = SmartCollections.Get(_vm.ActiveCollectionId, GamesActive)?.Rule ?? _vm.SmartRules.Get(_vm.ActiveCollectionId)?.Filter.RuleText(_vm.TagName);
         if (emptyCollection && smartRule is not null)
             TvNoResultsText.Text = $"No games match its rule yet: {smartRule}. It fills itself as your games change.";
         else if (emptyCollection)

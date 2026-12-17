@@ -1,4 +1,4 @@
-using VNLibrary.Core.Models;
+﻿using VNLibrary.Core.Models;
 using VNLibrary.Core.Storage;
 
 namespace VNLibrary.Core.Vndb;
@@ -40,6 +40,15 @@ public static class VndbLink
         // A description identical to VNDB's old text means "follow VNDB": keep following it.
         if (!string.IsNullOrWhiteSpace(entry.Description) && entry.Description.Trim() == (previous.Vndb?.Description ?? "").Trim())
             entry.Description = "";
+    }
+
+    /// <summary>v1.67 a work id typed or pasted into the VNDB search: "v88", "V88", "https://vndb.org/v88", "vndb.org/v88/chars".
+    /// Null for anything else (a title search).</summary>
+    public static string? ParseWorkId(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return null;
+        var m = System.Text.RegularExpressions.Regex.Match(input.Trim(), @"^(?:(?:https?://)?(?:www\.)?vndb\.org/)?[vV](\d{1,7})(?:[/?#].*)?$");
+        return m.Success ? "v" + m.Groups[1].Value.TrimStart('0').PadLeft(1, '0') : null;
     }
 
     /// <summary>Short label of the current link: "work v28806" or "release r143230 (Spanish · PS Vita)".</summary>

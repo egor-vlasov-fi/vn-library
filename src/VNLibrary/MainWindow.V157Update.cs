@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using VNLibrary.Core;
 using VNLibrary.Services;
 
@@ -18,12 +18,16 @@ public partial class MainWindow
         new SetRow { Key = "version", Label = "Installed version", Kind = SetKind.Note, Value = () => $"VN Library {UpdateService.InstalledText}",
             Help = () => $"VN Library {UpdateService.InstalledText} · .NET {Environment.Version} · x64 · installed in {UpdateService.InstallDir}" +
                          (UpdateService.Feed is { Repo: { } r } f ? $"\nUpdates come from the Releases of github.com/{r} ({f.Source})." : $"\nNo update source ({UpdateService.Feed.Source}).") },
+        new SetRow { Key = "whatsnew", Label = "What's new in this version", Kind = SetKind.Action, Verb = "Open", Run = () => ShowWhatsNew("Settings › About"),
+            Value = () => UpdateService.InstalledText, Help = () => "The release notes of the installed version (they come with the app, so they open offline too)." }, // v1.61.2
         new SetRow { Key = "updchannel", Label = "Update channel", Kind = SetKind.Choice, Options = () => ["Stable", "Preview"], Index = () => UpdateService.Preview ? 1 : 0,
             Enabled = () => !Upd.Busy && Upd.State != UpdateService.Phase.Ready,
             Choose = i => { Upd.SetChannel(i == 1); RefreshSetRows(); },
             Help = () => "Stable: finished releases only (recommended). Preview: also test builds, which can have rough edges. VN Library never installs an older version." },
+        // v1.61 stays focusable while a check runs (a disabled row dropped controller focus, so the side panel kept "Checking…"
+        // after the result came in); a press while checking does nothing (UpdateService.CheckAsync ignores it)
         new SetRow { Key = "updcheck", Label = "Check for updates", Kind = SetKind.Action, Verb = "Check",
-            Enabled = () => !Upd.Busy && Upd.State != UpdateService.Phase.Ready,
+            Enabled = () => Upd.State is not (UpdateService.Phase.Ready or UpdateService.Phase.Downloading),
             Visible = () => Upd.State is not (UpdateService.Phase.Downloading or UpdateService.Phase.Ready),
             Run = () => _ = Upd.CheckAsync("TV Settings"),
             Value = () => Upd.State switch

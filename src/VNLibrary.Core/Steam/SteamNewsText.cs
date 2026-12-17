@@ -37,6 +37,9 @@ public static class SteamNewsText
         if (string.IsNullOrWhiteSpace(contents)) return list;
         var s = contents.Replace("\r\n", "\n").Replace("{STEAM_CLAN_IMAGE}", ClanImages);
         if (Regex.IsMatch(s, @"<\s*(p|br|div|img|a)\b", RegexOptions.IgnoreCase)) s = FromHtml(s);
+        // v1.62 Steam's [dynamiclink href="…"] (an embedded store widget, often with no closing tag) is a link line of its own: a Steam
+        // store address becomes the reader's title card, anything else a plain link line (1.61.3 printed the raw tag)
+        s = Regex.Replace(s, @"\[dynamiclink\s+href=[""']?([^\]""'\s]+)[""']?\s*\](?:\s*\[/dynamiclink\])?", "\n[link=$1]$1[/link]\n", RegexOptions.IgnoreCase);
         // a line that is only a link (a bare address, or one [url]) is a link line of its own
         s = Regex.Replace(s, @"(?m)^[ \t]*(https?://[^\s\[\]<>""]+)[ \t]*$", "\n[link=$1]$1[/link]\n");
         s = Regex.Replace(s, @"(?m)^[ \t]*\[url=[""']?([^\]""'\s]+)[""']?\]([^\[\n]*)\[/url\][ \t]*$", "\n[link=$1]$2[/link]\n", RegexOptions.IgnoreCase);

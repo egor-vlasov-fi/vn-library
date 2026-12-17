@@ -154,6 +154,7 @@ public partial class MainWindow
             row.IsSaved = Services.Wishlist.Contains(vn.Id);
             Log.Info($"Debug: Discover Details of {vn.Id} '{vn.Title}' (cover sexual {vn.ImageSexual}, violence {vn.ImageViolence}; note '{row.CoverNote}', cover url {(row.CoverUrl is null ? "none" : "kept")}; Hide NSFW artwork {(Core.Vndb.ArtFilter.HideNsfw ? "on" : "off")})");
             _ddStandalone = true;
+            _ddReturn = null;
             _ddTrail.Clear();
             _ddList = [row]; _ddIndex = 0; _ddOrder = [0]; _ddWant = false;
             OpenDdPage();

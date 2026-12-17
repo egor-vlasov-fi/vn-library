@@ -99,72 +99,14 @@ public partial class MainWindow
         AutomationProperties.SetItemStatus(_seriesMoreRight, $"{right} more");
     }
 
-    /// <summary>
-    /// v1.52 left-button drag scrolling (mouse only) for a horizontal strip: begins after 8 px of mostly sideways movement, follows the
-    /// pointer while held, and ends in a short flick that slows down within about half a second. A click without a drag reaches the card;
-    /// a release after a drag is swallowed, so it never opens one.
-    /// </summary>
+    /// <summary>v1.65 every drag-scrolled viewer by name (verification: dragsim / dragtrace replay drags through its pointer code).</summary>
+    private readonly Dictionary<string, Controls.DragScroller> _dragScrollers = new();
+
+    /// <summary>v1.52 left-button drag scrolling (mouse only); v1.65 <see cref="Controls.DragScroller"/>.</summary>
     private void EnableMouseDragScroll(ScrollViewer sv, string name, bool vertical = false)
     {
-        // v1.53 either axis: Series and the horizontal strips drag sideways, the poster grids (Library, Want to read / play,
-        // My Collections, Discover results, Continue, Game Shelf pages) up and down
-        Point? down = null; double startOffset = 0; bool dragging = false;
-        var samples = new List<(long T, double X)>();
-        DispatcherTimer? flick = null; double velocity = 0; long lastTick = 0;
-        double Off() => vertical ? sv.VerticalOffset : sv.HorizontalOffset;
-        double Max() => vertical ? Math.Max(0, sv.ExtentHeight - sv.ViewportHeight) : Math.Max(0, sv.ExtentWidth - sv.ViewportWidth);
-        void To(double v) { if (vertical) sv.ScrollToVerticalOffset(v); else sv.ScrollToHorizontalOffset(v); }
-        void StopFlick() { flick?.Stop(); velocity = 0; }
-        sv.PreviewMouseLeftButtonDown += (_, e) =>
-        {
-            if (e.StylusDevice is not null) return; // pen and touch: the system's own handling
-            StopFlick();
-            down = e.GetPosition(sv); startOffset = Off(); dragging = false; samples.Clear();
-        };
-        sv.PreviewMouseMove += (_, e) =>
-        {
-            if (down is not { } d || e.LeftButton != MouseButtonState.Pressed && !(DebugHooks && DebugMouseHeld) || e.StylusDevice is not null) return;
-            var p = e.GetPosition(sv);
-            double along = vertical ? p.Y - d.Y : p.X - d.X, across = vertical ? p.X - d.X : p.Y - d.Y;
-            if (!dragging)
-            {
-                if (Math.Abs(along) < 8 || Math.Abs(along) < Math.Abs(across) || Max() <= 0) return;
-                dragging = true;
-                sv.CaptureMouse(); // the card under the pointer loses its press: no click at release
-                Log.Info($"{name}: mouse drag started at {Off():0}");
-            }
-            To(Math.Clamp(startOffset - along, 0, Max()));
-            long now = Environment.TickCount64;
-            samples.Add((now, vertical ? p.Y : p.X));
-            samples.RemoveAll(s => now - s.T > 90);
-            e.Handled = true;
-        };
-        sv.PreviewMouseLeftButtonUp += (_, e) =>
-        {
-            bool was = dragging;
-            bool pressed = down is not null;
-            down = null; dragging = false;
-            if (!was) { if (pressed && DebugHooks) Log.Info($"{name}: press without a drag passed on to '{((e.OriginalSource as FrameworkElement)?.DataContext is Views.DiscoverRow r ? r.Result.Vn.Id : (e.OriginalSource as FrameworkElement)?.DataContext is VNLibrary.ViewModels.EntryViewModel ev ? ev.Title : e.OriginalSource?.GetType().Name)}' (not handled)"); return; }
-            e.Handled = true; // never a click after a drag
-            sv.ReleaseMouseCapture();
-            if (samples.Count >= 2 && samples[^1].T > samples[0].T)
-                velocity = Math.Clamp(-(samples[^1].X - samples[0].X) / (samples[^1].T - samples[0].T), -3.0, 3.0); // px per ms, capped
-            Log.Info($"{name}: mouse drag ended at {Off():0}; flick {velocity:0.00} px/ms");
-            if (Math.Abs(velocity) < 0.15 || !Animate) { velocity = 0; return; }
-            flick ??= new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
-            lastTick = Environment.TickCount64;
-            flick.Tick -= OnFlick; flick.Tick += OnFlick;
-            flick.Start();
-        };
-        sv.LostMouseCapture += (_, _) => { if (dragging && !(DebugHooks && DebugMouseHeld)) { dragging = false; down = null; } }; // (posted test input has no real button down, so the system drops the capture)
-        void OnFlick(object? s, EventArgs e)
-        {
-            long now = Environment.TickCount64; double dt = Math.Max(1, now - lastTick); lastTick = now;
-            double max = Max(), next = Off() + velocity * dt;
-            To(Math.Clamp(next, 0, max));
-            velocity *= Math.Pow(0.993, dt); // about half a second to settle
-            if (Math.Abs(velocity) < 0.03 || next <= 0 || next >= max) StopFlick();
-        }
+        Controls.DragScroller.DebugLog = DebugHooks;
+        _dragScrollers[name] = new Controls.DragScroller(sv, name, vertical, () => Animate, () => DebugHooks && DebugMouseHeld);
     }
 
     private bool _dragScrollHooked;

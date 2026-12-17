@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -77,7 +77,7 @@ public partial class MainWindow
         NewCollection(null);
         var made = _vm.Collections.Items.FirstOrDefault(c => !before.Contains(c.Id));
         if (made is not null && TvCollectionsOpen) OpenTvCollectionsPage(made.Id, "new collection");
-        else if (TvCollectionsOpen) Dispatcher.BeginInvoke(() => { PadNavigator.SetFocus(TvColNewButton); QueueTvHints(); }, DispatcherPriority.Loaded);
+        else if (TvCollectionsOpen) Dispatcher.BeginInvoke(() => { PadNavigator.SetFocus(TvHeadNew.IsVisible ? TvHeadNew : TvColNewButton); QueueTvHints(); }, DispatcherPriority.Loaded);
     }
 
     private void TvColSort_Click(object sender, RoutedEventArgs e)

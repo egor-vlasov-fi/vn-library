@@ -1,4 +1,5 @@
-﻿using System.Windows;
+﻿using System.Windows.Automation;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -129,7 +130,9 @@ public partial class MainWindow
         TvGalleryStripHost.Visibility = Visibility.Visible;
         TvGalleryCount.Text = $"{index + 1} / {n}";
         System.Windows.Automation.AutomationProperties.SetName(TvGalleryCount, $"Screenshot {index + 1} of {n}");
-        if (index == _galIndex && TvGalleryPreview.Source is not null) return;
+        // v1.71 only a full picture ends here: a stand-in (the strip's small thumbnail) left by a load that was superseded stays as the large
+        // preview in 1.70 when the same frame was selected again
+        if (index == _galIndex && TvGalleryPreview.Source is not null && _galFull) return;
         // v1.34 a new load only now: v1.33 counted the version before the check above, so re-selecting the same picture right
         // after LB / RB cancelled the load that was bringing it, and the other source's picture stayed in the large view.
         int v = ++_galVersion;
@@ -137,10 +140,11 @@ public partial class MainWindow
         var shot = _tvFrames[index];
         TvGalleryNote.Visibility = Visibility.Collapsed;
         TvGalleryFrame.Visibility = Visibility.Visible;
+        _galFull = false;
         if (shot.Image is not null) TvGalleryPreview.Source = shot.Image; // the thumbnail first: no empty frame while the full one loads
         if (TvDetails.DataContext is not EntryViewModel vm) return;
         // v1.38.1 the full picture decoded before (earlier open / ahead): shown at once, nothing loads
-        if (shot.ArtPath is null && CachedDetailsLarge(vm.Id, shot.Personal, shot.Index) is { } ready) { TvGalleryPreview.Source = ready; TouchDetailsPics(vm.Id); return; }
+        if (shot.ArtPath is null && CachedDetailsLarge(vm.Id, shot.Personal, shot.Index) is { } ready) { TvGalleryPreview.Source = ready; _galFull = true; TouchDetailsPics(vm.Id); return; }
         var gallery = vm.Gallery.ToList();
         var personal = vm.Personal.ToList();
         var shots = S.Screenshots;
@@ -153,6 +157,7 @@ public partial class MainWindow
         bool upgradeCell = shot.Standin;
         int cell = TvDevicePixels(FrameW, 240, 1280);
         string? artPath = shot.ArtPath; // v1.54 My Artwork
+        int artTurn = shot.ArtTurn; // v1.62 its saved orientation
         var src = artPath is null && !mine && at < gallery.Count ? gallery[at] : null;
         Task.Run(async () =>
         {
@@ -160,7 +165,7 @@ public partial class MainWindow
             if (artPath is not null) path = System.IO.File.Exists(artPath) ? artPath : null;
             else if (mine) path = at < personal.Count && System.IO.File.Exists(personal[at].Path) ? personal[at].Path : null;
             else if (at < gallery.Count) path = shots.TryGet(gallery[at].Url) ?? await shots.GetAsync(gallery[at].Url);
-            var big = path is not null ? Art.LoadUpTo(path, frameW) : null;
+            var big = path is null ? null : artPath is not null ? Art.LoadTurned(path, frameW, artTurn) : Art.LoadUpTo(path, frameW);
             // the strip cell's stand-in (VNDB's thumbnail) gives way to the full screenshot now that it is on this PC
             var small = big is not null && upgradeCell ? Art.LoadUpTo(path, cell) : null;
             return (Big: big, Small: small, File: path is not null ? Art.PixelSize(path) : null);
@@ -175,7 +180,7 @@ public partial class MainWindow
             if (t.IsCompletedSuccessfully && t.Result.Big is BitmapSource bmp)
             {
                 // v1.38.1 not in the middle of the opening slide (a 1920 px upload there was a visible hitch)
-                AfterTvDetailsSettled(() => { if (v == _galVersion && TvDetailsOpen && _tvGallery) TvGalleryPreview.Source = bmp; });
+                AfterTvDetailsSettled(() => { if (v == _galVersion && TvDetailsOpen && _tvGallery) { TvGalleryPreview.Source = bmp; _galFull = true; } });
                 return;
             }
             if (TvGalleryPreview.Source is null)
@@ -186,6 +191,19 @@ public partial class MainWindow
             }
             Log.Info($"TV Gallery: screenshot {at + 1} ({(mine ? "mine" : "VNDB")}) {(t.IsFaulted ? "failed: " + t.Exception?.GetBaseException().Message : "unavailable")}; {(TvGalleryPreview.Source is null ? "note shown" : "thumbnail kept")}");
         }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    /// <summary>v1.71 the large preview shows the selected frame's full picture (not its strip stand-in).</summary>
+    private bool _galFull;
+
+    /// <summary>v1.71 verification: what the selected frame loaded (strip cell, inline preview, viewer), in pixels.</summary>
+    private string DescribeGalleryPixels()
+    {
+        static string Px(ImageSource? s) => s is BitmapSource b ? $"{b.PixelWidth}x{b.PixelHeight}" : s is null ? "none" : "?";
+        var cur = _galIndex >= 0 && _galIndex < _tvFrames.Count ? _tvFrames[_galIndex] : null;
+        string src = cur is null || TvDetails.DataContext is not EntryViewModel vm ? "" : cur.Personal ? "mine" : vm.Gallery.ElementAtOrDefault(cur.Index) is { } g ? $"VNDB {g.Width}x{g.Height} {g.Url}" : "";
+        return $"frame {_galIndex + 1}/{_tvFrames.Count} ({src}); cell {Px(cur?.Image)}{(cur?.Standin == true ? " (VNDB thumbnail stand-in)" : "")}; preview {Px(TvGalleryPreview.Source)} {(_galFull ? "full" : "STAND-IN")}; "
+            + $"viewer {(ViewerOverlay.Visibility == Visibility.Visible ? $"{_viewerIndex + 1}/{_viewerItems.Count} {Px(ViewerImage.Source)}{(ViewerLoading.Visibility == Visibility.Visible ? " (loading)" : "")}" : "closed")}";
     }
 
     /// <summary>v1.49 a layout width in device pixels (display DPI and the TV layout's scale), for decode sizes.</summary>
@@ -227,7 +245,7 @@ public partial class MainWindow
                 case NavCommand.Left when k == 0: target = _tvDetailsLastAction is { IsVisible: true } la2 && actions.Contains(la2) ? la2 : actions.LastOrDefault(); break;
                 case NavCommand.Left: target = tabs[k - 1]; break;
                 case NavCommand.Right when k < tabs.Count - 1: target = tabs[k + 1]; break;
-                case NavCommand.Down: if (_tvFrames.Count > 0) { FocusTvFrame(Math.Max(0, _galIndex)); return null; } break;
+                case NavCommand.Down: if (_tvFrames.Count > 0) { FocusTvFrame(Math.Max(0, _galIndex)); return null; } target = GalleryBackTarget(actions); break; // v1.71 an empty tab: back to the actions
             }
         }
         else
@@ -236,12 +254,15 @@ public partial class MainWindow
             if (k < 0) { PadNavigator.SetFocus(TvDetailsPlay); return TvDetailsPlay; }
             switch (cmd)
             {
-                case NavCommand.Left when k > 0: target = actions[k - 1]; break;
-                case NavCommand.Right when k < actions.Count - 1: target = actions[k + 1]; break;
+                // v1.71 Left / Right stay on the action's rendered line (1.70 followed the list order, so Right from Read more jumped down to
+                // Series and the gallery was only reachable from the last action, Trailer and news): Right at the end of any line enters the gallery
+                case NavCommand.Left: target = WrapLineStep(actions, f, -1); break;
+                case NavCommand.Right when WrapLineStep(actions, f, 1) is { } nextOnLine: target = nextOnLine; break;
                 // v1.55 the action row wraps (Series under Play in the narrow left column): Up / Down move between its rendered lines
                 case NavCommand.Up or NavCommand.Down: target = WrapLineMove(actions, f, cmd == NavCommand.Up ? -1 : 1); break;
                 case NavCommand.Right:
                     _tvDetailsLastAction = f;
+                    Log.Info($"TV Gallery: Right from '{AutomationProperties.GetName(f)}' → {(_tvFrames.Count > 0 ? $"thumbnail {Math.Max(0, _galIndex) + 1} of {_tvFrames.Count}" : "the source tabs (no pictures)")}");
                     if (_tvFrames.Count > 0) { FocusTvFrame(Math.Max(0, _galIndex)); return null; }
                     target = CheckedTab();
                     break;
@@ -254,6 +275,26 @@ public partial class MainWindow
         return target;
 
         FrameworkElement? CheckedTab() => CheckedShotTab();
+    }
+
+    /// <summary>v1.71 the action to return to from the gallery: the one Right came from, else the last on the first line, else Play.</summary>
+    private FrameworkElement GalleryBackTarget(List<FrameworkElement> actions) =>
+        _tvDetailsLastAction is { IsVisible: true } la && actions.Contains(la) ? la : actions.FirstOrDefault(a => a.IsVisible) ?? TvDetailsPlay;
+
+    /// <summary>v1.71 B in the inline gallery (thumbnails or source tabs): back to the Details actions (1.70 closed Details at once, so a
+    /// controller "got out" only to the Library, where the next A opened the launch menu). Once on the actions, B is the page's Back.</summary>
+    private bool TvGalleryBack(FrameworkElement? f)
+    {
+        if (!_tvGallery || _tvReadMore || f is null) return false;
+        bool inStrip = f.DataContext is TvShot && TvDetailsShots.IsAncestorOf(f);
+        bool onTab = TvShotTabs().Contains(f);
+        if (!inStrip && !onTab && !TvGallery.IsAncestorOf(f)) return false;
+        var actions = PadNavigator.Collect(TvDetailsActions, null).Where(b => b.IsVisible).ToList();
+        var to = GalleryBackTarget(actions);
+        PadNavigator.SetFocus(to);
+        Log.Info($"TV Gallery: B from {(inStrip ? $"thumbnail {((TvShot)f.DataContext).Index + 1}" : onTab ? $"tab '{AutomationProperties.GetName(f)}'" : "the gallery")} → actions ({AutomationProperties.GetName(to)})");
+        QueueTvHints();
+        return true;
     }
 
     /// <summary>v1.55 the next control left (-1) or right (+1) on the same rendered line of a wrapping row; null at the line's end

@@ -200,6 +200,9 @@ public partial class MainWindow : IPadHost
         return found;
     }
 
+    /// <summary>v1.67 verification: every visible window of the app except this one, the newest first (a dialog opened from a dialog too).</summary>
+    private IEnumerable<Window> DebugDialogs() => Application.Current.Windows.OfType<Window>().Where(w => !ReferenceEquals(w, this) && w.IsVisible).Reverse().ToList();
+
     /// <summary>v1.45 verification: sets the text of a TextBox found by x:Name or automation name (owned dialogs first).</summary>
     private void DebugSetText(string name, string value)
     {
@@ -213,7 +216,7 @@ public partial class MainWindow : IPadHost
             int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(d);
             for (int i = 0; i < n; i++) Walk(System.Windows.Media.VisualTreeHelper.GetChild(d, i));
         }
-        foreach (var w in OwnedWindows.OfType<Window>().Where(w => w.IsVisible).Reverse()) Walk(w);
+        foreach (var w in DebugDialogs()) Walk(w); // v1.67 nested dialogs too (the VNDB picker opened from Add / Edit)
         Walk(this);
         if (found is null) { Log.Warn($"Debug settext: '{name}' not found"); return; }
         found.Text = value;
@@ -247,10 +250,39 @@ public partial class MainWindow : IPadHost
         if (verb == "overlaydrag" && _overlay is { } odr) { var n = name.Split(','); Log.Info($"Debug overlay drag: {(n.Length >= 4 ? odr.DebugDrag(int.Parse(n[0]), int.Parse(n[1]), int.Parse(n[2]), int.Parse(n[3])) : "needs x,y,dx,dy")}"); return; } // v1.60.2
         if (verb == "overlayclick" && _overlay is { } ocl) { var n = name.Split(','); Log.Info($"Debug overlay click: {(n.Length >= 2 ? ocl.DebugClick(int.Parse(n[0]), int.Parse(n[1])) : "needs x,y")}"); return; } // v1.60.2
         if (verb == "overlayfocus") { Log.Info($"Debug overlay focus: {(_overlay is { } of ? of.DescribeFocusBounds() : "closed")}"); return; } // v1.60.2 is the whole ring inside the viewport
+        if (verb == "layers") { Log.Info($"Debug layers: {DebugLayers()}"); return; } // v1.64 verification: which in-app layers are up, in z-order
+        if (verb == "wedit") { Log.Info($"Debug wallpaper editor: {DescribeWallEdit()}"); return; } // v1.71 verification: Edit current wallpaper
+        if (verb == "galinfo") { Log.Info($"Debug gallery: {DescribeGalleryPixels()}"); return; } // v1.71 verification: loaded pixel sizes
+        if (verb == "wallitems") { Log.Info($"Debug wallitems ({name}): {DescribeWallItems()}"); return; } // v1.73 verification: the strip's items in order
+        if (verb == "colinfo") { Log.Info($"Debug colinfo ({name}): {DescribeColPage()}"); return; } // v1.73 verification: My Collections
+        if (verb == "wallstyle") { Log.Info($"Debug wallstyle ({name}): {DescribeWallStyle()}"); return; } // v1.73 verification: carousel scale / opacity / veil
+        if (verb == "wantinfo") { Log.Info($"Debug wantinfo ({name}): {DescribeWantPage()}"); return; } // v1.72 verification: Want to read layout
+        if (verb == "wantpanel") { Log.Info($"Debug wantpanel ({name}): {DescribeWantPanel()}"); return; } // v1.72 verification: the title panel
+        if (verb == "ringfit") { Log.Info($"Debug ringfit ({name}): {DescribeRingFit(name.Contains("in=") ? name[(name.IndexOf("in=") + 3)..] : null)}"); return; } // v1.72 verification: the focus outline against every clip
+        if (verb == "dactions") { LogDetailsActionsFit(); return; } // v1.71 verification: the Details action row against the page
+        if (verb == "ddinfo") { Log.Info($"Debug dd: {DebugDdInfo()}"); return; } // v1.64 verification: Discover / Details title card
         if (verb == "zorder") { Log.Info($"Debug z-order: {ZOrderReport()}"); return; }
+        if (verb == "mediawatch" && int.TryParse(name, out var mws)) { DebugMediaWatch(mws); return; } // v1.62 Trailer & news layers per rendered frame
+        if (verb == "framerec") { DebugFrameRecord(name); return; } // v1.62 "path|frames": every rendered frame, small, to PNGs
+        if (verb == "addsteam") { OpenAddFromSteam(TvHeadSteam.IsVisible ? TvHeadSteam : PadNavigator.FocusOf(this) as FrameworkElement ?? TvRoot, "debug", int.TryParse(name, out var asp) ? asp : null); return; } // v1.62
+        if (verb == "artframes") { Log.Info($"Debug art frames: {string.Join("; ", _tvFrames.Select(f => $"{f.Index + 1}:{System.IO.Path.GetFileName(f.ArtPath ?? "-")} turn {f.ArtTurn} thumb {(f.Image is System.Windows.Media.Imaging.BitmapSource tb ? $"{tb.PixelWidth}x{tb.PixelHeight}" : "none")}"))}"); return; } // v1.62
+        if (verb == "panelinfo") { Log.Info($"Debug panel: {DescribePanel()}"); return; } // v1.62 the open overlay's rows, chips and focus
+        if (verb == "paneltype") { if (_panel is { } tp) { tp.Box.Text = name; tp.Box.CaretIndex = name.Length; Log.Info($"Debug panel: field set to '{name}'"); } return; } // v1.62 as if typed (each call = one change)
+        if (verb == "mediainfo") { Log.Info($"Debug media: {DescribeMedia()}"); return; } // v1.62
+        if (verb == "discoverinfo") // v1.61 the start panel / results state
+        {
+            string V(UIElement e) => e.IsVisible ? "shown" : "hidden";
+            Log.Info($"Debug discover: panel {V(TvDiscoverStripEmpty)} '{TvDiscoverStripEmptyTitle.Text}' / '{(TvDiscoverStripEmptyText.IsVisible ? TvDiscoverStripEmptyText.Text : "")}' find '{TvDiscoverFindText.Text}' mood {V(TvDiscoverByMood)} game {V(TvDiscoverLikeGame)} favs {V(TvDiscoverLikeFavs)}; " +
+                     $"posters {_dSeq.Count} focus#{_dFocus} title '{(TvDiscoverInfo.IsVisible ? TvDiscoverTitle.Text : "")}' tags '{TvDiscoverTags.Text}' reason '{(TvDiscoverReason.IsVisible ? TvDiscoverReason.Text : "")}'; status {V(TvDiscoverStatus)} '{TvDiscoverStatusText.Text}'; " +
+                     $"dim {(TvArtDim.Background is SolidColorBrush { Color.A: > 0 } ? "on" : "off")}; focus {PadNavigator.DescribeFocus(this)}");
+            return;
+        }
+        if (verb == "friendsinfo") { Log.Info($"Debug friends: {(FriendsTabOpen ? _profFriends!.DescribeAll() : "closed")}"); return; } // v1.61
+        if (verb == "sethelp") { Log.Info($"Debug settings help: '{TvSetHelpTitle.Text}' = '{TvSetHelpText.Text.Replace('\n', ' ')}'; focus {PadNavigator.DescribeFocus(this)}; check row '{_setRows.FirstOrDefault(r => r.Key == "updcheck")?.ValueText?.Text}'"); return; } // v1.61
         if (verb == "overlayinfo") { Log.Info($"Debug overlay: {(_overlay is { } o ? $"open, focus {o.DescribeFocus()}, {WindowActivation.DescribeWindow(o.Handle)}" : "closed")}; launcher {WindowActivation.DescribeWindow(MainHandle)}; foreground {WindowActivation.Describe(Core.Native.Win32.GetForegroundWindow())}; friends tab {(FriendsTabOpen ? _profFriends!.DescribeFocus() : "closed")}"); return; }
         if (verb == "play" && DebugHooks && _vm.Entries.FirstOrDefault(e => e.Title.StartsWith(name, StringComparison.OrdinalIgnoreCase)) is { } pv) { Launch(pv, "debug hook"); return; } // v1.60 verification
         if (verb == "frames") { WatchTvFrames($"idle ({name})", System.Diagnostics.Stopwatch.StartNew()); return; } // v1.30
+        if (verb == "morelike" && DebugHooks) { OpenDiscover(name, "More like this (debug)"); return; } // v1.70 verification: Discover results like one VNDB work (the game menu's More like this)
         if (verb == "dd" && DebugHooks) { _ = DebugOpenDiscoverDetails(name); return; } // v1.39 verification: Discover Details of one VNDB work
         if (verb == "steamimport" && DebugHooks && name == "menu") { Log.Info("Debug: Add › Import from Steam (the menu item's handler)"); ImportSteam_Click(this, new RoutedEventArgs()); return; } // v1.50 verification
         if (verb == "steamimport" && DebugHooks && int.TryParse(name, out int importApp)) { var ids = ImportFromSteam(importApp, this); Log.Info($"Debug: Steam import of {importApp}: {ids.Count} edition(s)"); return; } // v1.39 verification: the import dialog with the AppID ticked
@@ -265,6 +297,8 @@ public partial class MainWindow : IPadHost
         if (verb == "bgwebclick" && DebugHooks) { DebugBgWebClick(name); return; } // v1.51 verification
         if (verb == "mouseheld" && DebugHooks) { DebugMouseHeld = name == "1"; Log.Info($"Debug: left button held = {DebugMouseHeld}"); return; } // v1.52 verification (posted mouse drags)
         if (verb == "pickimage" && DebugHooks) { DebugPickImage = name.Length == 0 ? null : name; Log.Info($"Debug: next image pick = {name}"); return; } // v1.51 verification
+        if (verb == "addlocal" && DebugHooks) { Dispatcher.BeginInvoke(() => AddLocal_Click(this, new RoutedEventArgs())); return; } // v1.67 verification: Add local novel
+        if (verb == "vndblink" && DebugHooks && _vm.Entries.FirstOrDefault(e => e.Title.StartsWith(name, StringComparison.OrdinalIgnoreCase)) is { } lv) { Dispatcher.BeginInvoke(() => LinkVndb(lv)); return; } // v1.67 Link to VNDB / Change VNDB link
         if (verb == "pickexe" && DebugHooks) { Views.EditEntryWindow.DebugPickExe = name.Length == 0 ? null : name; Log.Info($"Debug: next executable pick = {name}"); return; } // v1.45 verification
         if (verb == "gdentry" && DebugHooks && GamesActive && GameVms.FirstOrDefault(v => v.Title == name) is { } gdvm) { OpenGsDetailsForEntry(gdvm, null, "debug hook"); return; } // v1.47 verification: a library game's Details
         if (verb == "rect" && ((name == "focus" && DebugHooks ? PadNavigator.FocusOf(this) as FrameworkElement : null) ?? FindName(name) as FrameworkElement ?? DebugFindTag(name) ?? DebugFindNamed(name)) is FrameworkElement rel && rel.IsVisible) // v1.52 rect:focus = the focused element // v1.50 or a Tag // v1.49 measurement: an element's bounds in the window's device pixels
@@ -331,7 +365,106 @@ public partial class MainWindow : IPadHost
         if (verb == "mediamouse" && DebugHooks) { _ = _mView?.CoreWebView2?.ExecuteScriptAsync("document.dispatchEvent(new MouseEvent('mousemove'))"); Log.Info("Debug mediamouse: a mouse move in the player page"); return; }
         if (verb == "mediawpfmove" && DebugHooks) { _mLastMouse = new Point(double.NaN, double.NaN); MediaPointerMoved(); return; } // the launcher part's own move handler
         if (verb == "mediashot" && DebugHooks) { _ = DebugMediaShotAsync(name); return; } // v1.59 verification: the trailer's own picture (WebView2 preview capture)
-        if (verb == "where") { Log.Info($"Debug where ({name}): focus {PadNavigator.DescribeFocus(this)}"); return; } // v1.45 verification: where focus is now
+        if (verb == "trim" && (FindName(name) as TextBlock ?? DebugFindNamed(name) as TextBlock ?? (name == "WallCaptionTitle" ? _wallTitle : name == "FavTitle" ? _fpTitle : null)) is TextBlock ttb) { Log.Info($"Debug trim ({name}): {Controls.TitleFit.Describe(ttb)}"); return; } // v1.61.2 verification: is a heading complete
+        if (verb == "ringsim" && DebugHooks && _wallRing is { } rsim && _wallScroll is { } ssv && name.Split(',') is [var sdx, var smv, var sms]) // v1.61.3 verification: a drag replayed through the strip's pointer code at a mouse's rate (posted mouse input never reaches a visible window), then released
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            double dx = double.Parse(sdx, inv), every = double.Parse(sms, inv); int moves = int.Parse(smv, inv);
+            double y = ssv.ActualHeight / 2, x0 = dx < 0 ? ssv.ActualWidth * 0.8 : ssv.ActualWidth * 0.2;
+            rsim.SimDown(new Point(x0, y));
+            var th = new System.Threading.Thread(() =>
+            {
+                DebugTimePeriod(true);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                for (int k = 1; k <= moves; k++)
+                {
+                    double due = k * every;
+                    while (sw.Elapsed.TotalMilliseconds < due) { if (due - sw.Elapsed.TotalMilliseconds > 1.5) System.Threading.Thread.Sleep(1); else System.Threading.Thread.SpinWait(50); } // v1.64 sleeps (1 ms timer resolution) instead of spinning a core for the whole drag
+                    // like the system's WM_MOUSEMOVE: only the newest position is ever waiting (moves are coalesced, never queued up). v1.64 posted
+                    // at Normal priority: a real move is a window message handled as it arrives; an Input-priority dispatcher item is held back
+                    // by WPF while input is pending, which the real pointer path never is
+                    System.Threading.Interlocked.Exchange(ref _simX, x0 + dx * k);
+                    if (System.Threading.Interlocked.Exchange(ref _simPending, 1) == 0)
+                        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Normal, () => { System.Threading.Interlocked.Exchange(ref _simPending, 0); rsim.SimMove(new Point(System.Threading.Interlocked.CompareExchange(ref _simX, 0, 0), y)); });
+                }
+                while (System.Threading.Volatile.Read(ref _simPending) == 1) System.Threading.Thread.Sleep(1);
+                DebugTimePeriod(false);
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => { rsim.SimUp(); Log.Info($"Debug ringsim: released at {rsim.Pos:0}"); });
+            }) { IsBackground = true };
+            th.Start();
+            Log.Info($"Debug ringsim: {moves} moves of {dx} every {every} ms from {x0:0}");
+            return;
+        }
+        if (verb == "dragsim" && DebugHooks && name.Split('|') is { Length: 5 } dsp && _dragScrollers.TryGetValue(dsp[0], out var dsc)) // v1.65 verification: a vertical / horizontal drag replayed through DragScroller at a mouse's rate (posted input never reaches a visible window): name|dy per move (negative = pointer up)|moves|ms between|moves back the other way before release
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            double ddy = double.Parse(dsp[1], inv), devery = double.Parse(dsp[3], inv); int dmoves = int.Parse(dsp[2], inv), dback = int.Parse(dsp[4], inv);
+            var dsv = dsp[0] switch { "Want to read" => TvWantScroll, "Library grid" => TvLibraryScroll, _ => (System.Windows.Controls.ScrollViewer?)null };
+            double cx = (dsv?.ActualWidth ?? 800) / 2, y0 = (dsv?.ActualHeight ?? 800) * (ddy < 0 ? 0.85 : 0.15);
+            dsc.Trace = true;
+            dsc.SimDown(new Point(cx, y0));
+            var dth = new System.Threading.Thread(() =>
+            {
+                DebugTimePeriod(true);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                for (int k = 1; k <= dmoves + dback; k++)
+                {
+                    double due = k * devery;
+                    while (sw.Elapsed.TotalMilliseconds < due) { if (due - sw.Elapsed.TotalMilliseconds > 1.5) System.Threading.Thread.Sleep(1); else System.Threading.Thread.SpinWait(50); }
+                    System.Threading.Interlocked.Exchange(ref _simX, y0 + ddy * (k <= dmoves ? k : 2 * dmoves - k)); // only the newest position waits (like WM_MOUSEMOVE)
+                    if (System.Threading.Interlocked.Exchange(ref _simPending, 1) == 0)
+                        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Normal, () => { System.Threading.Interlocked.Exchange(ref _simPending, 0); dsc.SimMove(new Point(cx, System.Threading.Interlocked.CompareExchange(ref _simX, 0, 0))); });
+                }
+                while (System.Threading.Volatile.Read(ref _simPending) == 1) System.Threading.Thread.Sleep(1);
+                DebugTimePeriod(false);
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => { dsc.SimUp(); Log.Info($"Debug dragsim: released"); });
+            }) { IsBackground = true };
+            dth.Start();
+            Log.Info($"Debug dragsim: {dmoves} moves of {ddy} every {devery} ms from y {y0:0}, then {dback} back");
+            return;
+        }
+        if (verb == "lbutton" && DebugHooks) { DebugLeftButtonState(name == "1"); return; } // v1.65 verification
+        if (verb == "dragtrace" && DebugHooks && name.Split('|') is { Length: 2 } dtp && _dragScrollers.TryGetValue(dtp[0], out var dts)) { dts.Trace = dtp[1] == "1"; Log.Info($"Debug dragtrace: {dtp[0]} {dts.Trace}"); return; } // v1.66 verification: each press's capture / focus / scroll events
+        if (verb == "cursorfake" && DebugHooks) { DebugFakeCursorMoved = name == "moved"; DebugFakeCursor = 3; Log.Info($"Debug cursorfake: the next 3 trailer cursor checks read a visible arrow{(DebugFakeCursorMoved ? " 40 px from the parked position" : " at the parked position")}"); return; } // v1.66 verification
+        if (verb == "dragrule" && DebugHooks) { Controls.DragScroller.LegacyCaptureRule = name == "1.65"; Log.Info($"Debug dragrule: {(Controls.DragScroller.LegacyCaptureRule ? "1.65 (any capture loss ends the drag)" : "1.66")}"); return; } // v1.66 verification: revert only the capture rule
+        if (verb == "animmode") { Log.Info($"Debug animmode ({name}): {DescribeAnimationMode()}"); return; } // v1.65 verification
+        if (verb == "dispwatch" && int.TryParse(name.Trim(' ', ' '), out var dwMs)) { DebugDispatcherWatch(dwMs); return; } // v1.64 verification: dispatcher operations longer than N ms for 15 s
+        if (verb == "ringtrace" && _wallRing is { } rtr) { rtr.Trace = name.Trim('\0', ' ') == "1"; Log.Info($"Debug ringtrace: {rtr.Trace}"); return; } // v1.64 verification: one gesture's first frames
+        if (verb == "ringstats") { if (_wallRing is { } rs) { if (name == "reset") rs.Stats.Reset(); else Log.Info($"Debug ringstats ({name}): {rs.Stats}; faces {_wallRealized.Count}/{_wallItems.Count}"); } return; } // v1.61.3 verification: frame pacing while the strip moves
+        if (verb == "playerjs" && DebugHooks) // v1.63 verification: events inside the trailer page, and what the page says back
+        {
+            if (_mView?.CoreWebView2 is not { } pcore) { Log.Info("Debug playerjs: no player"); return; }
+            _ = pcore.ExecuteScriptAsync(name).ContinueWith(t => Log.Info($"Debug playerjs: {(t.IsCompletedSuccessfully ? t.Result : t.Exception?.GetBaseException().Message)}"), TaskScheduler.FromCurrentSynchronizationContext());
+            return;
+        }
+        if (verb == "newsscroll" && double.TryParse(name, out var nsy) && _mNewsScroll is { } nsv) { nsv.ScrollToVerticalOffset(nsy); Log.Info($"Debug newsscroll: {nsv.VerticalOffset:0} of {nsv.ScrollableHeight:0}"); return; } // v1.63 verification
+        if (verb == "tvsettingsat" && DebugHooks && name.Split('/') is [var sec, var row]) { OpenTvSettingsAt(sec, row, TvSettingsButton, "debug hook", EnsureTvFocus); return; } // v1.63 verification: TV Settings on a section's row
+        if (verb == "newsinfo") { Log.Info($"Debug news: {DescribeNewsArticle()}"); return; } // v1.63 verification: the open article's byline and cards
+        if (verb == "cursorinfo") { Log.Info($"Debug cursor: {DescribeCursor()}"); return; } // v1.63 verification: the real (Win32) cursor
+        if (verb == "wallrow") { Log.Info($"Debug wallrow: {DescribeWallRow()}"); return; } // v1.63 verification: every poster's drawn box in the strip's view
+        if (verb == "ring") { Log.Info($"Debug ring: {(_wallRing is { } wr ? wr.Describe() : "none")}; selected #{_wallIndex + 1} focus {PadNavigator.DescribeFocus(this)}"); return; } // v1.61.2 verification
+        if (verb == "mutedwatch" && int.TryParse(name, out var mwms)) { DebugMutedWatch(mwms); return; } // v1.61.2 verification: old chrome on any frame
+        if (verb == "framedthumbs") // v1.61.2 verification: every wallpaper thumbnail on screen and the turn / crop it is drawn with
+        {
+            var ftList = new List<string>();
+            void Walk2(DependencyObject d2)
+            {
+                if (d2 is Controls.FramedImage fi && fi.IsVisible && !ReferenceEquals(fi, TvArtA) && !ReferenceEquals(fi, TvArtB) && fi.Source is System.Windows.Media.Imaging.BitmapSource bs)
+                    ftList.Add($"{fi.ActualWidth:0}x{fi.ActualHeight:0} src {bs.PixelWidth}x{bs.PixelHeight} rot {fi.Framing?.Rotate ?? 0}{(fi.Framing?.HasCrop == true ? " crop" : "")}");
+                for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(d2); i++) Walk2(System.Windows.Media.VisualTreeHelper.GetChild(d2, i));
+            }
+            Walk2(this);
+            Log.Info($"Debug framed thumbs ({name}): {ftList.Count}: {string.Join("; ", ftList)}"); return;
+        }
+        if (verb == "where") { var wf = PadNavigator.FocusOf(this) as DependencyObject; var ws = wf is null ? "" : System.Windows.Automation.AutomationProperties.GetItemStatus(wf); Log.Info($"Debug where ({name}): focus {PadNavigator.DescribeFocus(this)}{(ws is { Length: > 0 } ? $" [{ws}]" : "")}"); return; } // v1.45 verification: where focus is now
+        if (verb == "focusx") // v1.65 verification: keyboard and logical focus apart, whether each is in the tree, enabled and visible
+        {
+            static string D(IInputElement? e) => e is FrameworkElement fe
+                ? $"{fe.GetType().Name} tag={fe.Tag as string ?? "-"} name='{System.Windows.Automation.AutomationProperties.GetName(fe)}' enabled={fe.IsEnabled} visible={fe.IsVisible} inTree={PresentationSource.FromVisual(fe) is not null}"
+                : e?.GetType().Name ?? "none";
+            Log.Info($"Debug focusx ({name}): active={IsActive} kbd[{D(Keyboard.FocusedElement)}] logical[{D(FocusManager.GetFocusedElement(this))}] nav[{D(PadNavigator.FocusOf(this))}]");
+            return;
+        }
         if (verb == "demo" && DebugHooks) { _ = ClassifyDemosAsync("debug hook", force: true); return; } // v1.39 verification: check every edition again
 #if DEBUG
         if (verb == "fx") { DebugFx(name); return; } // v1.38.2 measurement only: render tier, effects off by kind
@@ -346,7 +479,7 @@ public partial class MainWindow : IPadHost
             int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(d);
             for (int i = 0; i < n; i++) Walk(System.Windows.Media.VisualTreeHelper.GetChild(d, i));
         }
-        foreach (var w in OwnedWindows.OfType<Window>().Where(w => w.IsVisible).Reverse()) Walk(w); // dialogs first (Settings, import preview)
+        foreach (var w in DebugDialogs()) Walk(w); // dialogs first (Settings, import preview); v1.67 nested ones first of all
         Walk(this);
         if (found is null) { Log.Warn($"Debug by name: '{name}' not found"); return; }
         if (verb == "click" && found is System.Windows.Controls.RadioButton rb) { rb.IsChecked = true; PadNavigator.SetFocus(rb); }
@@ -411,12 +544,21 @@ public partial class MainWindow : IPadHost
     /// <summary>v1.15: the Continue row button that has focus (game id and the button's Tag: show / play / note / status).</summary>
     private (Guid Id, string Part)? _recentFocus, _recentRefocus;
 
+    private double _simX; private int _simPending; // v1.61.3 ringsim (verification)
+
     public bool HandlePad(NavCommand cmd)
     {
+        if (WhatsNewPad(cmd)) return true; // v1.61.2 What's New is modal
+        if (WallOnlyPad(cmd)) return true; // v1.61.2
+        if (_tv && QuickActionsPad(cmd)) return true; // v1.61.3 a tap of View: Quick actions (Wallpaper view)
+        if (cmd == NavCommand.ViewTap) return true; // no command of its own elsewhere
+        if (FavPickerPad(cmd)) return true; // v1.61.2 the Favorite picker owns the controller while open Wallpaper Only: View held enters; anything while it shows only wakes
         if (cmd is NavCommand.FramePrev or NavCommand.FrameNext) { HandleStickFrame(cmd); return true; } // v1.35 left stick: screenshots (see StickBrowsesFrames)
         if (OskOpen) { HandleOskPad(cmd); return true; } // v1.25 on-screen keyboard
+        if (PanelPad(cmd)) return true; // v1.62 Add from Steam / Quick Search
         if (!TvSheetOpen && HandleMediaPad(cmd)) return true; // v1.59 trailer player / news reader
         if (!TvSheetOpen && HandleWallpaperViewerPad(cmd)) return true; // v1.55 View current wallpaper
+        if (!TvSheetOpen && HandleWallEditPad(cmd)) return true; // v1.71 Edit current wallpaper
         if (!TvSheetOpen && HandlePosterEditPad(cmd)) return true; // v1.53 poster editor
         if (!TvSheetOpen && (HandleBgPreviewPad(cmd) || HandleBgWebPad(cmd))) return true; // v1.51 background preview / web search
         if (!TvSheetOpen && HandleBgResultsPad(cmd)) return true; // v1.50 background search results

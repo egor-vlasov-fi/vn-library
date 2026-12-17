@@ -33,11 +33,15 @@ public partial class MainWindow
         if (me < 0) return false;
         var rects = cells.Select(x => new NavRect(x.R.X, x.R.Y, x.R.Width, x.R.Height)).ToList();
         int to = GridNav.Step(rects, me, up: cmd == NavCommand.Up);
-        if (to == GridNav.AboveFirst && TvWantSortButton.IsVisible)
+        // v1.72 the toolbar (Add from phone; Muted's search row; Sort in the older themes) sits between the first row and the tabs:
+        // its control nearest above the cover (v1.36: Sort)
+        var bar = PadNavigator.Collect(TvWantToolbar, null).Where(x => x.IsVisible && x.IsEnabled).ToList();
+        if (to == GridNav.AboveFirst && bar.Count > 0)
         {
-            // v1.36 the Sort button sits between the first row and the tabs
-            Log.Info("TV Want to read: Up from the first row → Sort");
-            PadNavigator.SetFocus(TvWantSortButton); OnTvFocus(TvWantSortButton);
+            double cx = f.TransformToAncestor(this).Transform(new Point(f.ActualWidth / 2, 0)).X;
+            var near = bar.OrderBy(x => Math.Abs(x.TransformToAncestor(this).Transform(new Point(x.ActualWidth / 2, 0)).X - cx)).First();
+            Log.Info($"TV Want to read: Up from the first row → toolbar {System.Windows.Automation.AutomationProperties.GetName(near)}");
+            PadNavigator.SetFocus(near); OnTvFocus(near);
             TvWantScroll.ScrollToVerticalOffset(0);
             return true;
         }
@@ -147,7 +151,7 @@ public partial class MainWindow
             TvArtGradient.Background = brush;
             // A strong dim (stronger again for a light cover) keeps posters, titles and reasons readable.
             byte a = t.Result.Lum > 0.45 ? (byte)0xE0 : (byte)0xC8;
-            TvArtDim.Background = new SolidColorBrush(Color.FromArgb(a, 0x15, 0x0F, 0x11));
+            TvArtDim.Background = MutedOn ? new SolidColorBrush(Dusk(Color.FromArgb(a, 0x0D, 0x12, 0x20))) : new SolidColorBrush(Color.FromArgb(a, 0x15, 0x0F, 0x11)); // v1.61 Muted: slate
             Log.Info($"TV Discover backdrop: '{title}' ({id}) → its own cover, blurred (brightness {t.Result.Lum:0.00}, dim {a * 100 / 255}%)");
         }, TaskScheduler.FromCurrentSynchronizationContext());
         return true;

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -34,6 +34,12 @@ public partial class EditEntryWindow : Window
     private VndbLinkResult? _pendingVndb;
     private bool _unlinkVndb;
     private CancellationTokenSource? _vndbCts;
+    /// <summary>v1.67 the title guessed from the executable (the install folder's name first); the VNDB search starts from it unless the
+    /// title was typed by hand.</summary>
+    private string? _guessedTitle;
+    /// <summary>v1.67 the background VNDB suggestion for a new local edition (shown under the link status; never applied by itself).</summary>
+    private string _vndbSuggest = "";
+    private CancellationTokenSource? _suggestCts;
 
     public LibraryEntry? Result { get; private set; }
     public bool Deleted { get; private set; }
@@ -137,7 +143,7 @@ public partial class EditEntryWindow : Window
             GameYearBox.Text = year?.ToString() ?? "";
             DescriptionBox.Text = entry.Description;
         }
-        Closed += (_, _) => _vndbCts?.Cancel();
+        Closed += (_, _) => { _vndbCts?.Cancel(); _suggestCts?.Cancel(); };
 
         Loaded += (_, _) =>
         {
@@ -393,8 +399,9 @@ public partial class EditEntryWindow : Window
         if (_game) return; // v1.45
         var e = CurrentVndbView();
         bool linked = e.VndbId is not null;
+        FindVndbText.Text = linked ? "Change VNDB link…" : "Link to VNDB…"; // v1.67 was Find on VNDB…
         VndbStatus.Text = !linked
-            ? "Not linked. Find this edition on VNDB to fill in its description, original title, cover, release date and languages."
+            ? "Not linked. Link it to VNDB to fill in its description, original title, cover, release date and languages." + (_vndbSuggest.Length > 0 ? "\n" + _vndbSuggest : "")
             : $"Linked to {e.VndbId}{(e.VndbReleaseId is null ? " (work only, no release)" : $" · release {e.VndbReleaseId}")}" +
               (e.Vndb is { } d ? $"\n{d.Title}{(d.OriginalTitle is null ? "" : $" · {d.OriginalTitle}")}{(d.Released is null ? "" : $" · {d.Released}")}" +
                                  $"\n{(d.FetchedUtc == default ? "" : $"Cached {d.FetchedUtc.ToLocalTime():g}")}{(_pendingVndb is null ? "" : " · saved when you press Save")}" : "");
@@ -415,8 +422,12 @@ public partial class EditEntryWindow : Window
 
     private void FindVndb_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new VndbWindow(CurrentVndbView()) { Owner = this };
-        if (dlg.ShowDialog() != true || dlg.Result is not { } r) return;
+        var view = CurrentVndbView();
+        var (q, src) = view.VndbId is null && !_game ? VndbQuery() : (null, null);
+        var dlg = new VndbWindow(view, q, src) { Owner = this };
+        bool ok = dlg.ShowDialog() == true;
+        if (ok && dlg.UnlinkRequested) { UnlinkVndb_Click(this, new RoutedEventArgs()); return; } // v1.67 Unlink from the picker
+        if (!ok || dlg.Result is not { } r) return;
         var oldVndbDesc = CurrentVndbView().Vndb?.Description ?? "";
         ApplyVndb(r, oldVndbDesc);
     }
@@ -496,25 +507,75 @@ public partial class EditEntryWindow : Window
             Core.Log.Info($"Debug: executable picker → {dbgExe ?? "(none: cancelled, no real dialog in a test window)"}");
             if (dbgExe is null or "cancel") return;
             ExeBox.Text = dbgExe;
-            if (string.IsNullOrWhiteSpace(TitleBox.Text)) TitleBox.Text = GuessTitle(dbgExe);
+            ExeChosen(dbgExe);
             return;
         }
         var dlg = new OpenFileDialog { Title = "Choose the game's executable", Filter = "Programs (*.exe)|*.exe|All files|*.*", CheckFileExists = true };
         if (File.Exists(ExeBox.Text)) dlg.InitialDirectory = Path.GetDirectoryName(ExeBox.Text);
         if (dlg.ShowDialog(this) != true) return;
         ExeBox.Text = dlg.FileName;
-        if (string.IsNullOrWhiteSpace(TitleBox.Text)) TitleBox.Text = GuessTitle(dlg.FileName);
+        ExeChosen(dlg.FileName);
+    }
+
+    /// <summary>v1.67 an executable was chosen: the title (empty, or still the earlier guess) becomes the new guess, and a new
+    /// unlinked visual novel gets a VNDB suggestion in the background (shown only; Link to VNDB confirms it).</summary>
+    private void ExeChosen(string exe)
+    {
+        if (string.IsNullOrWhiteSpace(TitleBox.Text) || TitleBox.Text.Trim() == _guessedTitle)
+        {
+            _guessedTitle = GuessTitle(exe);
+            TitleBox.Text = _guessedTitle;
+            Core.Log.Info($"Add local: title guessed from '{exe}': '{_guessedTitle}' (install folder: {LocalTitleGuess.FolderQuery(exe) ?? "none"})");
+        }
+        if (!_game && _isNew && CurrentVndbView().VndbId is null) _ = SuggestVndbAsync();
+    }
+
+    /// <summary>v1.67 the text the VNDB search starts from: a title typed by hand wins; else the install folder's name; else the title.</summary>
+    private (string? Query, string? Source) VndbQuery()
+    {
+        string title = TitleBox.Text.Trim();
+        string? folder = LocalTitleGuess.FolderQuery(ExeBox.Text);
+        bool typed = title.Length > 0 && title != _guessedTitle && !(_isNew && title == _entry.Title && LocalTitleGuess.IsGeneric(title));
+        if (typed && !LocalTitleGuess.IsGeneric(title)) return (title, null);
+        if (folder is not null) return (folder, "the install folder's name");
+        return (title.Length > 0 ? title : null, null);
+    }
+
+    private async Task SuggestVndbAsync()
+    {
+        _suggestCts?.Cancel();
+        var cts = _suggestCts = new CancellationTokenSource();
+        var (q, src) = VndbQuery();
+        if (string.IsNullOrWhiteSpace(q)) { _vndbSuggest = ""; UpdateVndbUi(); return; }
+        _vndbSuggest = $"Searching VNDB for “{q}”{(src is null ? "" : $" ({src})")}…";
+        UpdateVndbUi();
+        try
+        {
+            var found = await App.Services.Vndb.SearchVnsAsync(q, cts.Token);
+            if (cts.IsCancellationRequested) return;
+            _vndbSuggest = found.Count == 0
+                ? $"VNDB has nothing for “{q}”. Add it as it is (it launches without VNDB), or use Link to VNDB to search another title, an id (v88) or a VNDB link."
+                : $"VNDB results for “{q}”{(src is null ? "" : $" ({src})")}: " + string.Join("; ", found.Take(3).Select(v => $"{v.Title} ({v.Id}{(v.Released is { Length: >= 4 } r && r != "tba" ? ", " + r[..4] : "")})")) +
+                  (found.Count > 3 ? $"; +{found.Count - 3} more" : "") + ". Press Link to VNDB to compare them and confirm one.";
+            Core.Log.Info($"Add local: VNDB suggestion for '{q}': {found.Count} result(s){(found.Count > 0 ? $", first {found[0].Id} '{found[0].Title}'" : "")}");
+        }
+        catch (Exception ex) when (ex is VndbException or System.Net.Http.HttpRequestException or OperationCanceledException)
+        {
+            if (cts.IsCancellationRequested) return;
+            _vndbSuggest = $"VNDB couldn't be searched now ({ex.GetBaseException().Message}). You can add the game anyway and link it later from its menu (Link to VNDB).";
+            Core.Log.Info($"Add local: VNDB suggestion for '{q}' failed ({ex.GetBaseException().Message}); the game can still be added");
+        }
+        UpdateVndbUi();
     }
 
     private static string GuessTitle(string exe)
     {
-        try
-        {
-            var vi = FileVersionInfo.GetVersionInfo(exe);
-            foreach (var s in new[] { vi.ProductName, vi.FileDescription })
-                if (!string.IsNullOrWhiteSpace(s) && s.Trim().Length > 1) return s.Trim();
-        }
-        catch { }
+        // v1.67 the install folder's name first (D:\VN\Tsui no Sora\bin\game.exe → Tsui no Sora), then a product name that isn't an
+        // engine's, then a non-generic executable name (LocalTitleGuess); the old order took the product name first and, for
+        // game.exe, only the folder right above it ("bin").
+        string? product = null, desc = null;
+        try { var vi = FileVersionInfo.GetVersionInfo(exe); product = vi.ProductName; desc = vi.FileDescription; } catch { }
+        if (LocalTitleGuess.Guess(exe, product, desc) is { } g) return g;
         // The exe name is usually the game's name ("Katawa Shoujo.exe"); fall back to the folder for generic names.
         var name = Path.GetFileNameWithoutExtension(exe);
         string[] generic = ["game", "launcher", "start", "play", "run", "main", "setup", "bgi", "nw", "siglusengine", "realLive", "reallive", "artemis", "kirikiri", "krkr", "data"];

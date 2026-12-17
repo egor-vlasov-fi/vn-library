@@ -197,6 +197,12 @@ public static class ReadingStatusText
         _ => "No status",
     };
 
+    /// <summary>
+    /// v1.65 the name a shelf shows: Game Shelf says Playing for the in-progress status and Plan to play for the planned one (the stored
+    /// values are the same on both shelves, so nothing saved changes); VN Library keeps Reading and Plan to read.
+    /// </summary>
+    public static string Name(ReadingStatus? s, bool games) => games && s == ReadingStatus.Reading ? "Playing" : games && s == ReadingStatus.PlanToRead ? "Plan to play" : Name(s);
+
     /// <summary>Position in <see cref="All"/>; "no status" last.</summary>
     public static int Order(ReadingStatus? s) => s is { } v ? ((IList<ReadingStatus>)All).IndexOf(v) : 99;
 }

@@ -21,7 +21,11 @@ public partial class MainWindow
         var row = new List<FrameworkElement>();
         if (TvShelfSwitch.IsVisible) row.Add(TvShelfSwitch); // v1.45
         foreach (var t in TvTabOrder) { var b = TvTabButton(t); if (b.IsVisible && b.IsEnabled) row.Add(b); }
-        foreach (var b in new FrameworkElement[] { TvProfileButton, TvSettingsButton, TvWindowButton, TvDesktopButton }) // v1.43 avatar first
+        // v1.43 avatar first; v1.61.1 Muted Wallpaper: Search, Filters. v1.63 every header button in the order it is drawn: 1.62's list left out
+        // Add from Steam (drawn between Search and Filters, so Left / Right jumped over it), Pick / Pick from my library, New collection,
+        // Quick actions and Sync from phone
+        foreach (var b in new FrameworkElement[] { TvHeadSearch, TvHeadSteam, TvHeadPick, TvHeadPickLib, TvHeadNew, TvHeadFilters, TvHeadQuick, TvPhoneSyncButton,
+                                                    TvProfileButton, TvSettingsButton, TvWindowButton, TvDesktopButton })
             if (b.IsVisible && b.IsEnabled) row.Add(b);
         return row;
     }

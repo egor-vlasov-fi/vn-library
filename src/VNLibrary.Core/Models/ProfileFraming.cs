@@ -73,7 +73,7 @@ public static class ProfileFraming
         var n = Settle(f, iw, ih, fw, fh);
         if (!double.IsFinite(factor) || factor <= 0) return n;
         if (n.Fit == ArtFit.Fit) return factor > 1 ? Settle(n with { Fit = ArtFit.Fill, Zoom = 1 }, iw, ih, fw, fh) : n;
-        return Settle(n with { Zoom = Math.Clamp(n.Zoom * factor, 1, ArtFraming.MaxZoom) }, iw, ih, fw, fh);
+        return Settle(n with { Zoom = Math.Clamp(n.Zoom * factor, n.Fit == ArtFit.Extend ? ArtFraming.MinExtendZoom : 1, ArtFraming.MaxZoom) }, iw, ih, fw, fh); // v1.71 Soft extend may zoom out
     }
 
     /// <summary>Fill ⇄ Fit; Fill comes back at 1×, centred on what was shown.</summary>

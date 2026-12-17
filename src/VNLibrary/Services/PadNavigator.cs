@@ -320,7 +320,12 @@ public sealed class PadNavigator
             {
                 var snap = stick
                     ? rest with { LeftX = dir == NavCommand.Left ? -1 : dir == NavCommand.Right ? 1 : 0, LeftY = dir == NavCommand.Up ? -1 : dir == NavCommand.Down ? 1 : 0 }
-                    : rest with { Buttons = GamepadSnapshot.Bit(dir switch { NavCommand.Left => VNLibrary.Core.Models.PadButton.DpadLeft, NavCommand.Right => VNLibrary.Core.Models.PadButton.DpadRight, NavCommand.Up => VNLibrary.Core.Models.PadButton.DpadUp, _ => VNLibrary.Core.Models.PadButton.DpadDown }) };
+                    : rest with { Buttons = GamepadSnapshot.Bit(dir switch { NavCommand.Left => VNLibrary.Core.Models.PadButton.DpadLeft, NavCommand.Right => VNLibrary.Core.Models.PadButton.DpadRight, NavCommand.Up => VNLibrary.Core.Models.PadButton.DpadUp,
+                        // v1.62 held face buttons too (held B must close one layer only)
+                        NavCommand.Back => VNLibrary.Core.Models.PadButton.East, NavCommand.Accept => VNLibrary.Core.Models.PadButton.South,
+                        NavCommand.Menu => VNLibrary.Core.Models.PadButton.West, NavCommand.Window => VNLibrary.Core.Models.PadButton.Start, NavCommand.PrevTab => VNLibrary.Core.Models.PadButton.LeftShoulder,
+                        NavCommand.NextTab => VNLibrary.Core.Models.PadButton.RightShoulder, NavCommand.Details => VNLibrary.Core.Models.PadButton.North,
+                        _ => VNLibrary.Core.Models.PadButton.DpadDown }) };
                 var until = clock.Elapsed.TotalMilliseconds + ms;
                 while (clock.Elapsed.TotalMilliseconds < until) { Feed(snap); Thread.Sleep(4); }
             }
@@ -990,6 +995,10 @@ public sealed class PadNavigator
     /// use white outlines). v1.20: combo box items get an inset ring that stays inside their list (a dialog explains what
     /// left / right do on a focused slider in its own footer).
     /// </summary>
+    /// <summary>v1.69 the focus ring's colour and width (white 3 px unless a TV theme sets its own; muted TEST: warm white, 4 px).</summary>
+    public static Color RingColor { get; set; } = Colors.White;
+    public static double RingWidth { get; set; } = 3;
+
     private sealed class FocusHalo : Adorner
     {
         // v1.22: ONE outline: a white 3 px ring with only a faint soft shadow under it for light surfaces. Before, an accent glow, a
@@ -1001,7 +1010,7 @@ public sealed class PadNavigator
         public FocusHalo(UIElement adorned, Color accent) : base(adorned)
         {
             IsHitTestVisible = false;
-            _core = new Pen(new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)), 3); _core.Freeze();
+            _core = new Pen(new SolidColorBrush(RingColor), RingWidth); _core.Freeze(); // v1.69 a theme may tint and thicken the ring (muted TEST)
             _shade = new Pen(new SolidColorBrush(Color.FromArgb(0x38, 0x00, 0x00, 0x00)), 6); _shade.Freeze();
             _inflate = adorned is ComboBoxItem ? -2.5 : 4;
             double own = adorned is Controls.TiltPoster p ? p.CornerRadius : adorned is ComboBoxItem ? 4 : CornerOf(adorned) ?? 8;

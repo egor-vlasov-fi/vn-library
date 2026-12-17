@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -10,7 +10,9 @@ using VNLibrary.Services;
 namespace VNLibrary.Controls;
 
 /// <summary>What a focused title can show behind a list: a wide picture (file or decoded), else its cover (file or decoded).</summary>
-public sealed record FocusArt(string? WidePath, string? CoverPath, ImageSource? WideImage = null, ImageSource? CoverImage = null);
+/// <remarks>v1.69 <paramref name="WideFraming"/>: the user's saved framing of that wallpaper (crop, zoom, Fill / Fit), so a Series backdrop shows
+/// the same part of the picture as the Library and Details do.</remarks>
+public sealed record FocusArt(string? WidePath, string? CoverPath, ImageSource? WideImage = null, ImageSource? CoverImage = null, VNLibrary.Core.Models.ArtFraming? WideFraming = null);
 
 /// <summary>
 /// v1.50 a full-screen background that follows the focused card of a list (Game Shelf Series, VN Library Series): the title's own
@@ -30,7 +32,12 @@ public sealed class FocusBackdrop : Grid
     private readonly Image _soft = new() { Stretch = Stretch.UniformToFill, Opacity = 0, IsHitTestVisible = false };
     private readonly Image _a = new() { Stretch = Stretch.UniformToFill, Opacity = 0, IsHitTestVisible = false };
     private readonly Image _b = new() { Stretch = Stretch.UniformToFill, Opacity = 0, IsHitTestVisible = false };
-    private bool _frontA;
+    // v1.69 a wallpaper with saved framing is drawn by FramedImage (the same layout the Library scene uses), crossfading in its own pair
+    private readonly FramedImage _fa = new() { Opacity = 0, IsHitTestVisible = false, MaxUpscale = 0 };
+    private readonly FramedImage _fb = new() { Opacity = 0, IsHitTestVisible = false, MaxUpscale = 0 };
+    private bool _frontA, _frontFa;
+    /// <summary>v1.69 the framing the shown wallpaper was drawn with (verification).</summary>
+    public VNLibrary.Core.Models.ArtFraming? ShownFraming { get; private set; }
     private readonly DispatcherTimer _settle;
     private Func<FocusArt?>? _pending;
     private string? _pendingKey, _shownKey;
@@ -51,7 +58,7 @@ public sealed class FocusBackdrop : Grid
         RenderOptions.SetBitmapScalingMode(_soft, BitmapScalingMode.Linear);
         RenderOptions.SetBitmapScalingMode(_a, BitmapScalingMode.HighQuality);
         RenderOptions.SetBitmapScalingMode(_b, BitmapScalingMode.HighQuality);
-        Children.Add(_grad); Children.Add(_soft); Children.Add(_a); Children.Add(_b);
+        Children.Add(_grad); Children.Add(_soft); Children.Add(_a); Children.Add(_b); Children.Add(_fa); Children.Add(_fb);
         _settle = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(140) };
         _settle.Tick += (_, _) => { _settle.Stop(); Run(); };
     }
@@ -70,7 +77,7 @@ public sealed class FocusBackdrop : Grid
     public void Clear()
     {
         _settle.Stop(); _pending = null; _pendingKey = null; _shownKey = null; ++_ver;
-        Show(null, null, null, "cleared");
+        Show(null, null, null, "cleared", null);
     }
 
     private void Run()
@@ -82,7 +89,7 @@ public sealed class FocusBackdrop : Grid
         Task.Run(() =>
         {
             var art = resolve();
-            if (art is null || v != _ver) return (Wide: (BitmapSource?)null, Soft: (BitmapSource?)null, Colors: (Color[]?)null, What: "no artwork");
+            if (art is null || v != _ver) return (Wide: (BitmapSource?)null, Soft: (BitmapSource?)null, Colors: (Color[]?)null, What: "no artwork", Framing: (VNLibrary.Core.Models.ArtFraming?)null);
             BitmapSource? wide = art.WideImage as BitmapSource;
             if (wide is null && art.WidePath is { } wp)
             {
@@ -90,30 +97,46 @@ public sealed class FocusBackdrop : Grid
                 wide = Cached($"{wp}|{Math.Min(dw, native)}", () => Art.LoadUpTo(wp, dw));
             }
             // very wide art (a 3:1 banner) is shown whole across the top over its own blurred copy, never zoomed to fill the height
-            if (wide is not null) return (Wide: wide, Soft: (double)wide.PixelWidth / wide.PixelHeight > 2.0 ? Art.SoftenImage(wide, 96, 6) : null, Colors: Edge(wide), What: $"wide {wide.PixelWidth}x{wide.PixelHeight}");
+            if (wide is not null) return (Wide: wide, Soft: (double)wide.PixelWidth / wide.PixelHeight > 2.0 ? Art.SoftenImage(wide, 96, 6) : null, Colors: Edge(wide),
+                What: $"wide {wide.PixelWidth}x{wide.PixelHeight}{(art.WideFraming is { } wf && !wf.IsDefault ? $", saved framing {wf.Fit} zoom {wf.Zoom:0.##} at {wf.FocusX:0.##},{wf.FocusY:0.##} [{wf.Describe()}]" : "")}", Framing: art.WideFraming);
             BitmapSource? soft = art.CoverPath is { } cp ? Cached($"{cp}|soft", () => Art.LoadSoft(cp, 96, 6)) : null;
             soft ??= Art.SoftenImage(art.CoverImage, 96, 6);
-            return soft is null ? (Wide: (BitmapSource?)null, Soft: (BitmapSource?)null, Colors: (Color[]?)null, What: "no artwork")
-                : (Wide: (BitmapSource?)null, Soft: soft, Colors: Edge(soft), What: "blurred cover");
+            return soft is null ? (Wide: (BitmapSource?)null, Soft: (BitmapSource?)null, Colors: (Color[]?)null, What: "no artwork", Framing: (VNLibrary.Core.Models.ArtFraming?)null)
+                : (Wide: (BitmapSource?)null, Soft: soft, Colors: Edge(soft), What: "blurred cover", Framing: (VNLibrary.Core.Models.ArtFraming?)null);
         }).ContinueWith(t =>
         {
             if (v != _ver || !t.IsCompletedSuccessfully) return; // focus moved on: a newer request owns the backdrop
             _shownKey = key;
-            Show(t.Result.Wide, t.Result.Soft, t.Result.Colors, t.Result.What);
+            Show(t.Result.Wide, t.Result.Soft, t.Result.Colors, t.Result.What, t.Result.Framing);
             Log.Info($"Focus backdrop ({Name2}): '{key}' → {t.Result.What}");
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
-    private void Show(BitmapSource? wide, BitmapSource? soft, Color[]? colors, string what)
+    private void Show(BitmapSource? wide, BitmapSource? soft, Color[]? colors, string what, VNLibrary.Core.Models.ArtFraming? framing)
     {
         Color l = colors?[0] ?? Neutral, r = colors?[1] ?? Neutral;
         _grad.Background = new LinearGradientBrush(new GradientStopCollection { new(Dark(l), 0), new(Dark(Mix(l, r)), 0.55), new(Dark(r), 1) }, 0);
         _soft.Source = soft;
         Fade(_soft, soft is null ? 0 : 0.7);
         var front = _frontA ? _a : _b; var back = _frontA ? _b : _a;
-        if (wide is null) { Fade(front, 0); Fade(back, 0); return; }
-        back.Source = wide;
+        var ffront = _frontFa ? _fa : _fb; var fback = _frontFa ? _fb : _fa;
+        ShownFraming = null;
+        if (wide is null) { Fade(front, 0); Fade(back, 0); Fade(ffront, 0); Fade(fback, 0); return; }
         bool band = (double)wide.PixelWidth / wide.PixelHeight > 2.0;
+        if (framing is { } fr && !fr.IsDefault && !band)
+        {
+            // v1.69 the user's framing: Fill crops around their chosen point and zoom; Fit / Extend show the whole picture (soft edges)
+            fback.ForceFit = fr.Fit is VNLibrary.Core.Models.ArtFit.Fit or VNLibrary.Core.Models.ArtFit.Extend ? null : VNLibrary.Core.Models.ArtFit.Fill;
+            fback.SoftEdges = true;
+            fback.Source = wide;
+            fback.Framing = fr;
+            ShownFraming = fr;
+            Fade(fback, WideOpacity); Fade(ffront, 0); Fade(front, 0); Fade(back, 0);
+            _frontFa = !_frontFa;
+            return;
+        }
+        Fade(ffront, 0); Fade(fback, 0);
+        back.Source = wide;
         back.Stretch = band ? Stretch.Uniform : Stretch.UniformToFill;
         back.VerticalAlignment = band ? VerticalAlignment.Top : VerticalAlignment.Center;
         back.OpacityMask = band ? BandMask : null;

@@ -39,6 +39,7 @@ public sealed class CarouselCaption : Border
             TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.WordEllipsis, MaxHeight = 100, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
         };
         _title.SetResourceReference(TextBlock.FontFamilyProperty, "SerifDisplayFont");
+        TitleFit.SetMinFontSize(_title, 32); // v1.61.2 complete names before an ellipsis
         _title.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
         _edition = new TextBlock { FontSize = 20, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 2) };
         _edition.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");

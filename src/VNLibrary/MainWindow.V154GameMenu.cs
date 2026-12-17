@@ -70,7 +70,7 @@ public partial class MainWindow
 
     private static readonly Dictionary<string, GmSec> GmKeySection = new()
     {
-        ["artwork"] = GmSec.Artwork, ["findbg"] = GmSec.Artwork, ["autobg"] = GmSec.Artwork, ["findposter"] = GmSec.Artwork, ["editposter"] = GmSec.Artwork,
+        ["artwork"] = GmSec.Artwork, ["findbg"] = GmSec.Artwork, ["autobg"] = GmSec.Artwork, ["findposter"] = GmSec.Artwork, ["editposter"] = GmSec.Artwork, ["editwp"] = GmSec.Artwork,
         ["myart"] = GmSec.Artwork, ["savecur"] = GmSec.Artwork, ["more"] = GmSec.Artwork, ["refreshart"] = GmSec.Artwork,
         ["rotation"] = GmSec.Rotation, ["changeset"] = GmSec.Rotation, ["addwp"] = GmSec.Rotation, ["effect"] = GmSec.Rotation, ["timer"] = GmSec.Rotation,
         ["open"] = GmSec.Rotation, ["order"] = GmSec.Rotation, ["editset"] = GmSec.Rotation, ["unassign"] = GmSec.Rotation, ["newset"] = GmSec.Rotation,
@@ -271,6 +271,8 @@ public partial class MainWindow
 
         _gmHints = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 18, 0, 0) };
         var foot = new Border { BorderThickness = new Thickness(0, 1.5, 0, 0), BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), Margin = new Thickness(0, 18, 0, 0), Child = _gmHints };
+        foot.Name = "GmFoot"; AutomationProperties.SetName(foot, "Game menu hints"); // v1.61.3 verification
+        foot.Visibility = ControlGuide ? Visibility.Visible : Visibility.Collapsed; // v1.61.3 hidden from the first frame with Controller hints off
 
         var layout = new Grid();
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -381,6 +383,9 @@ public partial class MainWindow
     {
         if (_gmHints is null) return;
         _gmHints.Children.Clear();
+        // v1.61.3 the footer follows Controller hints (TV Settings › TV Mode): off = no A / B / LB / RB row (the bindings work the same)
+        if (_gmHints.Parent is Border gmFoot) Vis(gmFoot, ControlGuide);
+        if (!ControlGuide) return;
         bool pad = _tvPadPrompts;
         bool inBody = PadNavigator.FocusOf(this) is FrameworkElement f && _gmBody!.IsAncestorOf(f);
         bool value = inBody && PadNavigator.FocusOf(this) is Button vb && _gmValues.ContainsKey(vb);
@@ -588,6 +593,7 @@ public partial class MainWindow
         GmAction("findposter", "Find a poster", "", () => GmGo("findposter", () => OpenPosterFind(vm, ctx.Anchor, GmBack("findposter"))),
             "This edition's covers, fan art, a file", opens: true);
         GmAction("viewwp", "View current wallpaper", MenuGlyphs.Picture, () => GmGo("viewwp", () => OpenWallpaperViewer(vm)), "Full screen, rotation paused · Y hides the interface", opens: true); // v1.55
+        GmAction("editwp", "Edit current wallpaper", "", () => GmGo("editwp", () => OpenWallpaperEditor(vm, GmBack("editwp"))), "Move and zoom it as the Library shows it", opens: true); // v1.71
         GmAction("findbg", "Find a background", "", () => GmGo("findbg", () => OpenBgFind(vm, ctx.Anchor, GmBack("findbg"))), "Large wallpapers", opens: true);
         int mc = MyArtCount(vm);
         GmAction("myart", "My Artwork", "", () => GmGo("myart", () => OpenMyArtwork(vm, ctx.Anchor, GmBack("myart"))), mc > 0 ? $"{mc} kept" : "Pictures you keep for this title", opens: true);
@@ -726,8 +732,7 @@ public partial class MainWindow
             var entry = e; int index = ++i;
             var path = Rot.Resolve(e);
             bool ok = path is not null && File.Exists(path);
-            var img = new Image { Stretch = Stretch.UniformToFill };
-            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            var img = WallThumbImage(e.Framing); // v1.61.2 drawn with the entry's saved turn, crop and framing (as the wallpaper)
             var grid = new Grid { Width = tw, Height = th, Children = { img } };
             if (!ok) grid.Children.Add(new TextBlock { Text = "Missing", Foreground = Brushes.White, FontSize = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             bool now = cur?.Id == e.Id;
@@ -747,6 +752,12 @@ public partial class MainWindow
             if (ok) _ = GmLoadThumb(img, path!, (int)(tw * 1.6));
         }
         _gmBody!.Children.Add(wrap);
+    }
+
+    private static async Task GmLoadThumb(Controls.FramedImage img, string path, int width)
+    {
+        var bmp = await Task.Run(() => Art.LoadUpTo(path, Math.Max(200, width)));
+        if (bmp is not null) img.Source = bmp;
     }
 
     private static async Task GmLoadThumb(Image img, string path, int width)
@@ -776,12 +787,13 @@ public partial class MainWindow
     private void GmOrganization(EntryViewModel vm)
     {
         var ctx = _gmCtx!;
-        GmHeading("Organization", GamesActive ? "Play Next, favorites, collections and tags" : "Status, Play Next, favorites, collections and tags");
-        if (!GamesActive)
+        GmHeading("Organization", "Status, Play Next, favorites, collections and tags");
         {
+            // v1.69 Game Shelf too: the same manual status (saved with the game in games.json) under game labels (Playing, Plan to play)
+            bool games = GamesActive;
             var all = new List<ReadingStatus?> { null };
             all.AddRange(ReadingStatusText.All.Cast<ReadingStatus?>());
-            GmValue("status", "Reading status", vm.Status is null ? "Not set" : ReadingStatusText.Name(vm.Status), d =>
+            GmValue("status", games ? "Game status" : "Reading status", vm.Status is null ? "Not set" : ReadingStatusText.Name(vm.Status, games), d =>
             {
                 int at = Math.Max(0, all.IndexOf(vm.Status));
                 SetReadingStatus(vm, all[((at + d) % all.Count + all.Count) % all.Count]);
@@ -883,7 +895,8 @@ public partial class MainWindow
             GmAction("demo", demo.Label, "", () => { ToggleDemo(vm, "TV menu"); GmRefresh("demo"); }, demo.Note);
             bool linked = !string.IsNullOrWhiteSpace(vm.Model.VndbId);
             GmAction("morelike", "More like this on VNDB", "", () => { HideGameMenu("morelike"); _gmCtx = null; OpenDiscover(vm.Model.VndbId, "More like this (TV)"); }, linked ? null : "Link to VNDB first", enabled: linked);
-            GmAction("vndb", "Find on VNDB", "", () => GmGo("vndb", () => LinkVndb(vm)));
+            var vback = GmBack("vndb");
+            GmAction("vndb", VndbMenuText(vm).Label, "", () => GmGo("vndb", () => LinkVndb(vm, () => ReturnToTvMenu(vback, VndbMenuText(vm).Label))), VndbMenuText(vm).Note, opens: true); // v1.67 was Find on VNDB
         }
         else
         {
@@ -900,6 +913,24 @@ public partial class MainWindow
         }
         GmAction("shots", "Open screenshot folder", "", () => OpenShotsFolder(vm));
         if (!GamesActive) GmAction("tech", "Technical details", "", () => GmGo("tech", () => { ShowDetails(vm); _tvOverlayReturn = GmBack("tech"); }), opens: true);
+        if (SteamViewGame(vm.Id) is null)
+        {
+            // v1.64 a game added to the wrong shelf moves with everything it has (same record: artwork, play time, settings, AppID)
+            var other = GamesActive ? Shelf.Vn : Shelf.Games;
+            GmAction("moveshelf", $"Move to {ShelfNames.Name(other)}", "", () =>
+            {
+                HideGameMenu("moveshelf"); _gmCtx = null;
+                if (MoveBlocked(vm, other) is null)
+                {
+                    if (GsDetailsOpen) CloseGsDetails("moved to the other shelf", refocus: false);
+                    if (TvDetailsOpen) CloseTvDetails("moved to the other shelf", refocus: false, animate: false);
+                }
+                MoveEntryToShelf(vm, other, "game menu");
+                if (PadNavigator.FocusOf(this) is not FrameworkElement { IsVisible: true }) EnsureTvFocus();
+            }, "Artwork, play time and settings go with it");
+        }
+        if (!GamesActive) // v1.70 VN Library's own removal (Game Shelf has Remove from Game Shelf below)
+            GmAction("vnremove", "Remove from Library", "", () => GmGo("vnremove", () => ConfirmRemoveFromLibrary(vm, ctx.Anchor, "game menu")), "Game files, Steam and saves stay", opens: true);
         if (GamesActive && SteamViewGame(vm.Id) is null)
             GmAction("gsremove", "Remove from Game Shelf", "", () => GmGo("gsremove", () => ConfirmRemoveFromGameShelf(vm, ctx.Anchor, "game menu")), "Files and saves stay", opens: true);
     }

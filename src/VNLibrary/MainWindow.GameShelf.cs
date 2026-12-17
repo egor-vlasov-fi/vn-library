@@ -71,6 +71,7 @@ public partial class MainWindow
         InitSteamView(); // v1.48 Steam games: Off / Installed / All owned
         InitGamePhone(); // v1.45 Want to play from the phone
         UpdateShelfChrome();
+        QueueAutoLinkExisting(); // v1.64 Steam editions without a VNDB link (Series, Details)
     }
 
     private static TvTab TabFromSetting(string? v) => v switch
@@ -142,6 +143,9 @@ public partial class MainWindow
         // decided before anything is swapped: the pages refreshed below would otherwise remember this shelf's tab as the other's
         var tab = next.Known ? next.Tab : TabFromSetting(to == Shelf.Games ? S.Settings.GameTvLastPage : S.Settings.TvLastPage);
         _shelfSwitching = true;
+        // v1.61.3 the view of the page shown now (before the swap: PageView reads the current shelf's key)
+        string? srcPage = _tv ? WallPageName() : null;
+        string? srcView = srcPage is null ? null : PageView(srcPage);
         mem.Selected = _vm.Selected?.Id;
         mem.Filter = _vm.Filter; mem.Search = _vm.SearchText;
         mem.QueueOpen = _tvQueueOpen;
@@ -159,14 +163,15 @@ public partial class MainWindow
         _vm.SearchText = next.Search;
         _vm.Entries.ReplaceAll(to == Shelf.Vn ? _shelfVn : _shelfGames);
         _queue = to == Shelf.Vn ? _queueVn : _queueGames;
+        // (LoadCollections raises CollectionLabel: _shelf is already the new shelf, so the built-ins' wording follows it)
         if (to == Shelf.Vn) _vm.LoadCollections(_colVn ?? new CollectionSet(Array.Empty<LibraryCollection>()), _colVnActive);
         else _vm.LoadCollections(_colGames ?? new CollectionSet(Array.Empty<LibraryCollection>()), _colGamesActive);
         _vm.Selected = (next.Selected is Guid sid ? _vm.Entries.FirstOrDefault(x => x.Id == sid) : null) ?? _vm.View.Cast<EntryViewModel>().FirstOrDefault();
         SyncPlayNext();
         SetTvQueueOpenQuiet(next.QueueOpen && _vm.PlayNext.Count > 0); // v1.54 each shelf's own Play Next state
+        if (_tv && !_shelfPeek) CarryPageView(tab, srcView, how); // v1.61.3
         // 4. remember the choice
-        S.Settings.ActiveShelf = ShelfNames.ToSetting(to);
-        _settingsSave?.Stop(); _settingsSave?.Start();
+        if (!_shelfPeek) { S.Settings.ActiveShelf = ShelfNames.ToSetting(to); _settingsSave?.Stop(); _settingsSave?.Start(); }
         UpdateShelfChrome();
         Log.Info($"Shelf: {ShelfNames.Name(from)} → {ShelfNames.Name(to)} ({how}); {_vm.Entries.Count} entries shown, {(to == Shelf.Vn ? _shelfGames.Count : _shelfVn.Count)} kept hidden (not rebuilt); swap {sw.ElapsedMilliseconds} ms");
         if (!_tv || !restoreUi) { _shelfSwitching = false; return; }
@@ -191,6 +196,11 @@ public partial class MainWindow
         WatchTvFrames($"shelf {ShelfNames.Name(from)} → {ShelfNames.Name(to)}", sw);
         CueAction(UiCue.Confirm, "shelf switched", () => { });
     }
+
+    /// <summary>v1.64 the other shelf's data for a moment (a news card's entry on the other shelf opens its own Details there): no page is
+    /// rebuilt, no view carried, the remembered shelf unchanged; <see cref="PeekShelf"/> again with the first shelf goes back.</summary>
+    private bool _shelfPeek;
+    private void PeekShelf(Shelf to, string how) { _shelfPeek = true; try { SwitchShelf(to, how, restoreUi: false); } finally { _shelfPeek = false; } }
 
     /// <summary>Layers that show one shelf's things: closed before the other shelf is shown (their state is not needed).</summary>
     private void CloseShelfLayers()
@@ -220,7 +230,9 @@ public partial class MainWindow
         TvTabWishlistText.Text = g ? "Want to play" : "Want to read";
         AutomationProperties.SetName(TvTabWishlist, g ? "TV Want to play" : "TV Want to read");
         AutomationProperties.SetName(TvAddButton, g ? "Add a game" : "Add a novel");
-        TvPhoneSyncButton.Visibility = g ? Visibility.Visible : Visibility.Collapsed; // v1.46
+        // v1.46 Game Shelf only; v1.69 both shelves: the action syncs VN Library's phone adds first (PhoneInbox.SyncAsync), then Game Shelf's,
+        // so it was never Game Shelf specific (VN Library only had the Want to read toolbar's "Added from phone" sheet)
+        TvPhoneSyncButton.Visibility = Visibility.Visible;
         if (_tv) FitTvHeader();
 
         static void SetShelfPart(Border part, bool on)
@@ -516,7 +528,7 @@ public partial class MainWindow
     /// <summary>The usual Steam import, into Game Shelf; each imported game is matched to its Steam store page at once.</summary>
     private void ImportSteamGames(FrameworkElement? anchor = null)
     {
-        if (_tv) { OpenTvSteamImport(anchor ?? TvRoot, null, "Game Shelf Add", GsSteamImported); return; } // v1.50 the in-app picker
+        if (_tv) { OpenAddFromSteam(anchor ?? TvRoot, "Game Shelf Add", null, null); return; } // v1.62 Add from Steam (v1.50 the in-app picker)
         var before = _vm.Entries.Select(e => e.Id).ToHashSet();
         ImportSteam_Click(this, new RoutedEventArgs());
         GsSteamImported(_vm.Entries.Where(e => !before.Contains(e.Id) && e.Model.SteamAppId is int).ToList());

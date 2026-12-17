@@ -94,6 +94,7 @@ public partial class MainWindow
             default:
                 if (TvCollectionsOpen) CloseTvCollectionsPage(refocus: false);
                 if (tab == TvTab.Library) LeaveTvCollection($"Library tab ({how})");
+                if (tab == TvTab.Library && from != TvTab.Library) RestoreLibWallSelection(how); // v1.61.3
                 TvSwitch(tab switch { TvTab.Continue => LibraryPage.Continue, TvTab.Want => LibraryPage.WantToRead, _ => LibraryPage.Library }, how);
                 break;
         }
@@ -158,7 +159,7 @@ public partial class MainWindow
     private bool _tvHeaderFitQueued;
     private double _tvHeaderRoom = -1;
     private string _tvHeaderGlyphs = "";
-    private string GlyphKey() => $"{CurrentTvTab}|{_tvPadPrompts}|{TvTabWishlistText.Text}";
+    private string GlyphKey() => $"{CurrentTvTab}|{_tvPadPrompts}|{TvTabWishlistText.Text}|{_mutedSlimApplied}|{_mutedLibApplied}|{TvHeadNew.Visibility}";
 
     /// <summary>
     /// Five tabs, the clock and three buttons share one header row. When they don't fit (Large TV UI, a long Want to read count),
@@ -178,12 +179,21 @@ public partial class MainWindow
             if (room <= 0) return;
             if (Math.Abs(room - _tvHeaderRoom) < 1 && _tvHeaderGlyphs == GlyphKey()) return; // nothing changed
             _tvHeaderRoom = room; _tvHeaderGlyphs = GlyphKey();
-            UIElement[] steps = [TvBrandText, TvSettingsText, TvClock, TvDesktopText, TvPhoneSyncText, TvWindowButton, TvDesktopButton]; // v1.46 then whole buttons with other routes: Window (≡ Menu anywhere), Desktop Mode (B › Exit TV Mode, F11); before, at 1080p Large it was cut off the edge // v1.46 the sync label goes last (its phone icon stays)
-            foreach (var s in steps) s.Visibility = Visibility.Visible;
-            TvBrandRule.Margin = new Thickness(36, 0, 24, 0);
+            // v1.61.1 Muted Wallpaper's one-row header: the brand (the shelf switch names it), the clock, the Settings label and the Desktop
+            // Mode button (it is in the ≡ Window menu) give way first; then the Search / Filters labels (their icons stay) before anything else
+            bool slim = _mutedSlimApplied; // v1.61.2 every page under Muted (1.61.1: Library + Wallpaper)
+            UIElement[] gone = slim ? [TvBrandIcon, TvBrandText, TvClock, TvSettingsText, TvDesktopButton, TvPhoneSyncText] : [];
+            UIElement[] steps = slim ? [TvHeadNoCustom, TvHeadSearchText, TvHeadFiltersText] /* v1.61.3 the short note goes first */ // the ≡ button stays: it holds Desktop Mode here
+                : [TvBrandText, TvSettingsText, TvClock, TvDesktopText, TvPhoneSyncText, TvWindowButton, TvDesktopButton]; // v1.46 then whole buttons with other routes: Window (≡ Menu anywhere), Desktop Mode (B › Exit TV Mode, F11); before, at 1080p Large it was cut off the edge // v1.46 the sync label goes last (its phone icon stays)
+            foreach (var s in new UIElement[] { TvBrandIcon, TvBrandText, TvSettingsText, TvClock, TvDesktopText, TvPhoneSyncText, TvWindowButton, TvDesktopButton, TvHeadSearchText, TvHeadFiltersText }) s.Visibility = Visibility.Visible;
+            if (TvHeadNoCustom.Tag is "fit") TvHeadNoCustom.Visibility = Visibility.Visible; // v1.61.3 only if the fit hid it (UpdateQuickOpener decides whether it applies)
+            foreach (var s in gone) s.Visibility = Visibility.Collapsed;
+            TvBrandRule.Margin = slim ? new Thickness(24, 0, 20, 0) : new Thickness(36, 0, 24, 0);
+            TvShelfSwitch.Margin = new Thickness(slim ? 0 : 22, 0, 0, 0);
             int hidden = 0;
             while (Need() > room && hidden < steps.Length)
             {
+                if (steps[hidden] is FrameworkElement hf && ReferenceEquals(hf, TvHeadNoCustom)) { if (hf.Visibility == Visibility.Visible) hf.Tag = "fit"; }
                 steps[hidden].Visibility = Visibility.Collapsed;
                 if (hidden == 0) TvBrandRule.Margin = new Thickness(20, 0, 16, 0);
                 hidden++;
@@ -196,6 +206,7 @@ public partial class MainWindow
             {
                 if (h >= steps.Length) return;
                 if (TvHeaderLeft.ActualWidth + TvHeaderRight.ActualWidth + 20 <= room) return;
+                if (ReferenceEquals(steps[h], TvHeadNoCustom) && TvHeadNoCustom.Visibility == Visibility.Visible) TvHeadNoCustom.Tag = "fit";
                 steps[h].Visibility = Visibility.Collapsed;
                 if (h == 0) TvBrandRule.Margin = new Thickness(20, 0, 16, 0);
                 Log.Info($"TV header: one more label hidden after layout ({h + 1} in all)");
@@ -281,11 +292,13 @@ public partial class MainWindow
         bool any = _dPool.Count > 0;
         TvDiscoverStrip.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
         TvDiscoverStripEmpty.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+        TvDiscoverRailHeading.Visibility = any ? Visibility.Visible : Visibility.Collapsed; // v1.61 the start panel has its own heading
         TvDiscoverShuffle.Visibility = _dPool.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         TvDiscoverNext.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
         UpdateTvDiscoverCount();
         UpdateTvDiscoverFocusable();
         RefreshTvDiscoverBadges();
+        MtSyncDiscover(); // v1.69
     }
 
     /// <summary>v1.34 a compact rail card (see <see cref="BuildRailCard"/>); a click selects it, a click on the selected one opens its actions.</summary>
@@ -369,7 +382,7 @@ public partial class MainWindow
         // v1.29: no suggestions yet: the one Find suggestions, in the filters (the page shows from its top when it fits)
         // v1.30: no suggestions yet: the empty strip's Refine and find (the form is gone from TV)
         TvDiscoverScroll.ScrollToVerticalOffset(0);
-        PadNavigator.SetFocus(TvDiscoverFind.IsVisible ? TvDiscoverFind : TvDiscoverRefine);
+        PadNavigator.SetFocus(TvDiscoverFind.IsVisible ? (_dStartFocus is { IsVisible: true } sf ? sf : TvDiscoverFind) : TvDiscoverRefine); // v1.61 the start button used last
         QueueTvHints();
     }
 
@@ -456,10 +469,7 @@ public partial class MainWindow
         Log.Info($"TV Discover: shuffled {n} suggestion(s); first now '{_dPool[_dSeq[0]].Title}' ({TvMotion})");
     }
 
-    private void TvDiscoverFind_Click(object sender, RoutedEventArgs e)
-    {
-        OpenTvRefine(TvDiscoverFind, "empty strip"); // v1.30
-    }
+    private void TvDiscoverFind_Click(object sender, RoutedEventArgs e) { if (MtLay) MtForYou("start card"); else DiscoverStartFind("start panel"); } // v1.69 muted TEST: For you // v1.61 searches (v1.30: opened Refine)
 
     /// <summary>Posters glide to the window (from wherever they are now, so rapid presses never wait or jump).</summary>
     private void GlideTvDiscover()
@@ -615,18 +625,19 @@ public partial class MainWindow
             }
             return;
         }
+        if (MtStartPad(f, cmd)) return; // v1.69 muted TEST: the 2×2 cards and the mood chips
         switch (cmd)
         {
             case NavCommand.Left or NavCommand.Right:
-                var side = PadNavigator.Move(TvDiscoverStatus.IsAncestorOf(f) ? TvDiscoverStatus : TvDiscoverStripHead, cmd, null, (_, _) => { });
+                var side = PadNavigator.Move(TvDiscoverStatus.IsAncestorOf(f) ? TvDiscoverStatus : TvDiscoverStartRow.IsAncestorOf(f) ? TvDiscoverStartRow : TvDiscoverStripHead, cmd, null, (_, _) => { }); // v1.61 the start panel's row
                 if (side is not null) QueueTvHints();
                 return;
             case NavCommand.Up:
                 // v1.34 Retry (under the heading) and the empty rail's Find go up to Refine; the heading goes up to the tabs
-                if (ReferenceEquals(f, TvDiscoverRetry) || ReferenceEquals(f, TvDiscoverFind)) { PadNavigator.SetFocus(TvDiscoverRefine); QueueTvHints(); return; }
+                if (ReferenceEquals(f, TvDiscoverRetry) || TvDiscoverStartRow.IsAncestorOf(f)) { PadNavigator.SetFocus(TvDiscoverRefine); QueueTvHints(); return; }
                 PadNavigator.SetFocus(TvTabDiscover); QueueTvHints(); return;
             case NavCommand.Down:
-                if (ReferenceEquals(f, TvDiscoverFind)) return;
+                if (TvDiscoverStartRow.IsAncestorOf(f)) return;
                 if (TvDiscoverRetry.IsVisible && !ReferenceEquals(f, TvDiscoverRetry)) PadNavigator.SetFocus(TvDiscoverRetry);
                 else if (_dSeq.Count > 0) { if (TvDiscoverSave.IsVisible) PadNavigator.SetFocus(TvDiscoverSave); else FocusTvDiscoverPoster(_dFocus); }
                 else if (TvDiscoverFind.IsVisible) PadNavigator.SetFocus(TvDiscoverFind);
@@ -785,20 +796,21 @@ public partial class MainWindow
     // Section 4: Want to read actions
     // =====================================================================================================================
 
-    /// <summary>One full-width main action, the others two per row (an odd last one spans the row). Never scrolled, never clipped.</summary>
+    /// <summary>v1.72 one full-width main action, then one row: Screenshots · Open on VNDB (whichever apply, sharing the room) and ⋯ at
+    /// the end (Update from VNDB, Add to Library, linking, artwork, Remove from Want to read). Never scrolled, never clipped.</summary>
     private void LayoutTvWantActions()
     {
-        var list = new[] { TvWantShots, TvWantRefresh, TvWantVndb, TvWantMore }.Where(b => b.Visibility == Visibility.Visible).ToList();
+        TvWantRefresh.Visibility = Visibility.Collapsed; // in ⋯ since 1.72
+        var list = new[] { TvWantShots, TvWantVndb }.Where(b => b.Visibility == Visibility.Visible).ToList();
         for (int i = 0; i < list.Count; i++)
         {
             var b = list[i];
-            bool span = list.Count % 2 == 1 && i == list.Count - 1;
-            int col = span ? 0 : i % 2;
-            Grid.SetRow(b, 1 + i / 2);
-            Grid.SetColumn(b, col);
-            Grid.SetColumnSpan(b, span ? 2 : 1);
-            b.Margin = span ? new Thickness(0, 14, 0, 0) : col == 0 ? new Thickness(0, 14, 7, 0) : new Thickness(7, 14, 0, 0);
+            bool span = list.Count == 1;
+            Grid.SetRow(b, 2); Grid.SetColumn(b, span ? 0 : i); Grid.SetColumnSpan(b, span ? 2 : 1);
+            b.Margin = span ? new Thickness(0, 16, 8, 0) : i == 0 ? new Thickness(0, 16, 8, 0) : new Thickness(8, 16, 8, 0);
         }
+        Grid.SetRow(TvWantMore, 2); Grid.SetColumn(TvWantMore, 2);
+        TvWantMore.Margin = new Thickness(list.Count == 0 ? 0 : 8, 16, 0, 0);
     }
 
     /// <summary>A soft edge shows the description continues under the actions (only when it does).</summary>

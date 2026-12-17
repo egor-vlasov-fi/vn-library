@@ -206,8 +206,8 @@ public partial class MainWindow
         }
         if (_minTitles) CloseMinTitles("Minimal off", refocus: false);
         TvHeader.Visibility = Visibility.Visible;
-        if (TvFooter.Visibility == Visibility.Collapsed) TvFooter.Visibility = Visibility.Visible;
-        if (_tvPage == LibraryPage.Library && !TvCollectionsOpen && !DiscoverOpen && !GsPageShown && (_vm.Entries.Count > 0 || GamesActive)) TvFilterBar.Visibility = Visibility.Visible;
+        if (TvFooter.Visibility == Visibility.Collapsed) TvFooter.Visibility = ControlGuide || HintsNeeded ? Visibility.Visible : Visibility.Hidden; // v1.61.2
+        if (_tvPage == LibraryPage.Library && !TvCollectionsOpen && !DiscoverOpen && !GsPageShown && (_vm.Entries.Count > 0 || GamesActive) && !MutedBarHidden) TvFilterBar.Visibility = Visibility.Visible;
         _minShade!.Visibility = Visibility.Collapsed;
         _minBlock.Visibility = Visibility.Collapsed;
         _wallShade!.Visibility = WallOn && _wallItems.Count > 0 && _wallHost is { Visibility: Visibility.Visible } ? Visibility.Visible : Visibility.Collapsed;
@@ -320,7 +320,8 @@ public partial class MainWindow
     {
         if (!_minTitles) return;
         _minTitles = false;
-        foreach (var b in _wallItems) { b.ClearValue(OpacityProperty); b.ClearValue(RenderTransformProperty); b.ClearValue(RenderTransformOriginProperty); }
+        foreach (var b in _wallItems) { b.BeginAnimation(OpacityProperty, null); b.ClearValue(OpacityProperty); var sc = RingStrip.PartsOf(b).Scale; sc.BeginAnimation(ScaleTransform.ScaleXProperty, null); sc.BeginAnimation(ScaleTransform.ScaleYProperty, null); sc.ScaleX = sc.ScaleY = 1; } // v1.61.3 the scale only (the ring keeps its offset)
+        StyleWallCarousel(false);
         ShowMinStrip(false, $"Titles closed ({how})");
         if (refocus) FocusWall(null, "Titles closed");
         Log.Info($"TV Minimal: Titles carousel closed ({how}) on '{WallTitleOf(WallSelectedData)}'");
@@ -336,7 +337,7 @@ public partial class MainWindow
             var b = _wallItems[i];
             int d = Math.Abs(i - _wallIndex);
             double s = d == 0 ? 1 : MinTitlesSide, o = d == 0 ? 1 : d == 1 ? 0.62 : 0.42;
-            if (b.RenderTransform is not ScaleTransform st || st.IsFrozen) { b.RenderTransformOrigin = new Point(0.5, 1); b.RenderTransform = st = new ScaleTransform(s, s); }
+            var st = RingStrip.PartsOf(b).Scale; // v1.61.3 the scale part of the poster's group (1.61.2 replaced the ring's offset)
             if (Animate && Math.Abs(st.ScaleX - s) > 0.001)
             {
                 var a = new DoubleAnimation(s, TimeSpan.FromMilliseconds(150)) { EasingFunction = new QuadraticEase() };
@@ -378,7 +379,7 @@ public partial class MainWindow
     private void MinStep(FrameworkElement f, NavCommand cmd)
     {
         int i = _wallItems.IndexOf((Button)f), to = i + (cmd == NavCommand.Right ? 1 : -1);
-        if (to >= 0 && to < _wallItems.Count) { var b = _wallItems[to]; PadNavigator.SetFocus(b); WallFocused(b, _minTitles ? $"Titles {cmd}" : $"Minimal {cmd}"); Cue(UiCue.Navigate, _minTitles ? "minimal titles" : "minimal artwork"); }
+        if (to >= 0 && to < _wallItems.Count) { var b = _wallItems[to]; WallReveal(b); PadNavigator.SetFocus(b); WallFocused(b, _minTitles ? $"Titles {cmd}" : $"Minimal {cmd}"); Cue(UiCue.Navigate, _minTitles ? "minimal titles" : "minimal artwork"); }
         UpdateMinCaption();
     }
 
@@ -522,6 +523,8 @@ public partial class MainWindow
             games ? new(null, false, "VN Library", false, "Browse: VN Library", () => MinShelf(Core.Games.Shelf.Vn)) { Glyph = "", Note = "Switch shelf", Key = "shelf_vn" }
                   : new(null, false, "Game Shelf", false, "Browse: Game Shelf", () => MinShelf(Core.Games.Shelf.Games)) { Glyph = "", Note = "Switch shelf", Key = "shelf_games" },
             new(null, false, "Library", false, "Browse: Library", () => MinLibrary()) { Glyph = "", Note = "Search · Sort · Filters", Key = "library" },
+            // v1.61.3 the Library's view (Wallpaper, Grid, Carousel, Minimal) without leaving through another page first
+            new(null, false, "View", false, "Browse: View", () => OpenPageViewSheet("Library", anchor)) { Glyph = "", Note = "Minimal", Opens = true, Key = "view" },
             new(null, false, "Continue", false, "Browse: Continue", () => MinGo(TvTab.Continue)) { Glyph = "", Note = "Recent · Play Next", Key = "continue" },
             new(null, false, "My Collections", false, "Browse: My Collections", () => MinGo(TvTab.Collections)) { Glyph = "", Key = "collections" },
             new(null, false, want, false, $"Browse: {want}", () => MinGo(TvTab.Want)) { Glyph = "", Note = "Search · From phone", Key = "want" },
@@ -532,8 +535,19 @@ public partial class MainWindow
             new(null, false, "Minimize", false, "Browse: Minimize", () => { _minTrip = false; MinimizeFromMenu("Minimal Browse"); }) { Glyph = "", Key = "minimize" },
             new(null, false, "Exit TV Mode", false, "Browse: Exit TV Mode", () => { _minTrip = false; Dispatcher.BeginInvoke(() => ExitTvMode("Minimal Browse"), DispatcherPriority.ContextIdle); }) { Glyph = "", Note = "Desktop Mode", Key = "exittv" },
         };
-        Log.Info($"TV Minimal: Browse opened ({how})");
-        OpenTvSheet("Browse", MinBrowseHelp, rows, anchor, "browse", focusKey: "titles", width: 700,
+        if (MutedOn)
+        {
+            // v1.61 Muted: the compact Browse panel (the mockup): icon + label rows, the shelf switch as VN Library | Game Shelf
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var r = rows[i];
+                rows[i] = r.Key is "shelf_vn" or "shelf_games" ? r with { Note = null, Segments = ("VN Library", "Game Shelf", games ? 1 : 0) } : r with { Note = null };
+            }
+            var shelf = rows.First(r => r.Segments is not null);
+            rows.Remove(shelf); rows.Insert(0, shelf); // the switch first, as in the mockup; focus still starts on Titles
+        }
+        Log.Info($"TV Minimal: Browse opened ({how}{(MutedOn ? ", compact" : "")})");
+        OpenTvSheet("Browse", MutedOn ? "" : MinBrowseHelp, rows, anchor, "browse", focusKey: "titles", width: MutedOn ? 470 : 700, compact: MutedOn,
             onCancel: () => { FocusWall(null, "Browse closed"); Log.Info("TV Minimal: Browse closed (B), focus back on the artwork"); });
     }
 
@@ -559,15 +573,17 @@ public partial class MainWindow
         var cur = GamesActive ? Core.Games.Shelf.Games : Core.Games.Shelf.Vn;
         if (to == cur) { FocusWall(null, "Browse: same shelf"); return; }
         string key = to == Core.Games.Shelf.Games ? "games" : "vn";
-        S.Settings.TvPageViews[$"{key}:Library"] = MinimalView;
-        S.SaveSettings();
         _minTrip = false;
-        Log.Info($"TV Minimal: Browse → shelf {key} (its Library in Minimal)");
+        // v1.61.3 navigation only: the other library opens on its Library in its own last chosen view (1.61.2 saved Minimal for it here,
+        // so Wallpaper users ended up in Minimal); with no view of its own yet, Minimal is carried across
+        Log.Info($"TV Minimal: Browse → shelf {key} (its Library in its own view)");
         SwitchShelf(to, "Minimal Browse");
         if (CurrentTvTab != TvTab.Library || TvCollectionsOpen || _vm.HasActiveCollection) GoTvTab(TvTab.Library, "Minimal Browse shelf");
+        if (!S.Settings.TvPageViews.ContainsKey($"{key}:Library")) CarryPageView(TvTab.Library, MinimalView, "Minimal Browse");
         _wallBuilt = null;
         UpdateTvEmptyStates();
-        Dispatcher.BeginInvoke(() => { FocusWall(null, "shelf switched"); SyncMinimalChrome(); QueueTvHints(); }, DispatcherPriority.ContextIdle);
+        Dispatcher.BeginInvoke(() => { if (!FocusWall(null, "shelf switched")) FocusTvGame(_vm.Selected, "cover"); SyncMinimalChrome(); QueueTvHints(); }, DispatcherPriority.ContextIdle);
+        Log.Info($"TV Minimal: shelf {key} Library view {PageView("Library")}");
     }
 
     /// <summary>After any routed command: B that left a page opened from Browse for the header comes back to Minimal.</summary>

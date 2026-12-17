@@ -91,6 +91,12 @@ public partial class MainWindow
     {
         _profLook = look;
         if (_profRoot is null) return;
+        // v1.61 Muted: the page keeps its picture, but its surfaces and accent are the theme's dusk slate and blue (the Friends mockup)
+        if (MutedOn && TvAppearance.AccentOf(S.Settings.TvAccent).Hex is null)
+            look = MtChosen // v1.69 muted TEST: plum surface, dusty rose accent
+                ? look with { Surface = new Argb(0xFF, 0x24, 0x20, 0x2B), Accent = new Argb(0xFF, 0xDC, 0xA0, 0xB3), OnAccent = new Argb(0xFF, 0x18, 0x15, 0x1D) }
+                : look with { Surface = new Argb(0xFF, 0x12, 0x18, 0x27), Accent = new Argb(0xFF, 0x9C, 0xC8, 0xEC), OnAccent = new Argb(0xFF, 0x0E, 0x17, 0x24) };
+        else if (MutedOn) { var sc = Dusk(Color.FromArgb(0xFF, 0x12, 0x18, 0x27)); look = look with { Surface = new Argb(sc.A, sc.R, sc.G, sc.B) }; }
         static Color C(Argb a, double alpha = 1) => Color.FromArgb((byte)Math.Round(a.A * alpha), a.R, a.G, a.B);
         SolidColorBrush B(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
         var r = _profRoot.Resources;
@@ -220,6 +226,13 @@ public partial class MainWindow
         hero.Children.Add(avatar);
         var who = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         who.Children.Add(ProfLine(m.Name, Math.Round(76 * k), weight: FontWeights.SemiBold, display: true));
+        if (S.Settings.ProfileHandle is { Length: > 0 } handle && PhoneInbox.Connected) // v1.61.2 the account's @username (none set: no line)
+        {
+            var hl = ProfLine("@" + handle, Math.Round(30 * k), "T_FFEADFD9");
+            hl.Margin = new Thickness(4, 2, 0, 4);
+            System.Windows.Automation.AutomationProperties.SetName(hl, $"Username @{handle}");
+            who.Children.Add(hl);
+        }
         var editRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(26, 0, 28, 0) };
         var pen = new TextBlock { Style = (Style)FindResource("Icon"), Text = "\uE70F", FontSize = 20, Margin = new Thickness(0, 1, 14, 0), VerticalAlignment = VerticalAlignment.Center };
         editRow.Children.Add(pen);
@@ -788,6 +801,11 @@ public partial class MainWindow
 
     private void OpenFavoriteSheet(Action? back)
     {
+        if (_tv) // v1.61.2 list + floating preview (the sheet below stays for Desktop Mode): after the sheet it was chosen from has closed
+        {
+            Dispatcher.BeginInvoke(() => { if (TvSheetOpen) CloseTvSheet("favorite picker", null); if (ProfileOpen) OpenFavoritePicker(back); }, DispatcherPriority.ContextIdle);
+            return;
+        }
         var current = ProfileFavoriteKey;
         var works = _vm.Entries.GroupBy(e => ProfileStats.WorkKey(e.Model), StringComparer.OrdinalIgnoreCase)
             .Select(g => (Key: g.Key, Vm: g.OrderBy(e => e.Model.IsDemo).ThenByDescending(e => e.EffectiveLastPlayedUtc ?? DateTime.MinValue).First()))

@@ -91,6 +91,7 @@ public partial class MainWindow
         if (r is null) return;
         ReportPhoneSync(r, quietWhenNothing);
         if (r.Error is null) await SyncGamePhoneAsync(how, force: true); // v1.45
+        if (r.Error is null) await SyncAccountProfileAsync(how); // v1.61.2 avatar and username (at most once a minute)
     }
 
     private void ReportPhoneSync(InboxSyncResult r, bool quietWhenNothing)
@@ -108,6 +109,7 @@ public partial class MainWindow
         TvWantPhoneBadge.Visibility = attention > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvWantPhoneBadgeText.Text = attention.ToString();
         FitWantToolbar();
+        SyncWantPhoneEntry(); // v1.72
         System.Windows.Automation.AutomationProperties.SetName(TvWantPhone, attention > 0 ? $"Added from phone, {attention} need attention" : "Added from phone");
     }
 

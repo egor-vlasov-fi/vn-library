@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using VNLibrary.Core;
 using VNLibrary.Core.Input;
 using VNLibrary.Core.Models;
+using VNLibrary.Core.Vndb;
 using VNLibrary.Services;
 using VNLibrary.ViewModels;
 
@@ -46,6 +47,7 @@ public partial class MainWindow
         UpdateTvDetailsSeries(vm); // v1.38
         LoadStoreFor(vm, "Details opened"); // v1.58.1 Steam store data (cached now, fresh in the background)
         UpdateTvDetailsSteam(vm);
+        RequestDetailsSteamMedia(vm); // v1.62 trailer and news for every confirmed Steam edition (not only titles VNDB left gaps in)
         UpdateMyArtCounts(vm); // v1.53
         _tvDetailsFinishClose?.Invoke();
         if (TvDetailsOpen) CloseTvDetails("replaced", refocus: false, animate: false);
@@ -62,6 +64,7 @@ public partial class MainWindow
         TvDetailsPosterImage.Source = vm.Cover;
         WatchTvDetails(vm);
         FillTvDetailsText(vm);
+        MtApplyDetails(vm); // v1.69 muted TEST
         RefreshSaves(vm, "TV Details opened"); // v1.23 Phase 5A
         _tvDescFull = TvDetailsDescription.Text = vm.HasDescription ? vm.Description : "No description yet.";
         TvDetailsDescription.FontStyle = vm.HasDescription ? FontStyles.Normal : FontStyles.Italic;
@@ -110,13 +113,13 @@ public partial class MainWindow
             TvDetailsArtZoom.BeginAnimation(ScaleTransform.ScaleYProperty, za);
             var textIn = TimeSpan.FromMilliseconds(ms * 0.8);
             // Before a delayed animation starts WPF shows the base value: start from the hidden state so nothing flashes.
-            TvDetailsTop.Opacity = 0; TvDetailsShift.X = -Motion.Offset(level, 16);
+            TvDetailsColumn.Opacity = 0; TvDetailsShift.X = -Motion.Offset(level, 16);
             TvShotsPanel.Opacity = 0; TvShotsShift.Y = Motion.Offset(level, 70);
             var topIn = new DoubleAnimation(0, 1, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.3), EasingFunction = MotionEase };
             var shotsIn = new DoubleAnimation(0, 1, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.45), EasingFunction = MotionEase };
-            SlideCache(TvDetailsTop, topIn, inTvScale: true);
+            SlideCache(TvDetailsColumn, topIn, inTvScale: true); // v1.72 the padded box: its texture holds the rings
             SlideCache(TvShotsPanel, shotsIn, inTvScale: true);
-            TvDetailsTop.BeginAnimation(OpacityProperty, topIn);
+            TvDetailsColumn.BeginAnimation(OpacityProperty, topIn);
             TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-Motion.Offset(level, 16), 0, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.3), EasingFunction = MotionEase });
             TvShotsPanel.BeginAnimation(OpacityProperty, shotsIn);
             TvShotsShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, 70), 0, textIn) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.45), EasingFunction = MotionEase });
@@ -220,7 +223,7 @@ public partial class MainWindow
         TvDetailsBackdrop.BeginAnimation(OpacityProperty, null);
         TvDetailsArtZoom.BeginAnimation(ScaleTransform.ScaleXProperty, null); TvDetailsArtZoom.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         TvDetailsArtZoom.ScaleX = TvDetailsArtZoom.ScaleY = 1;
-        TvDetailsTop.BeginAnimation(OpacityProperty, null); TvDetailsTop.Opacity = 1;
+        TvDetailsColumn.BeginAnimation(OpacityProperty, null); TvDetailsColumn.Opacity = 1;
         TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, null); TvDetailsShift.X = 0;
         foreach (var panel in new FrameworkElement[] { TvDetailsShotsSection, TvGallery }) { panel.BeginAnimation(OpacityProperty, null); panel.Opacity = 1; }
         foreach (var t in new[] { TvDetailsStripShift, TvGalleryShift }) { t.BeginAnimation(TranslateTransform.YProperty, null); t.Y = 0; }
@@ -230,6 +233,7 @@ public partial class MainWindow
     {
         if (!TvDetailsOpen || _tvDetailsClosing) { if (_tvDetailsClosing && !animate) _tvDetailsFinishClose?.Invoke(); return; }
         if (_detailsFromProfile && refocus) animate = false; // v1.44 back to My Profile: it fades in instead (the page under Details never shows)
+        if (_newsDetour is not null && refocus) animate = false; // v1.63 back to a news article: it is there in the same frame
         _detailsFromProfile = false;
         var from = _tvDetailsFrom;
         _tvDetailsFrom = null;
@@ -282,6 +286,7 @@ public partial class MainWindow
                 Log.Info($"TV Mode: details closed ({how}); focus back on {PadNavigator.DescribeFocus(this)}");
             }
             else Log.Info($"TV Mode: details closed ({how})");
+            UpdateTvHints(); // v1.61.2 the page's chrome and hints in this same frame (queued, the previous state showed for a frame)
             QueueTvHints();
         }
         var closeSw = System.Diagnostics.Stopwatch.StartNew(); // v1.38.1
@@ -312,9 +317,9 @@ public partial class MainWindow
         UpdateTvEmptyStates(); // the right page parts show again (Hidden → their real state) while they rise
         var topOut = new DoubleAnimation(0, quick) { EasingFunction = outEase };
         var shotsOut = new DoubleAnimation(0, quick) { EasingFunction = outEase };
-        SlideCache(TvDetailsTop, topOut, inTvScale: true); // v1.38.2
+        SlideCache(TvDetailsColumn, topOut, inTvScale: true); // v1.38.2
         SlideCache(TvShotsPanel, shotsOut, inTvScale: true);
-        TvDetailsTop.BeginAnimation(OpacityProperty, topOut);
+        TvDetailsColumn.BeginAnimation(OpacityProperty, topOut);
         TvDetailsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-Motion.Offset(level, 12), quick) { EasingFunction = outEase });
         TvShotsPanel.BeginAnimation(OpacityProperty, shotsOut);
         TvShotsShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Motion.Offset(level, 70), quick) { EasingFunction = outEase });
@@ -474,8 +479,14 @@ public partial class MainWindow
         try { top = TvDetailsReadHost.TranslatePoint(new Point(), TvDetails).Y; } catch (InvalidOperationException) { }
         TvDetailsMinor.Visibility = _tvGallery ? Visibility.Collapsed : Visibility.Visible; // v1.32 Gallery View: Status / Note are in the game menu
         TvRoot.UpdateLayout();
-        double Room() => TvDetails.ActualHeight - TvDetailsShotsSection.ActualHeight - top - TvDetailsActionsHost.ActualHeight - TvDetailsActionsHost.Margin.Top - 18;
+        // v1.71 everything between the synopsis and the actions (Muted's Status / Played / Last session rows) is part of the column too:
+        // 1.70 left it out, so a long title pushed Play, ⋯, Read more and their focus rings below the page. The action row keeps room for
+        // its whole focus outline (FocusReserve) under its last button.
+        MtCompactDetailRows(false);
+        TvRoot.UpdateLayout();
+        double Room() => TvDetails.ActualHeight - TvDetailsShotsSection.ActualHeight - top - TvDetailsActionsHost.ActualHeight - TvDetailsActionsHost.Margin.Top - BetweenSynopsisAndActions() - DetailsFocusReserve;
         double room = Room();
+        if (_tvGallery && room < 2 * lh) { MtCompactDetailRows(true); TvRoot.UpdateLayout(); room = Room(); }
         if (room < 2 * lh)
         {
             // A long title at a large TV UI size: the quiet row (Status, Note, Close) gives way so nothing overlaps the filmstrip.
@@ -486,10 +497,13 @@ public partial class MainWindow
         }
         // v1.30: up to six lines at rest. v1.33 Gallery View: the left column has no filmstrip under it, so the preview takes the
         // measured room (title, info, actions and UI size included) less one line of air above the footer, up to nine lines.
-        int lines = _tvGallery ? Math.Clamp((int)Math.Floor((room - lh) / lh), 1, 9) : Math.Clamp((int)Math.Floor(room / lh), 1, 6);
+        // v1.71 Gallery View may show no preview line at all (Read more then holds the whole synopsis): the actions always stay on the page
+        int lines = _tvGallery ? Math.Clamp((int)Math.Floor((room - lh) / lh), 0, 9) : Math.Clamp((int)Math.Floor(room / lh), 1, 6);
+        if (_tvGallery && lines < 2 && room >= 2 * lh) lines = Math.Clamp((int)Math.Floor(room / lh), 0, 2); // the air line gives way first
         bool hidden = total > lines;
         int shown = Math.Min(lines, total);
-        if (hidden)
+        if (hidden && shown == 0) TvDetailsDescription.Text = "";
+        else if (hidden)
         {
             // v1.31 the preview ends cleanly at a word with "…" (measured at this width and UI size); Read more shows it all.
             double tw = TvDetailsDescription.ActualWidth > 50 ? TvDetailsDescription.ActualWidth : width;
@@ -498,11 +512,42 @@ public partial class MainWindow
             hidden = cut;
         }
         TvDetailsReadHost.BeginAnimation(HeightProperty, null);
-        TvDetailsReadHost.Height = shown * lh + 2;
+        TvDetailsReadHost.Height = shown == 0 ? 0 : shown * lh + 2;
         bool saves = TvSaveSection.Visibility == Visibility.Visible;
         TvDetailsMore.Visibility = hidden || saves ? Visibility.Visible : Visibility.Collapsed;
         UpdateTvReadMask();
-        Log.Info($"TV Mode: synopsis shows {shown} of {total} lines at rest ({(hidden ? "Read more" : saves ? "Read more: newest save" : "complete")}; room {room:0})");
+        Log.Info($"TV Mode: synopsis shows {shown} of {total} lines at rest ({(hidden ? "Read more" : saves ? "Read more: newest save" : "complete")}; room {room:0}{(_mtRowsCompact ? ", compact rows" : "")})");
+        Dispatcher.BeginInvoke(LogDetailsActionsFit, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    /// <summary>v1.71 room under the action row's last button for its whole focus outline (ring and halo).</summary>
+    private const double DetailsFocusReserve = 24;
+
+    /// <summary>v1.71 the visible column parts between the synopsis and the actions (Muted's fact rows).</summary>
+    private double BetweenSynopsisAndActions()
+    {
+        double a = 0; bool past = false;
+        foreach (UIElement c in TvDetailsTop.Children)
+        {
+            if (ReferenceEquals(c, TvDetailsReadHost)) { past = true; continue; }
+            if (ReferenceEquals(c, TvDetailsActionsHost)) break;
+            if (past && c is FrameworkElement fe && fe.Visibility == Visibility.Visible) a += fe.ActualHeight + fe.Margin.Top + fe.Margin.Bottom;
+        }
+        return a;
+    }
+
+    /// <summary>v1.71 verification: where the action row ends against the page (both in window pixels).</summary>
+    private void LogDetailsActionsFit()
+    {
+        if (!TvDetailsOpen || _tvReadMore || Math.Abs(TvDetailsActionsShift.Y) > 0.5 || TvDetailsActionsHost.Opacity < 0.99) return; // not mid-way through Read more's slide
+        try
+        {
+            double dpi = VisualTreeHelperDpi();
+            double pageBottom = TvDetails.TranslatePoint(new Point(0, TvDetails.ActualHeight), this).Y * dpi;
+            var last = TvDetailsActions.Children.OfType<FrameworkElement>().Where(b => b.IsVisible).Select(b => b.TranslatePoint(new Point(0, b.ActualHeight), this).Y * dpi).DefaultIfEmpty(0).Max();
+            Log.Info($"TV Mode: details actions end at {last:0} of page {pageBottom:0} ({(last + 6 * dpi <= pageBottom ? "visible with the focus outline" : "CLIPPED")}); title {TvDetailsTitle.FontSize:0}px");
+        }
+        catch (InvalidOperationException) { }
     }
 
     /// <summary>The synopsis host's height when Read more is open: from its top down to just above the footer.</summary>
@@ -708,6 +753,8 @@ public partial class MainWindow
         /// <summary>v1.54 a My Artwork picture (its pool file and item): never cached with the screenshots; A opens its actions.</summary>
         internal string? ArtPath;
         internal Guid ArtItem;
+        /// <summary>v1.62 the saved quarter turn of this My Artwork picture (the wallpaper's own framing), applied on decode.</summary>
+        internal int ArtTurn;
         /// <summary>v1.49 the picture is VNDB's small thumbnail (about 136 px), standing in until the full screenshot is on this PC.</summary>
         internal bool Standin;
         private bool _isCurrent;
@@ -845,7 +892,7 @@ public partial class MainWindow
                 bool standin = false;
                 try
                 {
-                    if (f.ArtPath is { } ap) b = Art.LoadUpTo(ap, cell); // v1.54 My Artwork
+                    if (f.ArtPath is { } ap) b = Art.LoadTurned(ap, cell, f.ArtTurn); // v1.54 My Artwork (v1.62 in its saved orientation)
                     else if (f.Personal) { if (f.Index < personal.Count && System.IO.File.Exists(personal[f.Index].Path)) b = Art.LoadUpTo(personal[f.Index].Path, cell); }
                     else if (f.Index < gallery.Count)
                     {
@@ -873,7 +920,33 @@ public partial class MainWindow
                 int missing = t.Result.Count(r => r.Bmp is null);
                 if (missing > 0) Log.Info($"TV Mode: {missing} of {t.Result.Count} filmstrip pictures unavailable (offline or missing files)");
             });
+            // v1.71 a VNDB thumbnail stand-in is tiny (136x77 for Sakura no Uta) and was only replaced once that frame was shown large, so
+            // later cells looked soft beside the first: the full screenshots of these cells are fetched now (one at a time, in the
+            // background) and each cell is decoded at its own size
+            var soft = t.Result.Where(r => r.Standin && r.Frame.ArtPath is null && !r.Frame.Personal && r.Frame.Index < gallery.Count).Select(r => r.Frame).ToList();
+            if (soft.Count > 0) _ = UpgradeTvStandins(vm, soft, gallery, cell, v);
         }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    private async Task UpgradeTvStandins(EntryViewModel vm, List<TvShot> frames, List<VndbImage> gallery, int cell, int v)
+    {
+        var shots = S.Screenshots;
+        int done = 0;
+        foreach (var f in frames)
+        {
+            if (v != _tvShotsVersion || !TvDetailsOpen || !ReferenceEquals(TvDetails.DataContext, vm)) return;
+            var g = gallery[f.Index];
+            var bmp = await Task.Run(async () =>
+            {
+                try { var p = shots.TryGet(g.Url) ?? await shots.GetAsync(g.Url); return p is not null && System.IO.File.Exists(p) ? Art.LoadUpTo(p, cell) : null; }
+                catch (Exception ex) { Log.Warn($"Details frame {f.Index + 1}: full screenshot for the strip failed: {ex.Message}"); return null; }
+            });
+            if (bmp is null || v != _tvShotsVersion || !ReferenceEquals(TvDetails.DataContext, vm)) continue;
+            if (!f.Standin && f.Image is BitmapSource cur && cur.PixelWidth >= bmp.PixelWidth) continue; // already upgraded (shown large)
+            f.Image = bmp; f.Standin = false; KeepDetailsThumb(vm.Id, false, f.Index, bmp);
+            done++;
+        }
+        if (done > 0) Log.Info($"TV Mode: {done} filmstrip cell(s) upgraded from VNDB thumbnails to the full screenshots (cell {cell} px)");
     }
 
     private void TvDetailsShot_Click(object sender, RoutedEventArgs e)

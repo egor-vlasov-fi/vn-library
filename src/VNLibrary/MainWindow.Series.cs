@@ -138,7 +138,9 @@ public partial class MainWindow
             return;
         }
         EnsureSeriesPage();
-        _seriesId = id; _seriesWork = title; _seriesOrigin = origin; _seriesFocusId = id;
+        _seriesId = id; _seriesWork = title; _seriesOrigin = origin; _seriesFocusId = _seriesFromApp is int fa && HasSteamParts(id) ? $"steam:{fa}" : id;
+        if (!_steamParts.ContainsKey(id) && !_steamPartsAsked.Contains(id)) // v1.64 a work split into Steam releases
+            _ = SteamPartsAsync(id).ContinueWith(_ => { if (SeriesOpen && _seriesId == id && HasSteamParts(id)) BuildSeries(SeriesBuilder.Build(id, SeriesKnown()), "from VNDB"); }, TaskScheduler.FromCurrentSynchronizationContext());
         _seriesRoot!.Visibility = Visibility.Visible;
         Cue(UiCue.Confirm, "Series shelf opened");
         BuildSeries(SeriesBuilder.Build(id, SeriesKnown()), "saved on this PC");
@@ -267,6 +269,7 @@ public partial class MainWindow
 
     private Views.DiscoverRow SeriesCard(SeriesPart p)
     {
+        if (SteamPartApp(p.Id) is int sapp) return _seriesCards.TryGetValue(p.Id, out var sh) ? sh : _seriesCards[p.Id] = SteamPartCard(p, sapp); // v1.64
         if (_seriesCards.TryGetValue(p.Id, out var have))
         {
             // made before the work's data arrived (only its name was known then): its cover is asked for now
@@ -300,6 +303,7 @@ public partial class MainWindow
     private void BuildSeries(SeriesShelf shelf, string source)
     {
         if (_seriesRows is null) return;
+        shelf = WithSteamParts(shelf, _seriesId); // v1.64
         var keep = (PadNavigator.FocusOf(this) as FrameworkElement)?.DataContext is Views.DiscoverRow fr && _seriesCards.ContainsValue(fr) ? fr.Result.Vn.Id : _seriesFocusId;
         _seriesRows.Children.Clear();
         var main = shelf.Rows.FirstOrDefault(r => r.Kind == SeriesRowKind.Main);
@@ -327,7 +331,8 @@ public partial class MainWindow
                 var item = (StackPanel)BuildRailCard(row, "seriespart", w, h, SeriesGap);
                 if (i == r.Parts.Count - 1) item.Margin = new Thickness(0); // the column's own gap follows
                 var b = (Button)item.Children[0];
-                bool owned = OwnsFullEdition(p.Id), demoOnly = !owned && LibraryEditionsOf(p.Id).Count > 0, saved = Wishlist.Contains(p.Id);
+                int? steamApp = SteamPartApp(p.Id); // v1.64 a Steam part: in the launcher by its AppID
+                bool owned = steamApp is int sa ? SteamPartEntry(sa) is not null : OwnsFullEdition(p.Id), demoOnly = steamApp is null && !owned && LibraryEditionsOf(p.Id).Count > 0, saved = steamApp is null && Wishlist.Contains(p.Id);
                 string state = string.Join(" · ", new[] { p.Current ? "Current" : null, owned ? "In your library" : demoOnly ? "Demo in library" : null, saved ? "Want to read" : null }.Where(x => x is not null));
                 string year = SeriesYear(p.Released);
                 AutomationProperties.SetName(b, $"{r.Label} part {i + 1} of {r.Parts.Count}: {p.Title}{(year.Length > 0 ? $", {year}" : "")}{(state.Length > 0 ? $", {state}" : ", not in your library")}");
@@ -444,9 +449,19 @@ public partial class MainWindow
             if (old.IsKeyboardFocusWithin) PadNavigator.SetFocus(TvDetailsPlay);
             ((Panel)old.Parent).Children.Remove(old);
         }
-        if (vm is null || WantToRead.NormalizeId(vm.Model.VndbId) is not { } id) return;
-        if (!SeriesKnown().TryGetValue(id, out var n) || !n.Loaded) { _ = PrefetchSeriesWork(id, vm); return; }
-        if (!SeriesBuilder.Build(id, SeriesKnown()).Any) return;
+        if (vm is null) return;
+        if (WantToRead.NormalizeId(vm.Model.VndbId) is not { } id)
+        {
+            if (AutoLinkCandidate(vm)) _ = AutoLinkVndbAsync(vm, "its Details opened"); // v1.64 a Steam edition: VNDB's Steam links name its work
+            return;
+        }
+        // v1.64 the work's relations or, for a work split into Steam releases (ef), its Steam parts
+        bool workKnown = SeriesKnown().TryGetValue(id, out var n) && n.Loaded;
+        if (!workKnown) _ = PrefetchSeriesWork(id, vm);
+        if (vm.Model.SteamAppId is int && !_steamParts.ContainsKey(id) && !_steamPartsAsked.Contains(id))
+            _ = SteamPartsAsync(id).ContinueWith(_ => { if (TvDetailsOpen && ReferenceEquals(TvDetails.DataContext, vm)) UpdateTvDetailsSeries(vm); }, TaskScheduler.FromCurrentSynchronizationContext());
+        if (!(workKnown && SeriesBuilder.Build(id, SeriesKnown()).Any) && !HasSteamParts(id)) return;
+        _seriesFromApp = vm.Model.SteamAppId; _seriesUnderVm = vm; // v1.64 its own Steam part is the current one
         var b = SeriesButton(id, vm.Title, "library Details");
         // v1.38.2 back where v1.38.0 had it: beside Play and Read more below the synopsis (the main action row is shown in every
         // Details layout), the same size as Read more; it moves with the other actions. (v1.38.1 had it in the info row.)
@@ -475,6 +490,7 @@ public partial class MainWindow
     /// series data, or after one small request for the work's relations.</summary>
     private void ShowDdSeriesLink(string vnId, string title, int version)
     {
+        _seriesFromApp = null; _seriesUnderVm = null; // v1.64 a VNDB Details page: no Steam edition is current
         if (WantToRead.NormalizeId(vnId) is not { } id) return;
         void Add()
         {
@@ -501,6 +517,7 @@ public partial class MainWindow
 
     private void OpenSeriesPartSheet(SeriesPart p, Button anchor)
     {
+        if (SteamPartApp(p.Id) is int sapp) { OpenSteamSeriesPart(p, sapp); return; } // v1.64 its own Details, or its Steam preview
         var owned = LibraryEditionsOf(p.Id);
         int fullOwned = owned.Count(e => !e.Model.IsDemo); // v1.39 demos are playable but don't make the part owned
         bool saved = Wishlist.Contains(p.Id);
@@ -573,6 +590,7 @@ public partial class MainWindow
         else
         {
             _ddStandalone = true;
+            _ddReturn = null; // v1.61 a friend's profile is not where this one returns
             _ddTrail.Clear();
             _ddList = [open]; _ddIndex = 0; _ddOrder = [0]; _ddWant = false;
             OpenDdPage();

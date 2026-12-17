@@ -77,6 +77,9 @@ public sealed class LibraryEntry
     public ArtFraming? BannerFraming { get; set; }
     /// <summary>Focus point for the full-window background (always fills). Null = centred.</summary>
     public ArtFraming? BackgroundFraming { get; set; }
+    /// <summary>v1.71 the framing of the automatic background (a banner or VNDB / Steam screenshot the scene picks itself), saved by Edit
+    /// current wallpaper. It applies only while the same picture (<see cref="AutoArtFraming.Key"/>) is the automatic choice; no file changes.</summary>
+    public AutoArtFraming? AutoBackgroundFraming { get; set; }
     /// <summary>v1.53 the poster's crop (2:3, from the poster editor) of <see cref="CoverFile"/>; null = the whole cover as before.</summary>
     public ArtFraming? CoverFraming { get; set; }
 
@@ -173,3 +176,6 @@ public static class EditionLabels
     public static bool IsGeneric(string? edition) =>
         string.IsNullOrWhiteSpace(edition) || Generic.Any(g => string.Equals(g, edition.Trim(), StringComparison.OrdinalIgnoreCase));
 }
+
+/// <summary>v1.71 a saved framing for one automatic background picture (Key: its VNDB screenshot URL, else its file name).</summary>
+public sealed record AutoArtFraming(string Key, ArtFraming Framing);

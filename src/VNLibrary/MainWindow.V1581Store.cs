@@ -34,6 +34,7 @@ public partial class MainWindow
             if (info is null) return;
             await Dispatcher.InvokeAsync(() =>
             {
+                if (!_steamMediaLoads.ContainsKey(app)) _steamMedia[app] = (info, false); // v1.62 the same answer feeds Trailer & news
                 if (vm.Store is { } had && had.FetchedUtc == info.FetchedUtc && had.AppId == info.AppId) return;
                 vm.SetStore(info);
                 Log.Info($"Steam store: '{vm.Title}' ({app}) updated ({how}): {(vm.DescriptionFromStore ? "description" : "no description")}, {vm.Gallery.Count} screenshot(s), {vm.StoreReleaseLine ?? "no release line"}");
@@ -58,21 +59,26 @@ public partial class MainWindow
     /// <summary>The Steam button beside Play / Read more / Series: trailer, Steam news and the store page.</summary>
     private void UpdateTvDetailsSteam(EntryViewModel? vm)
     {
+        bool refocus = false;
         foreach (var old in TvDetailsActions.Children.OfType<Button>().Where(b => b.Tag is "dsteam").ToList())
         {
-            if (old.IsKeyboardFocusWithin) PadNavigator.SetFocus(TvDetailsPlay.IsVisible ? TvDetailsPlay : TvDetailsClose);
+            if (old.IsKeyboardFocusWithin) { refocus = true; PadNavigator.SetFocus(TvDetailsPlay.IsVisible ? TvDetailsPlay : TvDetailsClose); } // v1.62 back on the new one below
             TvDetailsActions.Children.Remove(old);
         }
-        if (vm?.Store is not { } s || !vm.HasStoreExtras) return;
+        // v1.62 any confirmed Steam edition (its own AppID), from what is known now: a trailer and / or news, or "couldn't reach Steam"
+        if (vm is null || LibrarySubject(vm) is not { } subj || SteamMediaLabel(MediaFor(subj).Info, MediaFor(subj).Failed) is not { } label) return;
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(new TextBlock { Style = (Style)FindResource("Icon"), Text = "", FontSize = 22, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 12, 0) });
-        row.Children.Add(new TextBlock { Text = s.Trailer is not null ? "Trailer & news" : "Steam news", FontSize = 27, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new TextBlock { Text = label, FontSize = 27, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(new TextBlock { Text = "→", FontSize = 24, Margin = new Thickness(12, -2, 0, 0), VerticalAlignment = VerticalAlignment.Center });
         var b = new Button { Style = (Style)FindResource("TvQuietButton"), Tag = "dsteam", Content = row, Height = 72, Padding = new Thickness(26, 0, 26, 0), Margin = new Thickness(0, 0, 22, 14) };
         AutomationProperties.SetName(b, "Trailer and news (details)");
         AutomationProperties.SetHelpText(b, "The trailer, Steam news and the store page");
         b.Click += (_, _) => OpenStoreSheet(vm, b);
+        AutomationProperties.SetItemStatus(b, $"{label} · Steam AppID {subj.AppId}");
         TvDetailsActions.Children.Add(b);
+        Log.Info($"Steam media: Details entry point '{label}' for '{vm.Title}' (AppID {subj.AppId})");
+        if (refocus) PadNavigator.SetFocus(b);
     }
 
     private static string SteamNewsUrl(string url, int app) => SteamStoreInfo.NewsUrl(url, app);

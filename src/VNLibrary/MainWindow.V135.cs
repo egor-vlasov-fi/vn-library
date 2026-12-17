@@ -107,7 +107,7 @@ public partial class MainWindow
     /// <summary>The parts each layout has: the title rail, or the artwork, the Previous / Next bar and no divider.</summary>
     private void ApplyDdLayout()
     {
-        bool single = DdSingle;
+        bool single = DdBar; // v1.69 muted TEST: Discover's suggestion arrows use Single title's bar
         if (!single && !_ddReadMore) EnsureDdRail(); // v1.44 built only when shown
         TvDdRailBlock.Visibility = single || _ddReadMore ? Visibility.Collapsed : Visibility.Visible;
         TvDdSingleBar.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
@@ -120,6 +120,8 @@ public partial class MainWindow
             TvDdCrumbBar.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
             TvDdPreviewFrame.BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
         }
+        MtApplyDdLayout(); // v1.69 muted TEST
+        ApplyDdExperiment(); // v1.67 a Series part in the experimental layout (or the stock layout put back)
     }
 
     private bool DdHasPrev => _ddIndex > 0;
@@ -132,15 +134,17 @@ public partial class MainWindow
     /// </summary>
     private void UpdateDdSingleBar()
     {
-        if (!DdSingle) return;
+        if (!DdBar) return;
         int n = _ddList.Count;
-        TvDdSinglePos.Text = $"{_ddIndex + 1} / {n}";
-        AutomationProperties.SetName(TvDdSinglePos, $"Saved title {_ddIndex + 1} of {n}");
+        bool mt = MtDdBar; // v1.69 "Suggestion 3 of 30"
+        TvDdSingleHead.Visibility = mt ? Visibility.Collapsed : Visibility.Visible;
+        TvDdSinglePos.Text = mt ? $"Suggestion {_ddIndex + 1} of {n}" : $"{_ddIndex + 1} / {n}";
+        AutomationProperties.SetName(TvDdSinglePos, $"{(mt ? "Suggestion" : "Saved title")} {_ddIndex + 1} of {n}");
         foreach (var (b, ok, what) in new[] { (TvDdPrev, DdHasPrev, "Previous"), (TvDdNext, DdHasNext, "Next") })
         {
             b.Opacity = ok ? 1 : 0.38;
             b.Cursor = ok ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow;
-            AutomationProperties.SetName(b, ok ? $"{what} saved title" : $"{what} saved title, unavailable ({(what == "Next" ? "this is the last" : "this is the first")})");
+            AutomationProperties.SetName(b, ok ? $"{what} {(mt ? "suggestion" : "saved title")}" : $"{what} {(mt ? "suggestion" : "saved title")}, unavailable ({(what == "Next" ? "this is the last" : "this is the first")})");
             AutomationProperties.SetItemStatus(b, ok ? "" : "disabled");
         }
     }
@@ -152,7 +156,7 @@ public partial class MainWindow
     private void StepDdTitle(int dir, string how)
     {
         int to = _ddIndex + dir;
-        if (!DdSingle || to < 0 || to >= _ddList.Count) { Log.Info($"TV Want to read details: {how} at the {(dir < 0 ? "first" : "last")} saved title (disabled: nothing happens)"); return; }
+        if (!DdBar || to < 0 || to >= _ddList.Count) { Log.Info($"TV Want to read details: {how} at the {(dir < 0 ? "first" : "last")} saved title (disabled: nothing happens)"); return; }
         var sw = System.Diagnostics.Stopwatch.StartNew();
         _ddIndex = to;
         ShowDd();
@@ -199,7 +203,7 @@ public partial class MainWindow
     /// <summary>Single title's D-pad rules for its own parts (the bar; Down to the bar from the actions and the strip). False: the shared rules.</summary>
     private bool HandleDdSinglePad(FrameworkElement? f, NavCommand cmd)
     {
-        if (!DdSingle || f is null) return false;
+        if (!DdBar || f is null) return false;
         string tag = f.Tag as string ?? "";
         if (tag is "ddprev" or "ddnext")
         {
@@ -270,7 +274,9 @@ public partial class MainWindow
             else { art = poster; soft = TinyCover.Of(poster); what = poster is null ? "nothing (no permitted artwork)" : "poster"; _ddArtPosterOnly = !DdSingle; } // v1.48 a VNDB screenshot replaces it once known
             TvDdSingleImg.Source = art;
             TvDdSingleSoft.Source = soft;
+            _ddArtKind = src is not null ? kind : null; // v1.69 the Series experiment's backdrop follows only a screenshot
             ApplyDdSingleHighlight(pal);
+            if (DdExpActive && _ddArtKind is not HeroArtKind.Background && _ddShot > 0) DdExpBackdropFollow(_ddShot);
             if (Animate && !DebugNoFx("single") && !DebugNoFx("ddartfade"))
             {
                 // v1.38.3 the full-screen artwork (picture, soft copy, shades) fades in as one texture, not re-composed every frame

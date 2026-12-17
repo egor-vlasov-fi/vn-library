@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -101,8 +101,9 @@ public sealed class VndbClient : IDisposable
     {
         if (string.IsNullOrWhiteSpace(query)) return new();
         var trimmed = query.Trim();
-        JsonNode filter = trimmed.Length > 1 && trimmed[0] == 'v' && trimmed[1..].All(char.IsDigit)
-            ? new JsonArray("id", "=", trimmed)
+        var id = VndbLink.ParseWorkId(trimmed); // v1.67 also V88 and a pasted VNDB work URL
+        JsonNode filter = id is not null
+            ? new JsonArray("id", "=", id)
             : new JsonArray("search", "=", trimmed);
         var res = await QueryAsync("vn", filter, "id,title,alttitle,released,languages,image.url,image.dims,image.sexual,image.violence", 15, ct, sort: filter[0]!.GetValue<string>() == "search" ? "searchrank" : null);
         return res.Select(ParseVn).ToList();

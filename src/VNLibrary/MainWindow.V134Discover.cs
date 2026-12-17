@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -207,7 +207,8 @@ public partial class MainWindow
         if (r is null) { TvDiscoverInfo.Visibility = Visibility.Collapsed; UpdateTvDiscoverSave(); return; }
         TvDiscoverInfo.Visibility = Visibility.Visible;
         TvDiscoverTitle.Text = r.Title;
-        TvDiscoverTags.Text = DiscoverTagLine(r.Result.Vn.Tags.Where(t => t.Spoiler == 0 && !t.Lie && t.Category == "cont").OrderByDescending(t => t.Rating).Select(t => t.Name), r.Reason);
+        TvDiscoverTags.Text = DiscoverTagLine(r.Result.Vn.Tags.Where(t => t.Spoiler == 0 && !t.Lie && t.Category == "cont").OrderByDescending(t => t.Rating).Select(t => t.Name), "");
+        ShowDiscoverReason(r); // v1.61
         TvDiscoverSyn.Text = "";
         TvDiscoverSyn.Visibility = Visibility.Collapsed;
         AutomationProperties.SetName(TvDiscoverInfo, $"Selected suggestion: {r.Title}");
@@ -226,7 +227,7 @@ public partial class MainWindow
 
     private static string DiscoverTagLine(IEnumerable<string> names, string fallback)
     {
-        var top = names.Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToList();
+        var top = names.Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToList(); // v1.61 two (the reason line says why)
         return top.Count > 0 ? string.Join("  ·  ", top) : fallback;
     }
 
@@ -314,6 +315,7 @@ public partial class MainWindow
     /// </summary>
     private string PlaceDiscoverHero(BitmapSource bmp, BitmapSource? soft)
     {
+        if (MtLay && _mtResApplied) return MtPlaceHero(bmp); // v1.69 muted TEST: framed on the right, whole
         double dpi = VisualTreeHelperDpi();
         double w = TvDiscoverHero.ActualWidth * dpi, h = TvDiscoverHero.ActualHeight * dpi;
         var img = TvDiscoverHeroImg;
@@ -380,6 +382,7 @@ public partial class MainWindow
 
     private void TvDiscoverSave_Click(object sender, RoutedEventArgs e)
     {
+        if (MtDiscoverSaveClick()) return; // v1.69 muted TEST: Want to read → Add to Library → In Library
         if (_discover is not { } d || DiscoverArtRow is not { } r) return;
         d.ToggleSave(r);
         bool saved = Wishlist.Contains(r.Result.Vn.Id);
@@ -398,12 +401,14 @@ public partial class MainWindow
     {
         var r = DiscoverArtRow;
         bool saved = r is not null && Wishlist.Contains(r.Result.Vn.Id);
+        if (!MtUpdateDiscoverSave()) { // v1.69 muted TEST has its own three states
         TvDiscoverSaveOff.Visibility = saved ? Visibility.Hidden : Visibility.Visible;
         TvDiscoverSaveOn.Visibility = saved ? Visibility.Visible : Visibility.Hidden;
         var style = (Style)FindResource(saved ? "TvButton" : "TvAccentButton");
         if (!ReferenceEquals(TvDiscoverSave.Style, style)) TvDiscoverSave.Style = style;
         AutomationProperties.SetName(TvDiscoverSave, r is null ? "Save to Want to read" : saved ? $"{r.Title} is saved in Want to read. Press to remove it" : $"Save {r.Title} to Want to read");
         AutomationProperties.SetHelpText(TvDiscoverSave, saved ? "Remove from Want to read" : "Save to Want to read");
+        } // v1.69
         TvDiscoverYGlyph.Content = _tvPadPrompts ? PadGlyph("Y", 0.8) : new Border
         {
             CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(2), BorderBrush = new SolidColorBrush(Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF)), Padding = new Thickness(9, 1, 9, 2),

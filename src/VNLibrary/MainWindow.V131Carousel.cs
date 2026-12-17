@@ -32,6 +32,7 @@ public partial class MainWindow
     {
         if (_libCarHooked) return;
         _libCarHooked = true;
+        HookLibCarouselDrag(); // v1.65
         _tvLibrary.CollectionChanged += (_, _) =>
         {
             _libCarDirty = true;
@@ -159,24 +160,26 @@ public partial class MainWindow
         return true;
     }
 
-    private void SelectLibCarousel(int index, string how)
+    /// <param name="fromDrag">v1.65 a mouse drag ended: the covers glide from where the pointer left them (also back to the same
+    /// cover), and the strip isn't rebuilt around the new selection now (that would replace the glide with a jump; the next step does it)</param>
+    private void SelectLibCarousel(int index, string how, bool fromDrag = false)
     {
         int n = _tvLibrary.Count;
         if (n == 0) return;
         index = Math.Clamp(index, 0, n - 1);
         bool moved = index != _libCarouselStart + LibCar.Index;
         int relative = index - _libCarouselStart;
-        bool recenter = (_libCarouselStart > 0 && relative < 4)
-            || (_libCarouselStart + LibCar.Items.Count < n && relative >= LibCar.Items.Count - 4);
+        bool recenter = !fromDrag && ((_libCarouselStart > 0 && relative < 4)
+            || (_libCarouselStart + LibCar.Items.Count < n && relative >= LibCar.Items.Count - 4));
         // v1.53 held or reversed input (moves under 260 ms apart) glides briefly, so the cover keeps up with the controller
         long nowTick = Environment.TickCount64;
-        bool rapid = moved && nowTick - _libCarLastMove < 470 && !Services.PadNavigator.V152Queue; // the previous glide (460 ms) still in flight, the hold delay (400 ms) included
+        bool rapid = moved && !fromDrag && nowTick - _libCarLastMove < 470 && !Services.PadNavigator.V152Queue; // the previous glide (460 ms) still in flight, the hold delay (400 ms) included
         if (moved) _libCarLastMove = nowTick;
         if (recenter) RebuildLibCarousel(index);
         else
         {
             LibCar.Index = relative;
-            if (moved) LibCar.Place(animate: true, rapid: rapid);
+            if (moved || fromDrag) LibCar.Place(animate: true, rapid: rapid);
         }
         if (moved) CarouselLag.Moved(LibCar, rapid);
         var p = LibCar.Items[LibCar.Index];
@@ -185,11 +188,26 @@ public partial class MainWindow
         OnTvFocus(p);
         if (p.DataContext is EntryViewModel vm) { _tvFocus = (vm.Id, "cover"); if (!ReferenceEquals(_vm.Selected, vm)) _vm.Selected = vm; }
         UpdateLibCarouselInfo();
-        if (moved)
+        if (moved || fromDrag)
         {
-            Cue(UiCue.Navigate, "library carousel");
+            if (moved) Cue(UiCue.Navigate, "library carousel");
             Log.Info($"TV Library carousel: cover {index + 1} of {n} ({how}; {TvMotion})");
-            LibCar.SettleLater(() => { LibCar.Place(animate: false); if (DebugHooks) Log.Info("Library carousel settled: " + LibCar.Describe()); });
+            LibCar.SettleLater(() =>
+            {
+                LibCar.Place(animate: false);
+                // v1.65 after a drag: the strip is rebuilt around the selection once it rests (drawn the same at rest), so the next drag
+                // or press has covers on both sides
+                int rel = index - _libCarouselStart;
+                if (fromDrag && LibCarousel && ((_libCarouselStart > 0 && rel < 6) || (_libCarouselStart + LibCar.Items.Count < _tvLibrary.Count && rel >= LibCar.Items.Count - 6))
+                    && _tvLibrary.ElementAtOrDefault(index) is { } sel)
+                {
+                    bool had = LibCar.Items.Any(x => x.IsKeyboardFocusWithin || ReferenceEquals(PadNavigator.FocusOf(this), x));
+                    RebuildLibCarousel(index);
+                    if (had && LibCarouselFocusTarget(sel) is { } ft) PadNavigator.SetFocus(ft);
+                    Log.Info($"TV Library carousel: re-centred around cover {index + 1} after the drag");
+                }
+                if (DebugHooks) Log.Info("Library carousel settled: " + LibCar.Describe());
+            });
         }
         QueueTvHints();
     }

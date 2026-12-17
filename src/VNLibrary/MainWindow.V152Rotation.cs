@@ -90,7 +90,7 @@ public partial class MainWindow
     }
 
     /// <summary>Previewing or framing a background, or choosing one, holds the rotation where it is.</summary>
-    private bool RotationPaused => _bgFind is not null || BgPreviewOpen || WallpaperViewerOpen; // v1.55 the wallpaper viewer holds it too
+    private bool RotationPaused => _bgFind is not null || BgPreviewOpen || WallpaperViewerOpen || WallEditOpen; // v1.71 Edit current wallpaper too // v1.55 the wallpaper viewer holds it too
 
     private void RotationTick(object? sender, EventArgs e)
     {
@@ -390,7 +390,7 @@ public partial class MainWindow
             rows.Add(new SheetRow(null, false, $"{i + 1}. {(e.Width > 0 ? $"{e.Width}×{e.Height}" : "Picture")}", false, $"Picture {i + 1} of {set.Entries.Count}", () => OpenRotationEntrySheet(set, e, vm, anchor, outerBack, setBack is null ? null : k => Again(k)))
             {
                 Key = "e" + e.Id.ToString("N"), Opens = true, Sub = $"{e.Source ?? "local"} · {(e.Framing is { } fr ? DescribeBgFraming(fr) : "centred, Fill")}", Note = ok ? null : "Missing",
-                ThumbShape = SheetThumb.Wide, Thumb = ok ? () => Task.FromResult<string?>(path) : null, Glyph = ok ? null : "",
+                ThumbShape = SheetThumb.Wide, Thumb = ok ? () => Task.FromResult<string?>(path) : null, ThumbFraming = e.Framing, /* v1.61.2 as framed */ Glyph = ok ? null : "",
             });
         }
         rows.Add(new(null, false, "Add from search…", false, "Add from search", () => OpenBgFind(vm, anchor, () => Again("search"))) { Key = "search", Glyph = MenuGlyphs.Search, Opens = true, Note = "Preview, then Add to rotation" });
@@ -452,7 +452,7 @@ public partial class MainWindow
             new(null, false, "Remove from set", false, "Remove from set", () => RemoveRotationEntry(set, e, () => Back(i < set.Entries.Count ? "e" + set.Entries[Math.Min(i, set.Entries.Count - 1)].Id.ToString("N") : "search"))) { Key = "remove", Glyph = MenuGlyphs.Remove, Note = "The file stays while another set or card uses it" },
         };
         OpenTvSheet($"Picture {i + 1} of {set.Entries.Count}", $"{e.Source ?? "local"} · {e.Width}×{e.Height}", rows, anchor, "wallpaper entry", back: () => Back("e" + e.Id.ToString("N")), onCancel: () => Back("e" + e.Id.ToString("N")), hintColumn: true, focusKey: "keep",
-            preview: path is not null && File.Exists(path) ? new Image { Height = 150, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 0, 14), Source = Art.LoadUpTo(path, 640), HorizontalAlignment = HorizontalAlignment.Center } : null);
+            preview: path is not null && File.Exists(path) ? WallPreview(path, e.Framing) : null); // v1.61.2 the saved turn, crop and framing (1.61.1 showed the file as stored)
     }
 
     private void RemoveRotationEntry(WallpaperSet set, WallpaperSetEntry e, Action then)

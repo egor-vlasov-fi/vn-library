@@ -113,6 +113,14 @@
                               AutomationProperties.Name="Artwork colours behind the Library" />
                     <CheckBox x:Name="ContinueBannerCheck" Content="Show Continue in Library" Margin="0,10,0,0" Checked="ContinueBanner_Changed" Unchecked="ContinueBanner_Changed"
                               AutomationProperties.Name="Show Continue in Library (settings)" />
+                    <!-- v1.68 moved here from the Series part's ⋯ menu (tvSeriesPartExperiment) -->
+                    <CheckBox x:Name="SeriesExpCheck" Content="Experimental Series layout" Margin="0,10,0,0" Checked="SeriesExp_Changed" Unchecked="SeriesExp_Changed"
+                              AutomationProperties.Name="Experimental Series layout" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="Show screenshot previews when browsing thumbnails on Series Part pages." />
+                    <!-- v1.73 showOriginalTitles -->
+                    <CheckBox x:Name="OriginalTitlesCheck" Content="Show original titles" Margin="0,10,0,0" Checked="OriginalTitles_Changed" Unchecked="OriginalTitles_Changed"
+                              AutomationProperties.Name="Show original titles" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="26,2,0,0" Text="The original-language title above the main title (for example 終ノ空 remake). Search still finds original names when this is off." TextWrapping="Wrap" />
 
                     <TextBlock Text="Window" Style="{StaticResource SectionLabel}" Margin="0,22,0,8" />
                     <Grid>

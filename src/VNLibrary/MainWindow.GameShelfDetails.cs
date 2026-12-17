@@ -141,6 +141,7 @@ public partial class MainWindow
         Grid.SetColumn(head, 1); top.Children.Add(head);
         _gdTitle = new TextBlock { FontFamily = (FontFamily)FindResource("SerifDisplayFont"), FontWeight = FontWeights.SemiBold, FontSize = 54, LineHeight = 60, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             TextWrapping = TextWrapping.Wrap, MaxHeight = 180, TextTrimming = TextTrimming.WordEllipsis };
+        Controls.TitleFit.SetMinFontSize(_gdTitle, 40); // v1.61.2 complete names
         _gdTitle.SetResourceReference(TextBlock.ForegroundProperty, "T_FFF8F1EC");
         _gdSub = new TextBlock { FontSize = 23, Margin = new Thickness(2, 8, 0, 0), TextWrapping = TextWrapping.Wrap, MaxHeight = 64, TextTrimming = TextTrimming.WordEllipsis };
         _gdSub.SetResourceReference(TextBlock.ForegroundProperty, "T_FFEADFD9");
@@ -511,6 +512,7 @@ public partial class MainWindow
         if (GdSeriesOffered(GdSeriesId()) is { } series) Add($"Series  ·  {series.Games.Count} titles", MenuGlyphs.Series, "series", () => OpenGdSeries("Series button")); // v1.49
         Add("Read more", "", "read", () => OpenGdRead("Read more"));
         if (entry is not null || id is not null) Add("More actions", "", "more", () => OpenGdMoreSheet("More actions"));
+        SyncGdSteamMedia(); // v1.62 Trailer & news (before More actions) for a confirmed Steam AppID
         Dispatcher.BeginInvoke(() =>
         {
             if (!GsDetailsOpen) return;
@@ -667,6 +669,7 @@ public partial class MainWindow
         if (_gdSrc == ShotSource.Art && !saved) _gdSrc = ShotSource.Vndb;
         _gdArtItems = _gdSrc == ShotSource.Art ? artItems : new();
         _gdShotFiles = _gdSrc switch { ShotSource.Mine => mine, ShotSource.Art => artItems.Select(a => S.Paths.ResolveArt(a.File)!).ToList(), _ => official };
+        _gdShotTurns = _gdSrc == ShotSource.Art && ge is not null ? artItems.Select(a => MyArtTurn(ge.Id, a.File)).ToList() : new(); // v1.62
         BuildGdTabs(official.Count, ge is null ? -1 : mine.Count, saved ? artItems.Count : -1, info is null ? "Official" : GameIds.SourceName(info.Id));
         int n = _gdShotFiles.Count;
         for (int i = 0; i < n; i++)
@@ -682,7 +685,7 @@ public partial class MainWindow
             b.Click += (_, _) => { SelectGdShot(idx, focus: true); if (_gdSrc == ShotSource.Art) OpenGdArtViewer(idx); else OpenGdBig(idx, "thumbnail"); }; // v1.56 My Artwork: the full-screen viewer
             b.GotFocus += (_, _) => { if (_gdShotIdx != idx) SelectGdShot(idx, focus: false); RevealGdThumb(b); QueueTvHints(); };
             _gdShots.Children.Add(b);
-            LoadGdShot(_gdShotFiles[i], 480, (bmp, edges) => { img.Source = bmp; fill.Background = EdgeFill(edges); });
+            LoadGdShot(_gdShotFiles[i], 480, (bmp, edges) => { img.Source = bmp; fill.Background = EdgeFill(edges); }, _gdShotTurns.ElementAtOrDefault(i));
         }
         if (n > 0) Log.Info($"Game Details: {ShotSourceName(_gdSrc.Value)}: {n} picture(s){(info is null ? "" : $" for {info.Id} ({info.Shots.Count} listed)")}");
         SelectGdShot(n == 0 ? -1 : Math.Clamp(_gdShotIdx, 0, n - 1), focus: false);
@@ -693,14 +696,16 @@ public partial class MainWindow
 
     private static Color Mid(Color a, Color b) => Color.FromRgb((byte)((a.R + b.R) / 2), (byte)((a.G + b.G) / 2), (byte)((a.B + b.B) / 2));
 
-    private void LoadGdShot(string rel, int width, Action<BitmapSource?, (Color, Color, Color, Color)?> done)
+    private List<int> _gdShotTurns = new();
+
+    private void LoadGdShot(string rel, int width, Action<BitmapSource?, (Color, Color, Color, Color)?> done, int turn = 0)
     {
         var path = S.Paths.ResolveArt(rel);
         if (path is null || !File.Exists(path)) { done(null, null); return; }
         int ver = _gdVer;
         _ = Task.Run(() =>
         {
-            var bmp = Art.LoadUpTo(path, width);
+            var bmp = turn != 0 ? Art.LoadTurned(path, width, turn) : Art.LoadUpTo(path, width);
             return (bmp, bmp is null ? ((Color, Color, Color, Color)?)null : ArtEdges.All(bmp));
         }).ContinueWith(t =>
         {
@@ -738,7 +743,7 @@ public partial class MainWindow
         double scale = VisualTreeHelperDpi() * (_tv ? TvScale.ScaleX : 1);
         int decode = (int)Math.Clamp((_gdBoxButton!.ActualWidth > 0 ? _gdBoxButton.ActualWidth : 1000) * scale, 960, 2560);
         int pick = _gdShotIdx;
-        LoadGdShot(_gdShotFiles[pick], decode, (bmp, edges) =>
+        LoadGdShot(_gdShotFiles[pick], decode, turn: _gdShotTurns.ElementAtOrDefault(pick), done: (bmp, edges) =>
         {
             if (pick != _gdShotIdx) return;
             _gdBoxImg!.Source = bmp; _gdBoxFill!.Background = EdgeFill(edges);
@@ -774,7 +779,7 @@ public partial class MainWindow
         _gdBigCount!.Text = $"{i + 1} / {n}";
         _gdBigPrev!.Opacity = i > 0 ? 1 : 0.25; _gdBigNext!.Opacity = i < n - 1 ? 1 : 0.25;
         AutomationProperties.SetItemStatus(_gdBigPrev, i > 0 ? "" : "disabled"); AutomationProperties.SetItemStatus(_gdBigNext, i < n - 1 ? "" : "disabled");
-        LoadGdShot(_gdShotFiles[i], 3840, (bmp, _) => { if (i == _gdShotIdx && GdBigOpen) { _gdBig!.Source = bmp; if (bmp is not null) Log.Info($"Game Details: viewer shows {i + 1} / {n} whole: {bmp.PixelWidth}x{bmp.PixelHeight} (aspect {bmp.PixelWidth / (double)bmp.PixelHeight:0.00}, Uniform)"); } });
+        LoadGdShot(_gdShotFiles[i], 3840, turn: _gdShotTurns.ElementAtOrDefault(i), done: (bmp, _) => { if (i == _gdShotIdx && GdBigOpen) { _gdBig!.Source = bmp; if (bmp is not null) Log.Info($"Game Details: viewer shows {i + 1} / {n} whole: {bmp.PixelWidth}x{bmp.PixelHeight} (aspect {bmp.PixelWidth / (double)bmp.PixelHeight:0.00}, Uniform)"); } });
     }
 
     private void StepGdBig(int dir, string how)
