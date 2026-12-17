@@ -194,6 +194,14 @@ public partial class MainWindow
     }
 
     /// <summary>After creating a collection: offer to open it right away (TV sheet; Desktop asks in a small dialog).</summary>
+    /// <summary>v1.74 Not now / B on "Created …" from My Collections' + New: focus goes to the rail's selected tile (the new collection);
+    /// 1.73 returned it to the sheet's anchor, the page root, and focus was lost.</summary>
+    private void BackToColRail()
+    {
+        if (WallPage != "Collections") return;
+        Dispatcher.BeginInvoke(() => { if (WallPage == "Collections" && !TvSheetOpen) { FocusWall(null, "after create"); Log.Info($"My Collections: after create → {PadNavigator.DescribeFocus(this)}"); } }, DispatcherPriority.Loaded);
+    }
+
     private void OfferOpenCollection(LibraryCollection c, EntryViewModel? added)
     {
         string how = _tvPadPrompts || _pad.PadMode ? "focus a game, press X, choose Collections, then pick it" : "open a game's menu, choose Collections, then pick it";
@@ -205,9 +213,9 @@ public partial class MainWindow
             var rows = new List<SheetRow>
             {
                 new(null, false, "Open collection", false, $"Open collection {c.Name}", () => OpenCollectionInLibrary(c.Id, "after create")) { Glyph = "", Primary = true, Key = "open" },
-                new(null, false, "Not now", false, "Not now", () => { }) { Glyph = "", Key = "notnow" },
+                new(null, false, "Not now", false, "Not now", BackToColRail) { Glyph = "", Key = "notnow" },
             };
-            Dispatcher.BeginInvoke(() => OpenTvSheet($"Created “{c.Name}”", sub, rows, anchor, "collection created", width: TvMenuWidth), DispatcherPriority.Loaded);
+            Dispatcher.BeginInvoke(() => OpenTvSheet($"Created “{c.Name}”", sub, rows, anchor, "collection created", onCancel: BackToColRail, width: TvMenuWidth), DispatcherPriority.Loaded);
             return;
         }
         var r = MessageBox.Show(this, $"Created the collection “{c.Name}”.\n\n{sub}\n\nOpen it in Library now?", "Collection created", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes);

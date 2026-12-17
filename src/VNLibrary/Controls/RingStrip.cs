@@ -86,20 +86,28 @@ public sealed class RingStrip
     /// <summary>The empty space between two posters (step minus a poster's width).</summary>
     private double Gap => _items().FirstOrDefault() is { } f && (f.ActualWidth > 0 ? f.ActualWidth : f.Width) is var w and > 0 ? Math.Max(0, Step - w) : 0;
     /// <summary>v1.63 every poster fits in the view at once (a short library): the ring rests on a full row with the empty slot out of sight.</summary>
-    public bool FullFit => Ring && _items().Count * Step - Gap <= View + 0.5;
+    public bool FullFit => Ring && _items().Count * Step - Gap <= View - 2 * Inset + 0.5;
+
+    /// <summary>v1.74 room kept free at both ends of the view (layout units): the rest grid starts <see cref="Inset"/> in from the view's left
+    /// edge and a selected poster is kept that far from either edge, so a focus outline drawn outside the card is never cut by the view's
+    /// clip (1.63–1.73: cards flush with both edges, the outermost poster's ring was cut).</summary>
+    public double Inset { get; set; }
+    /// <summary>v1.74 a plain row that never wraps (My Collections' rail ends in its + New tile).</summary>
+    public bool NoWrap { get; set; }
+    private double Anchor => Margin - Inset;
 
     /// <summary>v1.63 the card grid: at these positions every poster's left edge is a whole number of steps from the view's left edge
     /// (the row margin is taken into account), so a view that is a whole number of cards wide shows only complete cards.</summary>
-    private double SnapDown(double p) => Margin + Math.Floor((p - Margin) / Step + 1e-6) * Step;
-    private double SnapUp(double p) => Margin + Math.Ceiling((p - Margin) / Step - 1e-6) * Step;
-    private double SnapNear(double p) => Margin + Math.Round((p - Margin) / Step) * Step;
+    private double SnapDown(double p) => Anchor + Math.Floor((p - Anchor) / Step + 1e-6) * Step;
+    private double SnapUp(double p) => Anchor + Math.Ceiling((p - Anchor) / Step - 1e-6) * Step;
+    private double SnapNear(double p) => Anchor + Math.Round((p - Anchor) / Step) * Step;
 
     /// <summary>v1.63 a short ring's rest position nearest <paramref name="p"/> where every poster shows. The ring's empty stretch always
     /// sits between the last poster and the first, so the full row is the one with the first poster in the first slot (once per turn).</summary>
     private double NearestFullRow(double p)
     {
         double period = Period;
-        return p + (Mod(Margin - p + period / 2, period) - period / 2); // the short way round to Margin (mod period)
+        return p + (Mod(Anchor - p + period / 2, period) - period / 2); // the short way round to the anchor (mod period)
     }
 
     private double LinearMax => Math.Max(0, _sv.ExtentWidth - _sv.ViewportWidth);
@@ -108,7 +116,7 @@ public sealed class RingStrip
     public void Refresh()
     {
         var items = _items();
-        bool ring = !Suspended && items.Count >= 2 && View > 0; // v1.62 a short library too (1.61.2–1.61.3: a plain strip that refused to drag)
+        bool ring = !Suspended && !NoWrap && items.Count >= 2 && View > 0; // v1.62 a short library too (1.61.2–1.61.3: a plain strip that refused to drag)
         if (ring != Ring)
         {
             if (ring) { Pos = _sv.HorizontalOffset; _sv.ScrollToHorizontalOffset(0); }
@@ -263,9 +271,10 @@ public sealed class RingStrip
         double step = Step, view = View, x = XOf(i), margin = _row.Margin.Left;
         double w = _items().ElementAtOrDefault(i) is { ActualWidth: > 0 } it ? it.ActualWidth : step;
         double left = margin + x, right = left + w;
-        double rightMargin = Ring ? 0 : _row.Margin.Right; // v1.63 a ring's view ends at a card edge (the owner sizes it in whole cards)
+        double rightMargin = Ring ? Inset : _row.Margin.Right; // v1.63 a ring's view ends at a card edge (the owner sizes it in whole cards); v1.74 plus the ring room
+        double leftRoom = Ring ? Inset : 0;
         double delta = 0;
-        if (left - pad < 0) delta = left - pad;
+        if (left - pad < leftRoom) delta = left - pad - leftRoom;
         else if (right + pad + rightMargin > view) delta = right + pad + rightMargin - view;
         double from = _gliding ? _target : Pos;
         if (Ring)
@@ -277,7 +286,7 @@ public sealed class RingStrip
             {
                 // only re-aligning: keep the selected poster inside its padding (else round the other way)
                 double nx = XOf(i) - (to - Pos);
-                if (margin + nx - pad < -0.5) to = SnapDown(from); else if (margin + nx + w + pad > view + 0.5) to = SnapUp(from);
+                if (margin + nx - pad < leftRoom - 0.5) to = SnapDown(from); else if (margin + nx + w + pad > view - Inset + 0.5) to = SnapUp(from);
             }
             if (Math.Abs(to - from) < 0.5) { if (!_coasting) Stop(); return; }
             GlideTo(to, animate);

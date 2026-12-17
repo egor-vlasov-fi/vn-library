@@ -157,7 +157,7 @@ public partial class MainWindow
     private void TvWantSort_Click(object sender, RoutedEventArgs e) => OpenTvSortSheet(library: false);
 
     /// <summary>The choices as a sheet (the current one marked and focused); A chooses, B leaves it as it was. Focus returns to the button.</summary>
-    private void OpenTvSortSheet(bool library, FrameworkElement? anchor = null)
+    private void OpenTvSortSheet(bool library, FrameworkElement? anchor = null, string? focusKey = null)
     {
         string current = library ? TvLibSortMode : TvSort.WantMode(S.Settings.TvWantSort);
         var modes = library ? TvSort.LibraryModes : TvSort.WantModes;
@@ -169,8 +169,9 @@ public partial class MainWindow
         var rows = modes.Select(m => new SheetRow(null, false, TvSort.Label(m), m == current, $"Sort by {TvSort.Label(m)}",
             () => { if (library) SetTvLibSort(m, "sheet"); else SetTvWantSort(m, "sheet"); }) { Glyph = Glyph(m), SavedText = "Current", Key = m }).ToList();
         anchor ??= library ? (FrameworkElement)TvLibSortButton : TvWantSortButton; // v1.61.1 Muted Wallpaper: the Filters button
+        if (!library) { var an = anchor; rows.Add(WantCardMetaRow(() => OpenTvSortSheet(false, an, "cardmeta"))); } // v1.74 the page's one menu outside Muted
         string sub = library ? "Grid and Carousel. Pinned games stay first." : "Details' title rail and Previous / Next follow this order.";
-        OpenTvSheet(library ? "Sort Library" : "Sort Want to read", sub, rows, anchor, library ? "library sort" : "want sort", focusKey: current, width: TvMenuWidth);
+        OpenTvSheet(library ? "Sort Library" : "Sort Want to read", sub, rows, anchor, library ? "library sort" : "want sort", focusKey: focusKey ?? current, width: TvMenuWidth);
     }
 
     private void SetTvLibSort(string mode, string how)

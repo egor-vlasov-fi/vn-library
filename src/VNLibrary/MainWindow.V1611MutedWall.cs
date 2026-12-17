@@ -102,7 +102,7 @@ public partial class MainWindow
         if (!MtWallWanted(on)) MtApplyWall(false); // v1.69 muted TEST's caption gives the actions back before the Muted caption is rebuilt
         bool changed = on != _mutedWallApplied;
         _mutedWallApplied = on;
-        if (on && _wallShade is { Visibility: Visibility.Visible }) _wallShade.Visibility = Visibility.Collapsed; // Muted's own gradients carry the text
+        if (on && WallPage != "Collections" && _wallShade is { Visibility: Visibility.Visible }) _wallShade.Visibility = Visibility.Collapsed; // Muted's own gradients carry the text (v1.74 not My Collections: two rows of labels)
         if (on) FitMutedCaptionWidth(); // v1.61.2 the title's room follows the screen
         double lane = on ? MutedCapH : WallCapH; // v1.61.2 two title lines, then the metadata line with Details / Play
         if (_wallBody!.RowDefinitions[1].Height.Value != lane && _wallCapLane!.Visibility == Visibility.Visible) _wallBody.RowDefinitions[1].Height = new GridLength(lane);

@@ -114,6 +114,7 @@ public partial class MainWindow
     private void StyleWallFace(Button b, bool plain, bool animate)
     {
         if (MinOn) return;
+        plain |= WallPage == "Collections"; // v1.74 My Collections' rail: every tile full size, none dimmed
         bool sel = _wallItems.IndexOf(b) == _wallIndex;
         double s = plain || sel ? 1 : WallSideScale, dim = plain || sel ? 0 : WallSideDim;
         var st = Controls.RingStrip.PartsOf(b).Scale;

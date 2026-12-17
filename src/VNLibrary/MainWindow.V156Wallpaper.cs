@@ -363,6 +363,11 @@ public partial class MainWindow
     /// card plus its soft edge; the strip.s clip already has room above and below; this gives the sides the same.</summary>
     private const double WallSingleRingRoom = 12;
 
+    /// <summary>v1.74 the carousel's free room at each end of its view (strip units) for the selected poster's focus outline (8 units
+    /// outside the card): the ring strip's rest grid starts this far in (<see cref="Controls.RingStrip.Inset"/>). Less than the gap between
+    /// posters, so no sliver of the next poster shows in it.</summary>
+    private const double WallRingRoom = 12;
+
     /// <summary>v1.71 one poster's width in strip units (Single poster's strip in the Muted layouts).</summary>
     private double WallSingleCardW() => _wallItems.FirstOrDefault() is { Width: > 0 } c ? c.Width : WallPW;
 
@@ -372,20 +377,23 @@ public partial class MainWindow
         if (_wallHost is null || _wallClip is null || _wallRow is null) return;
         double avail = _wallHost.ActualWidth;
         if (avail <= 0) return;
-        if (_mutedWallApplied) avail = avail * 0.5 / MutedWallK; // v1.61.1 Muted: a compact strip at the lower left (its own units are scaled)
+        bool colRail = WallPage == "Collections"; // v1.74 My Collections: a full-width plain rail
+        if (_mutedWallApplied) avail = avail * (colRail ? 1 : 0.5) / MutedWallK - (colRail ? 24 : 0); // v1.61.1 Muted: a compact strip at the lower left (its own units are scaled)
         double want = _wallRow.ActualWidth + _wallRow.Margin.Left + _wallRow.Margin.Right;
         double width = Math.Min(Math.Max(WallPW * 2, avail), Math.Max(WallPW, want));
         // v1.63 a carousel (ring) is a whole number of cards wide: n steps less one gap, flush with the first and last card, so the row
         // never ends in a cut-off poster (1.62 at 4K Large: 897 units = 4.5 posters). At least three cards (one each side of the selected).
         int count = _wallItems.Count(b => b.Visibility == Visibility.Visible);
         _wallCards = 0;
-        if (count >= 2 && !WallSingle && _wallItems.FirstOrDefault() is { } f0)
+        if (count >= 2 && !WallSingle && !colRail && _wallItems.FirstOrDefault() is { } f0)
         {
             double step = WallStep, gap = Math.Max(0, step - (f0.Width > 0 ? f0.Width : WallPW));
-            int n = Math.Clamp((int)Math.Floor((Math.Max(WallPW * 2, avail) + gap) / step + 1e-6), Math.Min(3, count), count);
+            int n = Math.Clamp((int)Math.Floor((Math.Max(WallPW * 2, avail) - 2 * WallRingRoom + gap) / step + 1e-6), Math.Min(3, count), count);
             // the ScrollViewer's own chrome (the theme's ScrollViewer padding, 8 units) sits between the clip and the view
-            width = n * step - gap + WallScrollChrome();
-            _wallCards = n * step - gap;
+            // v1.74 plus the focus outline's room at both ends (the ring is drawn 8 units outside the card; 1.63–1.73 cut it on the
+            // outermost poster: the view ended exactly at the card edge)
+            width = n * step - gap + 2 * WallRingRoom + WallScrollChrome();
+            _wallCards = n * step - gap + 2 * WallRingRoom;
         }
         // v1.71 Muted layouts (the strip is right-aligned): Single poster is one card wide, so the poster sits in the lower-right corner with
         // the same right and bottom margins as the carousel's rightmost poster (1.70 kept the carousel's width: the poster sat at its left end)
@@ -406,6 +414,7 @@ public partial class MainWindow
             _wallClip.Width = width;
             Log.Info($"TV Wallpaper view: strip width {width:0} (avail {avail:0}, {(_wallCards > 0 ? $"{_wallCards:0} = whole cards" : "plain")}, view {_wallScroll?.ViewportWidth:0})");
         }
+        if (_wallRing is not null) _wallRing.Inset = _wallCards > 0 ? WallRingRoom : 0;
         Dispatcher.BeginInvoke(() =>
         {
             if (_wallRing is null) return;
@@ -540,6 +549,7 @@ public partial class MainWindow
         _wallItems.Clear();
         _wallFaces.Clear(); _wallRealized.Clear();
         _wallBuilt = key;
+        if (_wallRing is not null) _wallRing.NoWrap = page == "Collections"; // v1.74 a plain rail (no carousel wrap)
         switch (page)
         {
             case "Library":
@@ -572,6 +582,9 @@ public partial class MainWindow
                     AddWallItem(ct, "colcard", () => ColWallFace(ct), $"{ct.Name}, {CollectionMosaic.CountText(ct.Count)}{(ct.Pinned ? ", pinned" : "")}{(ct.Showing ? ", showing" : "")}",
                         nativeW: ColTileW, nativeH: ColTileH + ColCapRowH, style: "TvColWallCard");
                 }
+                // v1.74 the rail ends in + New (the page's create action), the same size as its neighbours
+                AddWallItem(ColNewTile.Instance, "colnew", ColNewFace, "New collection", nativeW: ColTileW, nativeH: ColTileH + ColCapRowH, style: "TvColNewCard");
+                _wallItems[^1].Margin = new Thickness(0);
                 break;
         }
         // v1.61.3 the strip's height follows its cards (My Collections' cards are a step taller than posters)
@@ -600,6 +613,7 @@ public partial class MainWindow
         (WantCard x, WantCard y) => x.VnId == y.VnId,
         (GsCard x, GsCard y) => x.Id == y.Id,
         (CollectionTile x, CollectionTile y) => x.Id == y.Id,
+        (ColNewTile, ColNewTile) => true,
         _ => false,
     };
 
@@ -700,6 +714,9 @@ public partial class MainWindow
                 _gsFocusId[TvTab.Want] = gc.Id;
                 GsArtFollow(gc); // waits for focus to settle (140 ms) itself
                 break;
+            case ColNewTile:
+                SyncColMembers(); // v1.74 the header says what + New does
+                break;
             case CollectionTile t:
                 _tvColLast = t.Id;
                 SyncColMembers(); // v1.73
@@ -730,7 +747,7 @@ public partial class MainWindow
 
     private static string WallTitleOf(object? o) => o switch
     {
-        EntryViewModel v => v.Title, PlayNextRowViewModel r => r.Title, WantCard c => c.Title, GsCard g => g.Title, CollectionTile t => t.Name, _ => "",
+        EntryViewModel v => v.Title, PlayNextRowViewModel r => r.Title, WantCard c => c.Title, GsCard g => g.Title, CollectionTile t => t.Name, ColNewTile => "New collection", _ => "",
     };
 
     private void UpdateWallCaption()
@@ -796,7 +813,7 @@ public partial class MainWindow
             double st = WallStep, vw = _wallScroll.ViewportWidth;
             if (vw <= 0) return;
             StopWallGlide();
-            _wallRing.EnsureVisible(i, Math.Min(st, Math.Max(0, (vw - st) / 2)), animate && Animate && !DebugNoFx("wallglide"));
+            _wallRing.EnsureVisible(i, Math.Min(st, Math.Max(0, (vw - 2 * _wallRing.Inset - st) / 2)), animate && Animate && !DebugNoFx("wallglide"));
             return;
         }
         var b = _wallItems[i];
@@ -943,6 +960,7 @@ public partial class MainWindow
         if (MinimalPad(f, cmd)) return true; // v1.58 Minimal
         if (f is null) return false;
         if (InColMembers(f)) return ColMembersPad(f, cmd); // v1.73 My Collections: the selected collection's titles
+        if (InColHead(f)) return ColHeadPad(f, cmd); // v1.74 its header actions
         if (InWall(f) && cmd == NavCommand.Down && page == "Collections") return ColMembersDown(); // v1.73
         if (InWall(f))
         {
@@ -1058,6 +1076,18 @@ public partial class MainWindow
             case WantCard c: if (!ReferenceEquals(_want, c)) ShowWant(c, keepScroll: true); OpenWantDetails(c, $"Wallpaper view {how}"); break;
             case GsCard g: OpenGsDetailsForCard(g, b, $"Wallpaper view {how}"); break;
             case CollectionTile t: EnterTvCollection(t.Id); break;
+            case ColNewTile: // v1.74 the existing create-and-name flow; the new collection becomes the rail's selection
+                {
+                    Log.Info($"My Collections: + New ({how})");
+                    var before = _vm.Collections.Items.Select(c => c.Id).ToHashSet();
+                    TvColNew_Click(b, new RoutedEventArgs());
+                    if (_vm.Collections.Items.FirstOrDefault(c => !before.Contains(c.Id)) is { } made && WallPage == "Collections")
+                    {
+                        RefreshWall();
+                        if (_wallItems.FirstOrDefault(x => x.DataContext is CollectionTile ct && ct.Id == made.Id) is { } nb) { FocusWall(nb.DataContext, "new collection"); Log.Info($"My Collections: '{made.Name}' created and selected"); }
+                    }
+                    break;
+                }
         }
         Log.Info($"TV Wallpaper view: {how} on '{WallTitleOf(b.DataContext)}'");
     }
@@ -1128,11 +1158,12 @@ public partial class MainWindow
                 PlayNextRowViewModel { CanPlay: true } => "Play",
                 PlayNextRowViewModel => "Actions",
                 CollectionTile => "Show its games",
+                ColNewTile => "New collection",
                 _ => "Details",
             }, Cmd(NavCommand.Accept));
         if (sel is EntryViewModel or PlayNextRowViewModel { Entry: not null }) add("Y", "I", "Details", Cmd(NavCommand.Details));
         if (sel is CollectionTile) add("Y", "I", "Collection menu", Cmd(NavCommand.Details));
-        add("X", "Menu", sel is EntryViewModel or PlayNextRowViewModel ? "Game menu" : sel is CollectionTile ? "" : "Actions", Cmd(NavCommand.Menu));
+        if (sel is not ColNewTile) add("X", "Menu", sel is EntryViewModel or PlayNextRowViewModel ? "Game menu" : sel is CollectionTile ? "" : "Actions", Cmd(NavCommand.Menu));
         add("LB", "Ctrl+Shift+Tab", "", Cmd(NavCommand.PrevTab));
         add("RB", "Ctrl+Tab", "", Cmd(NavCommand.NextTab));
         add("B", "Esc", "Back", Cmd(NavCommand.Back));
